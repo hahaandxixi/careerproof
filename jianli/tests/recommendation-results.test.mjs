@@ -115,7 +115,7 @@ test("all jobs retain response order and distinct destinations, including same-n
   }
 });
 
-test("material status keeps one stat group and the green bar, and unassessed rows never count as gaps", () => {
+test("saved material status keeps one stat group without a histogram; drafts retain it and unassessed rows never count as gaps", () => {
   const requirementRows = [
     requirement("SQL", "查询", "supported"),
     requirement("SQL", "统计", "partial"),
@@ -129,9 +129,10 @@ test("material status keeps one stat group and the green bar, and unassessed row
   assert.match(html, /SQL、Python 材料待补/);
   assert.match(html, /2 项未评估/);
   assert.doesNotMatch(html, /规则暂未支持|尚未评估/);
-  assert.doesNotMatch(html, /已评估 2\/5/);
+  assert.doesNotMatch(html, /已评估 2\/5|data-verdict=/);
+  const draft = render(results().RecommendationRows, { result: { ...response, recommendations: [job] } });
   for (const verdict of ["supported", "partial", "gap", "unsupported", "not_evaluated"]) {
-    assert.equal((html.match(new RegExp(`data-verdict="${verdict}"`, "g")) ?? []).length, 1);
+    assert.equal((draft.match(new RegExp(`data-verdict="${verdict}"`, "g")) ?? []).length, 1);
   }
 });
 

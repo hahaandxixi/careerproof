@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import type { MatchReport, ReportItem } from "@/lib/api/domain";
 import { displayJobTitle } from "@/lib/demo-display-identity.js";
 import { effectiveReportStatus } from "@/lib/evidence-workspace";
@@ -45,15 +45,7 @@ function move(event: KeyboardEvent, index: number, items: ReportItem[], onPick: 
 }
 
 function RequirementRing({ items, selected, onPick }: PickProps & { items: ReportItem[] }) {
-  const labels = new Map<string, { kind: string; count: number }>();
-  for (const item of items) {
-    const name = workspaceStatusLabel(item);
-    labels.set(name, { kind: tone(item), count: (labels.get(name)?.count ?? 0) + 1 });
-  }
   const supported = items.filter(item => tone(item) === "supported").length;
-  const order = ["supported", "claimed_only", "gap", "unsupported", "not_evaluated", "unknown", "corrected", "rejected"];
-  const legend = [...labels].sort((a, b) => order.indexOf(a[1].kind) - order.indexOf(b[1].kind));
-  const [hover, setHover] = useState<ReportItem | null>(null);
   return <div className={styles.distribution}>
     <div className={styles.ring}>
       <svg viewBox="0 0 200 200" role="group" aria-label="环图选择岗位要求">
@@ -63,8 +55,6 @@ function RequirementRing({ items, selected, onPick }: PickProps & { items: Repor
           const label = `第 ${number(index)} 项，${item.requirementTitle}，${workspaceStatusLabel(item)}`;
           return <g key={item.requirementId} role="button" className={styles.slice} data-tone={tone(item)}
             aria-label={label} aria-pressed={active} tabIndex={0}
-            onMouseEnter={() => setHover(item)} onMouseLeave={() => setHover(null)}
-            onFocus={() => setHover(item)} onBlur={() => setHover(null)}
             onClick={() => onPick(item.requirementId)}
             onKeyDown={event => {
               if (event.key === "Enter" || event.key === " ") {
@@ -83,13 +73,6 @@ function RequirementRing({ items, selected, onPick }: PickProps & { items: Repor
         <strong>{supported} <small>/ {items.length}</small></strong>
         <span>有证据支持</span>
       </div>
-    </div>
-    <div className={styles.legend}>
-      <h3>岗位要求分布</h3>
-      {legend.map(([name, { kind, count }]) => <div key={name} data-tone={kind}>
-        <i aria-hidden="true" />{name}<b>{count} 项</b>
-      </div>)}
-      <p>{hover ? `第 ${number(items.indexOf(hover))} 项 · ${hover.skill || workspaceStatusLabel(hover)}` : "点环图选择岗位要求"}</p>
     </div>
   </div>;
 }
@@ -202,12 +185,12 @@ export default function InterviewSetup({ report, selected, onPick, children, ski
           <h3>{selected?.requirementTitle ?? "想先练哪一项？"}</h3>
           <p>{selected ? `${job} · ${new Date(report.createdAt).toLocaleString("zh-CN")}` : "在列表或环图上选择一项岗位要求。"}</p>
         </div>
-        {selected && <SourceSummary key={selected.requirementId} report={report} item={selected} origin={skillOrigin} page={page} />}
         <div className={styles.action}>
           <PracticeEntry key={report.id + ":" + selected?.requirementId} reportId={report.id}
             requirementId={selected?.requirementId ?? ""} quick skillOrigin={skillOrigin} />
           <p>进入练习后确认发送范围，再生成问题。</p>
         </div>
+        {selected && <SourceSummary key={selected.requirementId} report={report} item={selected} origin={skillOrigin} page={page} />}
       </>}
     </aside>
   </div>;

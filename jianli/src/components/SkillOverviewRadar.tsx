@@ -76,13 +76,12 @@ export default function SkillOverviewRadar({ skills, selected, chart = "radar", 
     const x = vertex.x + side * (Math.abs(vertex.y - 225) > 110 ? 16 : 23);
     const anchor: "end" | "start" | "middle" = side < 0 ? "end" : side > 0 ? "start" : "middle";
     const caption = radarCaption(skill.name);
-    const percentage = `${Math.round(ratio * 100)}%`;
     const value = `${measure.supported} / ${measure.total}`;
     const textWidth = Math.max(visualWidth(caption) * 16, visualWidth(value) * 13);
     const textLeft = x - (side < 0 ? textWidth : side === 0 ? textWidth / 2 : 0);
     const left = textLeft - 10;
     const right = textLeft + textWidth + (measure.review > 0 ? 22 : 10);
-    return { skill, measure, ratio, x, y, anchor, caption, percentage, value, left, right, vertex, mark: point(index, ratio * PLOT_SCALE) };
+    return { skill, measure, ratio, x, y, anchor, caption, value, left, right, vertex, mark: point(index, ratio * PLOT_SCALE) };
   });
   const padding = Math.ceil(Math.max(8, ...axes.map(({ left, right }) => Math.max(4 - left, right - 496))));
   return <section className={styles.radar} aria-label="技能记录概览">
@@ -107,7 +106,7 @@ export default function SkillOverviewRadar({ skills, selected, chart = "radar", 
         })}
         <polygon points={area} fill="var(--radar-data)" fillOpacity={0.16} stroke="var(--radar-data)" strokeWidth="2" vectorEffect="non-scaling-stroke" />
       </g>
-      {axes.map(({ skill, measure: m, ratio, x, y, anchor, caption, percentage, value, left, right, vertex, mark }) => {
+      {axes.map(({ skill, measure: m, ratio, x, y, anchor, caption, value, left, right, vertex, mark }) => {
         const active = skill.key === selected;
         const support = `有证据支持 ${m.supported}/${m.total} 条`;
         return <g key={skill.key}>
@@ -115,7 +114,6 @@ export default function SkillOverviewRadar({ skills, selected, chart = "radar", 
             <line x1={250 + (vertex.x - 250) * 0.1} y1={225 + (vertex.y - 225) * 0.1} x2={vertex.x} y2={vertex.y} stroke="transparent" strokeWidth={24} />
             {active && <line x1={250} y1={225} x2={vertex.x} y2={vertex.y} className={styles.activeAxis} />}
             <circle cx={mark.x} cy={mark.y} r={active ? 6.5 : 4.5} className={ratio === 0 ? styles.radarZeroPoint : styles.radarPoint}/>
-            <title>{`${skill.name} · ${percentage} · ${m.supported}/${m.total} 条岗位要求记录有证据支持，未评估 ${m.unassessed} 条，需复核 ${m.review} 条`}</title>
             <rect x={left} y={y-24} width={right-left} height="48" rx="6" className={styles.radarAxisFrame}/>
             <rect x={left-2} y={y-26} width={right-left+4} height="52" rx="8" className={styles.radarAxisFocus} aria-hidden="true"/>
             <text x={x} y={y-4} textAnchor={anchor} className={styles.radarLabel}>{caption}</text>
@@ -136,7 +134,7 @@ export default function SkillOverviewRadar({ skills, selected, chart = "radar", 
       </li>)}
     </ul>}
     <div className={styles.chartFooter}>
-      <p>{visible.length ? "选择技能查看依据。" : "按技能查看记录。"}图中比例反映材料覆盖情况，不代表熟练度。</p>
+      <p>{visible.length ? "选择技能查看依据。" : "按技能查看记录。"}</p>
       <SkillRecordScope skill={slice.find(({ skill }) => skill.key === selected)?.skill} />
     </div>
   </section>;

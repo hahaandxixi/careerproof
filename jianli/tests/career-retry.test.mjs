@@ -120,7 +120,7 @@ function fixture({ failMaterials = false, generationResult = null, historyResult
   // real citation callback in its row slot, without initiating report reads.
   const children = node => node.type?.testName === "results"
     ? node.props.plan.recommendations.map(job => jsx.jsx("article", {
-      id: "plan-job-" + job.jobId, children: node.props.planCitations(job),
+      id: "plan-job-" + job.jobId, children: [node.props.planLead(job), node.props.planCitations(job)],
     }, job.jobId)) : node.props?.children;
   const nodes = node => !node || typeof node !== "object" ? [] : [node, ...[children(node)].flat(Infinity).flatMap(nodes)];
   const visibleNodes = node => !node || typeof node !== "object" || node.props?.hidden ? [] : [node, ...[children(node)].flat(Infinity).flatMap(visibleNodes)];

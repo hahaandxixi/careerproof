@@ -659,10 +659,7 @@ function CareerPlanWorkspace({ initialResumeVersionId, initialProjectVersionIds,
     {selectionNotice && <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">{selectionNotice}</p>}
   </>;
 
-  function planCitations(item: JobRecommendation) {
-    if (!result) return null;
-    const evidenceRows = item.evidence ?? [];
-    const activeEvidence = readingCitation ? evidenceRows.filter(evidence => evidence.citationId === readingCitation) : [];
+  function savedAdvice(item: JobRecommendation) {
     const advice = acceptedPlan?.advice.find(entry => entry.jobId === item.jobId);
     const reason = adviceText(advice?.reason);
     const nextTask = adviceText(advice?.nextTask);
@@ -671,25 +668,36 @@ function CareerPlanWorkspace({ initialResumeVersionId, initialProjectVersionIds,
     const deliverable = adviceText(plan?.deliverable);
     const steps = plan && Array.isArray(plan.steps) ? plan.steps.map(adviceText).filter(Boolean) : [];
     const checks = plan && Array.isArray(plan.acceptanceChecks) ? plan.acceptanceChecks.map(adviceText).filter(Boolean) : [];
+    return { reason, nextTask, keyGap, deliverable, steps, checks,
+      hasAdvice: !!(reason || nextTask || keyGap || deliverable || steps.length || checks.length) };
+  }
+
+  function planLead(item: JobRecommendation) {
+    if (!result) return null;
+    const { reason, nextTask, hasAdvice } = savedAdvice(item);
     // Only a validated plan with a matching jobId may label text as AI advice.
-    const hasAdvice = !!(reason || nextTask || keyGap || deliverable || steps.length || checks.length);
+    if (nextTask) return <p className={styles.aiLead}>
+      <span className={styles.aiLeadLabel}>AI 下一步</span>
+      <span className={styles.aiLeadText} data-plan-next-task>{careerComparisonText(nextTask, result.recommendations)}</span>
+    </p>;
+    if (reason) return <p className={styles.aiLead}>
+      <span className={styles.aiLeadLabel}>AI 建议</span>
+      <span className={styles.aiLeadText} data-plan-reason>{careerComparisonText(reason, result.recommendations)}</span>
+    </p>;
+    return !hasAdvice && <p className={styles.ruleCandidate} data-plan-rule-candidate>
+      <span className={styles.ruleCandidateBadge}>规则候选</span>
+    </p>;
+  }
+
+  function planCitations(item: JobRecommendation) {
+    if (!result) return null;
+    const evidenceRows = item.evidence ?? [];
+    const activeEvidence = readingCitation ? evidenceRows.filter(evidence => evidence.citationId === readingCitation) : [];
+    const { reason, nextTask, keyGap, deliverable, steps, checks } = savedAdvice(item);
     const showReason = !!(reason && nextTask && reason !== nextTask);
     const hasMethod = !!(showReason || keyGap || deliverable || steps.length || checks.length);
     const hasSources = evidenceRows.some(e => e.citationId || (e.projectFileId && e.projectVersionId));
     return <>
-      {nextTask
-        ? <p className={styles.aiLead}>
-          <span className={styles.aiLeadLabel}>AI 下一步</span>
-          <span className={styles.aiLeadText} data-plan-next-task>{careerComparisonText(nextTask, result.recommendations)}</span>
-        </p>
-        : reason
-          ? <p className={styles.aiLead}>
-            <span className={styles.aiLeadLabel}>AI 建议</span>
-            <span className={styles.aiLeadText} data-plan-reason>{careerComparisonText(reason, result.recommendations)}</span>
-          </p>
-          : !hasAdvice && <p className={styles.ruleCandidate} data-plan-rule-candidate>
-            <span className={styles.ruleCandidateBadge}>规则候选</span>
-          </p>}
       {!item.requirements?.length && item.assessedCount === 0 && <p className={styles.meta}>规则未评估任何要求，请人工核对</p>}
       {(hasMethod || hasSources || item.evidenceTruncated) && <div data-plan-advice className={styles.advicePanel}>
         <details>
@@ -821,7 +829,7 @@ function CareerPlanWorkspace({ initialResumeVersionId, initialProjectVersionIds,
       </section>}
       {!invalidFormat && !noJobs && !result.recommendations.length && <div className="panel text-sm text-slate-500">当前没有可推荐的已发布岗位。</div>}
       {visiblePlan && visibleRecommendations.length > 0 && <RecommendationResults
-        plan={visiblePlan} planOrigin={planOrigin} planCitations={planCitations} />}
+        plan={visiblePlan} planOrigin={planOrigin} planLead={planLead} planCitations={planCitations} />}
       {result.recommendations.length > careerPlanRecommendations(result, false).length && <button type="button" className="rounded-xl border border-slate-200 px-4 py-3 text-sm text-brand-hover" aria-expanded={expandedCandidates} onClick={() => setExpandedCandidates(value => !value)}>{expandedCandidates ? "收起其他候选，只看重点岗位" : `展开其余 ${result.recommendations.length - visibleRecommendations.length} 个规则候选`}</button>}
 
       {(compareRequirements || (!focusJob && comparison)) && <section className="career-saved-advice" aria-label="岗位方向比较">

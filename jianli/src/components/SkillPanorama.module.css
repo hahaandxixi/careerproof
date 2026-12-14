@@ -1,7 +1,7 @@
 /* The chart and the selected record share one reading surface. */
 .panorama { --radar-data: var(--radar-supported); --rule: var(--border-subtle); color: var(--ink-primary); font-size: 14px; overflow-wrap: anywhere; }
-.heading, .loadbar, .statusToolbar, .filters, .chartSwitch, .statusKeys, .radarHeading, .radarPages, .readingHead, .supportHead, .jobBar, .pager, .materialBar, .sourceBar, .action, .picker header { display: flex; align-items: center; gap: 8px 16px; flex-wrap: wrap; }
-.heading, .statusToolbar, .radarHeading, .readingHead, .supportHead, .jobBar, .materialBar, .sourceBar, .action, .picker header { justify-content: space-between; }
+.heading, .loadbar, .statusToolbar, .filters, .chartSwitch, .statusKeys, .radarHeading, .radarPages, .readingHead, .jobBar, .pager, .materialBar, .sourceBar, .action, .picker header { display: flex; align-items: center; gap: 8px 16px; flex-wrap: wrap; }
+.heading, .statusToolbar, .radarHeading, .readingHead, .jobBar, .materialBar, .sourceBar, .picker header { justify-content: space-between; }
 .heading { padding: 8px 0 16px; }
 .heading h1 { margin: 0; font-family: var(--font-display); font-size: clamp(32px, 3.15vw, 44px); font-weight: 700; line-height: 1.25; }
 .loadbar { max-width: min(100%, 560px); color: var(--ink-muted); font-variant-numeric: tabular-nums; }
@@ -13,7 +13,7 @@
 .filters button:hover { background: var(--border-subtle); }
 .filters button[aria-pressed="true"] { background: var(--nav-raised); color: var(--paper-bg); font-weight: 650; }
 .filters button span { font-weight: 600; font-variant-numeric: tabular-nums; }
-.statusDot, .metricDot { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--mark); }
+.statusDot { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--mark); }
 .chartSwitch { padding: 3px; background: color-mix(in srgb, var(--ink-line) 44%, transparent); border-radius: 99px; }
 .chartSwitch button { min-height: 32px; }
 .chartSwitch button[aria-pressed="true"] { background: var(--paper-bg); color: var(--ink-primary); box-shadow: 0 1px 3px color-mix(in srgb, var(--ink-primary) 12%, transparent); font-weight: 700; }
@@ -29,8 +29,8 @@
 .panorama [data-status="gap"] { --mark: var(--evidence-gap-bar); --status-ink: var(--panorama-review-ink); --status-bg: var(--panorama-failure-bg); }
 .panorama [data-status="unsupported"] { --mark: var(--radar-unassessed); }
 .panorama [data-status="unknown"] { --mark: var(--control-disabled-line); }
-.statusKeys, .statusKeys li, .statusCounts, .statusCounts span { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; color: var(--ink-muted); }
-.statusKeys, .statusCounts { gap: 4px 17px; font-size: 13px; }
+.statusKeys, .statusKeys li { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; color: var(--ink-muted); }
+.statusKeys { gap: 4px 17px; font-size: 13px; }
 .statusKeys { margin: 0 8px; padding: 0; font-size: 14px; font-variant-numeric: tabular-nums; }
 .radar { flex: 1; display: flex; flex-direction: column; }
 .radarHeading { padding-bottom: 15px; border-bottom: 1px solid var(--rule); }
@@ -79,15 +79,6 @@
 .skillFooter { margin-top: 7px; font-size: 14px; }
 .pickButton, .pager button { display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--ink-line); border-radius: 7px; }
 .pickButton { gap: 14px; color: var(--ink-primary); font-weight: 650; padding: 9px 16px; min-height: 42px; }
-.supportBox { background: var(--bg-subtle); padding: 14px 17px; border-radius: 9px; }
-.supportHead { font-size: 13px; color: var(--ink-muted); }
-.supportHead strong { font-size: 24px; line-height: 1.25; color: var(--ink-primary); }
-.supportHead small { font-size: 15px; margin-left: 3px; }
-.strip { position: relative; display: flex; height: 10px; border-radius: 4px; overflow: hidden; margin-block: 8px 12px; }
-.strip > span { background: var(--mark); }
-.ticks { display: flex; position: absolute; inset: 0; }
-.ticks > i { flex: 1; }
-.ticks > i + i { box-shadow: inset 3px 0 var(--bg-subtle); }
 .jobBar { padding-block: 4px 12px; border-bottom: 1px solid var(--rule); font-size: 13px; color: var(--ink-muted); font-variant-numeric: tabular-nums; }
 .jobBar > div:first-child { flex: 1; min-width: min(180px,100%); }
 .jobBar strong { font-size: 15px; color: var(--ink-primary); margin-right: 6px; }
@@ -103,11 +94,11 @@
 .selectedRequirement { font-size: 21px; line-height: 1.45; font-weight: 700; overflow-wrap: anywhere; flex: 1; min-width: min(220px,100%); }
 .materialBar, .sourceBar, .action { color: var(--ink-muted); font-size: 13px; }
 .materialBar > div, .sourceBar > span { flex: 1; min-width: min(160px,100%); }
-.sourceBar { margin-top: -12px; }
+.sourceBar { margin-top: 0; }
 .materialBar summary { width: fit-content; }
 .sourceBar span { font-weight: 500; }
 .cardEvidence { min-height: 36px; font-size: 14px; color: var(--nav-raised); font-weight: 650; }
-.action { margin-top: auto; border-top: 1px solid var(--rule); padding-top: 16px; }
+.action { border-top: 1px solid var(--rule); padding-top: 12px; }
 .action a { gap: 15px; background: var(--nav-raised); border-color: var(--nav-raised); }
 .picker { position: fixed; inset: 0; margin: auto; padding: 0; color: var(--ink-primary); border: 1px solid var(--rule); border-radius: 12px; max-height: 82vh; width: min(95vw,585px); overscroll-behavior: contain; }
 .picker::backdrop { background: color-mix(in srgb, var(--ink-nav) 45%, transparent); }
@@ -184,10 +175,10 @@
   .barTrack { grid-area: 2 / 1 / 3 / -1; }
 }
 @media (hover: hover) {
-  .radarAxis:hover :is(.radarLabel, .radarPoint) { transform: scale(1.05); }
+  .radarAxis:hover .radarPoint { transform: scale(1.05); }
   .barRow:hover, .recordButton:hover { background: var(--bg-subtle); transform: translateY(-2px); box-shadow: var(--surface-hover-shadow); }
 }
 @media (prefers-reduced-motion: reduce) {
   .barRow, .recordButton, .radarAxisFrame, .radarLabel, .radarPoint, .radarZeroPoint { transition: none; }
-  .barRow:hover, .recordButton:hover, .radarAxis:hover :is(.radarLabel, .radarPoint) { transform: none; }
+  .barRow:hover, .recordButton:hover, .radarAxis:hover .radarPoint { transform: none; }
 }

@@ -9,7 +9,7 @@ import {
   buildSkillPanorama, countContexts, createSkillPanoramaSession, filterSkillContexts, groupContextsByJob, initialPanoramaState,
   panoramaReader, PANORAMA_FILTERS, PANORAMA_FILTER_LABELS, PANORAMA_PAGE_SIZE, PANORAMA_STATUSES,
   PANORAMA_STATUS_LABELS, panoramaStatus, selectionForFilter, skillJobCount, skillRecordMeasure,
-  type PanoramaFilter, type PanoramaState, type SkillContext, type PanoramaSkill,
+  type PanoramaFilter, type PanoramaState, type SkillContext,
 } from "@/lib/skill-panorama";
 import { skillEvidence, type SkillExcerpt } from "@/lib/skill-evidence";
 import { compactSourceLabel, sourceRelativePath } from "@/lib/source-label";
@@ -199,26 +199,6 @@ function plainConclusion(context: SkillContext) {
   }
 }
 
-function SavedDistribution({ skill }: { skill: PanoramaSkill }) {
-  const measure = skillRecordMeasure(skill);
-  const statuses = PANORAMA_STATUSES.filter(status => skill.counts[status]);
-  const label = statuses.map(status => `${PANORAMA_STATUS_LABELS[status]} ${skill.counts[status]}/${measure.total} 条`).join(" · ");
-  return <section className={styles.supportBox} aria-label="本技能已读取记录的材料分布">
-    <div className={styles.supportHead}>材料支持比例
-      <strong>{measure.ratio === null ? "未评估" : <>{Math.round(measure.ratio * 100)}<small>%</small></>}</strong>
-    </div>
-    <div className={styles.strip} role="img" aria-label={label}>
-      {statuses.map(status => <span key={status} data-status={status}
-        style={{ width: `${skill.counts[status] / measure.total * 100}%` }} />)}
-      {measure.total <= 32 && <div className={styles.ticks}>{Array.from({ length: measure.total }, (_, i) => <i key={i} />)}</div>}
-    </div>
-    <div className={styles.statusCounts}>{statuses.map(status =>
-      <span key={status}><i className={styles.metricDot} data-status={status} />{PANORAMA_STATUS_LABELS[status]} <strong>{skill.counts[status]}</strong> 条</span>)}
-      {measure.review > 0 && <span className={styles.reviewMark}>需复核 {measure.review} 条</span>}
-    </div>
-  </section>;
-}
-
 const recordTime = (context: SkillContext) => new Date(context.createdAt).toLocaleString("zh-CN", { hour12: false });
 
 function materialNames(context: SkillContext) {
@@ -233,6 +213,7 @@ export function SkillPanoramaView({ state, selected, filter = "all", restoredKey
   const assessed = landscape.skills.filter(value => skillRecordMeasure(value).ratio !== null);
   const visibleSkills = assessed.filter(value => filterSkillContexts(value.contexts, filter).length > 0);
   const skill = selected === null ? visibleSkills[0] : visibleSkills.find(value => value.key === selected);
+  const skillMeasure = skill ? skillRecordMeasure(skill) : null;
   const skillKey = skill?.key ?? "";
   const unclassifiedMatched = filterSkillContexts(landscape.unclassified, filter).length;
   const contexts = filterSkillContexts(selected === "" ? landscape.unclassified : skill?.contexts ?? [], filter);
@@ -419,12 +400,13 @@ export function SkillPanoramaView({ state, selected, filter = "all", restoredKey
             <div className={styles.readingHead}>
               <div><h2 className={styles.skillName}>{skill?.name || "未标注技能的要求"}</h2>
                 {skill && <span>{skill.category}</span>}
-                <p className={styles.skillFooter}>{(skill?.contexts ?? contexts).length} 条要求记录 · {skillJobCount(skill?.contexts ?? contexts)} 个岗位</p>
+                <p className={styles.skillFooter}>{skill && skillMeasure
+                  ? <>有证据支持 {skillMeasure.supported} / {skillMeasure.total} 条 · {skillJobCount(skill.contexts)} 个岗位{skillMeasure.unassessed > 0 && ` · 未评估 ${skillMeasure.unassessed} 条`}</>
+                  : <>{contexts.length} 条要求记录 · {skillJobCount(contexts)} 个岗位</>}</p>
               </div>
               {records.length > 1 && !inlineRecords && <button type="button" className={styles.pickButton} aria-haspopup="dialog"
                 onClick={() => picker.current?.showModal()}>选择记录 <span aria-hidden="true">⌄</span></button>}
             </div>
-            {skill && <SavedDistribution skill={skill} />}
             <div className={styles.jobBar}>
               <div><strong>{displayJobTitle(record.jobTitle, record.jobId)}</strong> <time dateTime={record.createdAt}>{recordTime(record)}</time></div>
               {records.length > 1 && <div className={styles.pager}>
@@ -433,6 +415,23 @@ export function SkillPanoramaView({ state, selected, filter = "all", restoredKey
                 <button type="button" aria-label="下一条记录" disabled={index === records.length - 1} onClick={() => setRecord(records[index + 1])}>›</button>
               </div>}
             </div>
+            <div className={styles.sourceBar}>
+              <span>{picked ? `${sourceRelativePath(picked.source)} · ${sourceRange(picked)}` : record.isLatestForJob && "该岗位最新报告"}</span>
+              <button type="button" className={styles.cardEvidence} aria-haspopup="dialog" aria-controls="skill-evidence-drawer"
+                id={`skill-evidence-${encodeURIComponent(skillKey)}`} aria-label={`${requiresDetail ? "查看材料依据" : "查看依据"}：${skill?.name ?? "未标注技能的要求"}`}
+                disabled={loading} onClick={openEvidence}>{loading ? "正在读取…" : failure ? "重试读取依据" : requiresDetail ? "查看材料依据" : "核对报告来源"} <span aria-hidden="true">→</span></button>
+            </div>
+            {failure && <div role="alert" className={styles.contextNoSource}>
+              {failure}
+              {refresh && <button type="button" className="btn-secondary btn-compact" disabled={state.busy} onClick={refresh}>重新读取报告列表</button>}
+            </div>}
+            {practice && from && <footer className={styles.action}>
+              <Link prefetch={false} id="skill-practice" className="btn" href={practice}
+                onNavigate={() => {
+                  skillReturnPosition = { ownerId: report.candidateId, href: from, y: window.scrollY, chart, target: "practice" };
+                  window.history.replaceState(window.history.state, "", from);
+                }}>练习这项要求 <span aria-hidden="true">→</span></Link>
+            </footer>}
             <div aria-live="polite" className={styles.conclusion}>
               <div className={styles.contextMeta}>
                 <h3 className={styles.selectedRequirement}>{record.item.requirementTitle}</h3>
@@ -446,24 +445,6 @@ export function SkillPanoramaView({ state, selected, filter = "all", restoredKey
                   "原报告未列出材料"}</div>
               {evidence && evidence.sourceCount > 0 && <span>{evidence.sourceCount} 条引用 · {evidence.rows.length} 段材料</span>}
             </div>
-            <div className={styles.sourceBar}>
-              <span>{picked ? `${sourceRelativePath(picked.source)} · ${sourceRange(picked)}` : record.isLatestForJob && "该岗位最新报告"}</span>
-              <button type="button" className={styles.cardEvidence} aria-haspopup="dialog" aria-controls="skill-evidence-drawer"
-                id={`skill-evidence-${encodeURIComponent(skillKey)}`} aria-label={`${requiresDetail ? "查看材料依据" : "查看依据"}：${skill?.name ?? "未标注技能的要求"}`}
-                disabled={loading} onClick={openEvidence}>{loading ? "正在读取…" : failure ? "重试读取依据" : requiresDetail ? "查看材料依据" : "核对报告来源"} <span aria-hidden="true">→</span></button>
-            </div>
-            {failure && <div role="alert" className={styles.contextNoSource}>
-              {failure}
-              {refresh && <button type="button" className="btn-secondary btn-compact" disabled={state.busy} onClick={refresh}>重新读取报告列表</button>}
-            </div>}
-            <footer className={styles.action}>
-              <span>用这份报告练习如何讲清实现。</span>
-              {practice && from && <Link prefetch={false} id="skill-practice" className="btn" href={practice}
-                onNavigate={() => {
-                  skillReturnPosition = { ownerId: report.candidateId, href: from, y: window.scrollY, chart, target: "practice" };
-                  window.history.replaceState(window.history.state, "", from);
-                }}>练习这项要求 <span aria-hidden="true">→</span></Link>}
-            </footer>
             <dialog ref={dialog} id="skill-evidence-drawer" className={`job-workspace-drawer ${styles.evidenceDrawer}`}
               aria-labelledby="skill-evidence-title" onClose={restoreFocus}
               onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>

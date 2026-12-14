@@ -134,15 +134,14 @@ async function rereadWorkspace(t, refreshedReports) {
   };
 }
 
-test("sparse overview presents each saved status count in the active material distribution", () => {
+test("sparse overview presents concise saved support, job counts and material status without a distribution panel", () => {
   const html = render();
   assert.match(html, /编程语言/); assert.doesNotMatch(html, /数据与存储|<progress|熟练度：|综合评分|岗位技能雷达/);
   assert.match(html, /技能记录概览/);
-  assert.match(html, /class="supportBox"/);
-  assert.match(html, /aria-label="材料待补充 1\/2 条 · 规则暂未支持 1\/2 条"/);
-  assert.match(html, /data-status="gap"><\/i>材料待补充 <strong>1<\/strong> 条/);
-  assert.match(html, /data-status="unsupported"><\/i>规则暂未支持 <strong>1<\/strong> 条/);
-  assert.doesNotMatch(html, /data-status="supported"><\/i><strong>|摘要未加载|演示数据说明/); assert.match(html, /再加载最多 12 份报告/);
+  assert.match(html, /有证据支持 0 \/ 2 条 · 2 个岗位/);
+  assert.match(html, /材料待补充/);
+  assert.match(html, /规则暂未支持/);
+  assert.doesNotMatch(html, /class="supportBox"|class="strip"|class="statusCounts"|材料支持比例|摘要未加载|演示数据说明/); assert.match(html, /再加载最多 12 份报告/);
 });
 test("a single skill keeps the original version and lets the reader select history beside the bar", () => {
   const html = render({ selected: "python" });
@@ -502,7 +501,8 @@ test("status filter keeps skills with a matching record and shows hit count agai
   const filtered = render({ selected: "python", filter: "claimed_only", state: { ...state, reports: [supported, claimed], summaries: [supported, claimed], total: 2, hasMore: false } });
   assert.match(filtered, /仅简历声明 <span>1/);
   assert.doesNotMatch(filtered, /命中 1 条/);
-  assert.match(filtered, /aria-label="有证据支持 1\/2 条 · 仅简历声明 1\/2 条"/);
+  assert.match(filtered, /有证据支持 1 \/ 2 条 · 2 个岗位/);
+  assert.doesNotMatch(filtered, /class="supportBox"|材料支持比例/);
   assert.doesNotMatch(filtered, /Original requirement a/);
   assert.match(filtered, /Original requirement b/);
   const none = render({ selected: "python", filter: "gap", state: { ...state, reports: [supported, claimed], summaries: [supported, claimed], total: 2, hasMore: false } });
@@ -530,12 +530,12 @@ test("status filters own their color keys and only recorded extra statuses retai
   assert.match(keys, /data-status="unknown"/);
   assert.doesNotMatch(keys, /data-status="(?:supported|claimed_only|gap)"/);
   assert.doesNotMatch(mixed, /<button[^>]*><i class="statusDot" data-status="(?:unsupported|unknown)"/);
-  assert.match(mixed, /aria-label="有证据支持 1\/6 条 · 仅简历声明 2\/6 条 · 材料待补充 1\/6 条 · 规则暂未支持 1\/6 条 · 状态未知 \/ 未评估 1\/6 条"/);
+  assert.match(mixed, /有证据支持 1 \/ 6 条 · 1 个岗位/);
+  assert.doesNotMatch(mixed, /class="supportBox"|class="strip"|材料支持比例/);
 
   const gapOnly = render({ state: stateFor(["gap"]) });
-  assert.match(gapOnly, /class="strip" role="img" aria-label="材料待补充 1\/1 条"/);
-  assert.match(gapOnly, /<i class="metricDot" data-status="gap"><\/i>材料待补充 <strong>1<\/strong> 条/);
-  assert.doesNotMatch(gapOnly, /flex-grow:/);
+  assert.match(gapOnly, /有证据支持 0 \/ 1 条 · 1 个岗位/);
+  assert.doesNotMatch(gapOnly, /class="strip"|class="metricDot"|flex-grow:|材料支持比例/);
 });
 test("partial failure and list failure preserve healthy selectable skills and independent retry actions", () => {
   const html = render({ state: { ...state, summaries: [...reports, report("failed", [], 1)], failures: { failed: "offline" }, listError: "page offline" } });
@@ -744,14 +744,15 @@ test("rereading with no matching records finishes without a selection", async t 
 });
 
 
-test("two requirements from one report stay together and show separate review counts", () => {
+test("two requirements from one report stay together and retain the active review status", () => {
   const records = [report("sql", [
     { ...item("query", "SQL", "supported"), confirmationStatus: "rejected" },
     { ...item("index", "SQL", "supported"), confirmationStatus: "corrected" },
   ], 1)];
   const html = render({ selected: "sql", state: { ...state, reports: records, summaries: records } });
   assert.match(html, /选择记录/);
-  assert.match(html, /需复核 2 条/);
+  assert.match(html, /本人核对：已驳回，需复核/);
+  assert.doesNotMatch(html, /需复核 2 条|材料支持比例/);
   assert.match(html, /原报告 · 有证据支持/);
   assert.match(html, /\/reports\/sql\?from=[^\"]+#requirement-query/);
   assert.match(html, /Original requirement index/);

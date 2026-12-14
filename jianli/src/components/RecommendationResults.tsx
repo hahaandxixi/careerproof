@@ -72,7 +72,7 @@ export function displayRecommendations(result: JobRecommendationResult) {
   }));
 }
 
-function Support({ job }: { job: JobRecommendation }) {
+function Support({ job, showHistogram = true }: { job: JobRecommendation; showHistogram?: boolean }) {
   const core = job.requirements?.slice(0, 5) ?? [];
   if (!core.length) return <p className={styles.meta}>{supportSummary(job)}</p>;
   const missing = core.filter(row => ["gap", "partial"].includes(row.ruleVerdict));
@@ -91,8 +91,8 @@ function Support({ job }: { job: JobRecommendation }) {
   return <div>
     <div className={styles.countLine}>
       <span className={core.some(row => row.ruleVerdict === "supported") ? styles.confirmed : undefined}>{supportSummary(job)}</span>
-      <span className={styles.bar} aria-hidden="true">{core.map((row, index) =>
-        <i key={index} data-verdict={row.ruleVerdict} />)}</span>
+      {showHistogram && <span className={styles.bar} aria-hidden="true">{core.map((row, index) =>
+        <i key={index} data-verdict={row.ruleVerdict} />)}</span>}
     </div>
     {detail && <p className={styles.meta} data-material-status>{detail}</p>}
   </div>;
@@ -102,6 +102,7 @@ type Origin = NonNullable<Parameters<typeof jobAnalysisHref>[3]>;
 type PlanProps = {
   plan: JobRecommendationResult;
   planOrigin?: Origin;
+  planLead?: (job: JobRecommendation) => ReactNode;
   planCitations?: (job: JobRecommendation) => ReactNode;
 };
 
@@ -113,7 +114,7 @@ type SelectedProps = {
 
 export default function RecommendationResults(props: SelectedProps | PlanProps) {
   if ("plan" in props) return <RecommendationRows result={props.plan} origin={props.planOrigin}
-    planCitations={props.planCitations} saved />;
+    planLead={props.planLead} planCitations={props.planCitations} saved />;
   return <SelectedRecommendations {...props} />;
 }
 
@@ -124,9 +125,9 @@ function SelectedRecommendations({ selection, workbenchOrigin, jobsContext, resp
     origin={{ workbenchOrigin, jobsContext, currentRecommendations: true }} />;
 }
 
-export function RecommendationRows({ result, origin, saved = false, planCitations, error, retry, toggleMaterials, materialForm,
+export function RecommendationRows({ result, origin, saved = false, planLead, planCitations, error, retry, toggleMaterials, materialForm,
   children, readingPlan = false, historyLoading = false }: Partial<SelectedProps> & {
-  result?: JobRecommendationResult | null; origin?: Origin; saved?: boolean; planCitations?: PlanProps["planCitations"];
+  result?: JobRecommendationResult | null; origin?: Origin; saved?: boolean; planLead?: PlanProps["planLead"]; planCitations?: PlanProps["planCitations"];
   error?: string; retry?: () => void;
 }) {
   const [checked, setChecked] = useState<{ result: JobRecommendationResult; reports?: Map<string, string> }>();
@@ -271,8 +272,9 @@ export function RecommendationRows({ result, origin, saved = false, planCitation
                 <div>
                   <h2>{jobLink(job, "title")}</h2>
                   <p className={styles.meta}>{[job.companyName, job.city].filter(Boolean).join(" · ")}</p>
+                  {planLead?.(result.recommendations[index])}
                 </div>
-                <Support job={job} />
+                <Support job={job} showHistogram={!saved} />
                 <div className={styles.actions}>
                   {!planCitations && citations(job)}
                   <span className={styles.reportSlot}>{jobLink(job, "report")}</span>

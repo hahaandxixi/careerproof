@@ -106,7 +106,7 @@ test("S35–S37: 12/13 reports, pending or failed last detail, then the same two
     assert.equal(view.sql, "2 / 7");
     assert.match(view.progress, /^已统计 12 \/ 13 份报告/);
     assert.match(view.progressDetail, /1 份未计入/);
-    if (view !== first) assert.match(view.card, /7 条要求记录.*2 个岗位/);
+    if (view !== first) assert.match(view.card, /有证据支持 2 \/ 7 条.*2 个岗位/);
   }
   assert.match(busy.progress, /正在读取/);
   assert.equal(selected.progress, "已统计 12 / 13 份报告");
@@ -114,7 +114,7 @@ test("S35–S37: 12/13 reports, pending or failed last detail, then the same two
   assert.match(selected.scope, /SQL.*2 个岗位.*2\/7 条岗位要求记录有证据支持/);
   assert.equal(last.sql, "2 / 8");
   assert.match(last.scope, /SQL.*2 个岗位.*2\/8 条岗位要求记录有证据支持/);
-  assert.match(last.card, /8 条要求记录.*2 个岗位/);
+  assert.match(last.card, /有证据支持 2 \/ 8 条.*2 个岗位/);
   assert.equal(last.progress, "已统计 13 / 13 份报告");
   assert.doesNotMatch(last.progressDetail, /未计入|正在读取/);
 });
@@ -129,9 +129,10 @@ test("grouped skills count repeated jobs once, retain distinct same-title jobs a
   const view = snapshot(html);
   assert.match(view.scope, /SQL.*2 个岗位.*1\/4 条岗位要求记录有证据支持/);
   assert.match(view.scope, /未评估 1 条/);
-  assert.match(view.card, /4 条要求记录.*2 个岗位/);
+  assert.match(view.card, /有证据支持 1 \/ 4 条.*2 个岗位.*未评估 1 条/);
   assert.equal(view.progress, "已统计 3 / 3 份报告");
-  assert.match(html, /规则暂未支持 1\/4 条/);
+  assert.match(html, /规则暂未支持/);
+  assert.doesNotMatch(html, /材料支持比例|规则暂未支持 1\/4 条/);
   assert.doesNotMatch(html, /<svg/);
 });
 
@@ -145,7 +146,8 @@ test("unassessed-only skills have no zero ratio, mixed records stay in the total
   ])]));
   assert.match(html, /SQL，有证据支持 1\/3 条，未评估 2 条/);
   assert.equal(snapshot(html).sql, "1 / 3");
-  assert.match(html, /<strong>33<small>%<\/small><\/strong>/);
+  assert.match(snapshot(html).card, /有证据支持 1 \/ 3 条.*1 个岗位.*未评估 2 条/);
+  assert.doesNotMatch(html, /材料支持比例|<strong>33<small>%<\/small><\/strong>/);
   assert.match(snapshot(html).scope, /1\/3 条岗位要求记录有证据支持.*未评估 2 条/);
 });
 

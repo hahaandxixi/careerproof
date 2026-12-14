@@ -61,7 +61,8 @@ test("the hub counts effective report states, and keeps code out of the picker a
   assert.equal((html.match(/<g role="button"/g) || []).length, requirements.length);
   assert.equal((html.match(/aria-pressed="true"/g) || []).length, 2);
   assert.match(html, /<strong>2 <small>\/ 7<\/small>/);
-  assert.match(html, /材料待补充<b>2 项/);
+  assert.match(html, /材料待补充/);
+  assert.doesNotMatch(html, /岗位要求分布|材料待补充<b>2 项/);
   assert.match(html, /尚未评估/);
   assert.match(html, /规则暂未支持/);
   assert.match(html, /任务材料 · 第 2 版/);
