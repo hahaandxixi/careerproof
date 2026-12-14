@@ -17,9 +17,13 @@ from app.services.application_verification import (
     execute_application_verification_task,
 )
 from app.services.applications import ApplicationService
-from app.services.task_runner import FastAPIBackgroundTaskRunner
+from app.services.task_runner import FastAPIBackgroundTaskRunner, TaskSubmissionService
 
 router = APIRouter()
+CandidateStatus = Literal["submitted", "viewed", "downloaded", "replied"]
+CandidateVerdict = Literal[
+    "supported", "claimed_only", "gap", "unsupported", "supported_only", "needs_material"
+]
 
 
 @router.post("/applications", response_model=ApiResponse[dict], status_code=201)
@@ -53,17 +57,32 @@ async def candidates(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100, alias="pageSize"),
     q: str | None = Query(default=None, max_length=200),
-    status: Literal["submitted", "viewed", "downloaded", "replied"] | None = None,
+    status: CandidateStatus | None = None,
     requirement_id: UUID | None = Query(default=None, alias="requirementId"),
-    verdict: Literal[
-        "supported", "claimed_only", "gap", "unsupported", "supported_only", "needs_material"
-    ] | None = None,
+    verdict: CandidateVerdict | None = None,
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
     return success(await ApplicationService(session).candidates(
         job_id, user, page, page_size, q=q, status=status,
         requirement_id=requirement_id, verdict=verdict,
+    ))
+
+
+@router.get("/jobs/{job_id}/applications/evidence-counts", response_model=ApiResponse[dict])
+async def candidate_evidence_counts(
+    job_id: UUID,
+    response: Response,
+    q: str | None = Query(default=None, max_length=200),
+    status: CandidateStatus | None = None,
+    requirement_id: UUID | None = Query(default=None, alias="requirementId"),
+    verdict: CandidateVerdict | None = None,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    return success(await ApplicationService(session).candidate_evidence_counts(
+        job_id, user, q=q, status=status, requirement_id=requirement_id, verdict=verdict,
     ))
 
 
@@ -102,7 +121,7 @@ async def create_verification(
 ):
     result = await ApplicationVerificationService(session).create(application_id, payload, user)
     if result["status"] == "pending" and not result["reused"]:
-        FastAPIBackgroundTaskRunner().submit(
+        TaskSubmissionService(FastAPIBackgroundTaskRunner()).submit(
             background_tasks, execute_application_verification_task, UUID(result["taskId"])
         )
     return success(result, message="accepted")

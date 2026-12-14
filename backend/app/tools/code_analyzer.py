@@ -6,6 +6,7 @@ import io
 import re
 import tokenize
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import PurePosixPath
 
 
@@ -43,6 +44,12 @@ class CodeEvidence:
     content_hash: str
     context_complete: bool = False
     context_note: str = "仅定位行，尚未补取上下文"
+    # Additive, backwards-compatible display facts. `unit_complete` says a whole
+    # function/component/class/statement was quoted; `context_complete` remains
+    # the derived legacy field. `truncated_lines` counts lines dropped from that
+    # unit because it exceeded the display budget (0 when nothing was dropped).
+    unit_complete: bool = False
+    truncated_lines: int = 0
     provenance: str = "portfolio"
     function_line_start: int | None = None
     function_line_end: int | None = None
@@ -398,12 +405,34 @@ def canonical_skill(skill: str) -> str | None:
     )
 
 
-def _analysis_text(file: ProjectFileSnapshot) -> str:
-    """Ignore comments, TODOs and Python docstrings while preserving source line numbers."""
-    text = file.content
-    if file.path.endswith(".py"):
+MAX_PYTHON_FUNCTIONS_PER_FILE = 4
+MAX_PYTHON_SOURCE_LINES = 80
+MAX_PYTEST_FUNCTIONS_PER_FILE = 6
+
+# Files are immutable snapshots during one analysis run. The same source is
+# scanned by every skill (and again for reference materials), so parsing it
+# once per content keeps the detector output identical while removing
+# thousands of repeated parses. Cached trees are only ever traversed.
+_ANALYSIS_CACHE_SIZE = 512
+
+
+@lru_cache(maxsize=_ANALYSIS_CACHE_SIZE)
+def _parsed_python(content: str) -> ast.Module | None:
+    """Return one shared, read-only AST per source text; None when unparsable."""
+    try:
+        return ast.parse(content)
+    except SyntaxError:
+        return None
+
+
+@lru_cache(maxsize=_ANALYSIS_CACHE_SIZE)
+def _analysis_text_cached(path: str, content: str) -> str:
+    text = content
+    if path.endswith(".py"):
+        tree = _parsed_python(content)
+        if tree is None:
+            return ""
         try:
-            tree = ast.parse(text)
             lines = text.splitlines(keepends=True)
             for node in ast.walk(tree):
                 if (
@@ -434,6 +463,11 @@ def _analysis_text(file: ProjectFileSnapshot) -> str:
         "" if re.search(r"\bTODO\b|\bFIXME\b|尚未实现|待实现|计划实现", line, re.I) else line
         for line in text.split("\n")
     )
+
+
+def _analysis_text(file: ProjectFileSnapshot) -> str:
+    """Ignore comments, TODOs and Python docstrings while preserving source line numbers."""
+    return _analysis_text_cached(file.path, file.content)
 
 
 def _document_evidence(file: ProjectFileSnapshot, skill: str) -> list[CodeEvidence]:
@@ -504,11 +538,6 @@ def _line_details(content: str, match_start: int) -> tuple[int, str]:
     return line_number, snippet[:240]
 
 
-MAX_PYTHON_FUNCTIONS_PER_FILE = 4
-MAX_PYTHON_SOURCE_LINES = 80
-MAX_PYTEST_FUNCTIONS_PER_FILE = 6
-
-
 def _is_pytest_raises_call(node: ast.AST) -> bool:
     return (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
             and isinstance(node.func.value, ast.Name) and node.func.value.id == "pytest"
@@ -551,9 +580,8 @@ def _pytest_implementation_lines(content: str) -> list[int]:
 
 def _python_function_nodes(content: str) -> list[ast.FunctionDef | ast.AsyncFunctionDef]:
     """Return top-level functions and direct class methods, never nested closures."""
-    try:
-        tree = ast.parse(content)
-    except SyntaxError:
+    tree = _parsed_python(content)
+    if tree is None:
         return []
     nodes: list[ast.FunctionDef | ast.AsyncFunctionDef] = []
     for node in tree.body:
@@ -659,8 +687,10 @@ def _redis_parameter_usage_line(source: str) -> int | None:
     that Redis was reached or that the submitted code was executed.
     """
     try:
-        tree = ast.parse(source)
-    except (SyntaxError, ValueError):
+        tree = _parsed_python(source)
+    except ValueError:
+        return None
+    if tree is None:
         return None
     modules: set[str] = set()
     classes: set[str] = set()

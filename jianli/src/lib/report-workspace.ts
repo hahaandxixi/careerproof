@@ -20,6 +20,27 @@ export function filterForRequirement(items: ReportItem[], filter: WorkspaceFilte
   return workspaceRequirements(items, filter).some(item => item.requirementId === id) ? filter : "all";
 }
 
+/** Lists up to this size stay complete on first read. */
+export const COMPLETE_REQUIREMENT_LIST = 8;
+
+/** Bonus requirements are exactly the ones the job marks as not required.
+    Weight never decides this, so a low-weight mandatory requirement stays required. */
+export function bonusRequirementIds(job?: { requirements: readonly { id: string; isRequired?: boolean | null }[] } | null) {
+  return new Set(job?.requirements.filter(requirement => requirement.isRequired === false).map(requirement => requirement.id));
+}
+
+export type RequirementEntry = { item: ReportItem; index: number };
+
+/** Long lists read required first and bonus after. Each entry keeps its authored
+    position, so numbers, text and weights never change; an unknown flag counts
+    as required. Short lists keep the authored order untouched. */
+export function requirementEntries(items: ReportItem[], bonusIds: ReadonlySet<string> = new Set()): RequirementEntry[] {
+  const entries = items.map((item, index) => ({ item, index }));
+  if (items.length <= COMPLETE_REQUIREMENT_LIST || !bonusIds.size) return entries;
+  const bonus = entries.filter(entry => bonusIds.has(entry.item.requirementId));
+  return bonus.length ? [...entries.filter(entry => !bonusIds.has(entry.item.requirementId)), ...bonus] : entries;
+}
+
 export function workspaceStatusLabel(item: ReportItem): string {
   const status = effectiveReportStatus(item);
   if (status === "rejected") return "本人已驳回 · 需复核";
@@ -44,12 +65,12 @@ export function requirementSummary(item: ReportItem): string {
 }
 
 /** Action-plan entries are bounded suggestions, not another list of requirements. */
-export function savedRequirementAction(report: MatchReport, item: ReportItem) {
+export function savedRequirementGuidance(report: MatchReport, item: ReportItem) {
+  const advice = validatedGrowthAdvice(report, item);
   const action = report.actionPlan?.find(value => value.requirementId === item.requirementId);
-  if (!action) return null;
-  if (action.source === "ai_suggestion" && !validatedGrowthAdvice(report, item)) return null;
-  if (!["rules", "review", "ai_suggestion"].includes(action.source)) return null;
-  return action;
+  const allowed = action && (action.source === "rules" || action.source === "review"
+    || (action.source === "ai_suggestion" && advice));
+  return { advice, action: allowed ? action : null };
 }
 
 /** Visibility only: saved ratings and explanations are never recomputed. */

@@ -1,14 +1,19 @@
 from __future__ import annotations
 
 import asyncio
+import weakref
+from contextlib import suppress
+from time import monotonic
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_current_user
+from app.api.v1.workbench_summary import WorkbenchSummary, workbench_summary
+from app.core.config import settings
 from app.core.database import async_session_factory, get_session
 from app.core.exceptions import AppError
 from app.models.enums import TaskStatus
@@ -25,18 +30,56 @@ from app.schemas.analysis import (
     MatchItemView,
     MatchReportHistorySummary,
     MatchReportView,
+    SkillPanoramaReport,
     TaskAccepted,
 )
 from app.schemas.common import ApiResponse, PaginatedData, success
 from app.schemas.report_comparison import ReportComparison
 from app.services.analysis import AnalysisService, execute_match_task, format_sse_event
-from app.services.career_planning import create_career_plan, latest_plan
+from app.services.career_planning import (
+    create_career_plan,
+    create_career_plan_task,
+    execute_career_plan_task,
+    latest_plan,
+)
 from app.services.portfolio import retry_material_task
 from app.services.recommendations import recommend_jobs
 from app.services.report_comparison import compare_reports, previous_comparison
-from app.services.task_runner import FastAPIBackgroundTaskRunner
+from app.services.task_events import (
+    record_task_event,
+    replay_task_events,
+    subscribe_task_events,
+)
+from app.services.task_runner import FastAPIBackgroundTaskRunner, TaskSubmissionService
 
 router = APIRouter()
+
+
+class _StreamSlot:
+    """Concurrency lease for one live progress stream.
+
+    Held weakly by the per-loop registry, so a stream abandoned without being
+    iterated (tests, disconnected clients) frees its slot on garbage collection.
+    """
+
+
+# Per-loop so parallel pytest event loops cannot exhaust each other's budget.
+_active_streams: weakref.WeakKeyDictionary[
+    asyncio.AbstractEventLoop, weakref.WeakSet[_StreamSlot]
+] = weakref.WeakKeyDictionary()
+
+
+def _acquire_stream_slot() -> tuple[weakref.WeakSet[_StreamSlot], _StreamSlot]:
+    loop = asyncio.get_running_loop()
+    streams = _active_streams.get(loop)
+    if streams is None:
+        streams = weakref.WeakSet()
+        _active_streams[loop] = streams
+    if len(streams) >= settings.sse_max_concurrent_streams:
+        raise AppError("实时进度连接数已达上限，请稍后重试", code=4292, status_code=429)
+    slot = _StreamSlot()
+    streams.add(slot)
+    return streams, slot
 
 
 @router.post("/career-plans", response_model=ApiResponse[CareerPlanResult])
@@ -46,6 +89,34 @@ async def create_career_plan_endpoint(
     session: AsyncSession = Depends(get_session),
 ) -> ApiResponse[CareerPlanResult]:
     return success(await create_career_plan(session, payload, current_user))
+
+
+@router.post(
+    "/career-plans/async", response_model=ApiResponse[TaskAccepted], status_code=202
+)
+async def create_career_plan_async(
+    payload: CareerPlanRequest,
+    background_tasks: BackgroundTasks,
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+    idempotency_key: str | None = Header(default=None, alias="X-Idempotency-Key"),
+) -> ApiResponse[TaskAccepted]:
+    """Queue a career plan instead of holding the request open for the model.
+
+    Progress and completion arrive on ``/analysis-tasks/{task_id}/events``;
+    ``resultId`` in the task view names the saved plan to fetch afterwards. A
+    repeated ``X-Idempotency-Key`` (or ``idempotencyKey``) returns the same task
+    so a retried request cannot buy two model calls.
+    """
+    key = (idempotency_key or payload.idempotency_key or "").strip() or None
+    task, created = await create_career_plan_task(
+        session, payload, current_user, idempotency_key=key
+    )
+    if created:
+        TaskSubmissionService(FastAPIBackgroundTaskRunner()).submit(
+            background_tasks, execute_career_plan_task, task.id
+        )
+    return success(TaskAccepted(task_id=task.id, status=task.status), message="accepted")
 
 
 @router.get("/career-plans/latest", response_model=ApiResponse[CareerPlanResult | None])
@@ -88,7 +159,7 @@ async def create_match(
     session: AsyncSession = Depends(get_session),
 ) -> ApiResponse[TaskAccepted]:
     accepted = await AnalysisService(session).create_match_task(payload, current_user)
-    FastAPIBackgroundTaskRunner().submit(
+    TaskSubmissionService(FastAPIBackgroundTaskRunner()).submit(
         background_tasks,
         execute_match_task,
         accepted.task_id,
@@ -111,8 +182,16 @@ async def retry_task(
         callback, args = execute_match_task, (task_id,)
     else:
         accepted, callback, args = await retry_material_task(session, task_id, current_user)
-    FastAPIBackgroundTaskRunner().submit(background_tasks, callback, *args)
+    TaskSubmissionService(FastAPIBackgroundTaskRunner()).submit(background_tasks, callback, *args)
     return success(accepted, message="accepted")
+
+
+@router.get("/workbench/summary", response_model=ApiResponse[WorkbenchSummary])
+async def get_workbench_summary(
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> ApiResponse[WorkbenchSummary]:
+    return success(await workbench_summary(session, current_user))
 
 
 @router.get("/match-reports", response_model=ApiResponse[PaginatedData[MatchReportHistorySummary]])
@@ -133,6 +212,19 @@ async def list_match_reports(
     ))
 
 
+@router.get(
+    "/match-reports/skill-panorama/summary",
+    response_model=ApiResponse[PaginatedData[SkillPanoramaReport]],
+)
+async def get_skill_panorama_summary(
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=12, ge=1, le=12, alias="pageSize"),
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> ApiResponse[PaginatedData[SkillPanoramaReport]]:
+    return success(await AnalysisService(session).skill_panorama(current_user, page, page_size))
+
+
 @router.get("/analysis-tasks/{task_id}", response_model=ApiResponse[AnalysisTaskView])
 async def get_analysis_task(
     task_id: UUID,
@@ -142,66 +234,146 @@ async def get_analysis_task(
     return success(await AnalysisService(session).get_task(task_id, current_user))
 
 
+def _parse_last_event_id(raw: str | None) -> int | None:
+    """Parse an ``EventSource`` replay cursor; junk from any client is ignored."""
+    if raw is None:
+        return None
+    try:
+        value = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return None
+    return value if value >= 0 else None
+
+
+def _state_from_payload(payload: dict) -> tuple[str, int, str | None] | None:
+    status, progress = payload.get("status"), payload.get("progress")
+    if not isinstance(status, str) or not isinstance(progress, int):
+        return None
+    return (status, progress, payload.get("currentStep"))
+
+
 @router.get("/analysis-tasks/{task_id}/events", response_class=StreamingResponse)
 async def task_events(
     task_id: UUID,
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
+    last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
 ) -> StreamingResponse:
-    await AnalysisService(session).get_task(task_id, current_user)
+    authorized_task = await AnalysisService(session).get_task(task_id, current_user)
     # Every authorization read starts a transaction. Release its connection
     # before the long-lived stream, including for non-verification tasks.
     await session.commit()
+    slots, slot = _acquire_stream_slot()
+    resume_after = _parse_last_event_id(last_event_id)
 
     async def stream():
+        started = monotonic()
         last_state: tuple[str, int, str | None] | None = None
-        while True:
-            async with async_session_factory() as polling_session:
-                task = await AnalysisRepository(polling_session).get_task(task_id)
-                if not task:
-                    yield format_sse_event("task.failed", {"message": "任务不存在"})
-                    return
-                if task.task_type == "application_verification":
-                    try:
-                        await AnalysisService(polling_session).get_task(task_id, current_user)
-                        await polling_session.commit()
-                    except AppError:
+        last_write = started
+        # Handed to EventSource once, on the very first frame: a proxy-safe
+        # reconnect delay. SSE fields are order-independent inside a frame, so
+        # it rides along with the first state event instead of an extra frame.
+        pending_retry: int | None = settings.sse_retry_ms
+
+        def render(event: str, payload: dict, seq: int) -> str:
+            nonlocal pending_retry
+            frame = format_sse_event(
+                event,
+                {**payload, "eventSeq": seq},
+                event_id=seq,
+                retry_ms=pending_retry,
+            )
+            pending_retry = None
+            return frame
+
+        try:
+            # A reconnecting client states where it stopped; replay what this
+            # process still remembers before reading the live row.
+            if resume_after is not None:
+                for frame in replay_task_events(task_id, after=resume_after):
+                    yield render(frame.event, frame.payload, frame.seq)
+                    last_write = monotonic()
+                    replay_state = _state_from_payload(frame.payload)
+                    if replay_state is not None:
+                        last_state = replay_state
+            while True:
+                # Subscribe before reading: a commit landing between the read and
+                # the wait still wakes us instead of being lost until the poll.
+                async with subscribe_task_events(task_id) as wakeup:
+                    async with async_session_factory() as polling_session:
+                        task = await AnalysisRepository(polling_session).get_task(task_id)
+                        if not task:
+                            yield format_sse_event("task.failed", {"message": "任务不存在"})
+                            return
+                        if task.task_type == "application_verification":
+                            try:
+                                await AnalysisService(polling_session).get_task(
+                                    task_id, current_user
+                                )
+                                await polling_session.commit()
+                            except AppError:
+                                yield format_sse_event(
+                                    "task.failed", {"message": "投递授权已失效或依据已变化"}
+                                )
+                                return
+                        state = (task.status.value, task.progress, task.current_step)
+                        if state != last_state:
+                            event = (
+                                "task.completed"
+                                if task.status == TaskStatus.COMPLETED
+                                else "task.failed"
+                                if task.status == TaskStatus.FAILED
+                                else "task.progress"
+                            )
+                            payload = {
+                                "taskId": str(task.id),
+                                "status": task.status.value,
+                                "progress": task.progress,
+                                "currentStep": task.current_step,
+                                "errorMessage": task.error_message,
+                            }
+                            seq = record_task_event(task_id, event, payload)
+                            yield render(event, payload, seq)
+                            last_write = monotonic()
+                            last_state = state
+                        if task.status in {
+                            TaskStatus.COMPLETED,
+                            TaskStatus.FAILED,
+                            TaskStatus.CANCELLED,
+                        }:
+                            return
+                    if monotonic() - started >= settings.sse_max_duration_seconds:
+                        # Close gently instead of pinning a zombie connection to
+                        # a task that may never move again; the client can re-open.
                         yield format_sse_event(
-                            "task.failed", {"message": "投递授权已失效或依据已变化"}
+                            "task.timeout", {"message": "实时进度连接已达时限，请刷新任务状态"}
                         )
                         return
-                state = (task.status.value, task.progress, task.current_step)
-                if state != last_state:
-                    event = (
-                        "task.completed"
-                        if task.status == TaskStatus.COMPLETED
-                        else "task.failed"
-                        if task.status == TaskStatus.FAILED
-                        else "task.progress"
+                    silence = monotonic() - last_write
+                    if silence >= settings.sse_keepalive_seconds:
+                        # Comment frame: a 60s-idle reverse proxy sees traffic
+                        # while the task itself is still queued or thinking.
+                        yield ": ping\n\n"
+                        last_write = monotonic()
+                    wait = min(
+                        settings.sse_poll_fallback_seconds,
+                        max(0.05, settings.sse_keepalive_seconds - (monotonic() - last_write)),
                     )
-                    yield format_sse_event(
-                        event,
-                        {
-                            "taskId": str(task.id),
-                            "status": task.status.value,
-                            "progress": task.progress,
-                            "currentStep": task.current_step,
-                            "errorMessage": task.error_message,
-                        },
-                    )
-                    last_state = state
-                if task.status in {
-                    TaskStatus.COMPLETED,
-                    TaskStatus.FAILED,
-                    TaskStatus.CANCELLED,
-                }:
-                    return
-            await asyncio.sleep(1)
+                    with suppress(TimeoutError):
+                        # Instant push on a real change, slow poll as the floor.
+                        await asyncio.wait_for(wakeup.get(), timeout=wait)
+        finally:
+            slots.discard(slot)
 
+    # The frontend proxy may buffer small compressed progress frames until EOF.
+    # Match reports need their evidence checkpoints while analysis is running.
+    cache_control = (
+        "no-cache, no-transform" if authorized_task.task_type == "job_match" else "no-cache"
+    )
     return StreamingResponse(
         stream(),
         media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        headers={"Cache-Control": cache_control, "X-Accel-Buffering": "no"},
     )
 
 

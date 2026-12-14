@@ -22,6 +22,7 @@ from app.agents.contracts import (
 )
 from app.agents.evidence_scope import qualify_analysis
 from app.agents.provider import (
+    SALVAGE_FEEDBACK_PREFIX,
     OpenAICompatibleProvider,
     ProviderInputBudgetError,
     ProviderOutputBudgetError,
@@ -33,12 +34,18 @@ from app.services.ai_budget import BudgetAdmissionError
 from app.tools.directed_retrieval import can_search_frozen_sources, search_frozen_sources
 from app.tools.evidence_context import source_key
 from app.tools.evidence_levels import _rule_classification
+from app.tools.evidence_quota import EvidenceQuotaPolicy
 from app.tools.evidence_selection import select_test_context
 from app.tools.function_coverage import file_coverage, function_coverage
 from app.tools.matcher import MatchResult
 from app.tools.skill_rubric import rubric_for
 
 logger = logging.getLogger(__name__)
+
+# A batch answer that fails locally on a few requirements is repaired item by
+# item; a broadly broken answer still goes through the single full repair.
+SALVAGE_MAX_FAILED = 2
+_SALVAGE_REASON_LIMIT = 160
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,17 +70,36 @@ class EvidenceWorkflowOutcome:
     input_budget_stop: dict | None = None
     input_preflights: tuple[dict, ...] = ()
     failure_type: str | None = None
+    guard_interceptions: tuple[dict, ...] = ()
 
 
 _MODEL_SEMAPHORE: asyncio.Semaphore | None = None
 _MODEL_SEMAPHORE_SIZE: int | None = None
+_MODEL_SEMAPHORE_LOOP: asyncio.AbstractEventLoop | None = None
 
 
 def _model_semaphore() -> asyncio.Semaphore:
-    global _MODEL_SEMAPHORE, _MODEL_SEMAPHORE_SIZE
-    if _MODEL_SEMAPHORE is None or settings.ai_model_concurrency != _MODEL_SEMAPHORE_SIZE:
+    """One process-wide model gate, rebuilt per event loop.
+
+    A semaphore that starts waiting on a closed loop raises "Event loop is
+    closed", which pytest hits when tests use separate loops. The gate is
+    therefore bound to the loop that created it: a new loop gets a fresh gate
+    (the last one is still exposed through the module globals).
+    """
+    global _MODEL_SEMAPHORE, _MODEL_SEMAPHORE_SIZE, _MODEL_SEMAPHORE_LOOP
+    try:
+        loop: asyncio.AbstractEventLoop | None = asyncio.get_running_loop()
+    except RuntimeError:  # No loop yet: an unbound gate is still valid.
+        loop = None
+    stale = _MODEL_SEMAPHORE_LOOP is not None and _MODEL_SEMAPHORE_LOOP is not loop
+    if (
+        _MODEL_SEMAPHORE is None
+        or settings.ai_model_concurrency != _MODEL_SEMAPHORE_SIZE
+        or stale
+    ):
         _MODEL_SEMAPHORE = asyncio.Semaphore(settings.ai_model_concurrency)
         _MODEL_SEMAPHORE_SIZE = settings.ai_model_concurrency
+        _MODEL_SEMAPHORE_LOOP = loop
     return _MODEL_SEMAPHORE
 
 
@@ -83,12 +109,27 @@ async def _notify(progress: Callable[[str], Awaitable[None]] | None, message: st
 
 
 def build_evidence_contexts(
-    result: MatchResult, *, max_evidence: int = 3
+    result: MatchResult,
+    *,
+    max_evidence: int = 3,
+    quota: EvidenceQuotaPolicy | None = None,
 ) -> list[RequirementEvidenceContext]:
+    """One prompt-shaped context per requirement, under the shared quota.
+
+    ``max_evidence`` caps direct detector evidence (the historical name is kept
+    for callers and saved tests); retrieval candidates keep their reserved slot
+    so a detector with two or more hits cannot starve semantic/lexical recall.
+    """
     if max_evidence < 1 or max_evidence > 3:
         raise ValueError("max_evidence must be between 1 and 3")
+    policy = quota or EvidenceQuotaPolicy.from_settings(max_evidence)
     contexts: list[RequirementEvidenceContext] = []
     for requirement_index, item in enumerate(result.items, 1):
+        ordered = (
+            select_test_context(item.evidence_list, max_evidence)
+            if item.skill.lower() in {"pytest", "py.test"}
+            else item.evidence_list
+        )
         evidence = [
             EvidenceCandidate(
                 citation_id=f"R{requirement_index}-E{evidence_index}",
@@ -99,17 +140,15 @@ def build_evidence_contexts(
                 strength=source.strength,
                 snippet=source.snippet,
                 context_complete=source.context_complete,
+                unit_complete=source.unit_complete,
+                truncated_lines=source.truncated_lines,
                 context_note=source.context_note,
                 provenance=source.provenance,
                 function_line_start=source.function_line_start,
                 function_line_end=source.function_line_end,
                 source_line_count=source.source_line_count,
             )
-            for evidence_index, source in enumerate(
-                select_test_context(item.evidence_list, max_evidence)
-                if item.skill.lower() in {"pytest", "py.test"}
-                else item.evidence_list[:max_evidence], 1,
-            )
+            for evidence_index, source in enumerate(policy.select(ordered), 1)
             if source.snippet.strip()
         ]
         contexts.append(
@@ -179,7 +218,8 @@ def execute_retrieval_tool(
     if context_index is None:
         raise ValueError("retrieval tool targeted an unknown requirement")
     context = contexts[context_index]
-    if len(context.evidence) >= 3:
+    total_limit = EvidenceQuotaPolicy.from_settings().total_limit
+    if len(context.evidence) >= total_limit:
         raise ValueError("retrieval tool cannot exceed three citations per requirement")
     result_index = next(
         (
@@ -232,6 +272,8 @@ def execute_retrieval_tool(
             strength=selected.strength,
             snippet=selected.snippet,
             context_complete=selected.context_complete,
+            unit_complete=selected.unit_complete,
+            truncated_lines=selected.truncated_lines,
             context_note=selected.context_note,
             provenance=selected.provenance,
             function_line_start=selected.function_line_start,
@@ -270,9 +312,10 @@ def has_retrieval_candidate(
 ) -> bool:
     """Avoid paying for a planner call when the local index has nothing new to return."""
     by_requirement = {context.requirement_id: context for context in contexts}
+    total_limit = EvidenceQuotaPolicy.from_settings().total_limit
     for item in result.items:
         context = by_requirement.get(str(item.requirement_id))
-        if context is None or len(context.evidence) >= 3:
+        if context is None or len(context.evidence) >= total_limit:
             continue
         existing = {source_key(entry) for entry in context.evidence}
         if can_search_frozen_sources(result.retrieval_sources, context.evidence) or any(
@@ -319,6 +362,190 @@ def _fallback_reason(exc: Exception) -> str:
     return "provider_error"
 
 
+def item_validation_failures(
+    contexts: list[RequirementEvidenceContext], analysis: EvidenceAnalysis,
+    result: MatchResult | None = None,
+) -> dict[str, str]:
+    """Validate each answer item on its own so one bad item cannot sink a batch.
+
+    The whole-batch validator stays authoritative; this only locates which
+    requirements would fail it, including requirements the model omitted.
+    """
+    from app.agents.contracts import validate_grounded_analysis
+
+    by_id = {context.requirement_id: context for context in contexts}
+    failures: dict[str, str] = {}
+    present: set[str] = set()
+    for item in analysis.items:
+        present.add(item.requirement_id)
+        context = by_id.get(item.requirement_id)
+        if context is None:
+            failures[item.requirement_id] = "unknown requirement_id"
+            continue
+        # The summary is validated once for the batch, independently of each answer.
+        subset = analysis.model_copy(update={"items": [item], "summary": "逐项核验"})
+        try:
+            if result is not None:
+                qualify_analysis(subset, result, [context])
+            validate_grounded_analysis([context], subset, enforce_plan_completeness=True)
+        except ValueError as exc:
+            failures[item.requirement_id] = str(exc)[:_SALVAGE_REASON_LIMIT]
+    for context in contexts:
+        if context.requirement_id not in present:
+            failures[context.requirement_id] = "the answer omitted this requirement"
+    return failures
+
+
+def merge_salvaged_analysis(
+    contexts: list[RequirementEvidenceContext],
+    original: EvidenceAnalysis,
+    salvaged: EvidenceAnalysis,
+    target_ids: set[str],
+) -> EvidenceAnalysis:
+    """Keep every validated item and replace only the repaired requirements."""
+    patched = {item.requirement_id: item for item in salvaged.items}
+    merged = [
+        patched.pop(item.requirement_id, item) if item.requirement_id in target_ids else item
+        for item in original.items
+    ]
+    merged.extend(patched.values())
+    order = {context.requirement_id: index for index, context in enumerate(contexts)}
+    merged.sort(key=lambda item: order.get(item.requirement_id, len(order)))
+    return original.model_copy(update={"items": merged})
+
+
+def _add_usage(left: ModelUsage, right: ModelUsage) -> ModelUsage:
+    return left.model_copy(
+        update={
+            "input_tokens": left.input_tokens + right.input_tokens,
+            "output_tokens": left.output_tokens + right.output_tokens,
+            "cache_hit_tokens": left.cache_hit_tokens + right.cache_hit_tokens,
+            "latency_ms": left.latency_ms + right.latency_ms,
+        }
+    )
+
+
+def salvage_applicable(
+    contexts: list[RequirementEvidenceContext], failures: dict[str, str]
+) -> bool:
+    """Only a mostly-valid batch is worth a targeted repair."""
+    return bool(failures) and len(failures) <= SALVAGE_MAX_FAILED and len(failures) < len(contexts)
+
+
+async def _salvage_failed_items(
+    provider: OpenAICompatibleProvider,
+    result: MatchResult,
+    contexts: list[RequirementEvidenceContext],
+    analysis: EvidenceAnalysis,
+    validation_error: ValueError,
+    failures: dict[str, str],
+    *,
+    input_token_limit: int,
+    output_token_limit: int,
+) -> EvidenceAnalysis | None:
+    """Re-ask only for the failed requirements and merge the repaired items."""
+    from app.agents.contracts import validate_grounded_analysis
+
+    failed_contexts = [
+        context for context in contexts if context.requirement_id in failures
+    ]
+    subset = analysis.model_copy(
+        update={
+            "items": [
+                item for item in analysis.items if item.requirement_id in failures
+            ]
+        }
+    )
+    feedback = SALVAGE_FEEDBACK_PREFIX + "；".join(
+        f"{requirement_id}: {reason}" for requirement_id, reason in failures.items()
+    )
+    feedback += f"。原始校验：{str(validation_error)[:_SALVAGE_REASON_LIMIT]}"
+    salvaged = await provider.analyze_evidence(
+        contexts=failed_contexts,
+        validation_feedback=feedback,
+        previous_analysis=subset,
+        input_token_limit=input_token_limit,
+        output_token_limit=output_token_limit,
+    )
+    salvaged = qualify_analysis(salvaged, result, failed_contexts)
+    validate_grounded_analysis(failed_contexts, salvaged, enforce_plan_completeness=True)
+    merged = merge_salvaged_analysis(contexts, analysis, salvaged, set(failures))
+    validate_grounded_analysis(contexts, merged, enforce_plan_completeness=True)
+    return merged
+
+
+_GUARD_REASON_MAP = (
+    ("contradicted an explicit job requirement", "explicit_requirement"),
+    ("omitted the information gap", "missing_gap"),
+    ("omitted the evidence suggestion", "missing_suggestion"),
+    ("absence claim exceeds the supplied evidence scope", "source_scope"),
+    ("unsupported ability or execution claim", "overclaim"),
+    ("overclaims", "overclaim"),
+    ("substitutes group or reference", "source_substitution"),
+    ("shared-account", "shared_account_extraction"),
+    ("missing implementation", "missing_implementation"),
+    ("deployment or runtime", "deployment_outcome"),
+    ("without a runtime-record step", "deployment_outcome"),
+    ("executed runtime or test proof", "deployment_outcome"),
+    ("lru_cache", "cache_mechanism"),
+    ("write/invalidation", "cache_mechanism"),
+    ("too vague", "vague_plan"),
+    ("generic filler", "vague_plan"),
+    ("subjective", "vague_plan"),
+    ("compound requirement", "compound_omission"),
+    ("citation", "citation_bound"),
+    ("exceeds evidence ceiling", "citation_bound"),
+    ("disagrees with criterion", "citation_bound"),
+    ("prerequisites are inconsistent", "citation_bound"),
+)
+
+
+def _guard_reason_code(reason: str) -> str:
+    lowered = reason.lower()
+    for needle, code in _GUARD_REASON_MAP:
+        if needle in lowered:
+            return code
+    return "schema_or_scope"
+
+
+def _full_repair_feedback(validation_error: ValueError, failures: dict[str, str]) -> str:
+    return "\n".join([
+        str(validation_error),
+        *(f"{requirement_id}: {reason}" for requirement_id, reason in failures.items()),
+    ])
+
+
+def _capture_guard_interceptions(
+    contexts: list[RequirementEvidenceContext],
+    failures: dict[str, str],
+    validation_error: ValueError,
+    action: str,
+    phase: str,
+) -> list[dict]:
+    """Record allowlisted requirement IDs and fixed reason codes; never free-text drafts."""
+    allowed_ids = {context.requirement_id for context in contexts}
+    rows: list[dict] = []
+    for requirement_id, reason in failures.items():
+        rows.append(
+            {
+                "requirementId": requirement_id if requirement_id in allowed_ids else None,
+                "phase": phase,
+                "reasonCode": _guard_reason_code(reason),
+                "action": action,
+            }
+        )
+    if not rows:
+        rows.append(
+            {
+                "requirementId": None,
+                "phase": phase,
+                "reasonCode": _guard_reason_code(str(validation_error)),
+                "action": action,
+            }
+        )
+    return rows
+
+
 async def run_evidence_workflow(
     result: MatchResult,
     progress: Callable[[str], Awaitable[None]] | None = None,
@@ -347,6 +574,7 @@ async def run_evidence_workflow(
     request_count = 0
     planning_skipped_reason = None
     stage = "context"
+    guard_interceptions: list[dict] = []
 
     def install_durable_observer(target: OpenAICompatibleProvider, step: str) -> None:
         # Durable mode exists only when an observer is actually installed on the
@@ -398,8 +626,28 @@ async def run_evidence_workflow(
                 if isinstance(provider, OpenAICompatibleProvider):
                     previous_retrieval: dict | None = None
                     history_used = False
-                    for round_number in range(1, settings.ai_max_retrieval_calls + 1):
-                        eligible = eligible_retrieval_contexts(result, model_contexts)
+                    # Hoist round one so a report whose frozen index has nothing
+                    # new to show (and no history to load) never spends an
+                    # external planner request.
+                    cached_contexts = model_contexts
+                    cached_eligible = eligible_retrieval_contexts(result, model_contexts)
+                    # Reserving the final prompt means serializing and redacting
+                    # it; reuse the value until the contexts or the authorized
+                    # history actually change.
+                    cached_estimate: int | None = None
+                    estimate_contexts: list[RequirementEvidenceContext] | None = None
+                    estimate_history: object = None
+                    planning_rounds = settings.ai_max_retrieval_calls
+                    if not cached_eligible and history_loader is None:
+                        planning_rounds = 0
+                    for round_number in range(1, planning_rounds + 1):
+                        if cached_contexts is not model_contexts:
+                            # A retrieval round replaced the model context; the
+                            # reserve and eligibility must be recomputed once.
+                            cached_contexts = model_contexts
+                            cached_eligible = eligible_retrieval_contexts(result, model_contexts)
+                            cached_estimate = None
+                        eligible = cached_eligible
                         used = provider.combined_usage()
                         remaining_input = settings.ai_per_report_input_token_limit - (
                             used.input_tokens if used else 0
@@ -412,7 +660,16 @@ async def run_evidence_workflow(
                             break
                         # Reserve the current final prompt, including authorized history,
                         # rather than assuming every report needs only 1000 input tokens.
-                        final_input_reserve = provider.estimate_evidence_input(model_contexts)
+                        history_context = getattr(provider, "history_context", None)
+                        if (
+                            cached_estimate is None
+                            or estimate_contexts is not model_contexts
+                            or estimate_history is not history_context
+                        ):
+                            cached_estimate = provider.estimate_evidence_input(model_contexts)
+                            estimate_contexts = model_contexts
+                            estimate_history = history_context
+                        final_input_reserve = cached_estimate
                         planner_input_budget = remaining_input - final_input_reserve
                         if planner_input_budget <= 0 or remaining_output <= 400:
                             planning_skipped_reason = "report_budget_reserved"
@@ -607,15 +864,13 @@ async def run_evidence_workflow(
                 stage = "validation"
                 try:
                     analysis = qualify_analysis(analysis, result, model_contexts)
-                    validate_grounded_analysis(model_contexts, analysis)
+                    validate_grounded_analysis(
+                        model_contexts, analysis, enforce_plan_completeness=True
+                    )
                 except ValueError as validation_error:
                     if not isinstance(provider, OpenAICompatibleProvider):
                         raise
-                    await _notify(progress, "模型输出存在冲突，正在进行一次定向修正")
                     first_usage = analysis.usage
-                    stage = "repair"
-                    request_count += 1
-                    install_durable_observer(provider, "repair")
                     remaining_input = settings.ai_per_report_input_token_limit - (
                         (planning_usage.input_tokens if planning_usage else 0)
                         + first_usage.input_tokens
@@ -624,34 +879,83 @@ async def run_evidence_workflow(
                         (planning_usage.output_tokens if planning_usage else 0)
                         + first_usage.output_tokens
                     )
-                    repaired_analysis = await provider.analyze_evidence(
-                        contexts=model_contexts,
-                        validation_feedback=str(validation_error),
-                        previous_analysis=analysis,
-                        input_token_limit=remaining_input,
-                        output_token_limit=remaining_output,
+                    # Salvage first: keep every item that already passed and
+                    # re-ask only for the 1-2 requirements that failed locally.
+                    failures = item_validation_failures(model_contexts, analysis, result)
+                    guard_interceptions = _capture_guard_interceptions(
+                        model_contexts, failures, validation_error, "blocked_fallback", "analysis"
                     )
-                    repaired_analysis = qualify_analysis(
-                        repaired_analysis, result, model_contexts
-                    )
-                    validate_grounded_analysis(model_contexts, repaired_analysis)
-                    repaired = True
-                    analysis = repaired_analysis.model_copy(
-                        update={
-                            "usage": repaired_analysis.usage.model_copy(
-                                update={
-                                    "input_tokens": first_usage.input_tokens
-                                    + repaired_analysis.usage.input_tokens,
-                                    "output_tokens": first_usage.output_tokens
-                                    + repaired_analysis.usage.output_tokens,
-                                    "cache_hit_tokens": first_usage.cache_hit_tokens
-                                    + repaired_analysis.usage.cache_hit_tokens,
-                                    "latency_ms": first_usage.latency_ms
-                                    + repaired_analysis.usage.latency_ms,
-                                }
+                    salvaged_analysis = None
+                    if salvage_applicable(model_contexts, failures):
+                        await _notify(progress, "模型输出存在局部冲突，正在定向修复失败项")
+                        stage = "salvage"
+                        request_count += 1
+                        install_durable_observer(provider, "salvage")
+                        try:
+                            salvaged_analysis = await _salvage_failed_items(
+                                provider,
+                                result,
+                                model_contexts,
+                                analysis,
+                                validation_error,
+                                failures,
+                                input_token_limit=remaining_input,
+                                output_token_limit=remaining_output,
                             )
-                        }
-                    )
+                        except (ValidationError, ValueError, KeyError, TypeError):
+                            salvaged_analysis = None
+                    if salvaged_analysis is not None:
+                        analysis = salvaged_analysis.model_copy(
+                            update={"usage": _add_usage(first_usage, salvaged_analysis.usage)}
+                        )
+                        repaired = True
+                        guard_interceptions = [
+                            {**row, "action": "salvaged"} for row in guard_interceptions
+                        ]
+                    else:
+                        await _notify(progress, "模型输出存在冲突，正在进行一次定向修正")
+                        stage = "repair"
+                        request_count += 1
+                        install_durable_observer(provider, "repair")
+                        repaired_analysis = None
+                        try:
+                            repaired_analysis = await provider.analyze_evidence(
+                                contexts=model_contexts,
+                                validation_feedback=_full_repair_feedback(
+                                    validation_error, failures
+                                ),
+                                previous_analysis=analysis,
+                                input_token_limit=remaining_input,
+                                output_token_limit=remaining_output,
+                            )
+                            repaired_analysis = qualify_analysis(
+                                repaired_analysis, result, model_contexts
+                            )
+                            validate_grounded_analysis(
+                                model_contexts, repaired_analysis, enforce_plan_completeness=True
+                            )
+                        except ValueError as repair_error:
+                            if _fallback_reason(repair_error) != "invalid_output_or_config":
+                                raise
+                            repair_failures = (
+                                item_validation_failures(model_contexts, repaired_analysis, result)
+                                if repaired_analysis is not None else {}
+                            )
+                            guard_interceptions.extend(_capture_guard_interceptions(
+                                model_contexts,
+                                repair_failures,
+                                repair_error,
+                                "blocked_fallback",
+                                "repair",
+                            ))
+                            raise
+                        repaired = True
+                        guard_interceptions = [
+                            {**row, "action": "repaired"} for row in guard_interceptions
+                        ]
+                        analysis = repaired_analysis.model_copy(
+                            update={"usage": _add_usage(first_usage, repaired_analysis.usage)}
+                        )
                 if planning_usage:
                     usage = analysis.usage
                     analysis = analysis.model_copy(
@@ -696,6 +1000,7 @@ async def run_evidence_workflow(
                 if isinstance(provider, OpenAICompatibleProvider)
                 else None
             ),
+            guard_interceptions=tuple(guard_interceptions),
         )
     except Exception as exc:
         # No exception text, traceback, HTTP body or source fragment in product logs.
@@ -751,4 +1056,5 @@ async def run_evidence_workflow(
                 and isinstance(provider, OpenAICompatibleProvider)
                 else None
             ),
+            guard_interceptions=tuple(guard_interceptions),
         )

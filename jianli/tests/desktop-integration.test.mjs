@@ -6,7 +6,24 @@ import {displayJobTitle} from '../src/lib/demo-display-identity.js';
 import * as reportDisplay from '../src/lib/report-display.ts';
 import * as sourceLabels from '../src/lib/source-label.ts';
 import * as evidenceAnchors from '../src/lib/evidence-anchor.ts';
-import { readReportListState, reportListHref, reportOrigin, reportVersionHref } from '../src/lib/report-navigation.ts';
+import { readReportListState, reportListHref, reportOrigin, reportVersionHref, reportReturnOrigin, reportBackLink } from '../src/lib/report-navigation.ts';
+import { materialReportContext, materialReportReturn } from '../src/lib/material-report-link.ts';
+
+test('workspace origin survives material and report links within the existing allowlist',()=>{
+ const target='/applications?q=Python&view=action&page=2#application-app-1';
+ const origin=reportReturnOrigin(target);
+ const file=materialReportContext('report-1','r2','rule-source-r2-2','all',origin);
+ const back=materialReportReturn(Object.fromEntries(file));
+ const url=new URL(back,'https://careerproof.invalid');
+ assert.equal(url.hash,'#rule-source-r2-2');
+ assert.deepEqual(reportBackLink(reportReturnOrigin(url.searchParams.get('from'))),{href:target,label:'求职工作台'});
+ assert.equal(new URL(reportVersionHref('other-report',origin),'https://careerproof.invalid').searchParams.get('from'),target);
+ assert.equal(reportBackLink(reportReturnOrigin('/applications?view=invalid&unrelated=1#bad')).href,'/applications');
+ for (const value of ['//example.invalid/applications','/jobs/mine','/applications/../jobs','https://example.invalid/applications']) {
+  assert.equal(reportBackLink(reportReturnOrigin(value)).href,'/reports');
+ }
+ assert.equal(reportBackLink(reportReturnOrigin('q=SQL&page=3&history=1')).href,'/reports?q=SQL&page=3&history=1');
+});
 test('report fragment navigation preserves opaque router history state for route-away/back',()=>{
  assert.equal(typeof evidenceAnchors.navigateEvidenceFragment,'function');
  const opaque={routerTree:['reports','saved'],marker:'opaque-router-state'};
@@ -47,10 +64,11 @@ test('same-time same-version reports retain distinct stable values and understan
  assert.equal(reportPairLabel(a,peers),reportPairLabel(a,[a,b]));
  assert.equal(a.id,'report-a');assert.equal(a.materials[0].id,'c90a4283-f9ab-4247-8fdc-16ef6e7ae56a');
 });
-test('historical diagnostic direct report gets a natural title without mutating unrelated titles',()=>{
+test('historical diagnostic aliases win before generic marker removal',()=>{
  const raw='材料证据状态 · 三态合成验收';
  assert.equal(displayJobTitle(raw,'1233f1e2-169f-4ea5-a5a0-542fa940e897'),'材料核查实习生');
- assert.equal(displayJobTitle(raw,'real-job'),raw);
+ assert.equal(displayJobTitle(raw,'real-job'),'材料证据状态 · 三态');
+ assert.equal(displayJobTitle('材料证据状态 · 三态核查','real-job'),'材料证据状态 · 三态核查');
 });
 test('ordinary source labels distinguish AI success, unrequested analysis and budget-blocked fallback honestly',()=>{
  assert.equal(typeof reportDisplay.reportReadingStatus,'function');
@@ -80,4 +98,17 @@ test("visible option times separate different seconds within a minute",()=>{
  const a=saved("first",{createdAt:"2026-11-05T12:00:05Z"});
  const b=saved("second",{createdAt:"2026-11-05T12:00:45Z"});
  assert.notEqual(pairLabels.reportPairOptionLabel(a,[a,b]),pairLabels.reportPairOptionLabel(b,[a,b]));
+});
+
+test("report card origin survives nested reading, preserving its control and ignoring unknown destinations", () => {
+ const anchor = "report-card-compare-original";
+ const source = new URLSearchParams({ q: "SQL#", history: "1", page: "2", focus: anchor }).toString();
+ const detail = new URL(reportVersionHref("other-report", source, "#requirement-r2"), "http://localhost");
+ const origin = reportReturnOrigin(detail.searchParams.get("from"));
+ assert.equal(detail.hash, "#requirement-r2");
+ assert.equal(reportBackLink(origin).href, "/reports?q=SQL%23&page=2&history=1#" + anchor);
+ for (const focus of ["report-card-delete-original", "javascript:alert(1)", "report-card-title-" + "x".repeat(201)]) {
+   assert.equal(reportBackLink(reportReturnOrigin(new URLSearchParams({ q: "SQL", focus }).toString())).href, "/reports?q=SQL");
+ }
+ assert.equal(reportBackLink(reportReturnOrigin(null)).href, "/reports");
 });

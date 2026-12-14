@@ -5,7 +5,8 @@ import re
 import textwrap
 
 LEGACY_VERSION = "practice-evidence-v4-candidate-boundary"
-VERSION = "practice-evidence-v5-redis-operation"
+REDIS_VERSION = "practice-evidence-v5-redis-operation"
+VERSION = "practice-evidence-v6-requirement-conditions"
 CANDIDATE_TYPES = {"semantic_document_candidate", "retrieved_context"}
 
 
@@ -18,7 +19,9 @@ def is_empty_implementation(evidence: dict) -> bool:
         "fastapi_route",
         "pytest_test",
         "react_component",
+        "react_hooks",
         "typescript_code",
+        "java_class",
     }:
         return False
     if evidence_type in {"python_code", "fastapi_route", "pytest_test"}:
@@ -65,11 +68,25 @@ def is_empty_implementation(evidence: dict) -> bool:
     return bool(re.search(r"(?:=>|function\b[^{}]*|\([^)]*\))\s*\{\s*\}", compact))
 
 
+def evidence_unit_complete(evidence: dict) -> bool:
+    """Whether the shown range is the whole logic unit it belongs to.
+
+    New reports persist the explicit ``unitComplete`` fact next to the derived
+    ``contextComplete`` flag. Historical reports and fixtures only carry the
+    legacy flag, so it stays authoritative when the explicit fact is absent.
+    A unit shown past the display budget keeps ``contextComplete`` false and is
+    therefore never treated as complete.
+    """
+    if bool(evidence.get("unitComplete", evidence.get("unit_complete", False))):
+        return True
+    return bool(evidence.get("contextComplete", evidence.get("context_complete", False)))
+
+
 def _rule_classification(
     snapshot: dict, verdict: str, review_status: str | None = None,
     *, include_candidates: bool = False, version: str = VERSION,
 ) -> dict:
-    selected_version = VERSION if version == VERSION else LEGACY_VERSION
+    selected_version = version if version in (REDIS_VERSION, VERSION) else LEGACY_VERSION
 
     def result(level, label, reason, gap):
         return dict(
@@ -138,13 +155,20 @@ def _rule_classification(
         "sql_query",
         "sql_schema",
         "react_component",
+        "react_hooks",
         "typescript_code",
+        "java_class",
     }
     direct = any(
         e.get("evidenceType", e.get("evidence_type")) in implementation_types
-        and e.get("contextComplete", e.get("context_complete", False))
+        and evidence_unit_complete(e)
         for e in usable_evidence
     )
+    if direct and selected_version == VERSION and verdict == "partial":
+        return result(
+            2, "局部操作", "已发现部分实现，尚不能确认整条岗位要求。",
+            "核对没有覆盖的条件，补充对应实现或运行依据。",
+        )
     if direct and skill in {"索引优化", "备份恢复"}:
         return result(
             2,
@@ -177,7 +201,7 @@ def _rule_classification(
         "alert_rule",
         "postgres_usage",
     }
-    if selected_version == VERSION:
+    if selected_version in (REDIS_VERSION, VERSION):
         operation_types.add("redis_usage")
     if any(
         e.get("evidenceType", e.get("evidence_type")) in operation_types for e in usable_evidence

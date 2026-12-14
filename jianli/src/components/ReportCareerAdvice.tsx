@@ -25,5 +25,9 @@ export default function ReportCareerAdvice({ report, planId, jobId }: { report: 
   const advice = plan.aiFallbackUsed ? undefined : plan.aiPlan?.advice.find(item => item.jobId === jobId);
   const job = plan.recommendations.find(item => item.jobId === jobId);
   if (!advice || !job || !plan.planId) return planId ? <p>该规划没有可采用的岗位建议。</p> : null;
-  return <section aria-label="职业规划建议"><CareerSupplementRoute advice={advice} job={job} planId={plan.planId} report={report} /></section>;
+  return <section aria-label="职业规划建议">
+    <p className="text-sm text-slate-600">{plan.aiStatus === "validated" && plan.aiModel?.trim()
+      ? "AI 解释 · 来自已保存的职业规划" : "来自已保存的职业规划"}</p>
+    <CareerSupplementRoute advice={advice} job={job} planId={plan.planId} report={report} />
+  </section>;
 }

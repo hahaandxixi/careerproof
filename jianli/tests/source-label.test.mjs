@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { compactSourceLabel, sourceLabel, sourceLocationId } from "../src/lib/source-label.ts";
+import { compactSourceLabel, sourceLabel, sourceLinkLabels, sourceLocationId, sourceRelativePath } from "../src/lib/source-label.ts";
 
 const VERSION_A = "11111111-1111-4111-8111-111111111111";
 const VERSION_B = "11111111-1111-4111-8111-222222222222";
@@ -73,6 +73,24 @@ test("only an explicit version identity removes a storage prefix", () => {
   assert.ok(sourceLabel({ filePath, projectVersionId: null }, [
     material(VERSION_A, "当前同名项目", 9),
   ]).includes(filePath));
+});
+
+test("historical archive paths are projected in short, relative and linked source labels", () => {
+  const raw = "离线合成_src\\演示学生（合成演示）.py";
+  const source = Object.freeze({
+    filePath: `${VERSION_A}/${raw}`,
+    projectVersionId: VERSION_A,
+    lineStart: 2,
+    lineEnd: 4,
+  });
+  assert.equal(sourceRelativePath(source), "src\\林知远.py");
+  assert.equal(sourceRelativePath({ filePath: raw }), "src\\林知远.py");
+  assert.deepEqual(compactSourceLabel(source), {
+    fileName: "林知远.py",
+    material: "历史来源 · 版本未记录",
+  });
+  assert.deepEqual(sourceLinkLabels([source], []), ["林知远.py · 2–4行"]);
+  assert.equal(source.filePath, `${VERSION_A}/${raw}`);
 });
 
 test("labels use the supplied fixed snapshot rather than another report's current version", () => {

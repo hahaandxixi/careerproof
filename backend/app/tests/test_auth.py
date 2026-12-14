@@ -372,3 +372,43 @@ async def test_http_error_shape_is_consistent(client):
     body = response.json()
     assert body["code"] == 4012
     assert "message" in body
+
+
+async def test_session_probe_reports_state_without_weakening_users_me(client):
+    anon_probe = await client.get("/api/v1/auth/session")
+    assert anon_probe.status_code == 200
+    assert anon_probe.headers["cache-control"] == "private, no-store"
+    assert anon_probe.json()["data"] == {
+        "authenticated": False,
+        "hasRefreshSession": False,
+        "user": None,
+    }
+    assert (await client.get("/api/v1/users/me")).status_code == 401
+
+    registered = await client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "session-probe@example.com",
+            "password": PASSWORD,
+            "displayName": "会话探针用户",
+            "role": "student",
+        },
+    )
+    assert registered.status_code == 201
+
+    authed_probe = await client.get("/api/v1/auth/session")
+    assert authed_probe.status_code == 200
+    authed_data = authed_probe.json()["data"]
+    assert authed_data["authenticated"] is True
+    assert authed_data["hasRefreshSession"] is True
+    assert authed_data["user"]["email"] == "session-probe@example.com"
+
+    client.cookies.delete("careerproof_access")
+    refresh_only_probe = await client.get("/api/v1/auth/session")
+    assert refresh_only_probe.status_code == 200
+    assert refresh_only_probe.json()["data"] == {
+        "authenticated": False,
+        "hasRefreshSession": True,
+        "user": None,
+    }
+    assert (await client.get("/api/v1/users/me")).status_code == 401

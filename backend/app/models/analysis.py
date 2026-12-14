@@ -30,8 +30,21 @@ from app.models.enums import ConfirmationStatus, TaskStatus, VerificationStatus
 
 class AnalysisTask(Base, UUIDPrimaryKeyMixin, TimestampMixin, VersionMixin):
     __tablename__ = "analysis_tasks"
-    __table_args__ = (Index("ix_analysis_tasks_owner_type_status_created",
-                            "created_by", "task_type", "status", "created_at"),)
+    __table_args__ = (
+        Index(
+            "ix_analysis_tasks_owner_type_status_created",
+            "created_by",
+            "task_type",
+            "status",
+            "created_at",
+        ),
+        Index(
+            "ix_analysis_tasks_pending_queue",
+            "created_at",
+            "id",
+            postgresql_where=text("status = 'PENDING'"),
+        ),
+    )
 
     created_by: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
     task_type: Mapped[str] = mapped_column(String(50), index=True)
@@ -189,6 +202,7 @@ class AiUsageLog(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         # One ledger row per model request attempt; NULL keeps legacy rows exempt,
         # and both SQLite and PostgreSQL allow duplicated NULLs in a unique index.
         Index("uq_ai_usage_logs_attempt_id", "attempt_id", unique=True),
+        Index("ix_ai_usage_logs_task_created", "analysis_task_id", "created_at"),
     )
 
     analysis_task_id: Mapped[UUID] = mapped_column(

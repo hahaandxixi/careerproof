@@ -12,6 +12,8 @@ from app.models.enums import MembershipRole, UserRole
 
 
 class User(Base, UUIDPrimaryKeyMixin, TimestampMixin, VersionMixin):
+    """For users, version is the generation shared by all account sessions."""
+
     __tablename__ = "users"
 
     email: Mapped[str] = mapped_column(String(320), unique=True, index=True)

@@ -5,13 +5,14 @@ import type { ReportItem } from "@/lib/api/domain";
 import type { SourceMaterial } from "@/lib/source-label";
 import EvidenceSnippet from "./EvidenceSnippet";
 import SourceIdentity, { SourceIdentityDetails } from "./SourceIdentity";
-import { RADAR_STATUS, radarPointKind, radarSegments, radarSelection, radarPosition, radarRequirementLabels } from "@/lib/skill-radar";
+import { RADAR_STATUS, radarLabelPosition, radarPointKind, radarSegments, radarSelection, radarPosition, radarRequirementLabels } from "@/lib/skill-radar";
 import { effectiveReportStatus } from "@/lib/evidence-workspace";
 import { workspaceStatusLabel } from "@/lib/report-workspace";
 import { evidenceLevelName } from "@/lib/evidence-display";
 import { resolveSupportScale, supportMeasure, supportScaleNote, type SampleScale } from "@/lib/support-index.js";
 import SupportMeasureDetails from "./SupportMeasureDetails";
 import { invalidNarrativeCitations, readableCitationText } from "@/lib/report-citations";
+import { fixedVerdictLabel } from "./ApplicationFixedReport";
 
 /** Radar rendering modes share one scale/plotting core.
  * - "full": complete reading panel — title, legend, scale note, requirement buttons, chart and evidence detail.
@@ -29,20 +30,22 @@ export default function SkillRadar({ dimensions, items = [], initialRequirementI
   variant?: SkillRadarVariant;
 }) {
   const mode: SkillRadarVariant = variant ?? (compact ? "overview" : "full");
-  // The parent may own the requirement id. When it does, the radar only mirrors it;
-  // clicks still move the shared id through onRequirementChange, never a second copy.
-  const [selectedId, setSelectedId] = useState(selectedRequirementId ?? initialRequirementId);
+  // Read a controlled selection immediately so the filter, axis and evidence change together.
+  const [localId, setLocalId] = useState(initialRequirementId);
   const detailId = useId();
-  const externalId = selectedRequirementId ?? initialRequirementId;
-  useEffect(() => { setSelectedId(previous => previous === externalId ? previous : externalId); }, [externalId]);
-  const selectRequirement = (id: string) => { if (selectedRequirementId === undefined) setSelectedId(id); onRequirementChange?.(id); };
-  const { dimension, item } = radarSelection(dimensions, selectedId, items);
+  useEffect(() => { setLocalId(initialRequirementId); }, [initialRequirementId]);
+  const selectRequirement = (id: string) => { if (selectedRequirementId === undefined) setLocalId(id); onRequirementChange?.(id); };
+  const { dimension, item } = radarSelection(dimensions, selectedRequirementId ?? localId, items);
   if (!dimension) return null;
   const selectedIndex = dimensions.indexOf(dimension);
   const labels = radarRequirementLabels(dimensions);
   const point = (index: number, ratio: number) => {
     return radarPosition(index, dimensions.length, ratio);
   };
+  const gridPoints = (ratio: number) => dimensions.map((_, index) => {
+    const { x, y } = point(index, ratio);
+    return `${x},${y}`;
+  }).join(" ");
   const scale = resolveSupportScale(dimensions, synthetic ? sampleScale : undefined);
   const measure = supportMeasure(dimension, scale);
   const useAi = !!item && item.aiStatus==="validated" && !aiFallbackUsed && !invalidNarrativeCitations(item).length;
@@ -59,27 +62,31 @@ export default function SkillRadar({ dimensions, items = [], initialRequirementI
     }));
   const status = (d: typeof dimension) => {
     const review = reviewItems.get(d.requirementId);
-    return review ? workspaceStatusLabel(review) : RADAR_STATUS[d.verdict] ?? "暂不可评";
+    if (review) return workspaceStatusLabel(review);
+    if (variant === "overview" && !synthetic) return fixedVerdictLabel(d.verdict);
+    return RADAR_STATUS[d.verdict] ?? "暂不可评";
   };
 
-  const chart = dimensions.length >= 3 && dimensions.length <= 8 ? <svg className={mode === "overview" ? "radar-chart-svg mx-auto w-full" : "mx-auto mt-2 w-full max-w-[440px]"} viewBox="0 0 400 400" role="group" aria-label={`${scale.label}，点选轴标签查看证据`}>
-          <circle cx="200" cy="200" r="108" fill="var(--paper-bg)" />
-          {edges.map(({ key, start, end }) => <path key={key} className="radar-data-fill" d={`M 200 200 L ${start.x} ${start.y} L ${end.x} ${end.y} Z`} fill="var(--radar-data)" fillOpacity="0.16" stroke="none" pointerEvents="none" aria-hidden="true" />)}
-          {[25, 50, 75, 100].map(value => <g key={value}><circle className="radar-grid-ring" data-outer={value === 100} cx="200" cy="200" r={108 * value / 100} fill="none" strokeWidth="0.8" /><text className="radar-grid-tick" x="204" y={200 - 108 * value / 100 - 4} fontSize="14">{value}</text></g>)}
-          <text className="radar-grid-tick" x="204" y="212" fontSize="14">0</text>
-          {dimensions.map((d, index) => { const end = point(index, 1); return <line className="radar-grid-axis" data-selected={index === selectedIndex} key={d.requirementId} x1="200" y1="200" x2={end.x} y2={end.y} strokeWidth={index === selectedIndex ? 1.2 : 0.8} />; })}
-          {edges.map(({ key, start, end }) => <line className="radar-data-edge" key={key} x1={start.x} y1={start.y} x2={end.x} y2={end.y} stroke="var(--radar-data)" strokeWidth="3.2" strokeLinecap="round" vectorEffect="non-scaling-stroke" />)}
+  const chart = dimensions.length >= 3 && dimensions.length <= 8 ? <svg className={mode === "overview" ? "radar-chart-svg mx-auto w-full" : "mx-auto mt-2 w-full max-w-[520px]"} viewBox="-62 -2 524 404" role="group" aria-label={`${scale.label}，点选轴标签查看证据`}>
+          {mode === "full" && <circle cx="200" cy="200" r="108" fill="var(--paper-bg)" />}
+          {edges.map(({ key, start, end }) => <path key={key} className="radar-data-fill" d={`M 200 200 L ${start.x} ${start.y} L ${end.x} ${end.y} Z`} fill="var(--radar-data)" fillOpacity="0.14" stroke="none" pointerEvents="none" aria-hidden="true" />)}
+          {[.25, .5, .75, 1].map(ratio => mode === "overview"
+            ? <polygon key={ratio} className="radar-grid-polygon" points={gridPoints(ratio)} fill="none" aria-hidden="true" />
+            : <circle key={ratio} className="radar-grid-ring" data-outer={ratio === 1} cx="200" cy="200" r={108 * ratio} fill="none" strokeWidth="0.9" />)}
+          {dimensions.map((d, index) => { const end = point(index, 1); return <line className="radar-grid-axis" data-selected={index === selectedIndex} key={d.requirementId} x1="200" y1="200" x2={end.x} y2={end.y} strokeWidth={index === selectedIndex ? 1.4 : 0.9} />; })}
+          {edges.map(({ key, start, end }) => <line className="radar-data-edge" key={key} x1={start.x} y1={start.y} x2={end.x} y2={end.y} stroke="var(--radar-data)" strokeWidth="2.2" strokeLinecap="round" vectorEffect="non-scaling-stroke" />)}
           {dimensions.map((d, i) => {
             const value = supportMeasure(d, scale);
-            const rawLabel = point(i, 1.6), label = {x:Math.max(72,Math.min(328,rawLabel.x)),y:Math.max(30,Math.min(370,rawLabel.y))}, dot = point(i, value.ratio ?? 0);
+            const label = radarLabelPosition(i, dimensions.length), dot = point(i, value.ratio ?? 0);
             const kind = reviewItems.has(d.requirementId) ? "none" : radarPointKind(d, scale), active = i === selectedIndex;
             const labelText = labels.get(d.requirementId)!;
-            const title = labelText.label;
+            const { label: title, fullTitle } = labelText;
             return <g key={d.requirementId}>
-              {kind !== "none" && <circle cx={dot.x} cy={dot.y} r={active ? 7 : 5} strokeWidth="2.5" vectorEffect="non-scaling-stroke" role="button" tabIndex={0} aria-label={`${title}，${status(d)}，${value.text}，查看证据`} aria-pressed={active} className="radar-data-dot cursor-pointer" data-verdict={d.verdict} onClick={() => selectRequirement(d.requirementId)} onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectRequirement(d.requirementId); } }}><title>{`${title}：${scale.label} ${value.text}，${status(d)}`}</title></circle>}
-              <g role="button" tabIndex={0} aria-label={`${title}，${status(d)}${kind === "none" ? "" : `，${value.text}`}，查看证据`} aria-pressed={active} aria-controls={mode === "full" ? detailId : undefined} className="cursor-pointer" onClick={() => selectRequirement(d.requirementId)} onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectRequirement(d.requirementId); } }}>
-                <title>{d.title || title}</title><rect className="radar-label-frame" x={label.x - 68} y={label.y - 22} width="136" height="48" rx="8" />
-                <text className="radar-label-text" x={label.x} y={label.y - 3} textAnchor="middle" fontSize="16">{labelText.chart}</text>
+              {kind !== "none" && active && <circle cx={dot.x} cy={dot.y} r="10.5" fill="none" stroke="var(--brand-primary)" strokeOpacity="0.32" strokeWidth="1.5" pointerEvents="none" aria-hidden="true" />}
+              {kind !== "none" && <circle cx={dot.x} cy={dot.y} r={active ? 7 : 5} strokeWidth="2.2" vectorEffect="non-scaling-stroke" aria-hidden="true" className="radar-data-dot cursor-pointer" data-verdict={d.verdict} onClick={() => selectRequirement(d.requirementId)}><title>{`${title}：${scale.label} ${value.text}，${status(d)}`}</title></circle>}
+              <g role="button" tabIndex={0} aria-label={`${fullTitle}，${status(d)}${kind === "none" ? "" : `，${value.text}`}，查看证据`} aria-pressed={active} aria-controls={mode === "full" ? detailId : undefined} className="cursor-pointer" onClick={() => selectRequirement(d.requirementId)} onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectRequirement(d.requirementId); } }}>
+                <title>{d.title || title}</title><rect className={mode === "overview" ? "radar-label-hit-area" : "radar-label-frame"} x={label.x - 60} y={label.y - 22} width="120" height="44" rx="8" />
+                <text className="radar-label-text" x={label.x} y={label.y - 4} textAnchor="middle" fontSize="16">{labelText.chart}</text>
                 <text className="radar-label-meta" x={label.x} y={label.y + 14} textAnchor="middle" fontSize="14">{kind === "none" ? status(d) : `${value.text} · ${status(d)}`}</text>
               </g>
             </g>;
@@ -101,8 +108,7 @@ export default function SkillRadar({ dimensions, items = [], initialRequirementI
     </div>
     <p className="mt-3 text-sm font-medium text-slate-700">{scale.label}</p>
     <details className="text-sm leading-6 text-slate-600"><summary className="w-fit cursor-pointer py-2 text-brand-hover">计量详情</summary><p>{supportScaleNote(scale)}</p></details>
-    {scale.mode === "raw" && <p role="status" className="text-sm text-amber-900">{scale.reason}</p>}
-        <div className="flex flex-wrap gap-2" aria-label="选择岗位要求">{dimensions.map((d, index) => <button key={d.requirementId} type="button" aria-pressed={dimension.requirementId === d.requirementId} aria-controls={mode === "full" ? detailId : undefined} className={`min-h-11 max-w-full break-words rounded-lg border px-3 py-2 text-left text-xs transition-colors ${dimension.requirementId === d.requirementId ? "border-brand-border bg-brand-primary font-medium text-white shadow-sm" : "border-slate-200 bg-white text-slate-600 hover:border-brand-line hover:bg-brand-surface"}`} onClick={() => selectRequirement(d.requirementId)}><span className="mr-2 opacity-70">{String(index + 1).padStart(2, "0")}</span>{labels.get(d.requirementId)?.label}</button>)}</div>
+        <div className="flex flex-wrap gap-2" aria-label="选择岗位要求">{dimensions.map((d, index) => <button key={d.requirementId} type="button" aria-pressed={dimension.requirementId === d.requirementId} aria-controls={mode === "full" ? detailId : undefined} className={`min-h-11 max-w-full break-words rounded-lg border px-3 py-2 text-left text-xs transition-colors ${dimension.requirementId === d.requirementId ? "border-brand-border bg-brand-primary font-medium text-white shadow-sm" : "border-slate-200 bg-white text-slate-700 hover:border-brand-line hover:bg-brand-surface"}`} onClick={() => selectRequirement(d.requirementId)}><span className={dimension.requirementId === d.requirementId ? "mr-2 text-slate-200" : "mr-2 text-slate-600"}>{String(index + 1).padStart(2, "0")}</span>{labels.get(d.requirementId)?.label}</button>)}</div>
     <div className="mt-4 grid items-start gap-5 xl:grid-cols-[minmax(460px,0.95fr)_minmax(0,1.05fr)]">
       <div className="min-w-0 rounded-xl border border-slate-100 bg-slate-50/60 p-3 sm:p-4">
 

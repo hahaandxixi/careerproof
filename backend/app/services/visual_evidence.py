@@ -22,7 +22,7 @@ from app.models.enums import TaskStatus, UserRole
 from app.models.identity import StudentProfile, User
 from app.models.portfolio import Project, ProjectVersion
 from app.schemas.visual import VisualResponse, VisualReviewView
-from app.services.analysis import _daily_ai_budget
+from app.services.analysis import _daily_ai_budget, record_interrupted_usage
 from app.tools.credential_redaction import redact_credential_values
 from app.tools.storage import LocalStorage
 
@@ -203,14 +203,41 @@ async def observe_image(session, version_id, request, user):
     provider = None
     observations = None
     failure_kind = None
+    # The budget check locks the owner's user row; release it before the image
+    # leaves the machine so a slow vision call never holds a pooled connection.
+    await session.commit()
+    interrupted: BaseException | None = None
     try:
-        async with asyncio.timeout(settings.ai_workflow_timeout_seconds), _model_semaphore():
-            # Account-budget and global-model queues can wait after the first
-            # validation. Recheck the actual source before creating a provider;
-            # never spend on bytes from an invalidated queued material version.
-            png = await asyncio.to_thread(safe_png, row)
-            provider = get_vision_provider()
-            observations = validate_observations(await provider.observe(png))
+        try:
+            async with asyncio.timeout(settings.ai_workflow_timeout_seconds), _model_semaphore():
+                # Account-budget and global-model queues can wait after the first
+                # validation. Recheck the actual source before creating a provider;
+                # never spend on bytes from an invalidated queued material version.
+                png = await asyncio.to_thread(safe_png, row)
+                provider = get_vision_provider()
+                observations = validate_observations(await provider.observe(png))
+        except BaseException as exc:  # CancelledError is not Exception
+            if not isinstance(exc, Exception):
+                interrupted = exc
+            raise
+        finally:
+            if interrupted is not None and provider is not None:
+                # A cancellation skips the handlers below. Record the paid attempt
+                # under its own task type so it can never shadow a saved
+                # observation as the latest review for this image version.
+                await record_interrupted_usage(
+                    created_by=user.id,
+                    task_type="visual_review_interrupted",
+                    provider_name=provider.name,
+                    model=provider.model,
+                    usage=provider.combined_usage(),
+                    snapshot={
+                        "projectVersionId": str(version_id),
+                        "sourceHash": row.content_hash,
+                        "promptVersion": VISION_PROMPT_VERSION,
+                    },
+                    current_step="图片观察请求已取消",
+                )
     except AppError:
         if provider is None:
             # Source rejection precedes provider creation: no paid attempt,

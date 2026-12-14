@@ -36,7 +36,7 @@ from app.services.portfolio import (
     execute_resume_parse_task,
 )
 from app.services.retrieval import search_owned_chunks
-from app.services.task_runner import FastAPIBackgroundTaskRunner
+from app.services.task_runner import FastAPIBackgroundTaskRunner, TaskSubmissionService
 
 router = APIRouter()
 resume_upload_form = authenticated_upload(ResumeUploadForm, lambda: RESUME_MAX_BYTES)
@@ -145,6 +145,32 @@ async def upload_resume(
     session: AsyncSession = Depends(get_session),
     form: ResumeUploadForm = Depends(resume_upload_form),
 ) -> ApiResponse[ResumeUploadData]:
+    return await _accept_resume_upload(background_tasks, current_user, session, form)
+
+
+@router.post(
+    "/resumes/{resume_id}/versions",
+    response_model=ApiResponse[ResumeUploadData],
+    status_code=202,
+    openapi_extra=multipart_body(ResumeUploadForm),
+)
+async def upload_resume_version(
+    resume_id: UUID,
+    background_tasks: BackgroundTasks,
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+    form: ResumeUploadForm = Depends(resume_upload_form),
+) -> ApiResponse[ResumeUploadData]:
+    return await _accept_resume_upload(background_tasks, current_user, session, form, resume_id)
+
+
+async def _accept_resume_upload(
+    background_tasks: BackgroundTasks,
+    current_user: User,
+    session: AsyncSession,
+    form: ResumeUploadForm,
+    resume_id: UUID | None = None,
+) -> ApiResponse[ResumeUploadData]:
     file = form.file
     content = await file.read(RESUME_MAX_BYTES + 1)
     accepted = await PortfolioService(session).create_resume_upload(
@@ -154,8 +180,9 @@ async def upload_resume(
         content=content,
         current_user=current_user,
         request_id=form.request_id,
+        resume_id=resume_id,
     )
-    FastAPIBackgroundTaskRunner().submit(
+    TaskSubmissionService(FastAPIBackgroundTaskRunner()).submit(
         background_tasks,
         execute_resume_parse_task,
         accepted.task_id,
@@ -200,7 +227,7 @@ async def upload_project_version(
         material_role=form.material_role,
     )
     if created:
-        FastAPIBackgroundTaskRunner().submit(
+        TaskSubmissionService(FastAPIBackgroundTaskRunner()).submit(
             background_tasks,
             execute_project_scan_task,
             accepted.task_id,

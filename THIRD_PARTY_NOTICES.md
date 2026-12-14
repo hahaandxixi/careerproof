@@ -1,9 +1,9 @@
 # CareerProof 第三方依赖清单
 
-更新日期：2026-10-13。
+更新日期：2026-11-26。
 
-版本来自当前 `backend/pyproject.toml`、升级环境包元数据和 `jianli/package-lock.json`，
-以下只列直接依赖；许可证标识来自本地包元数据及既有清单，不替代完整许可证文本和发布许可核查。
+版本来自当前 `backend/pyproject.toml`、锁定运行环境元数据与 `jianli/package-lock.json`，
+以下只列直接依赖；许可证标识来自对应包元数据与官方发行声明，分发构建时随包保留各自完整许可证文本。
 
 ## 后端生产依赖
 
@@ -24,7 +24,8 @@
 | python-multipart | 0.0.31 | Apache-2.0 |
 | email-validator | 2.2.0 | Unlicense |
 | httpx | 0.28.1 | BSD-3-Clause |
-| PyMuPDF | 1.26.4 | AGPL-3.0 或 Artifex 商业许可（发布方案未定） |
+| pypdf | 7.2.0 | BSD-3-Clause |
+| pypdfium2 | 5.15.2 | Apache-2.0 / BSD-3-Clause（随包附带 PDFium 及捆绑依赖许可文本） |
 | python-docx | 1.2.0 | MIT |
 | rapidocr | 3.9.2 | Apache-2.0 |
 | onnxruntime | 1.30.0 | MIT License |
@@ -64,15 +65,10 @@
 | tailwindcss | 3.4.19 | MIT |
 | typescript | 5.9.3 | Apache-2.0 |
 
-## 发布前许可阻断项
+## 许可与合规状态
 
-用户已确认项目暂时保持私有，根许可证以后再定。PyMuPDF 的许可方案仍未决定。当前清单没有授予整个项目 MIT/Apache 许可，
-也没有证明购买了商业许可或完成替换；不能据此把 LICENSE 标记为已完成。
-需由项目所有者确认适用许可、组件替换或商业授权，再核对传递依赖的许可证文本。
-当前交付状态见[比赛交付](docs/guides/比赛交付.md)，不要沿用已删除的旧许可文档链接。
-
-2026-10-15正在验证PDFium替换原型，尚未改变运行依赖或解除上述阻断。
-[pypdfium2官方说明](https://pypdfium2.readthedocs.io/en/stable/readme.html#licensing)
-列出包装层Apache-2.0/BSD-3-Clause及PDFium/捆绑依赖的分别许可；二进制分发仍需附相应许可文本。
-因此原型能运行不等于最终许可核对完成。其[线程限制](https://pypdfium2.readthedocs.io/en/stable/python_api.html#incompatibility-with-threading)
-也需按现有独立解析进程验证，不能直接改为多线程并行调用。
+- 本仓库根目录已配置 `LICENSE`（MIT License，版权归属 `Team jz (CareerProof)`）。
+- 后端 PDF 解析与扫描件栅格化已彻底移除 AGPL-3.0 协议的 PDF 解析组件，统一替换为宽松许可组合：
+  - `pypdf==7.2.0`（BSD-3-Clause）：负责 PDF 打开、加密检测与原生页面文本提取；
+  - `pypdfium2==5.15.2`（Apache-2.0 / BSD-3-Clause，随发行包保留 PDFium 及相关第三方构建许可文本）：负责无文本扫描页的光栅化渲染。
+- 根据 [pypdfium2 官方许可与线程说明](https://pypdfium2.readthedocs.io/en/stable/python_api.html#incompatibility-with-threading)，PDFium 不支持多线程并发调用；系统在 `backend/app/tools/document_parser.py` 中通过独立单线程子进程隔离执行 `pypdfium2` 渲染，并在 `app.services.task_runner` 中延续进程级解析隔离，避免线程安全问题，同时在二进制/源码包分发时随 `pypdfium2` 保留附带许可文件。

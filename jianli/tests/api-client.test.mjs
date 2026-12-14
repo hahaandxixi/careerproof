@@ -4,6 +4,126 @@ import { api, ApiError, errorMessage, request } from "../src/lib/api/client.ts";
 
 const envelope = (data, status = 200, message = "success") => new Response(JSON.stringify({ code: status === 200 ? 0 : status, message, data, requestId: "test-request" }), { status, headers: { "Content-Type": "application/json" } });
 
+test("account changes clear cached lists and bar stale reads from repopulating the new account", async t => {
+  const { api, setApiSessionUser, bindApiSession } = await import("../src/lib/api/client.ts?account-cache");
+  const originalFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = originalFetch; });
+  const operations = [api.listResumes, api.listProjects, api.listReports];
+  const calls = [];
+  let currentAccount = "A";
+  let finishOldRead;
+  globalThis.fetch = async (url, { signal }) => {
+    calls.push([currentAccount, url]);
+    if (currentAccount === "A" && url.includes("includeArchived=true")) {
+      return new Promise(resolve => { finishOldRead = () => {
+        assert.equal(signal.aborted, true);
+        resolve(envelope("A"));
+      }; });
+    }
+    return envelope(currentAccount);
+  };
+
+  setApiSessionUser("A");
+  const { assertCurrent: assertOriginal } = bindApiSession("A", "student");
+  assert.deepEqual(await Promise.all(operations.map(list => list())), ["A", "A", "A"]);
+  assert.deepEqual(await Promise.all(operations.map(list => list())), ["A", "A", "A"]);
+  assert.equal(calls.length, 3, "same-account reads use their own list cache");
+  const stale = api.listResumes(true);
+  currentAccount = "B";
+  setApiSessionUser("B");
+  assert.throws(assertOriginal, { status: 409 });
+  assert.deepEqual(await Promise.all(operations.map(list => list())), ["B", "B", "B"]);
+  assert.equal(await api.listResumes(true), "B");
+  const rejection = assert.rejects(stale, { status: 409 });
+  finishOldRead();
+  await rejection;
+  assert.equal(await api.listResumes(true), "B");
+
+  currentAccount = null;
+  setApiSessionUser(null);
+  assert.equal(await api.listProjects(), null);
+  await assert.rejects(api.createProject({ name: "sample", description: "" }), { status: 401 });
+  setApiSessionUser("A");
+  assert.throws(assertOriginal, { status: 409 }, "returning to A does not revive the previous import");
+});
+
+test("a pending 401 cannot replay its write after an account switch during refresh", async t => {
+  const { api, setApiSessionUser } = await import("../src/lib/api/client.ts?write-account-switch");
+  const originalFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = originalFetch; });
+  let announceRefresh, finishRefresh;
+  const refreshing = new Promise(resolve => { announceRefresh = resolve; });
+  let writes = 0;
+  setApiSessionUser("A");
+  globalThis.fetch = async (url, { method }) => {
+    if (url.endsWith("/auth/refresh")) {
+      return new Promise(resolve => { finishRefresh = resolve; announceRefresh(); });
+    }
+    assert.ok(url.endsWith("/projects"));
+    assert.equal(method, "POST");
+    writes++;
+    return envelope(null, 401);
+  };
+  const pending = api.createProject({ name: "sample", description: "" });
+  const rejection = assert.rejects(pending, { status: 409 });
+  await refreshing;
+  setApiSessionUser("B");
+  finishRefresh(envelope({}));
+  await rejection;
+  assert.equal(writes, 1);
+});
+
+test("public discovery can finish loading while the account is first confirmed", async t => {
+  const { api, setApiSessionUser } = await import("../src/lib/api/client.ts?public-account-load");
+  const originalFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = originalFetch; });
+  let finish;
+  globalThis.fetch = () => new Promise(resolve => { finish = resolve; });
+  const jobs = api.listJobs();
+  setApiSessionUser("student");
+  finish(envelope({ items: [{ id: "public-job" }] }));
+  assert.deepEqual(await jobs, { items: [{ id: "public-job" }] });
+});
+
+test("401 retry verifies the cookie user before replaying an account-bound write", async t => {
+  const { api, setApiSessionUser } = await import("../src/lib/api/client.ts?write-cookie-check");
+  const originalFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = originalFetch; });
+  let cookieUser = "A";
+  let writes = 0;
+  globalThis.fetch = async url => {
+    if (url.endsWith("/auth/refresh")) return envelope({});
+    if (url.endsWith("/users/me")) return envelope({ id: cookieUser });
+    assert.ok(url.endsWith("/projects"));
+    return ++writes === 2 ? envelope({ id: "project" }) : envelope(null, 401);
+  };
+  setApiSessionUser("A");
+  assert.deepEqual(await api.createProject({ name: "same user", description: "" }), { id: "project" });
+  cookieUser = "B";
+  await assert.rejects(api.createProject({ name: "changed user", description: "" }), { status: 409 });
+  assert.equal(writes, 3);
+});
+
+test("an account change after refresh confirmation still prevents replaying a write", async t => {
+  const { api, setApiSessionUser } = await import("../src/lib/api/client.ts?post-refresh-cookie-check");
+  const originalFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = originalFetch; });
+  let reads = 0, writes = 0;
+  globalThis.fetch = async url => {
+    if (url.endsWith("/auth/refresh")) return envelope({});
+    if (url.endsWith("/users/me")) return envelope({ id: ++reads === 1 ? "A" : "B" });
+    assert.ok(url.endsWith("/projects"));
+    writes++;
+    return envelope(null, 401);
+  };
+  setApiSessionUser("A");
+  await assert.rejects(api.createProject({ name: "original write", description: "" }), {
+    status: 409, message: "登录账号已切换，请刷新页面后重试",
+  });
+  assert.equal(reads, 2);
+  assert.equal(writes, 1);
+});
+
 test("application creation transmits the viewed review revision and consent in one request",async()=>{
  const original=globalThis.fetch;let calls=0;
  globalThis.fetch=async(url,init)=>{calls++;assert.ok(url.endsWith('/applications'));assert.equal(init.method,'POST');assert.deepEqual(JSON.parse(init.body),{reportId:'r',shareConsent:true,expectedReviewRevision:7});return envelope({id:'a'});};
@@ -19,6 +139,18 @@ test("authorized resume download preserves binary bytes and filename after sessi
     return calls===1?envelope(null,401):new Response(new Uint8Array([0,255,13,10]),{headers:{"Content-Disposition":"attachment; filename*=UTF-8''%E7%AE%80%E5%8E%86.pdf","Content-Type":"application/pdf"}});
   };
   try{const result=await api.downloadApplicationResume("synthetic");assert.equal(result.filename,"简历.pdf");assert.deepEqual([...new Uint8Array(await result.blob.arrayBuffer())],[0,255,13,10]);assert.equal(calls,2);}finally{globalThis.fetch=original;}
+});
+
+test("authorized resume download sanitizes a historical filename and preserves its bytes", async t => {
+  const original = globalThis.fetch;
+  t.after(() => { globalThis.fetch = original; });
+  const filename = encodeURIComponent("演示学生（合成演示）.pdf");
+  globalThis.fetch = async () => new Response(new Uint8Array([0, 255, 13, 10]), {
+    headers: { "Content-Disposition": `attachment; filename*=UTF-8''${filename}` },
+  });
+  const result = await api.downloadApplicationResume("synthetic");
+  assert.equal(result.filename, "林知远.pdf");
+  assert.deepEqual([...new Uint8Array(await result.blob.arrayBuffer())], [0, 255, 13, 10]);
 });
 
 test("refresh server failure is not classified as an expired session", async () => {
@@ -276,4 +408,18 @@ test("human reply sends frozen report references with its text", async () => {
       references: [{ requirementId: "requirement-1", citationIds: ["R1-E1"] }],
     });
   } finally { globalThis.fetch = original; }
+});
+
+test("product assistant posts one consented question without the conversation or report", async t => {
+  const oldFetch = globalThis.fetch;
+  t.after(()=>{globalThis.fetch=oldFetch;});
+  const calls=[];
+  globalThis.fetch=async (url, init) => {
+    calls.push([new URL(url,"http://localhost").pathname, init.method, JSON.parse(init.body)]);
+    return envelope({answer:"查看匹配报告"});
+  };
+  assert.deepEqual(await api.askProductAssistant("介绍一下职证",true),{answer:"查看匹配报告"});
+  assert.equal(calls.length,1);
+  assert.match(calls[0][0], /\/assistant\/answer$/);
+  assert.deepEqual(calls[0].slice(1),["POST",{question:"介绍一下职证",externalAiConsent:true}]);
 });

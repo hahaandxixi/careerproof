@@ -25,7 +25,7 @@ export function createReportReviewSession(reportId: string, api: {
     const report = await api.get(reportId);
     if (!current(ticket)) return null;
     if (report.id !== reportId) throw Object.assign(new Error("报告身份不匹配，请重新打开报告。"), { status: 403 });
-    return report;
+    return { ...report, materials: (report.materials ?? []).filter(material => material != null) };
   }
   function accessFailure(error: unknown) {
     update({ report: null, error: api.errorMessage(error), issues: {}, needsSync: false });

@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import Field
+from pydantic import Field, StringConstraints
 
 from app.models.enums import TaskStatus
 from app.schemas.common import APIModel
@@ -104,5 +104,5 @@ class ProjectFileView(APIModel):
 class ProjectFilePreview(APIModel):
     id: UUID
     relative_path: str
-    content: str
+    content: Annotated[str, StringConstraints(strip_whitespace=False)]
     project_version_id: UUID

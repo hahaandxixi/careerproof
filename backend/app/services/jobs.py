@@ -41,21 +41,13 @@ class JobService:
         ):
             raise AppError("只有企业用户可以管理岗位", code=4033, status_code=403)
         admin = bool(mine and current_user and current_user.role == UserRole.ADMIN)
-        rows, total = await self.jobs.list(
+        rows, total, page = await self.jobs.list(
             page=page,
             page_size=page_size,
             manager_id=current_user.id if mine and not admin else None,
             include_all=admin,
             **filters,
         )
-        last_page = max(1, (total + page_size - 1) // page_size)
-        if page > last_page:
-            page = last_page
-            rows, total = await self.jobs.list(
-                page=page, page_size=page_size,
-                manager_id=current_user.id if mine and not admin else None,
-                include_all=admin, **filters,
-            )
         # One aggregate over this authorized page; public listings expose no
         # candidate counts and no per-job candidate-query N+1 is introduced.
         application_counts = {}

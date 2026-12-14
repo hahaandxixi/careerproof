@@ -2,6 +2,7 @@ import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import httpx
@@ -120,6 +121,130 @@ async def test_history_query_excludes_other_owner_and_future_report(jobs_db):  #
             assert missing_item["requirementChanged"] is True
             assert missing_item["previousRequirement"] is None
             assert missing_item["savedAiLevel"] is None and not missing_item["previousEvidence"]
+
+
+@pytest.mark.parametrize(
+    ("current_keys", "expected_changed"),
+    [
+        pytest.param(("a", "b"), False, id="same"),
+        pytest.param(("b", "a"), False, id="reorder"),
+        pytest.param(("a",), True, id="remove"),
+        pytest.param(("a", "b", "c"), True, id="add"),
+        pytest.param(("modified_a", "b"), True, id="modify"),
+    ],
+)
+async def test_planning_hint_compares_frozen_requirements(current_keys, expected_changed):
+    requirements = {
+        key: {"id": str(uuid4()), "title": key, "skill": key, "weight": 3, "isRequired": True}
+        for key in ("a", "b", "c")
+    }
+    requirements["modified_a"] = {**requirements["a"], "weight": 5}
+    now = datetime.now(UTC)
+    report = SimpleNamespace(
+        id=uuid4(),
+        created_at=now - timedelta(days=1),
+        job_snapshot={"requirements": [requirements["a"], requirements["b"]]},
+        materials_snapshot=[],
+        analysis_metadata={},
+    )
+    task = SimpleNamespace(
+        created_by=uuid4(),
+        created_at=now,
+        input_snapshot={
+            "jobId": str(uuid4()),
+            "job": {"requirements": [requirements[key] for key in current_keys]},
+            "materials": [],
+            "externalAiConsent": True,
+            "usePreviousReport": True,
+            "previousReportId": str(report.id),
+        },
+    )
+    read_session_context = AsyncMock()
+    read_session_context.__aenter__.return_value.scalar.return_value = None
+    read = await prepare_history_tool(
+        SimpleNamespace(scalar=AsyncMock(return_value=report)),
+        task,
+        task.input_snapshot["job"]["requirements"],
+        session_factory=lambda: read_session_context,
+    )
+
+    assert read.planning_hint["requirementsChanged"] is expected_changed
+    if current_keys == ("a",):
+        assert (await read(requirements["a"]["id"]))["requirementChanged"] is False
+        with pytest.raises(ValueError, match="unknown current requirement"):
+            await read(requirements["b"]["id"])
+
+
+@pytest.mark.parametrize(
+    ("previous_keys", "current_keys", "expected_changed"),
+    [
+        pytest.param(("resume", "a", "b"), ("resume", "b", "a"), False, id="reorder"),
+        pytest.param(
+            ("resume", "a", "b"), ("resume", "b", "a2"), True, id="same-content-new-version",
+        ),
+        pytest.param(("resume", "a"), ("resume", "a_copy"), True, id="same-content-different-id"),
+        pytest.param(("resume", "a", "b"), ("resume", "a"), True, id="remove"),
+        pytest.param(("resume", "a"), ("resume", "a", "b"), True, id="add"),
+        pytest.param(
+            ("resume", "a", "b", "a"), ("resume", "a", "b", "b"), True, id="different-counts",
+        ),
+        pytest.param(
+            ("resume", "legacy", "b"), ("resume", "b", "legacy"), False, id="legacy-reorder",
+        ),
+        pytest.param(
+            ("resume", "legacy", "b"), ("resume", "b", "a"), True, id="legacy-missing-role",
+        ),
+        pytest.param(None, None, False, id="empty-legacy-snapshots"),
+        pytest.param((), ("resume",), True, id="no-previous-materials"),
+    ],
+)
+async def test_planning_hint_compares_frozen_materials(
+    previous_keys, current_keys, expected_changed,
+):
+    def snapshot(kind, title, content_hash):
+        return {
+            "kind": kind,
+            "id": str(uuid4()),
+            "title": title,
+            "versionNumber": 1,
+            "contentHash": content_hash * 64,
+        }
+
+    materials = {
+        "resume": snapshot("resume", "简历", "a"),
+        "a": {**snapshot("project", "项目甲", "b"), "materialRole": "portfolio"},
+        "b": {**snapshot("project", "项目乙", "c"), "materialRole": "reference"},
+    }
+    materials["a2"] = {**materials["a"], "id": str(uuid4()), "versionNumber": 2}
+    materials["a_copy"] = {**materials["a"], "id": str(uuid4())}
+    materials["legacy"] = {
+        key: value for key, value in materials["a"].items() if key != "materialRole"
+    }
+    now = datetime.now(UTC)
+    report = SimpleNamespace(
+        id=uuid4(),
+        created_at=now - timedelta(days=1),
+        job_snapshot={},
+        materials_snapshot=(
+            [materials[key] for key in previous_keys] if previous_keys is not None else None
+        ),
+        analysis_metadata={},
+    )
+    task = SimpleNamespace(
+        created_by=uuid4(),
+        created_at=now,
+        input_snapshot={"jobId": str(uuid4()), "previousReportId": str(report.id)},
+    )
+    if current_keys is not None:
+        task.input_snapshot["materials"] = [materials[key] for key in current_keys]
+    read = await prepare_history_tool(
+        SimpleNamespace(scalar=AsyncMock(return_value=report)),
+        task,
+        [],
+        session_factory=None,
+    )
+
+    assert read.planning_hint["materialsChanged"] is expected_changed
 
 
 def test_cache_key_separates_history_consent_and_frozen_source():

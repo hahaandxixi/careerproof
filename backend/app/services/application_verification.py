@@ -130,7 +130,9 @@ def _source_entries(item):
             file_path=e.get("filePath", ""),
             line_start=e.get("lineStart", 1),
             line_end=e.get("lineEnd", 1),
-            context_complete=e.get("contextComplete", False),
+            context_complete=e.get("contextComplete", e.get("context_complete", False)),
+            unit_complete=e.get("unitComplete", e.get("unit_complete", False)),
+            truncated_lines=e.get("truncatedLines", e.get("truncated_lines", 0)),
             function_line_start=e.get("functionLineStart"),
             function_line_end=e.get("functionLineEnd"),
             source_line_count=e.get("sourceLineCount"),
@@ -201,6 +203,8 @@ def _verification_input(report_snapshot: dict, job_context: dict) -> dict:
                     "snippet",
                     "contextComplete",
                     "contextNote",
+                    "unitComplete",
+                    "truncatedLines",
                     "functionLineStart",
                         "functionLineEnd",
                         "sourceLineCount",
@@ -534,7 +538,7 @@ async def persist_verification_usage(session_factory, task_id: UUID, run_token: 
     async with session_factory() as session:
         statement = (
             pg_insert(AiUsageLog)
-            if session.bind.dialect.name == "postgresql"
+            if session.get_bind().dialect.name == "postgresql"
             else sqlite_insert(AiUsageLog)
         )
         for record in pending:

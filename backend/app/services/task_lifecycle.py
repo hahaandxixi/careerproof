@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 from sqlalchemy import and_, case, or_, update
+from sqlalchemy import event as sa_event
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,8 +18,32 @@ from app.models.analysis import AnalysisTask
 from app.models.enums import TaskStatus
 from app.models.identity import User
 from app.models.portfolio import ProjectVersion, ResumeVersion
+from app.services.task_events import publish_task_event
 
 logger = logging.getLogger(__name__)
+
+
+def _publish_after_commit(session: AsyncSession, task_id: UUID) -> None:
+    """Wake subscribers only once the caller's transaction has committed.
+
+    ``finish_task`` deliberately does not commit: the business result is saved
+    in the same transaction. Publishing before that commit wakes a stream that
+    then re-reads the pre-commit state and renders a stale frame. Registering on
+    the session's ``after_commit`` makes the wake-up follow the durability
+    point exactly once. Sessions without an ORM commit hook (lightweight test
+    doubles) publish immediately so lifecycle behaviour stays observable.
+    """
+    sync_session = getattr(session, "sync_session", None)
+    if sync_session is None:
+        publish_task_event(task_id)
+        return
+
+    def _after_commit(_session) -> None:
+        publish_task_event(task_id)
+
+    # ``once=True`` detaches the listener after it fires; a rolled-back session
+    # simply never publishes, which is the correct outcome for a lost lease.
+    sa_event.listen(sync_session, "after_commit", _after_commit, once=True)
 
 
 async def claim_task(session: AsyncSession, task_id: UUID, *, step: str) -> UUID | None:
@@ -40,7 +65,11 @@ async def claim_task(session: AsyncSession, task_id: UUID, *, step: str) -> UUID
         )
     )
     await session.commit()
-    return token if result.rowcount == 1 else None
+    if result.rowcount != 1:
+        return None
+    # Committed above: subscribers read RUNNING from their own session.
+    publish_task_event(task_id)
+    return token
 
 
 async def finish_task(
@@ -71,7 +100,12 @@ async def finish_task(
             run_token=None,
         )
     )
-    return result.rowcount == 1
+    if result.rowcount != 1:
+        return False
+    # Wake-up follows this transaction's commit, never precedes it: a reader
+    # woken now would see the RUNNING row the caller is about to replace.
+    _publish_after_commit(session, task_id)
+    return True
 
 
 async def update_task_progress(
@@ -94,7 +128,10 @@ async def update_task_progress(
         .values(progress=progress, current_step=step, heartbeat_at=datetime.now(UTC))
     )
     await session.commit()
-    return result.rowcount == 1
+    if result.rowcount != 1:
+        return False
+    publish_task_event(task_id)
+    return True
 
 
 async def heartbeat_task(task_id: UUID, token: UUID, session_factory) -> None:
@@ -220,4 +257,7 @@ async def recover_interrupted_tasks(session_factory) -> int:
                 .values(analysis_status="failed")
             )
         await session.commit()
+        for task_id in ids:
+            # Recovered tasks became FAILED; wake any stream still watching them.
+            publish_task_event(task_id)
         return len(ids)

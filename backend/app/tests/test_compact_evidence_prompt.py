@@ -111,7 +111,8 @@ def test_unevidenced_policy_allows_only_current_reference_citations(context):
 
 
 def test_correction_feedback_names_requirement_without_relaxing_guard(context, previous):
-    context = context.model_copy(update={"verdict": "gap"})
+    # One direct fragment only: retrieval candidates stay citable for a gap.
+    context = context.model_copy(update={"verdict": "gap", "evidence": context.evidence[:1]})
     with pytest.raises(ValueError, match="personal evidence for an unevidenced") as error:
         validate_grounded_analysis([context], previous)
     assert f"requirement_id={context.requirement_id}" in str(error.value)

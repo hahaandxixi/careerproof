@@ -289,7 +289,9 @@ test("action panel has no duplicate evidence shortcut; the article owns a single
   assert.ok(!html.includes("核对具体证据"));
  }
  const detail=readFileSync(path.join(SRC,"components/ReportDetail.tsx"),"utf8");
- assert.equal(count(detail,"<ReportSourcePanel "),1);
+ const reading=readFileSync(path.join(SRC,"components/ReportRequirementReading.tsx"),"utf8");
+ assert.equal(count(detail,"<ReportRequirementReading "),1);
+ assert.equal(count(reading,"<ReportSourcePanel "),1);
  assert.ok(!detail.includes("查看 {item.evidenceList.length} 条来源证据"));
  const entry=item("source","supported",{evidenceList:[{citationId:"S1",filePath:"app.py",lineStart:4,lineEnd:5,snippet:"saved-source",contextComplete:true}]});
  const html=renderToStaticMarkup(React.createElement(SourcePanel,{report:report([entry]),item:entry}));

@@ -20,8 +20,6 @@ def data(response):
 
 
 async def seed_jobs(owner_id):
-    if settings.app_env != "development":
-        raise RuntimeError("Demo seed is restricted to development")
     validate_local_url(settings.database_url)
     engine = create_async_engine(settings.database_url, hide_parameters=True)
     try:
@@ -32,8 +30,10 @@ async def seed_jobs(owner_id):
 
 
 def seed():
+    if settings.app_env != "development":
+        raise RuntimeError("Demo seed is restricted to development")
     accounts = get_demo_credentials_pair()
-    for role, name in (("student", "演示学生"), ("enterprise", "演示企业")):
+    for role, name in (("student", "林知远"), ("enterprise", "云栈科技")):
         with httpx.Client(base_url=BASE, timeout=30, trust_env=False) as client:
             credentials = accounts[role]
             registered = client.post(

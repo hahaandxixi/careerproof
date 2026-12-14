@@ -36,8 +36,13 @@ SKILL_KEYWORDS: dict[str, tuple[str, ...]] = {
 EMAIL_PATTERN = re.compile(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}")
 PHONE_PATTERN = re.compile(r"(?<!\d)1[3-9]\d{9}(?!\d)")
 NEGATION_PATTERN = re.compile(
-    r"(?:(?:没有|暂无|无|未|不)(?:实际)?(?:使用|接触|学习|掌握|了解|熟悉)?过?|no|without)\s*$",
+    r"(?:(?:没有|暂无|无|未|不|没|从未)(?:实际)?(?:会|使用|用|接触|学习|学|掌握|了解|熟悉)?过?"
+    r"|\bno|\bwithout)\s*$",
     re.I,
+)
+NEGATED_AFTER = re.compile(
+    r"^\s*(?:方面)?(?:没有|没|从未|未曾|不|毫无|暂无|无)(?:任何|相关|实际)?"
+    r"(?:经验|实践|用过|使用过|接触过|学过|学习过|了解|熟悉|掌握|会(?:[。，；\s]|$))"
 )
 
 
@@ -74,6 +79,7 @@ def parse_resume(text: str) -> list[SkillClaim]:
                     if not NEGATION_PATTERN.search(
                         lower[max(0, candidate.start() - 12) : candidate.start()]
                     )
+                    and not NEGATED_AFTER.search(lower[candidate.end() : candidate.end() + 16])
                 ),
                 None,
             )

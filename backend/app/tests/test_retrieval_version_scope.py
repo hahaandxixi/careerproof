@@ -29,6 +29,7 @@ from sqlalchemy import event
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core.database import Base
+from app.core.exceptions import AppError
 from app.models.identity import StudentProfile, User
 from app.models.portfolio import (
     Project,
@@ -229,6 +230,7 @@ async def material_topology():
         )
         session.add(other_project_version)
         await session.flush()
+        ids["ownerB_project_version"] = other_project_version.id
         other_file = ProjectFile(
             project_version_id=other_project_version.id,
             relative_path="b.py",
@@ -356,14 +358,12 @@ async def test_other_owner_cannot_be_selected_even_with_its_version_id(
     material_topology,
 ):
     """Owner check happens before version scope, so a foreign version id is refused."""
-    from app.core.exceptions import AppError
-
     ids = material_topology["ids"]
     async with material_topology["factory"]() as session:
         request = MatchCreate(
             job_id=ids["job_id"],
             resume_version_id=UUID(str(ids["resume_version_v1"])),
-            project_version_ids=[ids["ownerB_project_file"]],
+            project_version_ids=[ids["ownerB_project_version"]],
             external_ai_consent=False,
         )
         with pytest.raises(AppError) as error:
@@ -402,3 +402,42 @@ async def test_selection_scope_is_identical_before_and_after_candidate_generatio
     }, "both explicitly chosen versions must survive, and nothing else may be added"
     snapshot_versions = {snapshot["id"] for snapshot in materials.snapshots}
     assert str(ids["resume_version_v1"]) in snapshot_versions
+
+
+@pytest.mark.parametrize(
+    ("version_keys", "expected_reads"),
+    [
+        ([], 3),
+        (["selected_project_version"], 5),
+        (
+            ["reference_project_version", "unselected_project_version", "selected_project_version"],
+            5,
+        ),
+    ],
+)
+async def test_project_reads_are_batched_and_follow_selection_order(
+    material_topology, version_keys, expected_reads
+):
+    ids = material_topology["ids"]
+    reads = []
+
+    def record_select(_conn, _cursor, statement, _parameters, _context, _many):
+        if statement.lstrip().upper().startswith("SELECT"):
+            reads.append(statement)
+
+    async with material_topology["factory"]() as session:
+        engine = session.get_bind()
+        event.listen(engine, "before_cursor_execute", record_select)
+        try:
+            materials = await resolve_materials(
+                session,
+                _match_request(ids, "resume_version_v1", version_keys),
+                material_topology["owner"],
+            )
+        finally:
+            event.remove(engine, "before_cursor_execute", record_select)
+
+    expected_versions = [str(ids[key]) for key in version_keys]
+    assert [snapshot["id"] for snapshot in materials.snapshots[1:]] == expected_versions
+    assert [file["versionId"] for file in materials.files] == expected_versions
+    assert len(reads) == expected_reads

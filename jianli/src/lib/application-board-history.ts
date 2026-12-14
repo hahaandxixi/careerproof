@@ -9,6 +9,7 @@ export interface ApplicationBoardNavigation {
   page: number;
   filters: ApplicationBoardFilters;
   comparisonIds: string[];
+  pairIds?: string[];
 }
 
 const key = "careerproofApplicationBoard";
@@ -23,6 +24,12 @@ export function readApplicationBoardHistory(historyState: unknown, ownerId: stri
   const valid = saved.version === 1 && saved.ownerId === ownerId && saved.jobId === jobId && !!ownerId;
   const filters = valid ? record(saved.filters) : {};
   const verdict = filters.verdict === "supported" ? "supported_only" : filters.verdict === "gap" ? "needs_material" : filters.verdict;
+  const comparisonIds = valid && Array.isArray(saved.comparisonIds)
+    ? [...new Set(saved.comparisonIds.filter((id): id is string => typeof id === "string" && !!id && id.length <= 100))].slice(0, 4) : [];
+  const pair = saved.pairIds;
+  // An empty slot records that the user must select a replacement after reauthorization.
+  const pairIds = valid && Array.isArray(pair) && pair.length === 2 && (pair[0] === "" || pair[0] !== pair[1])
+    && pair.every(id => id === "" || typeof id === "string" && comparisonIds.includes(id)) ? pair as string[] : undefined;
   return {
     page: valid && Number.isSafeInteger(saved.page) && (saved.page as number) > 0 ? saved.page as number : 1,
     filters: {
@@ -31,8 +38,8 @@ export function readApplicationBoardHistory(historyState: unknown, ownerId: stri
       requirementId: text(filters.requirementId, 100),
       verdict: ["supported_only", "claimed_only", "needs_material", "unsupported"].includes(String(verdict)) ? String(verdict) : "",
     },
-    comparisonIds: valid && Array.isArray(saved.comparisonIds)
-      ? [...new Set(saved.comparisonIds.filter((id): id is string => typeof id === "string" && !!id && id.length <= 100))].slice(0, 4) : [],
+    comparisonIds,
+    ...(pairIds ? { pairIds } : {}),
   };
 }
 

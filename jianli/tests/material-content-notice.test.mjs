@@ -39,6 +39,12 @@ test("real notice renders category and original location without repeating sourc
   assert.ok(!html.includes("aria-live"), "history should not repeatedly announce all matches");
 });
 
+test("a stored resume filename is sanitized in the warning location", () => {
+  const html = render(payload([finding("spam", { path: "演示学生（合成演示）.pdf · 解析段 1（页 2）" })]));
+  assert.match(html, /林知远\.pdf · 解析段 1（页 2） · 第 8 行/);
+  assert.doesNotMatch(html, /演示学生|合成演示/);
+});
+
 test("four categories remain distinct and markup-like filenames are escaped", () => {
   const html = render(payload([
     finding("sexual_solicitation"), finding("abuse_threat"),

@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select
+from sqlalchemy import event, select
 
 from app.models.analysis import AnalysisTask, MatchReport
 from app.models.enums import TaskStatus, UserRole
@@ -23,10 +23,6 @@ from app.tests.test_applications_api import close, setup
 from app.tests.test_evidence_growth import plan
 from app.tests.test_jobs_api import register
 from app.tests.test_real_matching import create_job, match_report, upload_materials
-
-# Fixtures come from the modules that own them; importing the fixture functions
-# directly would shadow the same-named test parameters (F811).
-pytest_plugins = ["app.tests.test_jobs_api", "app.tests.test_real_matching"]
 
 API = "/api/v1"
 
@@ -264,6 +260,49 @@ async def test_job_candidates_page_excludes_withdrawn_and_denies_non_managers(
             await outsider.get(f"{API}/jobs/{job['id']}/applications")
         ).status_code == 404
     finally:
+        await close(hr, student, outsider)
+
+
+async def test_zero_count_skips_application_page_query(jobs_db, tmp_path, monkeypatch):
+    hr, student, outsider, job, rid, _, _, factory = await setup(jobs_db, tmp_path, monkeypatch)
+    engine = factory.kw["bind"].sync_engine
+    application_queries = []
+
+    def record(_conn, _cursor, statement, _parameters, _context, _executemany):
+        sql = " ".join(statement.lower().split())
+        if sql.startswith("select ") and " from applications " in sql:
+            application_queries.append("count" if sql.startswith("select count(") else "page")
+
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        submitted = await student.post(
+            f"{API}/applications", json=await application_payload(student, rid)
+        )
+        assert submitted.status_code == 201, submitted.text
+        application_id = submitted.json()["data"]["id"]
+        for client, path, params, empty_filter, denied_status in (
+            (student, "/applications/mine", {"scope": "product"}, {"view": "action"}, 403),
+            (hr, f"/jobs/{job['id']}/applications", {}, {"status": "replied"}, 404),
+        ):
+            request = {**params, "page": 7, "pageSize": 3}
+            application_queries.clear()
+            filled = await fetch_page(client, path, **request)
+            assert filled["total"] == filled["page"] == 1
+            assert [row["id"] for row in filled["items"]] == [application_id]
+            assert application_queries == ["count", "page"]
+
+            application_queries.clear()
+            empty_request = {**request, **empty_filter}
+            empty = await fetch_page(client, path, **empty_request)
+            assert empty == {"items": [], "total": 0, "page": 1, "pageSize": 3}
+            assert application_queries == ["count"]
+
+            application_queries.clear()
+            denied = await outsider.get(f"{API}{path}", params=empty_request)
+            assert denied.status_code == denied_status, denied.text
+            assert application_queries == []
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
         await close(hr, student, outsider)
 
 

@@ -1,7 +1,9 @@
 import type { CareerPlanResult, JobRecommendation } from "./api/domain.ts";
-import { demoJobAlias, displayJobCompany, displayJobTitle, displayMaterialTitle } from "./demo-display-identity.js";
+import { displayCareerComparisonText as careerComparisonText, displayJobCompany, displayJobTitle, displayMaterialTitle } from "./demo-display-identity.js";
 
-/** Display projection only: preserve saved IDs, versions, evidence and model text. */
+export { careerComparisonText };
+
+/** Project labels and fixture markers in saved prose at render time. */
 export function careerPlanDisplayIdentity(result: CareerPlanResult): CareerPlanResult {
   return {
     ...result,
@@ -14,25 +16,9 @@ export function careerPlanDisplayIdentity(result: CareerPlanResult): CareerPlanR
     })),
     changes: result.changes.map(change => ({
       ...change, jobTitle: displayJobTitle(change.jobTitle, change.jobId),
+      detail: careerComparisonText(change.detail, [change]),
     })),
   };
-}
-
-const comparedFixtureTitles: Record<string, readonly [string, string]> = {
-  "f05872f3-1b5f-4bb3-bfcd-9629d170b471": ["数据工程实习生 · 本地合成验收", "本地合成验收"],
-  "6c8ad563-ebf8-427c-b4a3-82905f37dbd0": ["数据工程实习生 · 合成流程验收", "合成流程验收"],
-  "72e49e95-4f27-4412-ac94-f1675a5f8970": ["Django 后端开发 · 本地验收", "本地验收"],
-};
-
-/** Only the recorded fixture titles and their quoted shorthand are aliases. */
-export function careerComparisonText(text: string, jobs: readonly Pick<JobRecommendation, "jobId">[]): string {
-  for (const { jobId } of jobs) {
-    const names = comparedFixtureTitles[jobId];
-    const alias = demoJobAlias(jobId);
-    if (!names || !alias) continue;
-    text = text.replaceAll(names[0], alias.title).replaceAll(`“${names[1]}”`, `“${alias.title}”`);
-  }
-  return text;
 }
 
 export function careerPlanConfigurationBlocked(status: string): boolean {

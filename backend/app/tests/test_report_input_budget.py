@@ -1,5 +1,8 @@
+import hashlib
 import json
+from dataclasses import replace
 from pathlib import Path
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -15,6 +18,34 @@ from app.agents.provider import (
 from app.core.config import settings
 from app.tests.test_ai_evidence_workflow import evidenced_result
 from app.tests.test_deepseek_provider import provider
+from app.tools.code_analyzer import FrozenRetrievalSource, ProjectFileSnapshot
+from app.tools.matcher import RequirementInput, match_candidate
+from app.tools.resume_parser import parse_resume
+
+
+def plannable_result():
+    """A realistic result that still has an open retrieval slot (<3 citations)
+    and an unshown frozen source file so the planning-budget gate exercises."""
+    files = [
+        ProjectFileSnapshot(
+            "app.py",
+            "from fastapi import FastAPI\napp = FastAPI()\n",
+        ),
+        ProjectFileSnapshot(
+            "extra_handler.py",
+            "def format_payload(value):\n    return {'ok': True, 'value': value}\n",
+        ),
+    ]
+    result = match_candidate(
+        [RequirementInput(uuid4(), "有 FastAPI 接口开发实践", "FastAPI", 5)],
+        parse_resume("熟悉 FastAPI"),
+        files,
+    )
+    frozen_extra = FrozenRetrievalSource(
+        files[1],
+        hashlib.sha256(files[1].content.encode("utf-8")).hexdigest(),
+    )
+    return replace(result, retrieval_sources=(frozen_extra,))
 
 
 def answer(context):
@@ -66,7 +97,7 @@ def enable(monkeypatch, instance, limit):
 
 @pytest.mark.asyncio
 async def test_final_report_reservation_skips_planning_without_fake_tool_event(monkeypatch):
-    result = evidenced_result()
+    result = plannable_result()
     context = build_evidence_contexts(result, max_evidence=2)[0]
     calls = []
 
@@ -96,7 +127,7 @@ async def test_final_report_reservation_skips_planning_without_fake_tool_event(m
 
 @pytest.mark.asyncio
 async def test_history_growth_keeps_final_input_and_actual_usage(monkeypatch):
-    result = evidenced_result()
+    result = plannable_result()
     context = build_evidence_contexts(result, max_evidence=2)[0]
     history = {"previousReportId": "synthetic", "explanation": "仅为历史参考。" * 500}
     calls, reads = [], []
@@ -264,7 +295,7 @@ async def test_default_budget_admits_complete_minimum_and_typical_request(
 
 @pytest.mark.asyncio
 async def test_default_workflow_reserves_final_request_before_mock_planning(monkeypatch):
-    result = evidenced_result()
+    result = plannable_result()
     context = build_evidence_contexts(result, max_evidence=2)[0]
     calls = []
 

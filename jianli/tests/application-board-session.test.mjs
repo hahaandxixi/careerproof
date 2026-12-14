@@ -341,6 +341,37 @@ test('late pair opening cannot repopulate hidden or disposed reports; changed fi
   h.session.dispose();h.session.activate();await h.session.refresh();assert.deepEqual(h.state().comparison,[]);
 });
 
+test("filter and tab return both retain only the authorized comparison's original report with fresh metadata", async () => {
+  const invalid = [{ id: "other" }, { status: "withdrawn" }, { jobId: "other-job" }, { reportId: "other-report" }];
+  for (const operation of ["filter", "resume"]) {
+    for (const changed of invalid) {
+      let afterOpen = false;
+      const opened = [];
+      const lookedUp = [];
+      const reports = { a: { id: "report-a" }, b: { id: "report-b" } };
+      const h = setup({
+        list: async () => [{ ...metadata("b"), ...(afterOpen ? { status: "replied", replyText: "new reply" } : {}) }],
+        detail: async id => { lookedUp.push(id); return { ...metadata(id), ...(afterOpen ? changed : {}) }; },
+        open: async id => { opened.push(id); return { ...metadata(id), report: reports[id] }; },
+      });
+      await h.session.selectComparison(["a", "b"]);
+      await h.session.openComparison(["a", "b"]);
+      assert.deepEqual(h.state().comparison.map(row => row.report), [reports.a, reports.b]);
+      afterOpen = true;
+      lookedUp.length = 0;
+      if (operation === "resume") {
+        h.session.suspend();
+        assert.deepEqual((await h.session.resume(["a", "b"])).authorizedIds, ["b"]);
+      } else await h.session.filter();
+      assert.deepEqual(lookedUp, ["a"]);
+      assert.deepEqual(opened, ["a", "b"]);
+      assert.deepEqual(h.state().comparison.map(row => row.id), ["b"]);
+      assert.equal(h.state().comparison[0].report, reports.b);
+      assert.equal(h.state().comparison[0].replyText, "new reply");
+    }
+  }
+});
+
 test("an explicit report target rejects a returned report belonging to another selection", async () => {
   const h = setup({
     open: async () => ({ id: "a", reportId: "wrong", report: { id: "wrong" }, status: "viewed" }),

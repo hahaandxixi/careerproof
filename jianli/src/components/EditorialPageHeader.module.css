@@ -1,0 +1,67 @@
+/* Editorial masthead: paper canvas, four-edge faded micro-grid, serif title. */
+
+.masthead {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  min-width: 0;
+  padding: 8px 0 18px;
+}
+
+:global(.home-v2) .masthead { padding: 16px 0 24px; }
+
+.grid {
+  position: absolute;
+  inset: -6px -10px 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image:
+    linear-gradient(to right, var(--masthead-grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--masthead-grid-line) 1px, transparent 1px);
+  background-size: 44px 44px;
+  background-position: 0 0;
+  -webkit-mask-image: radial-gradient(ellipse 62% 120% at 16% 42%, black 0%, transparent 72%);
+  mask-image: radial-gradient(ellipse 62% 120% at 16% 42%, black 0%, transparent 72%);
+}
+
+.copy { display: grid; gap: 8px; min-width: 0; }
+
+.kicker {
+  color: var(--ink-muted);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  line-height: 1.4;
+}
+
+.title {
+  color: var(--ink-primary);
+  font-family: var(--font-display);
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+  text-wrap: balance;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+:global(.home-v2) .title { font-size: clamp(38px, 4.6vw, 60px); }
+
+.subtitle {
+  max-width: 48ch;
+  color: var(--ink-muted);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.aside {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+

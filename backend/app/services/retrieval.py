@@ -169,7 +169,7 @@ def select_query_engine(
 async def delete_source_chunks(
     session: AsyncSession, source_type: str, source_ids: list[UUID]
 ) -> None:
-    if source_ids and session.bind.dialect.name == "postgresql":
+    if source_ids and session.get_bind().dialect.name == "postgresql":
         await session.execute(
             delete(KnowledgeChunk).where(
                 KnowledgeChunk.source_type == source_type,
@@ -179,7 +179,7 @@ async def delete_source_chunks(
 
 
 async def index_sources(session: AsyncSession, sources: list[ChunkSource]) -> int:
-    if session.bind.dialect.name != "postgresql":
+    if session.get_bind().dialect.name != "postgresql":
         return 0
     prepared: list[tuple[ChunkSource, int, TextChunk]] = []
     texts: list[str] = []
@@ -210,7 +210,7 @@ async def index_sources(session: AsyncSession, sources: list[ChunkSource]) -> in
 
 
 async def _owner_chunk_engines(session: AsyncSession, allowed_ids: list[UUID]) -> list[str]:
-    if session.bind.dialect.name != "postgresql":
+    if session.get_bind().dialect.name != "postgresql":
         return []
     engine = KnowledgeChunk.chunk_metadata["embeddingEngine"].as_string()
     # Aggregate all permitted chunks, not the latest N: an old incompatible or

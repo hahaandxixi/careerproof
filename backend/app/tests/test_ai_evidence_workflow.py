@@ -377,6 +377,8 @@ def test_retrieval_prefers_new_source_lines_over_overlapping_context() -> None:
         ],
     )
     contexts = build_evidence_contexts(result, max_evidence=2)
+    # Keep the two direct app.py hits so retrieval must prefer the new file over overlap.
+    contexts[0] = contexts[0].model_copy(update={"evidence": contexts[0].evidence[:2]})
     updated, event = execute_retrieval_tool(
         result,
         contexts,
@@ -432,8 +434,19 @@ def test_grounding_rejects_wrong_unsupported_boundary() -> None:
         ],
     )
 
-    with pytest.raises(ValueError, match="unsupported-evaluator boundary"):
+    with pytest.raises(ValueError, match="contradicted an explicit job requirement"):
         validate_grounded_analysis(contexts, analysis)
+
+    analysis.items[0].explanation = "现有材料里没有集群运行记录。"
+    analysis.items[0].rating = AIRating(
+        level=None,
+        reason="没有对应的个人实践记录。",
+        criteria=[
+            CriterionDecision(criterion=key, supported=False, reason="没有个人证据。")
+            for key in ("relevance", "operation", "task")
+        ],
+    )
+    validate_grounded_analysis(contexts, analysis)
 
 
 @pytest.mark.asyncio

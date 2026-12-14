@@ -153,3 +153,14 @@ test("resume attempt keeps one request key across a lost response and allows a d
   writeResumeAttempt(adapter, "alice", null);
   assert.equal(readResumeAttempt(adapter, "alice"), null);
 });
+
+test("resume version retry keys are scoped by the real resume id", () => {
+  const resume = new File(["same bytes"], "resume.txt", { lastModified: 123 });
+  const first = newResumeAttempt("同名简历", resume, "resume-a");
+  assert.ok(resumeAttemptMatches(first, "同名简历", resume, "resume-a"));
+  assert.ok(!resumeAttemptMatches(first, "同名简历", resume, "resume-b"));
+  assert.ok(!resumeAttemptMatches(first, "同名简历", resume));
+  const second = newResumeAttempt("同名简历", resume, "resume-b");
+  assert.notEqual(first.requestId, second.requestId);
+  assert.equal(second.resumeId, "resume-b");
+});

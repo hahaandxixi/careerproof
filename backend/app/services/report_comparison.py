@@ -54,7 +54,7 @@ def task_plan_warning(item):
     return None
 
 
-def usable_advice(item):
+def usable_advice(item, plan_warning):
     if (not item or item.ai_status != "validated"
             or getattr(item, "ai_suggestion_redundant", False)
             or item.confirmation_status in {"rejected", "corrected"}):
@@ -64,7 +64,7 @@ def usable_advice(item):
         return None, None
     plan = (
         getattr(item, "ai_task_plan", None)
-        if suggestion and not task_plan_warning(item)
+        if suggestion and not plan_warning
         else None
     )
     return suggestion, plan
@@ -107,8 +107,10 @@ def compare_views(base, target, base_snapshot, target_snapshot, *, allow_job_cha
         after = {evidence_key(e): e for e in new.evidence_list} if new else {}
         old_explanation, old_gap = interpretation(old)
         new_explanation, new_gap = interpretation(new)
-        old_suggestion, old_plan = usable_advice(old)
-        new_suggestion, new_plan = usable_advice(new)
+        old_warning = task_plan_warning(old)
+        new_warning = task_plan_warning(new)
+        old_suggestion, old_plan = usable_advice(old, old_warning)
+        new_suggestion, new_plan = usable_advice(new, new_warning)
         changes = []
         if old_req.get(str(requirement_id)) != new_req.get(str(requirement_id)):
             changes.append("requirement")
@@ -149,8 +151,8 @@ def compare_views(base, target, base_snapshot, target_snapshot, *, allow_job_cha
             base_explanation=old_explanation, target_explanation=new_explanation,
             base_information_gap=old_gap, target_information_gap=new_gap,
             base_suggestion=old_suggestion, target_suggestion=new_suggestion,
-            base_task_plan_warning=task_plan_warning(old),
-            target_task_plan_warning=task_plan_warning(new),
+            base_task_plan_warning=old_warning,
+            target_task_plan_warning=new_warning,
             base_task_plan=old_plan, target_task_plan=new_plan,
             added_evidence=[e for key, e in after.items() if key not in before],
             removed_evidence=[e for key, e in before.items() if key not in after],
@@ -184,14 +186,16 @@ async def compare_reports(session, base_id, target_id, user):
 
 async def previous_comparison(session, target_id, user):
     service = AnalysisService(session)
-    target = await service.get_report(target_id, user)
+    # Discovery only needs the locked row. The comparison rechecks the target
+    # after the base, including live enterprise access and verification bindings.
+    target = await service.get_locked_report(target_id, user)
     row = await session.scalar(
         select(MatchReport)
         .join(AnalysisTask, AnalysisTask.id == MatchReport.analysis_task_id)
         .where(
             AnalysisTask.created_by == user.id,
             MatchReport.job_id == target.job_id,
-            MatchReport.candidate_ref == target.candidate_id,
+            MatchReport.candidate_ref == target.candidate_ref,
             or_(MatchReport.created_at < target.created_at,
                 and_(MatchReport.created_at == target.created_at, MatchReport.id < target_id)),
         )

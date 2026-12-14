@@ -1,7 +1,7 @@
 """Actual event transactions, recipient isolation and revocation; no model calls."""
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 
 from app.models.identity import EnterpriseMembership
 from app.models.notification import Notification
@@ -9,8 +9,6 @@ from app.models.recruitment import Application, ApplicationEvent
 from app.services.applications import ApplicationService
 from app.tests.submission_helpers import application_payload
 from app.tests.test_applications_api import close, setup
-
-pytest_plugins = ["app.tests.test_jobs_api", "app.tests.test_real_matching"]
 
 
 async def listing(client, suffix=""):
@@ -89,7 +87,14 @@ async def test_real_events_dedup_pagination_read_scope_and_revocation(
         ] == 0
         for _ in range(2):
             assert (await student.post(f"/api/v1/applications/{aid}/withdraw")).status_code == 200
-        assert (await listing(student))["unreadCount"] == 1
+        student_notices = await listing(student)
+        assert student_notices["unreadCount"] == 1
+        assert all(row["accessible"] for row in student_notices["items"])
+        withdrawn_notice = student_notices["items"][0]
+        assert withdrawn_notice["title"] == "投递授权已撤回"
+        target = await student.get(f"/api/v1/notifications/{withdrawn_notice['id']}/target")
+        assert target.status_code == 200
+        assert target.json()["data"]["href"] == f"/applications#application-{aid}"
         enterprise = await listing(hr)
         assert enterprise["total"] == 2
         assert all(not row["accessible"] for row in enterprise["items"])
@@ -103,6 +108,36 @@ async def test_real_events_dedup_pagination_read_scope_and_revocation(
         async with factory() as session:
             assert await session.scalar(select(func.count()).select_from(ApplicationEvent)) == 5
             assert await session.scalar(select(func.count()).select_from(Notification)) == 7
+    finally:
+        await close(hr, student, other)
+
+
+@pytest.mark.parametrize(
+    "snapshot, accessible", [({}, False), (None, False), ({"legacy": True}, True)]
+)
+async def test_list_and_target_agree_on_historical_snapshot(
+    jobs_db, tmp_path, monkeypatch, snapshot, accessible
+):
+    hr, student, other, _job, rid, _resume, _raw, factory = await setup(
+        jobs_db, tmp_path, monkeypatch
+    )
+    try:
+        response = await student.post(
+            "/api/v1/applications", json=await application_payload(student, rid)
+        )
+        assert response.status_code == 201
+        async with factory() as session:
+            application = await session.scalar(select(Application))
+            application.report_id = None
+            application.report_snapshot = snapshot
+            await session.commit()
+
+        for actor in (student, hr):
+            (notice,) = (await listing(actor))["items"]
+            assert notice["accessible"] is accessible
+            assert ("jobId" in notice) is accessible
+            target = await actor.get(f"/api/v1/notifications/{notice['id']}/target")
+            assert target.status_code == (200 if accessible else 404)
     finally:
         await close(hr, student, other)
 
@@ -204,14 +239,31 @@ async def test_authorized_target_detail_is_read_only_and_last_page_recovers(
             assert await session.scalar(select(func.count()).select_from(ApplicationEvent)) == 1
             assert await session.scalar(select(func.count()).select_from(Notification)) == 2
         await hr.post(f"/api/v1/applications/{aid}/view")
+        notification_queries = []
+
+        @event.listens_for(factory.kw["bind"].sync_engine, "before_cursor_execute")
+        def record_notification_select(_connection, _cursor, statement, *_args):
+            sql = " ".join(statement.lower().split())
+            if sql.startswith("select ") and " from notifications " in sql:
+                notification_queries.append("count" if sql.startswith("select count(") else "page")
+
         second = await listing(student, "?page=2&page_size=1&unread_only=true")
-        assert second["page"] == 2 and second["total"] == 2
+        assert second["page"] == 2 and second["total"] == second["unreadCount"] == 2
+        assert notification_queries == ["count", "page"]
         await student.post(f"/api/v1/notifications/{second['items'][0]['id']}/read")
         recovered = await listing(student, "?page=2&page_size=1&unread_only=true")
         assert recovered["page"] == 1 and len(recovered["items"]) == 1
         await student.post("/api/v1/notifications/read-all")
-        empty = await listing(student, "?page=99&unread_only=true")
-        assert empty["page"] == 1 and empty["total"] == 0
+        for actor, suffix in ((student, "&unread_only=true"), (other, "")):
+            notification_queries.clear()
+            empty = await listing(actor, f"?page=99&pageSize=2{suffix}")
+            assert empty == {"items": [], "total": 0, "page": 1, "pageSize": 2, "unreadCount": 0}
+            assert notification_queries == ["count"]
+
+        notification_queries.clear()
+        history = await listing(student)
+        assert history["total"] == len(history["items"]) == 2 and history["unreadCount"] == 0
+        assert notification_queries == ["count", "page", "count"]
         await student.post(f"/api/v1/applications/{aid}/withdraw")
         assert (await hr.get(f"/api/v1/applications/{aid}")).status_code == 404
         assert (await student.get(f"/api/v1/applications/{aid}")).status_code == 200

@@ -80,21 +80,25 @@ export interface ResumeAttempt {
   filename: string;
   size: number;
   lastModified: number;
+  resumeId: string | null;
 }
 
-export function newResumeAttempt(title: string, file: File): ResumeAttempt {
+export function newResumeAttempt(title: string, file: File, resumeId: string | null = null): ResumeAttempt {
   return {
     requestId: crypto.randomUUID(),
     title,
     filename: file.name,
     size: file.size,
     lastModified: file.lastModified,
+    resumeId,
   };
 }
 
-export function resumeAttemptMatches(attempt: ResumeAttempt | null, title: string, file: File | null): attempt is ResumeAttempt {
-  return !!attempt && !!file && attempt.title === title && attempt.filename === file.name
-    && attempt.size === file.size && attempt.lastModified === file.lastModified;
+export function resumeAttemptMatches(
+  attempt: ResumeAttempt | null, title: string, file: File | null, resumeId: string | null = null
+): attempt is ResumeAttempt {
+  return !!attempt && !!file && (attempt.resumeId ?? null) === resumeId && attempt.title === title
+    && attempt.filename === file.name && attempt.size === file.size && attempt.lastModified === file.lastModified;
 }
 
 const RESUME_ATTEMPT_PREFIX = "careerproof:resume-attempt:";
@@ -104,7 +108,9 @@ export function readResumeAttempt(storage: Storage, userId: string): ResumeAttem
     const value = JSON.parse(storage.getItem(`${RESUME_ATTEMPT_PREFIX}${userId}`) ?? "null");
     return value && typeof value.requestId === "string" && typeof value.title === "string"
       && typeof value.filename === "string" && Number.isFinite(value.size)
-      && Number.isFinite(value.lastModified) ? value as ResumeAttempt : null;
+      && Number.isFinite(value.lastModified)
+      && (value.resumeId === undefined || value.resumeId === null || typeof value.resumeId === "string")
+      ? value as ResumeAttempt : null;
   } catch {
     return null;
   }

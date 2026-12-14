@@ -13,7 +13,7 @@ export function RequirementSupplementTarget({ report, item, projectVersionId }: 
 }) {
   const guidance = followUpGuidance(report, item);
   const { gap, action, plan, text } = guidance;
-  const focus = gap?.trim() === plan?.deliverable?.trim() ? "" : gap?.trim();
+  const focus = gap === plan?.deliverable ? "" : gap;
   return <section id={`supplement-${item.requirementId}`} className="space-y-3 border-t border-brand-line py-5 scroll-mt-24">
     <div className="min-w-0">
       <h3 className="break-words text-lg font-semibold">{item.skill || "岗位要求"} · {workspaceStatusLabel(item)}</h3>
@@ -31,9 +31,9 @@ export function RequirementSupplementTarget({ report, item, projectVersionId }: 
         {focus && <div><p className="font-medium">补证重点</p><p className="whitespace-pre-wrap break-words">{focus}</p></div>}
         <SupplementPlanDetails {...plan} />
       </>}
-      {action && (text?.gap || (plan && text?.advice)) ? <details><summary className="disclosure">报告补充说明</summary><div className="mt-2 space-y-2 text-slate-700">
-        {plan && text?.advice && <p className="whitespace-pre-wrap break-words">{text.advice}</p>}
-        {text?.gap && <p className="whitespace-pre-wrap break-words text-slate-600">{text.gap}</p>}</div>
+      {text && (text.gap || (plan && text.advice)) ? <details><summary className="disclosure">报告补充说明</summary><div className="mt-2 space-y-2 text-slate-700">
+        {plan && text.advice && <p className="whitespace-pre-wrap break-words">{text.advice}</p>}
+        {text.gap && <p className="whitespace-pre-wrap break-words text-slate-600">{text.gap}</p>}</div>
       </details> : null}
     </div>}
     <div id={`growth-${item.requirementId}`} className="scroll-mt-24">

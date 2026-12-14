@@ -15,7 +15,7 @@ from app.core.config import settings
 from app.models.analysis import AnalysisTask, MatchReport
 from app.models.evidence_growth import EvidenceGrowthTask
 from app.models.recruitment import Application, JobRequirement
-from app.services.applications import reply_context_for_requirement
+from app.services.application_reply import reply_context_for_requirement
 from evals.audit_e2e_budget_state import audit as audit_budget
 from evals.e2e_verification import validate_environment
 

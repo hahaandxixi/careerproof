@@ -94,6 +94,27 @@ def test_seed_rejects_invalid_pair_before_network(monkeypatch):
         seed_demo.seed()
 
 
+@pytest.mark.parametrize("environment", ["test", "production"])
+def test_seed_rejects_process_environment_before_account_writes(monkeypatch, tmp_path, environment):
+    from app.core.config import Settings
+    from evals import seed_demo
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".env").write_text("APP_ENV=development\n", encoding="utf-8")
+    monkeypatch.setenv("APP_ENV", environment)
+    monkeypatch.setenv("JWT_SECRET", "synthetic-signing-value-for-demo-environment-test")
+    runtime = Settings()
+    assert runtime.app_env == environment
+    monkeypatch.setattr(seed_demo, "settings", runtime)
+    calls = []
+    monkeypatch.setattr(seed_demo, "get_demo_credentials_pair", lambda: calls.append("credentials"))
+    monkeypatch.setattr(seed_demo.httpx, "Client", lambda **_: calls.append("http"))
+
+    with pytest.raises(RuntimeError, match="restricted to development"):
+        seed_demo.seed()
+    assert calls == []
+
+
 def test_seed_password_mismatch_stops_without_reset_or_job_creation(monkeypatch):
     import httpx
 
@@ -110,6 +131,7 @@ def test_seed_password_mismatch_stops_without_reset_or_job_creation(monkeypatch)
     def handle(request):
         calls.append((request.method, request.url.path))
         if request.url.path.endswith("/register"):
+            assert json.loads(request.content)["displayName"] == "林知远"
             return httpx.Response(409, json={"message": "Already registered"})
         if request.url.path.endswith("/login"):
             return httpx.Response(401, json={"message": "Invalid credentials"})

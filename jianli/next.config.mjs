@@ -40,6 +40,7 @@ const nextConfig = {
         source: "/backend/:path*",
         destination: `${backendOrigin}/:path*`,
       },
+      { source: "/icon.svg", destination: "/icon" },
     ];
   },
 };

@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { filterMaterialProjects, groupMaterialProjects, projectDisplayCategory, toggleMaterialVersion } from "../src/lib/material-picker.ts";
+import { filterResumeMaterials } from "../src/lib/resume-picker.ts";
 
 const projects = [
   { id: "p1", name: "后端练习", versions: [
@@ -30,6 +31,25 @@ test("search excludes unfinished versions and finds historical filenames without
   assert.deepEqual(filterMaterialProjects(projects, "后端")[0].versions.map(v => v.id), ["v2", "v1"]);
   assert.deepEqual(filterMaterialProjects(projects, "").map(p => p.id), ["p1"]);
   assert.deepEqual(projects, original);
+});
+
+test("resume and project pickers apply the same version search to completed records", () => {
+  const versions = Object.freeze([
+    { id: "v1", versionNumber: 1, originalFilename: "CaseStudy.TXT", status: "completed" },
+    { id: "v4", versionNumber: 4, originalFilename: "CaseStudy.TXT", status: "running" },
+    { id: "v2", versionNumber: 2, originalFilename: "failed.txt", status: "failed" },
+    { id: "v3", versionNumber: 3, originalFilename: null, status: "completed" },
+  ]);
+  const project = { id: "same", name: "分析材料", versions };
+  const resume = { id: "same", title: "分析材料", versions };
+  for (const [query, expected] of [
+    ["", ["v3", "v1"]], [" 分析材料 ", ["v3", "v1"]], [" CASESTUDY.txt ", ["v1"]],
+    ["第 3 版", ["v3"]], ["第 4 版", []], ["failed.txt", []],
+  ]) {
+    const ids = rows => rows.flatMap(row => row.versions.map(version => version.id));
+    assert.deepEqual(ids(filterMaterialProjects([project], query)), expected, `project: ${query}`);
+    assert.deepEqual(ids(filterResumeMaterials([resume], query, false, [])), expected, `resume: ${query}`);
+  }
 });
 
 test("hiding selected versions by search does not discard the selection", () => {

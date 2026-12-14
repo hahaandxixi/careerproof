@@ -36,6 +36,7 @@ registerHooks({
     return nextResolve(specifier, context);
   },
   load(url, context, nextLoad) {
+    if (url.endsWith(".module.css")) return { format: "module", source: "export default {};", shortCircuit: true };
     if (url.endsWith(".ts") || url.endsWith(".tsx")) {
       const out = transform(readFileSync(fileURLToPath(url), "utf8"), {
         transforms: ["typescript", "jsx"], jsxRuntime: "automatic", production: false, filePath: url,
@@ -82,6 +83,12 @@ function buttonText(node) {
   return Array.isArray(children) ? children.join("") : String(children ?? "");
 }
 
+test("the report link carries the selected application's filtered workbench origin", () => {
+  const reportOrigin = "/applications?q=Python&view=action&page=2#application-app-1";
+  const expectedHref = "/reports/r-9?" + new URLSearchParams({ from: reportOrigin });
+  assert.ok(renderCard(fixture(), { reportOrigin }).includes(`href="${expectedHref}"`));
+});
+
 test("卡片突出岗位/公司/状态/下一动作，锚点 id 保留", () => {
   const html = renderCard(fixture());
   assert.ok(html.includes("前端工程师"), html);
@@ -100,6 +107,66 @@ test("保留实际状态和近期进度，页面不展开原事件日志", () =>
   assert.match(html,/>企业查看<\/strong>/);
   assert.match(html,/撤回授权|查看关联报告/);
   assert.deepEqual(item.events,original);
+});
+
+function progress(item) {
+  const html = renderCard(item);
+  const track = /<ol class="application-event-flow"[^>]*>([\s\S]*?)<\/ol>/.exec(html)[1];
+  const steps = [...track.matchAll(/<li data-state="([^"]+)">([\s\S]*?)<\/li>/g)].map(([, state, body]) => ({
+    label: /<strong>([^<]+)<\/strong>/.exec(body)[1],
+    state,
+    at: /<time dateTime="([^"]+)"/i.exec(body)?.[1],
+  }));
+  return { html, steps };
+}
+
+test("投递进度只标记有事件的步骤，下载和重复事件各自保留原时间", () => {
+  const [submit, view] = fixture().events;
+  const download = { ...view, type: "downloaded", at: "2026-10-12T09:15:00Z" };
+  const repeated = { ...view, at: "2026-10-12T09:45:00Z" };
+  const events = [submit, view, download, repeated];
+  const { steps, html } = progress(fixture({ status: "downloaded", events }));
+  assert.deepEqual(steps, [
+    { label: "授权投递", state: "recorded", at: submit.at },
+    { label: "企业查看", state: "recorded", at: view.at },
+    { label: "企业回复", state: "pending", at: undefined },
+  ]);
+  const extra = html.split('aria-label="其他近期投递事件"')[1];
+  for (const event of [download, repeated]) assert.ok(extra.includes(event.at));
+  assert.ok(extra.includes("企业下载"));
+  assert.equal(html.split(view.at).length - 1, 1);
+
+  const reply = { ...view, type: "replied", at: "2026-10-12T10:10:01Z" };
+  const laterReply = { ...reply, at: "2026-10-13T11:11:10Z" };
+  const replied = progress(fixture({ status: "replied", events: [...events, reply, laterReply] }));
+  assert.deepEqual(replied.steps.map(step => step.at), [submit.at, view.at, reply.at]);
+  assert.ok(replied.html.split('aria-label="其他近期投递事件"')[1].includes(laterReply.at));
+});
+
+test("撤回终止进度，只有真实回复才出现在撤回前", () => {
+  const [submit, view] = fixture().events;
+  const stop = { ...view, type: "withdrawn", at: "2026-10-12T11:00:00Z" };
+  const reply = { ...view, type: "replied", at: "2026-10-12T10:00:00Z" };
+  for (const events of [[submit, stop], [submit, view, stop], [submit, view, reply, stop]]) {
+    const { steps } = progress(fixture({ status: "withdrawn", events }));
+    assert.deepEqual(steps.map(step => step.at), events.map(event => event.at));
+    assert.deepEqual(steps.at(-1), { label: "撤回授权", state: "stopped", at: stop.at });
+    assert.equal(steps.some(step => step.label === "企业回复"), events.includes(reply));
+  }
+});
+
+test("历史记录缺步骤时保留空点，不从状态或创建时间补日期", () => {
+  const item = fixture({ status: "replied", events: [] });
+  assert.ok(progress(item).steps.every(step => step.state === "pending" && step.at === undefined));
+  const { steps, html } = progress({ ...item, events: [
+    { type: "submitted", detail: "历史事件", at: "invalid" },
+    { type: "replied", at: "2026-10-13T12:00:00Z", detail: "企业回复" },
+  ] });
+  assert.deepEqual(steps.map(step => step.state), ["pending", "pending", "recorded"]);
+  assert.doesNotMatch(html, /Invalid Date|dateTime="invalid"/i);
+  assert.deepEqual(progress({ ...item, status: "withdrawn" }).steps, [
+    { label: "撤回授权", state: "stopped", at: undefined },
+  ]);
 });
 
 test("查看与下载状态的卡片不推断录用", () => {
@@ -124,16 +191,60 @@ test("企业回复与原报告/问题/引用链接保留", () => {
   assert.ok(html.includes('href="/reports/r-9#requirement-q1"'), html);
   assert.ok(html.includes("第1项："), html);
   assert.ok(html.includes("React 基础"), html);
-  assert.ok(html.includes(`href="/reports/r-9?enterpriseReply=q1#requirement-q1"`), "补证入口必须保留");
+  assert.doesNotMatch(html, /带着这项问题补证/, "已有证据支持的要求保留普通阅读链接");
   assert.ok(html.includes('href="/reports/r-9#citation-c1"'), html);
   assert.ok(html.includes('href="/reports/r-9#citation-c2"'), html);
 });
 
-test("已撤回状态展示重新投递入口并定位到报告页授权锚点，且不再出现撤回按钮", () => {
-  const html = renderCard(fixture({ status: "withdrawn" }));
-  assert.ok(html.includes("重新确认授权并投递"), html);
-  assert.ok(html.includes('href="/reports/r-9#application-submit"'), html);
-  assert.ok(!html.includes(">撤回授权</button>"), "已撤回后不得再提供撤回入口");
+test("reply supplement links carry the exact application and go to its original report supplement", () => {
+  const base = fixture({ status: "replied", replyKind: "continue", replyText: "请补充测试",
+    replyReferences: [{ requirementId: "q1", citationIds: [] }] });
+  for (const id of ["previous-application", "new-application"]) {
+    const item = { ...base, id, dimensions: [{ ...base.dimensions[0], verdict: "gap" }] };
+    const html = renderCard(item);
+    const href = /href="([^"]+)">带着这项问题补证/.exec(html)?.[1];
+    const url = new URL(href, "http://localhost");
+    assert.equal(url.pathname, "/reports/r-9");
+    assert.equal(url.hash, "#supplement-q1");
+    assert.equal(url.searchParams.get("from"), `/applications#application-${id}`);
+    assert.equal(url.searchParams.has("enterpriseReply"), false);
+  }
+  const noLongerKnown = renderCard({ ...base, dimensions: [] });
+  assert.match(noLongerKnown, /href="\/reports\/r-9#requirement-q1">查看岗位要求/);
+  assert.doesNotMatch(noLongerKnown, /第0项|带着这项问题补证/);
+});
+
+test("a replied or withdrawn application title opens its own job and returns to its exact card", () => {
+  const make = (id, jobId, status) => fixture({ id, jobId, status, replyKind: "continue", replyText: "原回复" });
+  for (const item of [make("app-a", "job-a", "replied"), make("app-b", "job-b", "withdrawn")]) {
+    const origin = `/applications?q=Python&view=action&page=2#application-${item.id}`;
+    const html = renderCard(item, { reportOrigin: origin });
+    const title = /<h2[^>]*><a[^>]*href="([^"]+)"[^>]*>前端工程师<\/a><\/h2>/.exec(html);
+    assert.ok(title);
+    const url = new URL(title[1], "http://localhost");
+    assert.equal(url.pathname, `/jobs/${item.jobId}`);
+    assert.equal(url.searchParams.get("from"), origin);
+    assert.match(html, /原回复/);
+  }
+});
+
+test("在招和缺少可投性字段的撤回记录保留重投入口，同名岗位各按绑定记录判断", () => {
+  for (const availability of [{}, { jobId: "another-job", jobAcceptingApplications: true }]) {
+    const html = renderCard(fixture({ status: "withdrawn", ...availability }));
+    assert.match(html, /重新确认授权并投递.*也可从新版报告投递/);
+    assert.match(html, /href="\/reports\/r-9#application-submit"/);
+    assert.doesNotMatch(html, />撤回授权<\/button>/);
+  }
+  const closed = renderCard(fixture({ status: "withdrawn", jobAcceptingApplications: false,
+    replyKind: "continue", replyText: "原回复", events: [
+      { type: "withdrawn", at: "2026-11-27T09:00:00Z" },
+    ] }));
+  assert.match(closed, /前端工程师/);
+  assert.match(closed, /该岗位当前不可投递/);
+  assert.match(closed, /href="\/reports\/r-9">查看关联报告/);
+  assert.match(closed, /原回复/);
+  assert.match(closed, /撤回授权.*dateTime="2026-11-27T09:00:00Z"/);
+  assert.doesNotMatch(closed, /重新确认授权并投递|也可从新版报告投递|#application-submit/);
 });
 
 test("未撤回状态先请求确认：点击撤回只进入二次确认，不直接撤回", () => {
@@ -168,7 +279,8 @@ test("二次确认面板：确认/取消各走各的回调，忙碌时确认禁�
 
 test("reply presentation uses the actual replied event and preserves legacy missing metadata",()=>{
  const html=renderCard(fixture({status:"replied",replyKind:"continue",replyText:"原始回复",events:[{type:"submitted",at:"2020-01-01T00:00:00Z"},{type:"replied",at:"2026-10-31T01:02:03Z"}]}));
- assert.match(html,/继续沟通/);assert.match(html,/原始回复/);assert.match(html,/<time[^>]*dateTime="2026-10-31T01:02:03Z"/i);assert.doesNotMatch(html,/dateTime="2020/);
+ const reply = /<blockquote[^>]*>[\s\S]*?<\/blockquote>/.exec(html)[0];
+ assert.match(reply,/继续沟通/);assert.match(reply,/原始回复/);assert.match(reply,/<time[^>]*dateTime="2026-10-31T01:02:03Z"/i);assert.doesNotMatch(reply,/dateTime="2020/);
  const legacy=renderCard(fixture({status:"replied",replyText:"旧回复原文",replyKind:null,events:[]}));assert.match(legacy,/回复类型未记录/);assert.match(legacy,/回复时间未记录/);assert.match(legacy,/旧回复原文/);assert.doesNotMatch(legacy,/<time/);
 });
 

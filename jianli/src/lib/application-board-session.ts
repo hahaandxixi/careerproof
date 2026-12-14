@@ -1,4 +1,5 @@
 import type { ApplicationView } from "./api/client";
+import type { ApplicationEvidenceCounts } from "./application-evidence-counts";
 import { unpackList, type ListPage, type PaginationInfo } from "./list-pagination.js";
 
 export interface ApplicationBoardState {
@@ -8,6 +9,7 @@ export interface ApplicationBoardState {
   error: string;
   notice: string;
   pagination?: PaginationInfo;
+  evidenceCounts?: ApplicationEvidenceCounts;
   comparison?: ApplicationView[];
   paused?: boolean;
   loadingScope?: "list" | "detail";
@@ -18,8 +20,13 @@ export const initialApplicationBoardState: ApplicationBoardState = {
   items: [], selected: null, loading: true, error: "", notice: "",
 };
 
+type CandidateList = ApplicationView[] | (ListPage<ApplicationView> & {
+  evidenceCounts?: ApplicationEvidenceCounts;
+  onAccepted?: () => void;
+});
+
 interface Dependencies {
-  list(): Promise<ApplicationView[] | (ListPage<ApplicationView> & { onAccepted?: () => void })>;
+  list(): Promise<CandidateList>;
   open(id: string): Promise<ApplicationView>;
   detail?(id: string): Promise<ApplicationView>;
   download(id: string): Promise<{ blob: Blob; filename: string }>;
@@ -43,6 +50,19 @@ export interface ApplicationReplyResult {
 const noReply: ApplicationReplyResult = { write: "not_sent", refresh: "not_attempted", applied: false, accessLost: false };
 const statusOf = (error: unknown) => (error as { status?: number } | null)?.status;
 const accessDenied = (error: unknown) => [401, 403, 404].includes(statusOf(error) ?? 0);
+const availableApplication = (id: string, row: ApplicationView) => row.id === id && row.status !== "withdrawn";
+const unpackCandidates = (response: CandidateList) => ({
+  ...unpackList(response), evidenceCounts: Array.isArray(response) ? undefined : response.evidenceCounts,
+});
+const matchingReport = (saved: ApplicationView, fresh: ApplicationView) => saved.jobId === fresh.jobId &&
+  saved.reportId === fresh.reportId && saved.report?.id === fresh.reportId;
+
+function authorizedComparison(id: string, fresh: ApplicationView | undefined, saved: ApplicationView | undefined) {
+  if (!fresh || !availableApplication(id, fresh) || (saved && saved.jobId !== fresh.jobId)) return;
+  if (saved?.report && !matchingReport(saved, fresh)) return;
+  return { ...fresh, report: saved?.report };
+}
+
 function replyRejected(error: unknown) {
   const { status, code } = (error ?? {}) as { status?: number; code?: number };
   // Only structured API rejections issued before commit establish non-delivery.
@@ -58,6 +78,8 @@ export function createApplicationBoardSession(
   let active = false;
   let generation = 0;
   let state = initialApplicationBoardState;
+  // Filtering temporarily clears the rendered report while retaining its selection.
+  let selectionTarget: string | undefined;
   let suspended = false;
   let retained: ApplicationView | null = null;
   let resumeWanted = false;
@@ -71,18 +93,14 @@ export function createApplicationBoardSession(
     publish(state);
   };
   const current = (ticket: number) => active && ticket === generation;
-  const matchingReport = (saved: ApplicationView, fresh: ApplicationView) => saved.jobId === fresh.jobId &&
-    saved.reportId === fresh.reportId && saved.report?.id === fresh.reportId;
   async function recheckComparison(rows: ApplicationView[], ticket: number) {
     const verified = new Map<string, ApplicationView>();
     for (const id of comparisonIds) {
       try {
         const fresh = rows.find(item => item.id === id) ?? await api.detail?.(id);
         if (!current(ticket)) return;
-        const saved = comparisonCache.get(id);
-        if (!fresh || fresh.id !== id || fresh.status === "withdrawn" ||
-            (saved && saved.jobId !== fresh.jobId) || (saved?.report && !matchingReport(saved, fresh))) continue;
-        verified.set(id, { ...fresh, report: saved?.report });
+        const accepted = authorizedComparison(id, fresh, comparisonCache.get(id));
+        if (accepted) verified.set(id, accepted);
       } catch { if (!current(ticket)) return; }
     }
     comparisonIds = comparisonIds.filter(id => verified.has(id));
@@ -97,6 +115,7 @@ export function createApplicationBoardSession(
     initialScope: "list" | "detail" = selectedId ? "detail" : "list",
   ) {
     if (!active || suspended) return false;
+    selectionTarget = selectedId;
     retained = null;
     resumeWanted = false;
     pendingReply = null;
@@ -112,36 +131,31 @@ export function createApplicationBoardSession(
       if (state.loadingScope !== scope) set({ ...state, loadingScope: scope });
       const response = await api.list();
       if (!current(ticket)) return false;
-      const list = unpackList(response);
+      const list = unpackCandidates(response);
       const { items } = list;
       scope = "detail";
       await recheckComparison(items, ticket);
       if (!current(ticket)) return false;
       let authoritative = items.find(item => item.id === selectedId);
-      let stillAuthorized = !selectedId || !!authoritative;
       // Filter/page absence is not revocation. Recheck the exact application
       // through the permissioned detail endpoint before retaining its snapshot.
-      if (!stillAuthorized && selectedId && api.detail) {
+      if (!authoritative && selectedId && api.detail) {
         authoritative = await api.detail(selectedId);
         if (!current(ticket)) return false;
         if (authoritative.id !== selectedId) throw new Error("投递授权核对结果不一致");
-        stillAuthorized = true;
       }
       if (authoritative && (authoritative.status === "withdrawn" || (result.selected &&
           (authoritative.jobId !== result.selected.jobId || authoritative.reportId !== result.selected.reportId)))) {
         throw Object.assign(new Error("投递授权或固定报告已变化，请重新核对。"), { status: 403 });
       }
+      const stillAuthorized = !selectedId || !!authoritative;
       if (stillAuthorized) result.deliver?.();
       if (!current(ticket)) return false;
-      set({
-        ...list, selected: stillAuthorized
-          ? refreshSelectedMetadata && result.selected && authoritative
-            ? { ...authoritative, report: result.selected.report }
-            : result.selected ?? null
-          : null,
-        loading: false, error: "",
-        notice: stillAuthorized ? result.notice ?? (comparisonCount > comparisonIds.length ? "部分对照候选人已无法确认授权，已移出对照。" : "") : "该投递已不在当前列表，已清除打开的报告。请刷新或翻页重新核对授权。",
-      });
+      let selected = stillAuthorized ? result.selected ?? null : null;
+      if (refreshSelectedMetadata && selected && authoritative) selected = { ...authoritative, report: selected.report };
+      const comparisonNotice = comparisonCount > comparisonIds.length ? "部分对照候选人已无法确认授权，已移出对照。" : "";
+      const notice = stillAuthorized ? result.notice ?? comparisonNotice : "该投递已不在当前列表，已清除打开的报告。请刷新或翻页重新核对授权。";
+      set({ ...list, selected, loading: false, error: "", notice });
       if (current(ticket) && !Array.isArray(response)) response.onAccepted?.();
       return stillAuthorized;
     } catch (error) {
@@ -174,7 +188,7 @@ export function createApplicationBoardSession(
       // GET detail checks access without recording a new viewed event. Only the
       // already opened immutable report may be reused, never stale reply metadata.
       const fresh = await api.detail(saved.id);
-      if (fresh.id !== saved.id || fresh.jobId !== saved.jobId || fresh.status === "withdrawn" || !matchingReport(saved, fresh)) {
+      if (!availableApplication(saved.id, fresh) || !matchingReport(saved, fresh)) {
         throw Object.assign(new Error("投递授权或固定报告已变化，请重新核对。"), { status: 403 });
       }
       return { selected: { ...fresh, report: saved.report } };
@@ -205,7 +219,7 @@ export function createApplicationBoardSession(
         try {
           const response = await api.list();
           if (!current(ticket)) continue;
-          const list = unpackList(response);
+          const list = unpackCandidates(response);
           const rows = list.items.filter(item => item.status !== "withdrawn");
           const allowed = new Map(rows.map(item => [item.id, item]));
           const rejected = new Set<string>();
@@ -214,7 +228,7 @@ export function createApplicationBoardSession(
             try {
               const item = await api.detail?.(id);
               if (!current(ticket)) break;
-              if (!item || item.id !== id || item.status === "withdrawn") rejected.add(id);
+              if (!item || !availableApplication(id, item)) rejected.add(id);
               else { allowed.set(id, item); rows.push(item); }
             } catch {
               if (!current(ticket)) break;
@@ -223,20 +237,14 @@ export function createApplicationBoardSession(
           }
           if (!current(ticket)) continue;
           const authoritative = saved ? allowed.get(saved.id) : undefined;
-          let selected: ApplicationView | null = null;
-          if (saved && authoritative) {
-            if (saved.report && authoritative.reportId === saved.reportId
-                && saved.report.id === saved.reportId && authoritative.jobId === saved.jobId) {
-              selected = { ...authoritative, report: saved.report };
-            } else rejected.add(saved.id);
-          }
+          const selected = saved?.report && authoritative && matchingReport(saved, authoritative)
+            ? { ...authoritative, report: saved.report } : null;
           if (saved && !selected) rejected.add(saved.id);
-          const authorizedIds = requested.filter(id => allowed.has(id) && !rejected.has(id));
           for (const id of comparisonIds) {
-            const fresh = allowed.get(id), saved = comparisonCache.get(id);
-            if (!fresh || rejected.has(id) || (saved && saved.jobId !== fresh.jobId) || (saved?.report && !matchingReport(saved, fresh))) {
+            const accepted = rejected.has(id) ? undefined : authorizedComparison(id, allowed.get(id), comparisonCache.get(id));
+            if (!accepted) {
               rejected.add(id); comparisonCache.delete(id);
-            } else comparisonCache.set(id, { ...fresh, report: saved?.report });
+            } else comparisonCache.set(id, accepted);
           }
           comparisonIds = comparisonIds.filter(id => !rejected.has(id));
           resumeWanted = false;
@@ -246,7 +254,7 @@ export function createApplicationBoardSession(
             notice: rejected.size ? "部分投递已无法确认授权或固定报告，已清除对应的报告和选中状态。" : "",
           });
           if (current(ticket) && !Array.isArray(response)) response.onAccepted?.();
-          return { authorizedIds: authorizedIds.filter(id => !rejected.has(id)), selectedId: selected?.id ?? null,
+          return { authorizedIds: requested.filter(id => allowed.has(id) && !rejected.has(id)), selectedId: selected?.id ?? null,
             canReply: !!selected && selected.status !== "replied" };
         } catch (error) {
           if (!current(ticket)) continue;
@@ -265,6 +273,7 @@ export function createApplicationBoardSession(
 
   return {
     activate() { active = true; suspended = false; },
+    targetsSelection(id: string) { return selectionTarget === id; },
     suspend() {
       if (state.selected) retained = state.selected;
       suspended = true;
@@ -276,6 +285,7 @@ export function createApplicationBoardSession(
     resume,
     clear() {
       ++generation;
+      selectionTarget = undefined;
       retained = null; resumeWanted = false; suspended = false;
       pendingReply = null;
       comparisonCache.clear(); comparisonIds = [];
@@ -298,7 +308,7 @@ export function createApplicationBoardSession(
           if (comparisonCache.get(id)?.report) continue;
           const opened = await api.open(id);
           if (!current(ticket)) return {};
-          if (opened.id !== id || opened.status === "withdrawn") throw new Error("投递授权核对结果不一致");
+          if (!availableApplication(id, opened)) throw new Error("投递授权核对结果不一致");
           comparisonCache.set(id, opened);
         }
         return { selected: selected ?? undefined };

@@ -16,6 +16,13 @@ export function applicationAnchorId(hash = typeof location === "undefined" ? "" 
   return /^#application-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(hash)
     ? hash.slice("#application-".length) : null;
 }
+
+export const TRACKING_HREF = "/applications?tab=tracking";
+
+export function isApplicationTracking(params: Pick<URLSearchParams, "has" | "get">, hash: string) {
+  return params.get("tab") === "tracking" || ["q", "view", "page"].some(key => params.has(key))
+    || Boolean(applicationAnchorId(hash)) || hash === "#workspace-recent-report" || hash === "#workspace-career-plan";
+}
 export function clearApplicationAnchor(id: string) {
   if (typeof location !== "undefined" && applicationAnchorId() === id) {
     history.replaceState(history.state, "", location.pathname + location.search);

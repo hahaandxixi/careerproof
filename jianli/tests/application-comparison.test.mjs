@@ -1,6 +1,22 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { applicationFilterView, comparableApplicationGroup, filterApplications, mixedComparisonBasis, requirementDifference } from "../src/lib/application-comparison.ts";
+import { applicationFilterView, comparableApplicationGroup, filterApplications, mixedComparisonBasis, pairSourceScroll, requirementDifference } from "../src/lib/application-comparison.ts";
+
+test("switching candidates reveals a clipped first line and keeps the active button in view", () => {
+  assert.equal(pairSourceScroll(508, 806, 57, 844), 0);
+  assert.equal(pairSourceScroll(436, 734, 57, 700), 42);
+  assert.equal(pairSourceScroll(510, 835, 105, 740), 103);
+  assert.equal(pairSourceScroll(90, 890, 57, 700), 25);
+  assert.equal(pairSourceScroll(60, 890, 57, 700), 0);
+});
+
+test("expanded pair sources keep the A/B controls when three lines fit, then keep the candidate identity", () => {
+  assert.ok(Math.abs(pairSourceScroll(401, 863.9, 105, 740, 523) - 131.9) < 0.01);
+  assert.ok(Math.abs(pairSourceScroll(258, 890.4, 129.75, 700, 388) - 198.4) < 0.01);
+  assert.equal(pairSourceScroll(205, 996.4, 177.75, 740, 335), 149.25);
+  assert.equal(pairSourceScroll(60, 890, 57, 700, 62), 0);
+  assert.equal(pairSourceScroll(409, 702.2, 65, 900, 481), 0);
+});
 
 const item = (id, score, verdict, basis = "same", at = "2026-09-28T12:00:00Z") => ({
   id, candidateName: id, createdAt: at, comparisonBasis: basis, overallScore: score,fixedRequirementBasisComplete:true,

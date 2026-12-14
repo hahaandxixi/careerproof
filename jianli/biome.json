@@ -1,0 +1,58 @@
+{
+  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+  "files": {
+    "includes": [
+      "biome.json",
+      "scripts/verify-apca-wcag-tokens.mjs",
+      "src/*.css",
+      "src/app/layout.tsx",
+      "src/app/styles/tokens.css",
+      "src/app/styles/cvd-diff.css",
+      "src/components/ReportComparisonPanel.tsx",
+      "src/components/ReportComparisonView.tsx",
+      "src/components/CommandBusProvider.tsx",
+      "src/components/QuickCommandPalette.tsx",
+      "src/components/MaterialFileDropzone.tsx",
+      "src/components/LocalSecurityPreflight.tsx",
+      "src/lib/bfcache-guard.ts",
+      "src/lib/code-search-index.ts",
+      "src/lib/command-bus.ts",
+      "src/lib/safe-url-history.ts",
+      "src/lib/security-redactor.ts",
+      "src/lib/webmcp-bridge.ts",
+      "src/workers/**/*.ts",
+      "tests/v2-command-palette-preflight-wiring.test.mjs",
+      "tests/v2-cvd-business-wiring.test.mjs",
+      "tests/v2-cvd-tokens-apca.test.mjs"
+    ]
+  },
+  "formatter": {
+    "enabled": true,
+    "indentStyle": "space"
+  },
+  "linter": {
+    "enabled": true
+  },
+  "css": {
+    "parser": {
+      "tailwindDirectives": true
+    }
+  },
+  "overrides": [
+    {
+      "includes": ["src/app/layout.tsx"],
+      "formatter": { "enabled": false },
+      "assist": { "actions": { "source": { "organizeImports": "off" } } }
+    },
+    {
+      "includes": ["src/app/styles/tokens.css"],
+      "formatter": { "enabled": false }
+    }
+  ],
+  "plugins": [
+    {
+      "path": "./biome-rules/no-hardcoded-colors.grit",
+      "includes": ["src/**/*.css", "!src/app/styles/tokens.css"]
+    }
+  ]
+}

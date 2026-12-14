@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from typing import Any, Literal
@@ -22,6 +23,16 @@ def verify_password(password: str, password_digest: str) -> bool:
     return password_hash.verify(password, password_digest)
 
 
+async def hash_password_async(password: str) -> str:
+    """Hash off the event loop; Argon2 costs 50-150ms of pure CPU per call."""
+    return await asyncio.to_thread(hash_password, password)
+
+
+async def verify_password_async(password: str, password_digest: str) -> bool:
+    """Verify off the event loop so concurrent requests keep being served."""
+    return await asyncio.to_thread(verify_password, password, password_digest)
+
+
 def token_digest(token: str) -> str:
     return sha256(token.encode("utf-8")).hexdigest()
 
@@ -30,6 +41,8 @@ def create_token(
     subject: UUID,
     role: str,
     token_type: Literal["access", "refresh"],
+    *,
+    session_version: int = 1,
 ) -> tuple[str, str, datetime]:
     now = datetime.now(UTC)
     expires = now + (
@@ -42,12 +55,18 @@ def create_token(
         "sub": str(subject),
         "role": role,
         "type": token_type,
+        "session_version": session_version,
         "jti": jti,
         "iat": now,
         "exp": expires,
     }
     encoded = jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
     return encoded, jti, expires
+
+
+def session_version_matches(payload: dict[str, Any], user_version: int) -> bool:
+    # Previously issued tokens belong to the initial account generation.
+    return payload.get("session_version", 1) == user_version
 
 
 def decode_token(

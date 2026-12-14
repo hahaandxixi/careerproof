@@ -1,4 +1,6 @@
 import type { NotificationPage } from "./domain";
+import type { ApplicationEvidenceCounts } from "../application-evidence-counts";
+import { displayOriginalFilename } from "../demo-display-identity.js";
 import type { ReportComparison, Page, JobOptions, Enterprise, JobSummary, JobDetail, JobInput, JobDraftResult, ResumePreview, ProjectFileSummary, ProjectFileContent, ReportSummary, MatchReport, JobRecommendationResult, CareerPlanResult, ApplicationVerificationTask } from "./domain";
 
 const API_PREFIX = "/backend/api/v1";
@@ -32,6 +34,12 @@ export interface CurrentUser {
 export interface AuthData {
   user: CurrentUser;
   accessTokenExpiresIn: number;
+}
+
+export interface SessionStatus {
+  authenticated: boolean;
+  hasRefreshSession: boolean;
+  user: CurrentUser | null;
 }
 
 export interface ResumeUploadData {
@@ -103,7 +111,22 @@ export interface AnalysisTask {
   startedAt: string | null;
   completedAt: string | null;
   reportId: string | null;
+  // Async career-plan tasks expose the generated business result on completion.
+  resultId?: string | null;
   steps: AgentStep[];
+}
+
+export interface TaskAccepted {
+  taskId: string;
+  status: TaskStatus;
+}
+
+export interface CareerPlanRequest {
+  resumeVersionId: string;
+  projectVersionIds: string[];
+  limit?: number;
+  externalAiConsent: boolean;
+  idempotencyKey?: string;
 }
 
 export class ApiError extends Error {
@@ -136,86 +159,276 @@ async function readEnvelope<T>(response: Response): Promise<ApiEnvelope<T> | nul
   }
 }
 
-let refreshInFlight: Promise<boolean> | null = null;
+interface ApiSession {
+  userId: string | null | undefined;
+  controller: AbortController;
+}
 
-async function sharedSessionIsCurrent(): Promise<boolean> {
+let activeSession: ApiSession = { userId: undefined, controller: new AbortController() };
+let changingSession = false;
+
+function invalidateSession(userId: ApiSession["userId"]) {
+  const previous = activeSession;
+  activeSession = { userId, controller: new AbortController() };
+  clearReadCache();
+  previous.controller.abort();
+}
+
+export function setApiSessionUser(userId: string | null) {
+  if (userId !== activeSession.userId) invalidateSession(userId);
+}
+
+function sessionChangedError() {
+  return new ApiError("登录账号已切换，请刷新页面后重试", 409);
+}
+
+function assertCurrentSession(session: ApiSession | null) {
+  if (session && (session !== activeSession || changingSession)) throw sessionChangedError();
+}
+
+function rejectSessionChange(): never {
+  setApiSessionUser(null);
+  if (typeof window !== "undefined") window.dispatchEvent(new Event("careerproof:session-expired"));
+  throw sessionChangedError();
+}
+
+/** Keep a flow with several awaited operations tied to the session that started it. */
+export function bindApiSession(userId: string, role: UserRole) {
+  const session = activeSession;
+  const assertCurrent = () => {
+    assertCurrentSession(session);
+    if (session.userId !== userId) throw sessionChangedError();
+  };
+  return {
+    signal: session.controller.signal,
+    assertCurrent,
+    async confirmLiveSession() {
+      assertCurrent();
+      const live = await api.getSession().catch((reason: unknown) => {
+        if (reason instanceof ApiError && reason.status === 401) return null;
+        throw reason;
+      });
+      assertCurrent();
+      if (!live?.authenticated || live.user?.id !== userId || live.user.role !== role) rejectSessionChange();
+    },
+  };
+}
+
+type ApiSessionBinding = ReturnType<typeof bindApiSession>;
+
+async function withSessionLock<T>(run: (shared: boolean) => Promise<T>): Promise<T> {
+  if (typeof navigator !== "undefined" && navigator.locks) {
+    return await navigator.locks.request("careerproof-refresh", () => run(true));
+  }
+  return run(false);
+}
+
+async function changeApiSession<T>(run: () => Promise<T>, userId: (value: T) => string | null): Promise<T> {
+  if (changingSession) throw sessionChangedError();
+  changingSession = true;
+  invalidateSession(activeSession.userId);
+  try {
+    // Auth and refresh both set the shared cookies. Let the earlier rotation settle first.
+    const result = await withSessionLock(run);
+    setApiSessionUser(userId(result));
+    return result;
+  } finally {
+    changingSession = false;
+  }
+}
+
+type RefreshedSession = { userId?: string } | null;
+let refreshInFlight: { session: ApiSession; pending: Promise<RefreshedSession> } | null = null;
+
+async function sharedSessionUser(): Promise<CurrentUser | null> {
   const response = await fetch(`${API_PREFIX}/users/me`, {
     credentials: "include", cache: "no-store",
   });
-  if (response.status === 401) return false;
+  if (response.status === 401) return null;
   if (!response.ok) {
     const envelope = await readEnvelope<unknown>(response);
     throw new ApiError(envelope?.message ?? "暂时无法确认会话，请稍后重试。", response.status);
   }
-  return true;
+  return (await readEnvelope<CurrentUser>(response))?.data ?? null;
 }
 
-function refreshSession(): Promise<boolean> {
-  if (!refreshInFlight) {
-    const rotate = async () => {
+function refreshSession(session: ApiSession): Promise<RefreshedSession> {
+  if (refreshInFlight?.session !== session) {
+    const rotate = async (): Promise<RefreshedSession> => {
+      assertCurrentSession(session);
       const response = await fetch(`${API_PREFIX}/auth/refresh`, {
         method: "POST", credentials: "include", cache: "no-store",
       });
+      assertCurrentSession(session);
       if (response.status === 401) {
         const envelope = await readEnvelope<unknown>(response);
-        if (await sharedSessionIsCurrent()) return true;
+        const current = await sharedSessionUser();
+        if (current) return { userId: current.id };
         if (envelope?.code === 4015) {
           // Another response may still be delivering the winner's cookie.
           // Never infer logout or token theft from this ambiguous rejection.
           throw new ApiError("会话正在其他窗口恢复，请稍后重试。", 409, 4015);
         }
-        return false;
+        return null;
       }
       if (!response.ok) {
         const envelope = await readEnvelope<unknown>(response);
         throw new ApiError(envelope?.message ?? "暂时无法恢复会话，请稍后重试。", response.status, envelope?.code, envelope?.requestId);
       }
-      return true;
+      return session.userId ? { userId: (await sharedSessionUser())?.id } : {};
     };
-    refreshInFlight = (async () => {
-      if (typeof navigator !== "undefined" && navigator.locks?.request) {
-        return navigator.locks.request("careerproof-refresh", async () => {
-          // Same-origin tabs share cookies. A previous lock holder may have
-          // already refreshed; check before creating another successor.
-          if (await sharedSessionIsCurrent()) return true;
-          return rotate();
-        });
+    const pending = withSessionLock(async shared => {
+      assertCurrentSession(session);
+      if (shared) {
+        // Same-origin tabs share cookies, including those set by an earlier lock holder.
+        const current = await sharedSessionUser();
+        if (current) return { userId: current.id };
       }
       return rotate();
-    })().catch((reason) => {
+    }).catch((reason) => {
       if (reason instanceof ApiError) throw reason;
       throw new Error("无法连接服务以确认会话，请检查网络后重试。");
-    }).finally(() => { refreshInFlight = null; });
+    }).finally(() => { if (refreshInFlight?.pending === pending) refreshInFlight = null; });
+    refreshInFlight = { session, pending };
   }
-  return refreshInFlight;
+  return refreshInFlight.pending;
 }
 
-export async function request<T>(
-  path: string,
-  init: RequestInit = {},
-  allowRefresh = true,
-  responseKind: "json" | "file" = "json",
-): Promise<T> {
-  let response: Response;
-  try {
-    response = await fetch(`${API_PREFIX}${path}`, { ...init, credentials: "include", cache: "no-store" });
-  } catch (reason) {
-    if (reason instanceof DOMException && reason.name === "AbortError") throw reason;
-    throw new Error("无法连接服务，请确认网络和后端运行状态后重试。");
-  }
+const READ_CACHE_TTL_MS = 30_000;
+const DEFAULT_TIMEOUT_MS = 20_000;
+const LONG_REQUEST_TIMEOUT_MS = 180_000;
+const READ_CACHE_PATHS = new Set(["/resumes", "/projects", "/match-reports", "/jobs", "/jobs/mine"]);
+const PUBLIC_READ_PATHS = new Set(["/jobs", "/jobs/options"]);
+const LONG_RUNNING_PATHS = new Set(["/career-plans", "/job-recommendations", "/jobs/ai-draft", "/draft-requirements", "/assistant/answer"]);
+const LONG_RUNNING_PATTERNS = [
+  /^\/applications\/[^/]+\/verification$/,
+  /^\/growth-tasks\/[^/]+\/analyze$/,
+  /^\/interview-sessions\/[^/]+\/(?:start|turns\/\d+\/(?:answers|retry))$/,
+];
 
-  if (response.status === 401 && allowRefresh && !path.startsWith("/auth/")) {
-    if (await refreshSession()) return request<T>(path, init, false, responseKind);
+interface ReadCacheEntry { value: unknown; expiresAt: number }
+const readCache = new Map<string, ReadCacheEntry>();
+const inFlightReads = new Map<string, Promise<unknown>>();
+
+/**
+ * Drop cached and shared in-flight GETs. Without a pathname, writes invalidate
+ * all reads. A pathname invalidates every query for that exact endpoint.
+ */
+export function clearReadCache(pathname?: string): void {
+  if (pathname === undefined) {
+    readCache.clear();
+    inFlightReads.clear();
+    return;
+  }
+  const queryPrefix = `${pathname}?`;
+  for (const cache of [readCache, inFlightReads]) {
+    for (const key of cache.keys()) {
+      if (key === pathname || key.startsWith(queryPrefix)) cache.delete(key);
+    }
+  }
+}
+
+function requestMethod(init: RequestInit): string {
+  return (init.method ?? "GET").toUpperCase();
+}
+
+function readCacheKey(path: string, init: RequestInit, responseKind: "json" | "file"): string | null {
+  if (responseKind !== "json" || requestMethod(init) !== "GET" || init.signal) return null;
+  const [pathname, search = ""] = path.split("?");
+  return READ_CACHE_PATHS.has(pathname) ? `${pathname}?${search}` : null;
+}
+
+function inFlightKey(path: string, init: RequestInit, responseKind: "json" | "file"): string | null {
+  // A caller-provided signal owns cancellation, so its request must stay private.
+  if (responseKind !== "json" || requestMethod(init) !== "GET" || init.signal) return null;
+  const pathname = path.split("?")[0];
+  // Session identity and live task state are never shared between callers.
+  if (pathname === "/users/me" || pathname.startsWith("/auth/") || pathname.startsWith("/analysis-tasks/")) return null;
+  return path;
+}
+
+function isLongRunningRequest(path: string, init: RequestInit, responseKind: "json" | "file"): boolean {
+  if (responseKind === "file") return true;
+  if (typeof FormData !== "undefined" && init.body instanceof FormData) return true;
+  const pathname = path.split("?")[0];
+  return LONG_RUNNING_PATHS.has(pathname) || LONG_RUNNING_PATTERNS.some(pattern => pattern.test(pathname));
+}
+
+function defaultTimeoutSignal(path: string, init: RequestInit, responseKind: "json" | "file"): AbortSignal | null {
+  if (init.signal) return null;
+  if (typeof AbortSignal === "undefined" || typeof AbortSignal.timeout !== "function") return null;
+  return AbortSignal.timeout(isLongRunningRequest(path, init, responseKind) ? LONG_REQUEST_TIMEOUT_MS : DEFAULT_TIMEOUT_MS);
+}
+
+async function performRequest<T>(
+  path: string,
+  init: RequestInit,
+  allowRefresh: boolean,
+  responseKind: "json" | "file",
+  session: ApiSession | null,
+  confirmSession?: () => Promise<void>,
+): Promise<T> {
+  assertCurrentSession(session);
+  init.signal?.throwIfAborted();
+  const fetchInit: RequestInit = { ...init, credentials: "include", cache: "no-store" };
+  const timeout = defaultTimeoutSignal(path, init, responseKind);
+  if (timeout) fetchInit.signal = timeout;
+  if (session && session.userId !== undefined) {
+    const signal = session.controller.signal;
+    fetchInit.signal = fetchInit.signal ? AbortSignal.any([fetchInit.signal, signal]) : signal;
+  }
+  const send = async () => {
+    assertCurrentSession(session);
+    try {
+      return await fetch(`${API_PREFIX}${path}`, fetchInit);
+    } catch (reason) {
+      assertCurrentSession(session);
+      if (reason instanceof DOMException && reason.name === "TimeoutError") {
+        throw new Error("请求超时，请检查网络后重试。");
+      }
+      if (reason instanceof DOMException && reason.name === "AbortError") throw reason;
+      throw new Error("无法连接服务，请确认网络和后端运行状态后重试。");
+    }
+  };
+  // Other tabs on this origin use the same lock to replace shared cookies.
+  // Release it before handling a 401, since refresh also takes the lock.
+  const response = confirmSession
+    ? await withSessionLock(async () => {
+      await confirmSession();
+      return send();
+    })
+    : await send();
+  assertCurrentSession(session);
+
+  if (response.status === 401 && allowRefresh && session && !init.signal?.aborted) {
+    const refreshed = await refreshSession(session);
+    assertCurrentSession(session);
+    if (refreshed) {
+      if (path !== "/users/me" && session.userId && session.userId !== refreshed.userId) {
+        rejectSessionChange();
+      }
+      // The refresh lock has been released. Recheck under the lock that sends
+      // the write so a login queued during refresh cannot change its account.
+      const confirmRetry = confirmSession ?? (requestMethod(init) !== "GET" && session.userId ? async () => {
+        const live = await sharedSessionUser();
+        assertCurrentSession(session);
+        if (live?.id !== session.userId) rejectSessionChange();
+      } : undefined);
+      return performRequest<T>(path, init, false, responseKind, session, confirmRetry);
+    }
   }
 
   if (response.ok && responseKind === "file") {
     const disposition = response.headers.get("Content-Disposition") ?? "";
     let filename = "resume.txt";
     try { filename = decodeURIComponent(disposition.match(/filename\*=UTF-8''(.+)$/i)?.[1] ?? filename).replace(/[\\/]/g, "_"); } catch { /* Keep a safe download name. */ }
-    return { blob: await response.blob(), filename } as T;
+    const blob = await response.blob();
+    assertCurrentSession(session);
+    return { blob, filename } as T;
   }
 
   const envelope = await readEnvelope<T>(response);
+  assertCurrentSession(session);
   if (response.status === 401 && path !== "/users/me" && !path.startsWith("/auth/") && typeof window !== "undefined") {
     window.dispatchEvent(new Event("careerproof:session-expired"));
   }
@@ -231,6 +444,53 @@ export async function request<T>(
   return envelope.data;
 }
 
+export async function request<T>(
+  path: string,
+  init: RequestInit = {},
+  allowRefresh = true,
+  responseKind: "json" | "file" = "json",
+  binding?: ApiSessionBinding,
+): Promise<T> {
+  binding?.assertCurrent();
+  const method = requestMethod(init);
+  const publicRead = method === "GET" && PUBLIC_READ_PATHS.has(path.split("?")[0]);
+  const session = path.startsWith("/auth/") || publicRead ? null : activeSession;
+  assertCurrentSession(session);
+  if (method !== "GET") {
+    if (session?.userId === null) throw new ApiError("请先登录后再操作。", 401);
+    // Any write invalidates every read: uploads, archive/withdraw and review
+    // actions must be visible on the next list load, never a 30s-old snapshot.
+    clearReadCache();
+  }
+
+  const cacheKey = readCacheKey(path, init, responseKind);
+  if (cacheKey) {
+    const cached = readCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) return cached.value as T;
+    if (cached) readCache.delete(cacheKey);
+  }
+
+  const dedupeKey = inFlightKey(path, init, responseKind);
+  if (dedupeKey) {
+    const shared = inFlightReads.get(dedupeKey);
+    if (shared) return shared as Promise<T>;
+  }
+
+  const pending: Promise<T> = performRequest<T>(path, init, allowRefresh, responseKind, session, binding?.confirmLiveSession).then(value => {
+    assertCurrentSession(session);
+    // An invalidated read still resolves for its original caller, but only
+    // the current shared request may populate the cache.
+    if (cacheKey && dedupeKey && inFlightReads.get(dedupeKey) === pending) {
+      readCache.set(cacheKey, { value, expiresAt: Date.now() + READ_CACHE_TTL_MS });
+    }
+    return value;
+  }).finally(() => {
+    if (dedupeKey && inFlightReads.get(dedupeKey) === pending) inFlightReads.delete(dedupeKey);
+  });
+  if (dedupeKey) inFlightReads.set(dedupeKey, pending);
+  return pending;
+}
+
 function jsonBody(value: unknown): Pick<RequestInit, "body" | "headers"> {
   return {
     headers: { "Content-Type": "application/json" },
@@ -244,7 +504,9 @@ export interface McpGrant {
 
 export interface ApplicationView {
   id: string; jobId: string; jobTitle: string; companyName: string; candidateId: string; candidateName: string;
+  jobAcceptingApplications?: boolean;
   reportId: string; status: string; createdAt: string; overallScore: number | null;
+  consentAt?: string | null;
   consentVersion: string; replyKind: string | null; replyText: string | null;
   replyReferences: { requirementId: string; citationIds: string[] }[];
   comparisonBasis: string;
@@ -259,7 +521,56 @@ function applicationEvent<T>(result: Promise<T>) {
   return result.then(value => { if (typeof window !== "undefined") window.dispatchEvent(new Event("notifications-changed")); return value; });
 }
 
+export type SkillPanoramaSummary = ReportSummary & {
+  materials: MatchReport["materials"];
+  reviewRevision: number;
+  items: Pick<MatchReport["items"][number],
+    "requirementId" | "requirementTitle" | "skill" | "verdict" | "confirmationStatus">[];
+};
+
+async function listSkillPanorama(page = 1, pageSize = 12): Promise<Page<SkillPanoramaSummary>> {
+  const session = activeSession;
+  const path = `/match-reports/skill-panorama/summary?page=${page}&pageSize=${pageSize}`;
+  let result: Page<SkillPanoramaSummary>;
+  try {
+    result = await request<Page<SkillPanoramaSummary>>(path);
+  } catch (error) {
+    // The V2 server does not expose the two-segment summary route. Do not
+    // turn permission errors, validation errors or timeouts into detail reads.
+    if (!(error instanceof ApiError) || ![404, 405].includes(error.status)) throw error;
+    assertCurrentSession(session);
+    if (pageSize < 1 || pageSize > 12 || !Number.isInteger(pageSize)) throw error;
+    const list = await api.listReports(page, pageSize, { scope: "product" });
+    assertCurrentSession(session);
+    const items: SkillPanoramaSummary[] = [];
+    for (let start = 0; start < list.items.length; start += 3) {
+      const rows = list.items.slice(start, start + 3);
+      if (rows.some(row => row.candidateId !== session.userId)) throw sessionChangedError();
+      const details = await Promise.all(rows.map(row => api.getReport(row.id)));
+      assertCurrentSession(session);
+      details.forEach((report, i) => {
+        const row = rows[i];
+        if (report.id !== row.id || report.candidateId !== session.userId || report.jobId !== row.jobId) {
+          throw sessionChangedError();
+        }
+        items.push({
+          ...row,
+          materials: report.materials,
+          reviewRevision: report.reviewRevision ?? 0,
+          items: report.items.map(({ requirementId, requirementTitle, skill, verdict, confirmationStatus }) =>
+            ({ requirementId, requirementTitle, skill, verdict, confirmationStatus })),
+        });
+      });
+    }
+    return { ...list, items };
+  }
+  assertCurrentSession(session);
+  if (result.items.some(row => row.candidateId !== session.userId)) throw sessionChangedError();
+  return result;
+}
+
 export const api = {
+  listSkillPanorama,
   notifications(page = 1, unreadOnly = false, pageSize = 20) { return request<NotificationPage>(`/notifications?page=${page}&pageSize=${pageSize}&unread_only=${unreadOnly}`); },
   notificationCount() { return request<{ unreadCount: number }>("/notifications/unread-count"); },
   readNotification(id: string) { return request<{ unreadCount: number }>(`/notifications/${id}/read`, { method: "POST" }); },
@@ -269,10 +580,20 @@ export const api = {
   applicationDetail(id: string) { return request<ApplicationView>(`/applications/${id}?scope=product`); },
   myApplications(page = 1, pageSize = 20, jobId?: string, filters: { q?: string; view?: string } = {}) { const query = new URLSearchParams({ page: String(page), pageSize: String(pageSize), scope: "product" }); if (jobId) query.set("jobId", jobId); for (const [key, value] of Object.entries(filters)) if (value) query.set(key, value); return request<Page<ApplicationView>>(`/applications/mine?${query}`); },
   jobApplications(jobId: string, page = 1, pageSize = 20, filters: { q?: string; status?: string; requirementId?: string; verdict?: string } = {}) { const query = new URLSearchParams({ page: String(page), pageSize: String(pageSize) }); for (const [key, value] of Object.entries(filters)) if (value) query.set(key, value); return request<Page<ApplicationView>>(`/jobs/${jobId}/applications?${query}`); },
+  jobApplicationEvidenceCounts(jobId: string, filters: { q?: string; status?: string; requirementId?: string; verdict?: string }) {
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(filters)) if (value) query.set(key, value);
+    return request<ApplicationEvidenceCounts>(`/jobs/${jobId}/applications/evidence-counts?${query}`);
+  },
   openApplication(id: string) { return applicationEvent(request<ApplicationView>(`/applications/${id}/view`, { method: "POST" })); },
   replyApplication(id: string, kind: string, text: string, references: ApplicationView["replyReferences"] = []) { return applicationEvent(request<ApplicationView>(`/applications/${id}/reply`, { method: "POST", ...jsonBody({ kind, text, references }) })); },
   withdrawApplication(id: string) { return applicationEvent(request<ApplicationView>(`/applications/${id}/withdraw`, { method: "POST" })); },
-  downloadApplicationResume(id: string) { return applicationEvent(request<{blob: Blob; filename: string}>(`/applications/${id}/resume-download`, { method: "POST" }, true, "file")); },
+  async downloadApplicationResume(id: string) {
+    const file = await applicationEvent(request<{ blob: Blob; filename: string }>(
+      `/applications/${id}/resume-download`, { method: "POST" }, true, "file",
+    ));
+    return { ...file, filename: displayOriginalFilename(file.filename) || "resume.txt" };
+  },
   createApplicationVerification(id: string, signal?: AbortSignal) {
     return request<ApplicationVerificationTask>(`/applications/${encodeURIComponent(id)}/verification`, { method: "POST", signal, ...jsonBody({ externalAiConsent: true }) });
   },
@@ -280,7 +601,9 @@ export const api = {
     const suffix = taskId ? `/${encodeURIComponent(taskId)}` : "";
     return request<ApplicationVerificationTask | null>(`/applications/${encodeURIComponent(id)}/verification${suffix}`, { signal });
   },
-  archiveMaterial(kind: "resume" | "project", id: string, archived: boolean) { return request<{archived:boolean}>(`/materials/${kind}/${id}/archive`, { method: "PATCH", ...jsonBody({ archived }) }); },
+  archiveMaterial(kind: "resume" | "project", id: string, archived: boolean, binding?: ApiSessionBinding) {
+    return request<{ archived: boolean }>(`/materials/${kind}/${id}/archive`, { method: "PATCH", ...jsonBody({ archived }) }, true, "json", binding);
+  },
   issueMcpGrant(reportIds: string[]) {
     return request<McpGrant>("/mcp-tools/grants", { method: "POST", ...jsonBody({ report_ids: reportIds, external_client_consent: true }) });
   },
@@ -296,6 +619,9 @@ export const api = {
   jobOptions() { return request<JobOptions>("/jobs/options"); },
   getJob(id: string) { return request<JobDetail>(`/jobs/${id}`); },
   createJob(payload: JobInput) { return request<JobDetail>("/jobs", { method: "POST", ...jsonBody(payload) }); },
+  askProductAssistant(question: string, externalAiConsent: true) {
+    return request<{ answer: string }>("/assistant/answer", { method: "POST", ...jsonBody({ question, externalAiConsent }) });
+  },
   draftJobRequirements(payload: { description: string; externalAiConsent: boolean }) {
     return request<JobDraftResult>("/jobs/ai-draft", { method: "POST", ...jsonBody(payload) });
   },
@@ -314,6 +640,16 @@ export const api = {
   },
   createCareerPlan(payload: { resumeVersionId: string; projectVersionIds: string[]; limit?: number; externalAiConsent: boolean }) {
     return request<CareerPlanResult>("/career-plans", { method: "POST", ...jsonBody(payload) });
+  },
+  createCareerPlanAsync(payload: CareerPlanRequest, options: { idempotencyKey?: string; signal?: AbortSignal } = {}) {
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (options.idempotencyKey) headers["X-Idempotency-Key"] = options.idempotencyKey;
+    return request<TaskAccepted>("/career-plans/async", {
+      method: "POST",
+      headers,
+      signal: options.signal,
+      body: JSON.stringify(options.idempotencyKey ? { ...payload, idempotencyKey: options.idempotencyKey } : payload),
+    });
   },
   latestCareerPlan() { return request<CareerPlanResult | null>("/career-plans/latest"); },
   getCareerPlan(id: string) { return request<CareerPlanResult>(`/career-plans/${id}`); },
@@ -371,33 +707,48 @@ export const api = {
     displayName: string;
     role: Exclude<UserRole, "admin">;
   }) {
-    return request<AuthData>("/auth/register", {
+    return changeApiSession(() => request<AuthData>("/auth/register", {
       method: "POST",
       ...jsonBody(payload),
-    });
+    }), data => data.user.id);
   },
 
   login(payload: { email: string; password: string }) {
-    return request<AuthData>("/auth/login", {
+    return changeApiSession(() => request<AuthData>("/auth/login", {
       method: "POST",
       ...jsonBody(payload),
-    });
+    }), data => data.user.id);
   },
 
   getMe() {
     return request<CurrentUser>("/users/me");
   },
 
-  async logout() {
-    await request<Record<string, never>>("/auth/logout", { method: "POST" }, false);
+  getSession() {
+    return request<SessionStatus>("/auth/session", {}, false);
   },
 
-  uploadResume(title: string, file: File, requestId?: string) {
+  async logout() {
+    await changeApiSession(() => request<Record<string, never>>("/auth/logout", { method: "POST" }, false), () => null);
+  },
+
+  uploadResume(title: string, file: File, requestId?: string, binding?: ApiSessionBinding) {
     const form = new FormData();
     form.append("title", title);
     if (requestId) form.append("requestId", requestId);
     form.append("file", file);
-    return request<ResumeUploadData>("/resumes", { method: "POST", body: form });
+    return request<ResumeUploadData>("/resumes", { method: "POST", body: form }, true, "json", binding);
+  },
+
+  uploadResumeVersion(resumeId: string, title: string, file: File, requestId?: string, binding?: ApiSessionBinding) {
+    const form = new FormData();
+    form.append("title", title);
+    if (requestId) form.append("requestId", requestId);
+    form.append("file", file);
+    return request<ResumeUploadData>(`/resumes/${encodeURIComponent(resumeId)}/versions`, {
+      method: "POST",
+      body: form,
+    }, true, "json", binding);
   },
 
   listResumes(includeArchived = false) {
@@ -416,14 +767,14 @@ export const api = {
     return request<MaterialVersion[]>(`/projects/${id}/versions`);
   },
 
-  createProject(payload: { name: string; description: string; requestId?: string }) {
+  createProject(payload: { name: string; description: string; requestId?: string }, binding?: ApiSessionBinding) {
     return request<ProjectView>("/projects", {
       method: "POST",
       ...jsonBody(payload),
-    });
+    }, true, "json", binding);
   },
 
-  uploadProjectVersion(projectId: string, file: File, requestId?: string, materialRole: "portfolio" | "reference" = "portfolio") {
+  uploadProjectVersion(projectId: string, file: File, requestId?: string, materialRole: "portfolio" | "reference" = "portfolio", binding?: ApiSessionBinding) {
     const form = new FormData();
     form.append("file", file);
     if (requestId) form.append("requestId", requestId);
@@ -431,7 +782,7 @@ export const api = {
     return request<ProjectVersionUploadData>(`/projects/${projectId}/versions`, {
       method: "POST",
       body: form,
-    });
+    }, true, "json", binding);
   },
 
   getAnalysisTask(taskId: string) {

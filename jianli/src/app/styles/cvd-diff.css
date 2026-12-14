@@ -1,0 +1,174 @@
+/* biome-ignore format: Preserve the case-insensitive native cascade layer in Tailwind 3. */
+@Layer components {
+  @scope (.cvd-diff-surface) to (.embedded-code-slot) {
+    :scope {
+      background-color: var(--diff-canvas);
+      color: var(--diff-body-ink);
+    }
+
+    .cvd-diff-line--add,
+    .cvd-diff-row[data-diff="add"] {
+      --row-line: var(--diff-add-line);
+      --row-word: var(--diff-add-word);
+      --row-ink: var(--diff-add-ink);
+      --row-border: var(--diff-add-border);
+      --row-marker: "+";
+      --row-border-style: solid;
+    }
+
+    .cvd-diff-line--del,
+    .cvd-diff-row[data-diff="del"] {
+      --row-line: var(--diff-del-line);
+      --row-word: var(--diff-del-word);
+      --row-ink: var(--diff-del-ink);
+      --row-border: var(--diff-del-border);
+      --row-marker: "-";
+      --row-border-style: dashed;
+    }
+
+    .cvd-diff-line--mod,
+    .cvd-diff-row[data-diff="mod"] {
+      --row-line: var(--diff-mod-line);
+      --row-word: var(--diff-mod-word);
+      --row-ink: var(--diff-mod-ink);
+      --row-border: var(--diff-mod-border);
+      --row-marker: "~";
+      --row-border-style: double;
+    }
+
+    .cvd-diff-row[data-diff] {
+      position: relative;
+      display: block;
+      box-sizing: border-box;
+      min-inline-size: 24px;
+      min-block-size: 24px;
+      align-content: center;
+      padding-block: 0.25rem;
+      padding-inline: 1.875rem 0.5rem;
+      border-inline-start: 3px var(--row-border-style) var(--row-border);
+      background-color: var(--row-line);
+      color: var(--diff-body-ink);
+      animation: none;
+      transition: none;
+    }
+
+    .cvd-diff-row[data-diff]::before {
+      position: absolute;
+      inset-inline-start: 0.625rem;
+      color: var(--row-ink);
+      font-weight: 700;
+      content: var(--row-marker);
+    }
+
+    .cvd-diff-row[data-diff] .cvd-diff-word {
+      background-color: var(--row-word);
+      color: var(--diff-body-ink);
+    }
+
+    .cvd-diff-row[data-diff]:focus-visible {
+      z-index: 1;
+      outline: 2px solid var(--diff-add-ink);
+      outline-offset: 2px;
+    }
+
+    @media (any-pointer: coarse) {
+      .cvd-diff-row[data-diff] {
+        min-inline-size: 44px;
+        min-block-size: 44px;
+      }
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+      .cvd-diff-row[data-diff]:hover {
+        box-shadow: inset 0 -1px var(--row-border);
+      }
+    }
+
+    @media (forced-colors: active) {
+      .cvd-diff-row[data-diff] {
+        border-inline-start: 3px solid Highlight;
+        border-inline-start-style: var(--row-border-style);
+        box-shadow: none;
+      }
+    }
+  }
+}
+
+/* Match the unlayered rules that style the shared matrix and source reader. */
+@scope (.cvd-diff-surface) to (.embedded-code-slot) {
+  .cvd-diff-heading,
+  .comparison-change-tags,
+  .comparison-source-chart button[aria-pressed="true"] {
+    color: var(--diff-body-ink);
+  }
+
+  .report-comparison-matrix thead,
+  .reading-band {
+    background-color: var(--diff-canvas);
+  }
+
+  .report-comparison-matrix tr[data-selected="true"],
+  .comparison-source-chart button[aria-pressed="true"],
+  .action-link:hover {
+    background-color: var(--diff-mod-line);
+  }
+
+  .cvd-diff-link {
+    color: var(--diff-add-ink);
+  }
+
+  .comparison-source-chart button:disabled {
+    color: var(--diff-mod-ink);
+  }
+
+  /* These labels keep their light verdict and source tints in either theme. */
+  .comparison-state[data-verdict],
+  .reading-role {
+    color: var(--ink-primary);
+  }
+
+  button.cvd-diff-control:focus-visible {
+    outline: 2px solid var(--diff-add-ink);
+    outline-offset: 2px;
+  }
+
+  @media (any-pointer: coarse) {
+    button.cvd-diff-control {
+      min-inline-size: 44px;
+      min-block-size: 44px;
+    }
+  }
+
+  .cvd-diff-line,
+  .comparison-change-tags > .cvd-diff-badge,
+  .comparison-source-chart .cvd-diff-badge {
+    border-inline-start: 3px var(--row-border-style) var(--row-border);
+    background-color: var(--row-line);
+    color: var(--diff-body-ink);
+  }
+
+  .cvd-diff-marker {
+    margin-inline-end: 0.15em;
+    color: var(--row-ink);
+    font-weight: 700;
+  }
+
+  .cvd-diff-line {
+    position: relative;
+    padding-block: 0.25rem;
+    padding-inline: 1.5rem 0.5rem;
+  }
+
+  .cvd-diff-line > .cvd-diff-marker {
+    position: absolute;
+    inset-inline-start: 0.5rem;
+  }
+
+  @media (forced-colors: active) {
+    .cvd-diff-line,
+    .comparison-change-tags > .cvd-diff-badge,
+    .comparison-source-chart .cvd-diff-badge {
+      border-inline-start-color: Highlight;
+    }
+  }
+}

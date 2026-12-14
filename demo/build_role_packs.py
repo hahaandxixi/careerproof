@@ -5,11 +5,15 @@ from role-cases.json and owned sample sources; legacy download paths stay intact
 """
 
 import json
+import re
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 DEMO = Path(__file__).resolve().parent
 ROOT = DEMO.parent
+PUBLIC_CASES = ROOT / "jianli/public/demo-assets/cases"
+REDIS_FOLLOW_UP = "CP01-Python-Redis-synthetic-v2.zip"
 
 
 def load_cases():
@@ -20,6 +24,17 @@ def load_cases():
     if {c["jobTitle"] for c in cases} != {j["title"] for j in jobs}:
         raise ValueError("Role cases must correspond to the published demo job catalog")
     return cases, {job["title"]: job for job in jobs}
+
+
+def display_job_title(title):
+    title = re.sub(r"[（(](?:合成演示|合成验收|离线合成|合成)[）)]", "", title)
+    return (
+        title.replace("CareerProof 合成演示企业", "云栈科技")
+        .replace("合成演示企业", "云栈科技")
+        .replace("演示企业", "云栈科技")
+        .replace("演示学生", "林知远")
+        .strip()
+    )
 
 
 def project_files(case):
@@ -48,11 +63,36 @@ def project_files(case):
     return files
 
 
+def refresh_redis_follow_up(archive):
+    # The follow-up archive owns its additional Redis sources and explanation.
+    with NamedTemporaryFile(dir=archive.parent, delete=False) as temporary:
+        updated = Path(temporary.name)
+    try:
+        with ZipFile(archive) as source, ZipFile(updated, "w") as target:
+            target.comment = source.comment
+            for member in source.infolist():
+                content = source.read(member)
+                if member.filename == "案例说明.txt":
+                    content = re.sub(
+                        r"(?m)^配套岗位：([^\r\n]+)",
+                        lambda match: f"配套岗位：{display_job_title(match[1])}",
+                        content.decode("utf-8"),
+                    ).encode("utf-8")
+                target.writestr(member, content)
+        updated.replace(archive)
+    finally:
+        updated.unlink(missing_ok=True)
+
+
 def build(output=None):
     cases, jobs = load_cases()
-    output = Path(output) if output else ROOT / "jianli/public/demo-assets/cases"
+    output = Path(output) if output else PUBLIC_CASES
     output.mkdir(parents=True, exist_ok=True)
+    public_cases = []
     for case in cases:
+        job_title = display_job_title(case["jobTitle"])
+        public_case = {**case, "jobTitle": job_title}
+        public_cases.append(public_case)
         skills = "、".join(
             r["skillName"] for r in jobs[case["jobTitle"]]["requirements"]
         )
@@ -68,7 +108,7 @@ def build(output=None):
         with ZipFile(
             output / case["projectFilename"], "w", compression=ZIP_DEFLATED
         ) as bundle:
-            for name, content in sorted(project_files(case).items()):
+            for name, content in sorted(project_files(public_case).items()):
                 info = ZipInfo(name, date_time=(2026, 9, 28, 0, 0, 0))
                 info.compress_type = ZIP_DEFLATED
                 bundle.writestr(info, content)
@@ -79,10 +119,10 @@ def build(output=None):
             "   初始化后已有同名材料可直接使用。若要测试重新上传，在材料名称末尾加本轮日期，避免重名。\n"
             f"2. 简历名称填写：{case['resumeName']}；选择：{case['resumeFilename']}。\n"
             f"3. 项目名称填写：{case['projectName']}；选择：{case['projectFilename']}。\n"
-            "   项目说明填：合成静态测试作品，未执行，不代表本人贡献。材料角色选个人作品。\n"
+            "   项目说明填：公开样例作品，未执行，不代表本人贡献。材料角色选个人作品。\n"
             "4. 等两份材料均解析完成，预览内容，对照案例编号及文件名。\n"
-            f"5. 岗位发现搜索并打开：{case['jobTitle']}。\n"
-            "   选择 CareerProof 合成演示企业的同名岗位，不混用其他企业的要求。\n"
+            f"5. 岗位发现搜索并打开：{job_title}。\n"
+            "   选择云栈科技的同名岗位，不混用其他企业的要求。\n"
             f"6. 仅选择 {case['caseId']} 的对应简历与一个项目版本，不混入其他职业或历史难例。\n"
             "7. 不勾选外部 AI 同意，点击“生成我的匹配报告”，先体验不外发材料的本地规则报告。\n"
             "   需要 AI 解释时，再阅读发送范围和费用说明，明确同意后生成；不要连点重试。\n"
@@ -96,14 +136,15 @@ def build(output=None):
         )
         (output / case["scriptFilename"]).write_text(steps, encoding="utf-8")
     (output / "catalog.json").write_text(
-        json.dumps(cases, ensure_ascii=False, indent=2), "utf-8"
+        json.dumps(public_cases, ensure_ascii=False, indent=2), "utf-8"
     )
-    return cases
+    return public_cases
 
 
 if __name__ == "__main__":
     cases = build()
+    refresh_redis_follow_up(PUBLIC_CASES / REDIS_FOLLOW_UP)
     (ROOT / "jianli/src/app/demo/samples.json").write_text(
         json.dumps(cases, ensure_ascii=False, indent=2) + "\n", "utf-8"
     )
-    print(f"Built {len(cases)} paired role cases; no network or model calls.")
+    print(f"Built {len(cases)} paired role cases and refreshed the Redis follow-up ZIP.")

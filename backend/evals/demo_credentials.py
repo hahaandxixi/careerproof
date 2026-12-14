@@ -31,7 +31,7 @@ def get_demo_credentials_pair() -> dict[str, dict[str, str]]:
     else:
         if not CREDENTIALS_PATH.is_file():
             raise RuntimeError(
-                "Local demo credentials missing. Run Start-Demo.ps1 to create them."
+                "Local demo credentials missing. Run Start-Local.cmd -WithDemo to create them."
             )
         try:
             values = json.loads(CREDENTIALS_PATH.read_text(encoding="utf-8"))

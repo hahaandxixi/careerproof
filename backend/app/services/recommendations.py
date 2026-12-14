@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from collections import defaultdict
 
 from sqlalchemy import select
@@ -17,11 +18,13 @@ from app.schemas.analysis import (
     RecommendationRequirement,
     ReportMaterial,
 )
-from app.services.matching_materials import analyze_materials, resolve_materials
+from app.services.matching_materials import analyze_recommendation_materials, resolve_materials
 from app.services.task_runner import run_isolated
+from app.tools.evidence_levels import CANDIDATE_TYPES
 from app.tools.matcher import RequirementInput
 
 MAX_RECOMMENDATION_JOBS = 100
+logger = logging.getLogger(__name__)
 
 
 async def recommend_jobs(
@@ -30,8 +33,7 @@ async def recommend_jobs(
     user: User,
 ) -> JobRecommendationResult:
     """Rank published jobs from one bounded scan of the student's saved materials."""
-    materials = await resolve_materials(session, request, user)
-    files_by_path = {file["path"]: file for file in materials.files}
+    materials = await resolve_materials(session, request, user, skip_unready_projects=True)
     # Same visibility predicate as job discovery: a sample hidden from the job list must
     # not reappear through recommendations.
     job_rows = await JobRepository(session).recommendation_candidates(MAX_RECOMMENDATION_JOBS)
@@ -49,11 +51,18 @@ async def recommend_jobs(
             continue
         seen_jobs.add(identity)
         jobs.append(job)
-    if not jobs:
+
+    def empty_result(summary: str) -> JobRecommendationResult:
+        views = [ReportMaterial.model_validate(item) for item in materials.snapshots]
+        project_ids = {item.id for item in views if item.kind == "project"}
         return JobRecommendationResult(
-            summary="当前没有已发布岗位，暂时无法生成职业推荐。",
-            materials=[ReportMaterial.model_validate(item) for item in materials.snapshots],
+            summary=summary,
+            materials=views,
+            skipped_project_count=len(request.project_version_ids) - len(project_ids),
         )
+
+    if not jobs:
+        return empty_result("当前没有已发布岗位，暂时无法生成职业推荐。")
 
     requirements = list(
         await session.scalars(
@@ -63,22 +72,45 @@ async def recommend_jobs(
         )
     )
     if not requirements:
-        return JobRecommendationResult(
-            summary="当前已发布岗位尚未填写可分析要求，暂时无法生成职业推荐。",
-            materials=[ReportMaterial.model_validate(item) for item in materials.snapshots],
-        )
+        return empty_result("当前已发布岗位尚未填写可分析要求，暂时无法生成职业推荐。")
 
-    result = await run_isolated(
-        analyze_materials,
+    result, material_snapshots = await run_isolated(
+        analyze_recommendation_materials,
         [
             RequirementInput(item.id, item.raw_text, item.skill_name, item.weight)
             for item in requirements
         ],
         materials,
         settings.storage_base_dir,
-        False,
     )
-    analyzed = {item.requirement_id: item for item in result.items}
+    material_views = [ReportMaterial.model_validate(item) for item in material_snapshots]
+    project_ids = {str(item.id) for item in material_views if item.kind == "project"}
+    portfolio_ids = {
+        str(item.id) for item in material_views
+        if item.kind == "project" and item.material_role != "reference"
+    }
+    files_by_path = {
+        file["path"]: file for file in materials.files
+        if str(file["versionId"]) in portfolio_ids and file.get("materialRole") != "reference"
+    }
+    skipped_project_count = len(request.project_version_ids) - len(project_ids)
+    if skipped_project_count:
+        logger.warning(
+            "Recommendations skipped %d unavailable project versions", skipped_project_count,
+        )
+    # A skipped version, third-party source or retrieval-only clue cannot substantiate
+    # either a citation or a positive count. Leave such a row unassessed.
+    analyzed = {}
+    for item in result.items:
+        source = item.evidence
+        if item.verdict in {"supported", "partial"} and (
+            source is None
+            or source.provenance != "portfolio"
+            or source.evidence_type in CANDIDATE_TYPES
+            or source.file_path not in files_by_path
+        ):
+            continue
+        analyzed[item.requirement_id] = item
     by_job: dict = defaultdict(list)
     for requirement in requirements:
         by_job[requirement.job_id].append(requirement)
@@ -88,7 +120,9 @@ async def recommend_jobs(
         job_requirements = by_job.get(job.id, [])
         items = [analyzed[item.id] for item in job_requirements if item.id in analyzed]
         assessed = [item for item in items if item.verdict != "unsupported"]
-        supported = [item for item in assessed if item.verdict in {"supported", "partial"}]
+        backed = [item for item in assessed if item.verdict in {"supported", "partial"}]
+        supported_count = sum(item.verdict == "supported" for item in backed)
+        partial_count = len(backed) - supported_count
         claimed = [item for item in assessed if item.verdict == "claimed_only"]
         total_weight = sum(item.weight for item in assessed)
         evidence_fit = (
@@ -98,43 +132,59 @@ async def recommend_jobs(
             if total_weight
             else 0.0
         )
-        rule_coverage = len(assessed) / len(items) if items else 0.0
+        rule_coverage = len(assessed) / len(job_requirements) if job_requirements else 0.0
         ranking_score = evidence_fit * (0.75 + 0.25 * rule_coverage)
         priority = (
             "high"
-            if ranking_score >= 70 and len(supported) >= 2
+            if ranking_score >= 70 and supported_count >= 2
             else "medium"
-            if ranking_score >= 30 and supported
+            if ranking_score >= 30 and backed
             else "explore"
         )
-        matched_skills = list(dict.fromkeys(item.skill for item in [*supported, *claimed]))[:6]
+        matched_skills = list(dict.fromkeys(item.skill for item in [*backed, *claimed]))[:6]
         gaps = list(
             dict.fromkeys(
                 (
-                    f"{item.skill}：当前仅见简历声明，缺少可定位项目证据"
+                    f"{item.requirement_title}：当前仅见简历声明，缺少可定位项目证据"
                     if item.verdict == "claimed_only" else item.requirement_title
                 )
-                for item in assessed
-                if item.verdict in {"gap", "claimed_only"}
+                for item in sorted(assessed, key=lambda row: row.verdict == "partial")
+                if item.verdict in {"gap", "claimed_only", "partial"}
             )
         )[:3]
-        evidence = [
-            RecommendationEvidence(
-                citation_id=f"J{len(ranked) + 1}-E{index}",
-                project_file_id=files_by_path[item.evidence.file_path]["id"],
-                project_version_id=files_by_path[item.evidence.file_path]["versionId"],
-                skill=item.skill,
-                file_path=item.evidence.file_path,
-                line_start=item.evidence.line_start,
-                line_end=item.evidence.line_end,
-                strength=item.evidence.strength,
-                explanation=item.evidence.explanation,
-                snippet=item.evidence.snippet[:900],
-                content_hash=item.evidence.content_hash,
+        # The 12-row preview and 3 citations share one order. Counts cover the full job.
+        preview = sorted(
+            job_requirements,
+            key=lambda requirement: (requirement.is_required, requirement.weight),
+            reverse=True,
+        )[:12]
+        evidence = []
+        evidence_truncated = False
+        for requirement in preview:
+            item = analyzed.get(requirement.id)
+            if not item or item.verdict not in {"supported", "partial"}:
+                continue
+            if len(evidence) == 3:
+                evidence_truncated = True
+                break
+            source = item.evidence
+            file = files_by_path[source.file_path]
+            evidence.append(
+                RecommendationEvidence(
+                    requirement_id=requirement.id,
+                    citation_id=f"J{len(ranked) + 1}-E{len(evidence) + 1}",
+                    project_file_id=file["id"],
+                    project_version_id=file["versionId"],
+                    skill=item.skill,
+                    file_path=source.file_path,
+                    line_start=source.line_start,
+                    line_end=source.line_end,
+                    strength=source.strength,
+                    explanation=source.explanation,
+                    snippet=source.snippet[:900],
+                    content_hash=source.content_hash,
+                )
             )
-            for index, item in enumerate(supported, 1)
-            if item.evidence is not None
-        ][:3]
         ranked.append(
             (
                 ranking_score,
@@ -147,13 +197,15 @@ async def recommend_jobs(
                     employment_type=job.employment_type,
                     priority=priority,
                     assessed_count=len(assessed),
-                    requirement_count=len(items),
-                    supported_count=len(supported),
+                    requirement_count=len(job_requirements),
+                    supported_count=supported_count,
+                    partial_count=partial_count,
                     claimed_count=len(claimed),
                     matched_skills=matched_skills,
                     gaps=gaps,
                     requirements=[
                         RecommendationRequirement(
+                            requirement_id=requirement.id,
                             text=requirement.raw_text,
                             skill=requirement.skill_name,
                             weight=requirement.weight,
@@ -163,15 +215,11 @@ async def recommend_jobs(
                                 if requirement.id in analyzed else "not_evaluated"
                             ),
                         )
-                        for requirement in sorted(
-                            job_requirements,
-                            key=lambda requirement: (
-                                requirement.is_required, requirement.weight
-                            ),
-                            reverse=True,
-                        )[:12]
+                        for requirement in preview
                     ],
                     evidence=evidence,
+                    requirements_truncated=len(job_requirements) > len(preview),
+                    evidence_truncated=evidence_truncated,
                 ),
             )
         )
@@ -188,15 +236,18 @@ async def recommend_jobs(
         reverse=True,
     )
     recommendations = [entry[1] for entry in ranked[: request.limit]]
-    evidence_jobs = sum(item.supported_count > 0 for item in recommendations)
+    evidence_jobs = sum(
+        item.supported_count > 0 or bool(item.partial_count) for item in recommendations
+    )
     summary = (
-        f"已用所选材料检索 {len(jobs)} 个已发布岗位；前 {len(recommendations)} 个结果中，"
+        f"已用所选材料检索 {len(jobs)} 个已发布岗位。前 {len(recommendations)} 个结果中，"
         f"{evidence_jobs} 个岗位找到了项目证据。推荐顺序只表示当前材料与岗位要求的证据贴合度，"
         "不代表能力认证或录用概率。"
     )
     return JobRecommendationResult(
         primary_direction=recommendations[0].category if recommendations else None,
         summary=summary,
-        materials=[ReportMaterial.model_validate(item) for item in materials.snapshots],
+        materials=material_views,
+        skipped_project_count=skipped_project_count,
         recommendations=recommendations,
     )

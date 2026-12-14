@@ -18,7 +18,7 @@ import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { parseCredentialDocument, validateEvidenceSubdir } from "./runner-input.mjs";
+import { parseCredentialDocument, prepareEvidenceRecord, redactSecrets, validateEvidenceSubdir } from "./runner-input.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const CHROME = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
@@ -73,19 +73,13 @@ let activeBrowser = null;
 let failureEvidenceSaved = false;
 
 const SCRUB = [];
-function scrub(text) {
-  let value = String(text);
-  for (const secret of SCRUB) if (secret) value = value.split(secret).join("<redacted>");
-  return value;
-}
 function record(step) {
   stepCounter += 1;
-  const entry = { n: stepCounter, at: new Date().toISOString(), ...step };
-  if (entry.detail !== undefined) entry.detail = scrub(entry.detail);
+  const { entry, line } = prepareEvidenceRecord(step, stepCounter, SCRUB, new Date().toISOString());
   results.steps.push(entry);
   if (entry.status === "fail") exitCode = exitCode === 0 ? 1 : exitCode;
   if (entry.status === "blocked") exitCode = exitCode === 0 ? 2 : exitCode;
-  console.log(`[${entry.n}] ${step.status ?? "info"} ${step.name}${entry.detail ? " :: " + entry.detail : ""}`);
+  console.log(line);
   persist();
   return entry;
 }
@@ -114,7 +108,7 @@ async function dumpFailureEvidence(tab) {
   saveJson("error-network-log", { network: tab.networkLog.slice(-80), bodies: tab.requestBodies.slice(-20) });
   await saveShot(tab, "error-page", false).catch(() => null);
   const body = await tab.bodyText().catch(() => "(page unavailable)");
-  saveJson("error-page-text", { path: await tab.evalJs("location.pathname").catch(() => "?"), text: scrub(body).slice(0, 4000) });
+  saveJson("error-page-text", { path: await tab.evalJs("location.pathname").catch(() => "?"), text: redactSecrets(body, SCRUB).slice(0, 4000) });
 }
 function loadState() {
   if (!fs.existsSync(STATE_FILE)) return {};
@@ -1624,7 +1618,7 @@ try {
   await HANDLERS[SCENARIO]();
   record({ name: "scenario-end", status: exitCode === 0 ? "pass" : exitCode === 1 ? "fail" : "blocked", detail: `exit=${exitCode}` });
 } catch (error) {
-  record({ name: "scenario-error", status: /timeout|not found|missing/i.test(String(error?.message ?? "")) ? "blocked" : "fail", detail: scrub(String(error?.stack ?? error)).slice(0, 800) });
+  record({ name: "scenario-error", status: /timeout|not found|missing/i.test(String(error?.message ?? "")) ? "blocked" : "fail", detail: redactSecrets(error?.stack ?? error, SCRUB).slice(0, 800) });
   if (lastTab) await dumpFailureEvidence(lastTab).catch(() => {});
   if (activeBrowser) await activeBrowser.stop().catch(() => {});
   record({ name: "scenario-end", status: "fail", detail: `exit=${exitCode}` });

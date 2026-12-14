@@ -1,90 +1,262 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import {
+  type KeyboardEvent as ReactKeyboardEvent,
+  type RefObject,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { flushSync } from "react-dom";
+import { api, errorMessage } from "@/lib/api/client";
+import {
+  type AssistantCommand,
+  type AssistantReply,
+  answerAssistant,
+  assistantCommands,
+  assistantNoMatch,
+  assistantPage,
+  isAssistantGuest,
+  matchingCommands,
+} from "@/lib/bubble-assistant";
+import type { CommandBus, CommandId } from "@/lib/command-bus";
+import { displayFixtureText } from "@/lib/demo-display-identity.js";
 import { navigateEvidenceFragment } from "@/lib/evidence-anchor";
-import { openStudentMessages } from "./StudentMessages";
+import { evidenceWorkspace } from "@/lib/evidence-workspace";
+import { searchReportSources } from "@/lib/report-source-lookup";
 import { useAuth } from "./AuthProvider";
+import { useOptionalCommandContext } from "./CommandBusProvider";
+import { openStudentMessages } from "./StudentMessages";
 
-type Command = { id: string; label: string; group: string; href: string; aliases: string };
-const REPORT_PATH = /^\/reports\/([^/]+)$/;
+type CommandSelection = AssistantCommand & { keepOpen?: boolean };
+type Message =
+  | { id: number; kind: "user"; text: string }
+  | { id: number; kind: "assistant"; reply: AssistantReply };
+type Thread = {
+  owner: string;
+  greeting?: string;
+  messages: Message[];
+  pending: boolean;
+  askingModel?: boolean;
+  reportId?: string;
+};
+const sharedNavigation: Partial<Record<string, CommandId>> = {
+  "/portfolio": "nav.evidenceWorkbench",
+  "/jobs": "nav.jobs",
+  "/reports": "nav.mcpConsole",
+};
+const modalSelector = 'dialog[open], [role="dialog"][aria-modal="true"]';
 
-function commandsFor(pathname: string, role?: string): Command[] {
-  const report = pathname.match(REPORT_PATH)?.[1];
-  const reportHash = (hash: string) => report ? `/reports/${report}${hash}` : "/reports";
-  if (role === "enterprise") return [
-    { id: "jobs", label: "发现岗位", group: "岗位", href: "/jobs", aliases: "岗位 找工作 发现" },
-    { id: "mine", label: "岗位管理", group: "岗位", href: "/jobs/mine", aliases: "管理 已发布 企业" },
-    { id: "new", label: "发布岗位", group: "岗位", href: "/jobs/new", aliases: "新建 招聘 发布" },
-    { id: "applications", label: "岗位投递", group: "投递", href: "/jobs/mine", aliases: "候选人 投递 筛选" },
-  ];
-  if (role === "admin") return [
-    { id: "jobs", label: "发现岗位", group: "岗位", href: "/jobs", aliases: "岗位 找工作 发现" },
-    { id: "manage", label: "岗位管理", group: "岗位", href: "/jobs/mine", aliases: "管理 已发布" },
-    { id: "reports", label: "匹配报告", group: "报告", href: "/reports", aliases: "报告 证据 匹配" },
-  ];
-  return [
-    { id: "portfolio", label: "我的材料", group: "材料", href: "/portfolio", aliases: "材料库 简历 项目 上传 补证" },
-    { id: "jobs", label: "发现岗位", group: "岗位", href: "/jobs", aliases: "岗位 找工作 发现 推荐" },
-    { id: "reports", label: "我的报告", group: "报告", href: "/reports", aliases: "报告 匹配 证据" },
-    { id: "applications", label: role === "student" ? "求职工作台" : "我的投递", group: "投递", href: "/applications", aliases: "我的投递 求职概览 投递 分享 授权" },
-    ...(role === "student" ? [{ id: "messages", label: "消息", group: "投递", href: "/applications?messages=1", aliases: "通知中心 通知 消息 未读" }] : []),
-    { id: "skills", label: "技能全景", group: "报告", href: "/skills", aliases: "技能 技能全景 技能版图 材料支持" },
-    ...(role === "student" ? [{ id: "interview", label: "模拟面试", group: "报告", href: "/interview", aliases: "模拟面试 面试 面试练习" }] : []),
-    { id: "demo", label: "材料库", group: "材料", href: "/demo", aliases: "案例 材料库 示例项目 示例 下载 导入" },
-    { id: "supplement", label: report ? "本报告 · 按需补证" : "按需补证（先选报告）", group: "报告", href: reportHash("#report-supplement"), aliases: "补证 缺口 上传新版 材料" },
-    { id: "sharing", label: report ? "本报告 · 投递授权" : "投递授权（先选报告）", group: "投递", href: reportHash("#report-sharing"), aliases: "投递 授权 企业 分享" },
-    { id: "sources", label: report ? "本报告 · 材料来源" : "报告材料来源", group: "报告", href: reportHash("#report-materials"), aliases: "来源 文件 版本 引用" },
-    { id: "evidence", label: report ? "本报告 · 岗位对照" : "报告岗位对照", group: "报告", href: reportHash("#report-matching"), aliases: "证据 判断 引用 要求" },
-    { id: "compare", label: report ? "本报告 · 版本对比 A/B" : "报告版本对比 A/B", group: "报告", href: reportHash("#report-comparison"), aliases: "对比 版本 A B 报告" },
-  ];
+function emptyThread(owner: string): Thread {
+  return { owner, messages: [], pending: false };
+}
+
+function isComposingKey(event: {
+  nativeEvent?: KeyboardEvent;
+  isComposing?: boolean;
+  keyCode: number;
+}) {
+  return (
+    event.nativeEvent?.isComposing || event.isComposing ||
+    event.keyCode === 229 || event.nativeEvent?.keyCode === 229
+  );
+}
+
+function PaletteBusConnection({
+  busRef,
+  select,
+  setShortcutsEnabled,
+}: {
+  busRef: RefObject<CommandBus | null>;
+  select: (command: CommandSelection) => void;
+  setShortcutsEnabled: (enabled: boolean) => void;
+}) {
+  const context = useOptionalCommandContext();
+  const bus = context?.bus;
+  const shortcuts = context?.shortcuts;
+
+  useEffect(() => {
+    if (!bus) return;
+    const unregister = bus.register<CommandSelection>({
+      id: "palette.select",
+      label: "执行快捷跳转",
+      readOnlyForWebMcp: false,
+      async run(command) {
+        select(command);
+      },
+    });
+    busRef.current = bus;
+    return () => {
+      busRef.current = null;
+      unregister();
+    };
+  }, [bus, busRef, select]);
+
+  useEffect(() => {
+    if (!shortcuts) return;
+    const unsubscribe = shortcuts.subscribe(setShortcutsEnabled);
+    setShortcutsEnabled(shortcuts.isShortcutsEnabled());
+    return unsubscribe;
+  }, [shortcuts, setShortcutsEnabled]);
+
+  return null;
+}
+
+function isVisibleFocusTarget(
+  element: HTMLElement | null,
+): element is HTMLElement {
+  if (
+    !element ||
+    element === document.body ||
+    !element.isConnected ||
+    element.getClientRects().length === 0 ||
+    element.hasAttribute("disabled") ||
+    element.closest("details:not([open]) > :not(summary), [inert]")
+  ) {
+    return false;
+  }
+  const style = window.getComputedStyle(element);
+  return (
+    style.visibility !== "hidden" &&
+    style.visibility !== "collapse" &&
+    style.display !== "none"
+  );
+}
+
+function focusReturnTarget(opener: HTMLElement | null) {
+  if (isVisibleFocusTarget(opener)) return opener;
+  const trigger = document.querySelector<HTMLElement>(".quick-command-trigger");
+  return isVisibleFocusTarget(trigger) ? trigger : null;
 }
 
 export default function QuickCommandPalette() {
-  const { user } = useAuth();
+  const { user, status, error } = useAuth();
+  const role = error || (status && status !== "authenticated")
+    ? undefined
+    : user?.role;
+  const guest = isAssistantGuest(role);
+  const owner = user && !guest ? `${role}:${user.id}` : "guest";
   const pathname = usePathname();
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [question, setQuestion] = useState("");
   const [active, setActive] = useState(0);
-  const dialog = useRef<HTMLDivElement>(null);
+  const [showCommands, setShowCommands] = useState(false);
+  const [history, setHistory] = useState(() => emptyThread(owner));
+  const [shortcutsEnabled, setShortcutsEnabled] = useState<boolean>();
+  const [commandStatus, setCommandStatus] = useState("");
+  const busRef = useRef<CommandBus | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  const stream = useRef<HTMLDivElement>(null);
   const results = useRef<HTMLDivElement>(null);
   const restoreFocus = useRef<HTMLElement | null>(null);
   const openRef = useRef(false);
-  const commands = useMemo(() => commandsFor(pathname, user?.role), [pathname, user?.role]);
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return commands;
-    return commands.filter(command => `${command.label} ${command.group} ${command.aliases}`.toLowerCase().includes(q));
-  }, [commands, query]);
+  const replyInFlight = useRef<symbol | null>(null);
+  const thread = history.owner === owner ? history : emptyThread(owner);
+  const { title, greeting, prompts, placeholder } = assistantPage(
+    pathname,
+    role,
+  );
+  const commands = useMemo(
+    () => assistantCommands(pathname, role),
+    [pathname, role],
+  );
+  const filtered = showCommands ? matchingCommands(commands, query) : [];
+  const selected = Math.min(active, Math.max(0, filtered.length - 1));
+  const activeCommand = filtered[selected];
+  const activeId = activeCommand
+    ? `quick-command-${activeCommand.id}`
+    : undefined;
 
   useEffect(() => {
-    const openDialog = () => {
+    setHistory((previous) =>
+      previous.owner === owner ? previous : emptyThread(owner),
+    );
+    setQuery("");
+    setQuestion("");
+    setActive(0);
+    setCommandStatus("");
+    return () => {
+      replyInFlight.current = null;
+    };
+  }, [owner]);
+
+  const close = useMemo(
+    () =>
+      (focus: "opener" | "trigger" | "none" = "opener") => {
+        openRef.current = false;
+        setOpen(false);
+        setQuery("");
+        if (focus === "none") return;
+        requestAnimationFrame(() => {
+          if (openRef.current) return;
+          const target = focusReturnTarget(
+            focus === "opener" ? restoreFocus.current : null,
+          );
+          if (!target) return;
+          target.focus();
+          if (document.activeElement !== target)
+            focusReturnTarget(null)?.focus();
+        });
+      },
+    [],
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const page = window;
+    const openDialog = (withCommands: boolean) => {
       if (openRef.current) return;
       openRef.current = true;
-      restoreFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      setQuery(""); setActive(0); setOpen(true);
+      restoreFocus.current =
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null;
+      if (withCommands) setShowCommands(true);
+      setActive(0);
+      setCommandStatus("");
+      setOpen(true);
     };
     const key = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
-        event.preventDefault(); openDialog();
-      }
+      if (event.repeat || isComposingKey(event) || event.defaultPrevented)
+        return;
+      const toggle =
+        event.ctrlKey !== event.metaKey &&
+        !event.shiftKey &&
+        !event.altKey &&
+        event.key.toLowerCase() === "k";
+      const dismiss = event.key === "Escape" && openRef.current;
+      if ((!toggle && !dismiss) || document.querySelector(modalSelector))
+        return;
+      event.preventDefault();
+      if (openRef.current) close();
+      else openDialog(true);
     };
-    const trigger = () => openDialog();
-    window.addEventListener("keydown", key);
-    window.addEventListener("careerproof:open-quick-command", trigger);
-    return () => { window.removeEventListener("keydown", key); window.removeEventListener("careerproof:open-quick-command", trigger); };
-  }, []);
+    const trigger = () => openDialog(false);
+    page.addEventListener("keydown", key);
+    page.addEventListener("careerproof:open-quick-command", trigger);
+    return () => {
+      page.removeEventListener("keydown", key);
+      page.removeEventListener("careerproof:open-quick-command", trigger);
+    };
+  }, [close]);
+
   useEffect(() => {
     if (!open) return;
     const frame = requestAnimationFrame(() => input.current?.focus());
     return () => cancelAnimationFrame(frame);
   }, [open]);
-  useEffect(() => { setActive(0); }, [query]);
   useEffect(() => {
+    if (!open || showCommands || !thread.messages.length || !stream.current) return;
+    stream.current.scrollTop = stream.current.scrollHeight;
+  }, [open, showCommands, thread.messages, thread.pending]);
+  useEffect(() => {
+    if (!open || !activeId) return;
     const list = results.current;
-    const option = list?.querySelector('[aria-selected="true"]');
+    const option = document.getElementById(activeId);
     if (!list || !option) return;
     const viewport = list.getBoundingClientRect();
     const item = option.getBoundingClientRect();
@@ -92,72 +264,433 @@ export default function QuickCommandPalette() {
     const bottom = top + list.clientHeight;
     if (item.top < top) list.scrollTop += item.top - top;
     else if (item.bottom > bottom) list.scrollTop += item.bottom - bottom;
-  }, [active, filtered, open]);
-  useEffect(() => {
-    if (!open) return;
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => { document.body.style.overflow = previous; };
-  }, [open]);
+  }, [activeId, open]);
 
-  const close = () => {
-    openRef.current = false;
-    setOpen(false);
-    requestAnimationFrame(() => {
-      const previous = restoreFocus.current;
-      const target = previous && previous !== document.body
-        ? previous
-        : document.querySelector<HTMLElement>(".quick-command-trigger");
-      target?.focus?.();
-    });
-  };
-  const choose = (command: Command | undefined) => {
-    if (!command) return;
-    const hashIndex = command.href.indexOf("#");
-    const samePath = command.href.split("#")[0] === pathname;
-    if (command.id === "messages") {
-      openRef.current = false;
-      setOpen(false);
-      openStudentMessages(restoreFocus.current?.getClientRects().length && restoreFocus.current !== document.body
-        ? restoreFocus.current : document.querySelector<HTMLElement>(".quick-command-trigger"));
+  const select = useMemo(
+    () => (command: CommandSelection) => {
+      const hashIndex = command.href.indexOf("#");
+      const samePath = command.href.split("#")[0] === pathname;
+      if (command.id === "messages") {
+        if (!command.keepOpen) close("none");
+        openStudentMessages(
+          focusReturnTarget(
+            command.keepOpen
+              ? (document.activeElement as HTMLElement)
+              : restoreFocus.current,
+          ),
+        );
+        return;
+      }
+      if (samePath && hashIndex >= 0) {
+        const hash = command.href.slice(hashIndex);
+        if (!command.keepOpen) flushSync(() => close("none"));
+        navigateEvidenceFragment(hash);
+        const destination = document.getElementById(
+          decodeURIComponent(hash.slice(1)),
+        );
+        if (destination) {
+          destination.tabIndex = -1;
+          destination.focus({ preventScroll: true });
+        }
+        return;
+      }
+      if (!command.keepOpen) close();
+      router.push(command.href);
+    },
+    [close, pathname, router],
+  );
+
+  const choose = (command: AssistantCommand, keepOpen = false) => {
+    const bus = busRef.current;
+    const selection = { ...command, keepOpen };
+    if (!bus) {
+      select(selection);
       return;
     }
-    close();
-    if (samePath && hashIndex >= 0) navigateEvidenceFragment(command.href.slice(hashIndex));
-    else router.push(command.href);
+    const navigationId = sharedNavigation[command.href];
+    if (navigationId && !keepOpen) close();
+    const dispatch = navigationId
+      ? bus.dispatch(navigationId)
+      : bus.dispatch("palette.select", selection);
+    setCommandStatus("");
+    void dispatch.then(
+      () => setCommandStatus(`已选择 ${command.label}`),
+      () => setCommandStatus(`无法打开 ${command.label}`),
+    );
+  };
+
+  const send = async (value: string) => {
+    const text = value.trim();
+    if (!text || replyInFlight.current) return;
+    const request = Symbol();
+    replyInFlight.current = request;
+    const id = (thread.messages.at(-1)?.id ?? -1) + 1;
+    setHistory({
+      ...thread,
+      greeting: thread.greeting ?? greeting,
+      pending: true,
+      messages: [...thread.messages.filter(m => m.kind !== "assistant" || !m.reply.askDeepSeek), { id, kind: "user", text }],
+    });
+    setQuestion("");
+    input.current?.focus();
+    let reply: AssistantReply;
+    try {
+      reply = await answerAssistant(text, {
+        pathname,
+        role,
+        previousReportId: thread.reportId,
+        searchSources: (question, id, materials) => searchReportSources(question, id, materials, api),
+        async readReport(reportId) {
+          const report = await api.getReport(reportId);
+          return {
+            materials: report.materials,
+            ...evidenceWorkspace(report.items),
+          };
+        },
+      });
+    } catch (error) {
+      reply = {
+        text: `暂时读不到这份报告。${displayFixtureText(errorMessage(error))}。可以打开报告核对，或稍后再问一次。`,
+      };
+    }
+    if (replyInFlight.current !== request) return;
+    replyInFlight.current = null;
+    setHistory((current) => ({
+      ...current,
+      pending: false,
+      reportId: reply.reportId ?? current.reportId,
+      messages: [...current.messages, { id: id + 1, kind: "assistant", reply }],
+    }));
+  };
+
+  const askDeepSeek = async () => {
+    const prompt = thread.messages.at(-2);
+    const notice = thread.messages.at(-1);
+    if (guest || replyInFlight.current || prompt?.kind !== "user" ||
+        notice?.kind !== "assistant" || !notice.reply.askDeepSeek) return;
+    const request = Symbol();
+    replyInFlight.current = request;
+    const messages = thread.messages.slice(0, -1);
+    setHistory({ ...thread, messages, pending: true, askingModel: true });
+    input.current?.focus();
+    let reply: AssistantReply;
+    try {
+      const { answer } = await api.askProductAssistant(prompt.text, true);
+      if (!answer?.trim()) throw new Error("模型未返回有效回答");
+      reply = { text: answer.trim(), fromDeepSeek: true };
+    } catch (error) {
+      reply = { text: "这次没有收到 AI 回答。" + errorMessage(error) };
+    }
+    if (replyInFlight.current !== request) return;
+    replyInFlight.current = null;
+    setHistory({ ...thread, messages: [...messages, { ...notice, reply }], pending: false });
+  };
+
+  const submitInput = () => {
+    if (showCommands) {
+      if (activeCommand) choose(activeCommand);
+      return;
+    }
+    void send(question);
+  };
+  const inputKeys = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (isComposingKey(event)) return;
+    if (event.key === "Enter") {
+      event.preventDefault();
+      if (!event.repeat) submitInput();
+    } else if (
+      (event.key === "ArrowDown" || event.key === "ArrowUp") &&
+      showCommands
+    ) {
+      event.preventDefault();
+      setActive(
+        Math.min(
+          Math.max(0, filtered.length - 1),
+          Math.max(0, selected + (event.key === "ArrowDown" ? 1 : -1)),
+        ),
+      );
+    }
   };
   const dialogKeys = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "Escape") { event.preventDefault(); close(); return; }
-    if (event.key !== "Tab") return;
-    const focusable = [...(dialog.current?.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), a[href]') ?? [])]
-      .filter(node => node.getClientRects().length > 0);
-    if (!focusable.length) return;
-    const first = focusable[0], last = focusable[focusable.length - 1], current = document.activeElement as HTMLElement | null;
-    if (event.shiftKey && (current === first || !focusable.includes(current as HTMLElement))) { event.preventDefault(); last.focus(); }
-    else if (!event.shiftKey && (current === last || !focusable.includes(current as HTMLElement))) { event.preventDefault(); first.focus(); }
+    if (event.key === "Escape" && !isComposingKey(event)) {
+      event.preventDefault();
+      close();
+    }
   };
-  return <>
-    <button type="button" className="quick-command-trigger" onClick={() => window.dispatchEvent(new Event("careerproof:open-quick-command"))} aria-label="打开快捷跳转，Ctrl K">
-      <span aria-hidden="true">⌕</span><span className="quick-command-trigger-label">快捷跳转</span><kbd>Ctrl K</kbd>
-    </button>
-    {open && <div className="quick-command-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) close(); }}>
-      <div ref={dialog} className="quick-command-dialog" role="dialog" aria-modal="true" aria-labelledby="quick-command-title" onKeyDown={dialogKeys}>
-        <div className="quick-command-head"><h2 id="quick-command-title">快捷跳转</h2><button type="button" className="quick-command-close" onClick={close} aria-label="关闭快捷跳转">Esc</button></div>
-        <input ref={input} className="quick-command-input" value={query} onChange={event => setQuery(event.target.value)} onKeyDown={event => {
-          if (event.key === "ArrowDown") { event.preventDefault(); setActive(value => Math.min(Math.max(0, filtered.length - 1), value + 1)); }
-          else if (event.key === "ArrowUp") { event.preventDefault(); setActive(value => Math.max(0, value - 1)); }
-          else if (event.key === "Enter") { event.preventDefault(); choose(filtered[active]); }
-        }} placeholder="输入页面、报告或动作，例如“补证”“来源”“A/B”" aria-label="搜索页面与功能" role="combobox" aria-expanded="true" aria-controls="quick-command-results" aria-activedescendant={filtered[active] ? `quick-command-${filtered[active].id}` : undefined} />
-        <div ref={results} id="quick-command-results" className="quick-command-results" role="listbox" aria-label="可跳转页面">
-          {filtered.length ? filtered.map((command, index) => <button id={`quick-command-${command.id}`} key={command.id} role="option" aria-selected={index === active} type="button" className={`quick-command-item ${index === active ? "is-active" : ""}`} onMouseEnter={() => setActive(index)} onClick={() => choose(command)}>
-            <span className="quick-command-item-main"><strong>{command.label}</strong><span>{command.aliases.split(" ").slice(0, 4).join(" · ")}</span></span><span className="quick-command-group">{command.group}</span>
-          </button>) : <div className="quick-command-empty" role="status"><strong>没有匹配的页面或功能。</strong><p>试试“报告”“补证”“投递”或“案例”。</p></div>}
-        </div>
-        <div className="quick-command-hint"><span>↑↓ 选择</span><span>Enter 跳转</span><span>Esc 关闭并返回原位置</span></div>
+  const enterHint = showCommands
+    ? activeCommand ? "↑↓ 选择 · Enter 跳转" : "没有可跳转的页面 · Enter 无操作"
+    : guest ? "Enter 发送 · 站内解答" : "Enter 发送 · 询问 AI 前会先确认";
+  const shortcutStatus =
+    shortcutsEnabled === undefined
+      ? ""
+      : shortcutsEnabled
+        ? "单字符快捷键已开启"
+        : "单字符快捷键已关闭";
+
+  return (
+    <>
+      <PaletteBusConnection
+        busRef={busRef}
+        select={select}
+        setShortcutsEnabled={setShortcutsEnabled}
+      />
+      <button
+        type="button"
+        className="quick-command-trigger quick-command-bubble"
+        onClick={() => {
+          if (openRef.current) close("trigger");
+          else
+            window.dispatchEvent(new Event("careerproof:open-quick-command"));
+        }}
+        aria-label="弈，智能助手，Ctrl K"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-controls={open ? "quick-command-assistant" : undefined}
+        aria-keyshortcuts="Control+K Meta+K"
+      >
+        <span className="quick-command-bubble-icon" aria-hidden="true">
+          弈
+        </span>
+        <span className="quick-command-trigger-label">弈</span>
+        <kbd>Ctrl K</kbd>
+      </button>
+      <div
+        className="sr-only"
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+      >
+        {commandStatus || shortcutStatus}
       </div>
-    </div>}
-  </>;
+      {open && (
+        <div
+          id="quick-command-assistant"
+          className="quick-command-dialog"
+          role="dialog"
+          aria-labelledby="quick-command-title"
+          onKeyDown={dialogKeys}
+        >
+          <div className="quick-command-head">
+            <span className="quick-command-bubble-icon" aria-hidden="true">
+              弈
+            </span>
+            <h2 id="quick-command-title">{showCommands ? "找页面" : title}</h2>
+            {!showCommands && thread.pending && (
+              <span className="quick-command-thinking" aria-hidden="true">
+                {thread.askingModel ? "AI 回答中" : "读取中"}
+              </span>
+            )}
+            <button
+              type="button"
+              className="quick-command-close"
+              onClick={() => close()}
+              aria-label={showCommands ? "关闭快捷跳转" : "关闭弈"}
+              title="关闭 (Esc)"
+            >
+              ×
+            </button>
+          </div>
+          <div className="quick-command-content">
+            <div
+              className="quick-command-stream"
+              ref={stream}
+              role={showCommands ? undefined : "log"}
+              aria-label={showCommands ? undefined : "助手对话"}
+            >
+              <p className="quick-command-message">
+                {showCommands
+                  ? guest
+                    ? "访客可直接看公开页面。管理岗位需登录企业账号。搜索不会发送问题。"
+                    : "输入页面名称或关键词，选中后按回车打开。搜索不会发送问题。"
+                  : thread.greeting ?? greeting}
+              </p>
+              {!showCommands && thread.messages.map((message) =>
+                message.kind === "user" ? (
+                  <p
+                    key={message.id}
+                    className="quick-command-message quick-command-message-user"
+                  >
+                    {message.text}
+                  </p>
+                ) : (
+                  <div key={message.id} className="quick-command-message">
+                    {message.reply.fromDeepSeek && <strong>DeepSeek</strong>}
+                    <p>{message.reply.text}</p>
+                    {message.reply.askDeepSeek && message === thread.messages.at(-1) && !guest && (
+                      <div className="quick-command-actions">
+                        <button type="button" className="quick-command-action" onClick={askDeepSeek}>
+                          同意发送给 DeepSeek
+                        </button>
+                      </div>
+                    )}
+                    {!!message.reply.actions?.length && (
+                      <div className="quick-command-actions">
+                        {message.reply.actions.map((command) => (
+                          <a
+                            key={command.id}
+                            href={command.href}
+                            className="quick-command-action"
+                            onClick={(event) => {
+                              if (
+                                event.metaKey ||
+                                event.ctrlKey ||
+                                event.shiftKey ||
+                                event.altKey
+                              )
+                                return;
+                              event.preventDefault();
+                              choose(command, !command.openSource);
+                            }}
+                          >
+                            {command.actionLabel ?? command.label}
+                            <span aria-hidden="true">›</span>
+                          </a>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ),
+              )}
+              {!showCommands && thread.pending && (
+                <div
+                  className="quick-command-message quick-command-loading"
+                  role="status"
+                  aria-label={thread.askingModel ? "正在等待 DeepSeek 回答" : "正在读取报告"}
+                >
+                  <span aria-hidden="true">•••</span>
+                </div>
+              )}
+            </div>
+            {showCommands && (
+              <div
+                ref={results}
+                id="quick-command-results"
+                className="quick-command-results"
+                role="listbox"
+                aria-label="快捷跳转"
+              >
+                {filtered.length ? (
+                  filtered.map((command, index) => (
+                    <button
+                      id={`quick-command-${command.id}`}
+                      key={command.id}
+                      role="option"
+                      aria-selected={index === selected}
+                      tabIndex={-1}
+                      type="button"
+                      className="quick-command-item"
+                      onMouseEnter={() => setActive(index)}
+                      onClick={() => choose(command)}
+                    >
+                      <strong>{command.label}</strong>
+                      <span>{command.group}</span>
+                    </button>
+                  ))
+                ) : (
+                  <p className="quick-command-empty" role="status">
+                    {assistantNoMatch(query, role)}
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+          <div className="quick-command-footer">
+            {!showCommands && (
+              <div className="quick-command-prompts">
+                {prompts.map((prompt) => (
+                  <button
+                    key={prompt}
+                    type="button"
+                    className="quick-command-prompt"
+                    disabled={thread.pending}
+                    onClick={() => void send(prompt)}
+                  >
+                    {prompt}
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="quick-command-composer">
+              <input
+                ref={input}
+                className="quick-command-input"
+                value={showCommands ? query : question}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  if (!showCommands && !value.trimStart().startsWith("/")) {
+                    setQuestion(value);
+                    return;
+                  }
+                  setShowCommands(true);
+                  setQuery(value);
+                  setActive(0);
+                }}
+                onKeyDown={inputKeys}
+                placeholder={showCommands ? "输入页面名称或关键词" : placeholder}
+                aria-label={showCommands ? "找页面" : "问助手"}
+                aria-describedby="quick-command-enter"
+                autoComplete="off"
+                role="combobox"
+                aria-autocomplete={showCommands ? "list" : "none"}
+                aria-expanded={showCommands}
+                aria-controls={
+                  showCommands ? "quick-command-results" : undefined
+                }
+                aria-activedescendant={activeId}
+              />
+              <button
+                type="button"
+                className="quick-command-send"
+                onClick={submitInput}
+                disabled={
+                  showCommands
+                    ? !activeCommand
+                    : !question.trim() || thread.pending
+                }
+              >
+                {showCommands ? "跳转" : "发送"}
+              </button>
+            </div>
+            <div className="quick-command-hint">
+              <span id="quick-command-enter" aria-live="polite">
+                {enterHint}
+              </span>
+              <button
+                type="button"
+                className="quick-command-link"
+                onClick={() => {
+                  setShowCommands(!showCommands);
+                  setActive(0);
+                  input.current?.focus();
+                }}
+              >
+                {showCommands ? "问助手" : "找页面"}
+              </button>
+              {shortcutsEnabled !== undefined && (
+                <button
+                  type="button"
+                  className="quick-command-link"
+                  aria-label="单字符快捷键"
+                  aria-pressed={shortcutsEnabled}
+                  aria-keyshortcuts="Control+Shift+/"
+                  onClick={() => {
+                    setCommandStatus("");
+                    void busRef.current
+                      ?.dispatch("shortcuts.toggle")
+                      .catch(() => setCommandStatus("无法更改单字符快捷键"));
+                  }}
+                >
+                  单字符快捷键{" "}
+                  <span aria-hidden="true">
+                    {shortcutsEnabled ? "已开启" : "已关闭"}
+                  </span>{" "}
+                  <kbd>Ctrl+Shift+/</kbd>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
 }
-
-
-

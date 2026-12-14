@@ -5,6 +5,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from app.tools.cited_facts import check_cited_facts
 from app.tools.evidence_levels import CANDIDATE_TYPES
 from app.tools.function_coverage import (
     all_cited_functions_covered,
@@ -12,6 +13,7 @@ from app.tools.function_coverage import (
     missing_function_context_claim,
     redundant_source_request,
 )
+from app.tools.grounded_claims import attributed_statement, check_grounded_claims
 from app.tools.task_boundaries import task_boundary_error
 
 
@@ -27,10 +29,13 @@ class EvidenceCandidate(StrictModel):
     evidence_type: str = Field(min_length=1, max_length=100)
     strength: str = Field(min_length=1, max_length=20)
     snippet: Annotated[str, StringConstraints(strip_whitespace=False)] = Field(
-        min_length=1, max_length=4000
+        min_length=1, max_length=12000
     )
     context_complete: bool = False
     context_note: str = "局部证据；运行结果和本人贡献仍需核验"
+    # Additive display facts; `context_complete` stays the derived legacy flag.
+    unit_complete: bool = False
+    truncated_lines: int = Field(default=0, ge=0)
     provenance: Literal["portfolio", "reference"] = "portfolio"
     function_line_start: int | None = Field(default=None, ge=1)
     function_line_end: int | None = Field(default=None, ge=1)
@@ -142,7 +147,7 @@ def runtime_plan_without_implementation_step(
     return runtime_requested and not implementation_step
 
 
-_DEPLOYMENT_OUTCOME = re.compile(r"已部署|已上线|(?:线上|服务器|生产环境).{0,10}稳定运行")
+_DEPLOYMENT_OUTCOME = re.compile(r"已经?(?:部署|上线)|(?:线上|服务器|生产环境).{0,10}稳定运行")
 _OUTCOME_NEGATION = re.compile(
     r"不代表|不等于|不等同于|不能证明|无法证明|不能断言|无法断言|尚未|是否|待核验|需核验|未部署|未上线"
     r"|未证明"
@@ -195,6 +200,7 @@ def plan_deployment_outcome_error(
     """
     for text in (deliverable, *steps, *acceptance_checks):
         for sentence in re.split(r"[。！？；;\n]", text):
+            sentence = sentence.replace("已经", "已")
             for match in _SOURCE_RUNTIME_CAUSAL.finditer(sentence):
                 prefix = _causal_negation_prefix(sentence, match.start())
                 if _CAUSAL_EXEMPTION.search(prefix) or _CAUSAL_EXEMPTION.search(match.group()):
@@ -318,7 +324,7 @@ def overclaim_flags(text: str, *, planned_execution: bool = False) -> list[str]:
         r"(?:proves?|demonstrates?).{0,30}(?:ability|competenc)|tests? passed",
     }
     flags = set()
-    for sentence in re.split(r"[。！？；，,\n]", text):
+    for sentence in re.split(r"[。！？；，,\n]|但是?|然而|不过|却", text):
         for label, pattern in patterns.items():
             for match in re.finditer(pattern, sentence, re.I):
                 prefix = sentence[max(0, match.start() - 16) : match.start()]
@@ -326,11 +332,17 @@ def overclaim_flags(text: str, *, planned_execution: bool = False) -> list[str]:
                     r"不能|无法|不代表|不等于|不足以|未能|尚不能|未验证|尚未核实|待核验|需核验",
                     prefix,
                 )
-                # A scoped attribution reports the claim; it does not endorse it.
-                attributed = (
-                    re.fullmatch(r"材料中仅包含对.+的声明", sentence.strip())
-                    or re.fullmatch(r"声明中提到.+", sentence.strip())
-                ) and not re.search(r"证实|确认|验证|确实|事实|证明", sentence)
+                if re.search(
+                    r"(?:没有|无|缺少|未见|未发现)(?:直接|可靠|任何|充分|运行)?"
+                    r"(?:证据|依据|记录|日志)(?:可|能|足以)?(?:证明|表明|显示|说明|支持|证实)?$",
+                    prefix.strip(),
+                ):
+                    continue
+                if re.search(r"未发现|未见|没有|无证据", prefix) and re.search(
+                    r"的(?:证据|记录|证明)", sentence[match.end():]
+                ):
+                    continue
+                attributed = attributed_statement(sentence)
                 explicitly_rejected_claim = bool(
                     re.search(r"声称|声明|自述", prefix)
                     and re.search(
@@ -357,8 +369,31 @@ def overclaim_flags(text: str, *, planned_execution: bool = False) -> list[str]:
     return sorted(flags)
 
 
+# Only exempt concrete observations from a test. A second dismissal in the
+# same sentence, or a proposal to remove the requirement itself, still counts.
+_TEST_OBSERVATION = re.compile(
+    r"(?:(?:删除|移除)(?:任务|订单|用户|记录|文件|缓存键)?的?"
+    r"(?:(?:接口|请求)的?(?:响应|状态码|返回值)|前后的?(?:记录|数据|状态))"
+    r"|无关的?(?:测试噪声|调试日志))"
+    r"(?![这该此]?[一两]?[项条个]?(?:岗位|职位|相关)?(?:要求|技能|条目|考核项))"
+)
+
+
+def _dismisses_requirement(text: str) -> bool:
+    if re.search(
+        r"(?:并非|不是|不属于)(?:该|本)?(?:岗位|职位)的?要求(?:[，。；,;]|$)"
+        r"|从\w{0,10}(?:岗位|职位|要求|清单)[中里]?(?:删除|移除)",
+        text,
+    ):
+        return True
+    return bool(re.search(r"删除|移除|无关", _TEST_OBSERVATION.sub(" ", text)))
+
+
 def validate_grounded_analysis(
-    contexts: list[RequirementEvidenceContext], analysis: EvidenceAnalysis
+    contexts: list[RequirementEvidenceContext],
+    analysis: EvidenceAnalysis,
+    *,
+    enforce_plan_completeness: bool = False,
 ) -> None:
     if internal_rating_reason(analysis.summary):
         raise ValueError("AI summary exposes implementation-only rating terminology")
@@ -375,6 +410,7 @@ def validate_grounded_analysis(
         raise ValueError("AI analysis requirement IDs do not match the request")
 
     context_by_id = {context.requirement_id: context for context in contexts}
+    summary_citations = []
     for item in analysis.items:
         context = context_by_id[item.requirement_id]
         allowed = {evidence.citation_id for evidence in context.evidence}
@@ -423,6 +459,7 @@ def validate_grounded_analysis(
                     for source in context.evidence
                     if source.provenance == "portfolio"
                 ],
+                requirement_title=context.requirement_title,
             )
             if boundary_error:
                 raise ValueError(boundary_error)
@@ -447,6 +484,16 @@ def validate_grounded_analysis(
         cited_evidence = [
             evidence for evidence in context.evidence if evidence.citation_id in item.citation_ids
         ]
+        summary_citations.extend(cited_evidence)
+        for text in (item.explanation, item.information_gap):
+            if text:
+                check_grounded_claims(text, cited_evidence)
+        if item.suggestion:
+            check_grounded_claims(item.suggestion, cited_evidence, suggestion=True)
+        check_cited_facts(item.explanation, cited_evidence)
+        for text in (item.information_gap, item.suggestion, *plan_texts):
+            if text:
+                check_cited_facts(text, cited_evidence, prospective=True)
         coverage_text = combined
         if item.rating:
             coverage_text += " " + item.rating.reason + " " + " ".join(
@@ -471,6 +518,23 @@ def validate_grounded_analysis(
             )
             if deployment_error:
                 raise ValueError(deployment_error)
+            for text in plan_texts:
+                check_grounded_claims(text, cited_evidence, planned=True)
+            if enforce_plan_completeness:
+                completeness_error = task_boundary_error(
+                    deliverable=item.task_plan.deliverable,
+                    steps=item.task_plan.steps,
+                    acceptance_checks=item.task_plan.acceptance_checks,
+                    personal_source_texts=[
+                        source.snippet
+                        for source in context.evidence
+                        if source.provenance == "portfolio"
+                    ],
+                    requirement_title=context.requirement_title,
+                    enforce_completeness=True,
+                )
+                if completeness_error:
+                    raise ValueError(completeness_error)
         if (all_cited_functions_covered(cited_evidence)
                 and missing_function_context_claim(coverage_text)):
             raise ValueError("AI explanation contradicts jointly covered function source")
@@ -480,16 +544,23 @@ def validate_grounded_analysis(
             and missing_cited_function_body_claim(item.information_gap)
         ):
             raise ValueError("AI information gap contradicts the complete function context")
-        if context.verdict == "unsupported":
-            boundary_markers = ("规则", "暂不支持", "无法评估", "不能判断", "无法判断")
-            if not any(marker in combined for marker in boundary_markers):
-                raise ValueError("AI analysis obscured the unsupported-evaluator boundary")
-            if any(phrase in combined for phrase in ("无关", "移除", "删除")):
-                raise ValueError("AI analysis contradicted an explicit job requirement")
+        # The report renders the manual-review notice from the saved rule verdict.
+        if context.verdict == "unsupported" and any(
+            _dismisses_requirement(text) for text in answer_texts if text
+        ):
+            raise ValueError("AI analysis contradicted an explicit job requirement")
+        if item.rating:
+            check_grounded_claims(item.rating.reason, cited_evidence)
+            for decision in item.rating.criteria:
+                check_grounded_claims(
+                    decision.reason,
+                    [e for e in cited_evidence if e.citation_id in decision.citation_ids],
+                )
         if context.rating_rubric:
             if item.rating is None:
                 raise ValueError("AI omitted the rubric rating")
             rating = item.rating
+            check_cited_facts(rating.reason, cited_evidence)
             decisions = {d.criterion: d for d in rating.criteria}
             if set(decisions) != {"relevance", "operation", "task"}:
                 raise ValueError("AI rating criteria must be complete and unique")
@@ -533,6 +604,10 @@ def validate_grounded_analysis(
                         raise ValueError("AI criterion citations cannot support this evidence tier")
                 if overclaim_flags(decision.reason):
                     raise ValueError("AI rating criterion overclaims")
+                check_cited_facts(
+                    decision.reason,
+                    [e for e in cited_evidence if e.citation_id in decision.citation_ids],
+                )
             flags = [decisions[key].supported for key in ("relevance", "operation", "task")]
             if (flags[1] and not flags[0]) or (flags[2] and not flags[1]):
                 raise ValueError("AI rating prerequisites are inconsistent")
@@ -545,3 +620,4 @@ def validate_grounded_analysis(
                 raise ValueError("AI rating exceeds evidence ceiling")
             if overclaim_flags(rating.reason):
                 raise ValueError("AI rating reason overclaims")
+    check_grounded_claims(analysis.summary, summary_citations)

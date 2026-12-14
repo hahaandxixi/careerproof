@@ -1,7 +1,9 @@
 import type { GrowthPlan, MatchReport, ReportItem } from "./api/domain";
-import { validatedGrowthAdvice } from "./analysis-status";
 import { ACTION_SOURCE_LABELS, distinctActionText } from "./evidence-workspace";
-import { requirementConclusion, savedRequirementAction, workspaceStatusLabel } from "./report-workspace";
+import { adoptedReportExplanation, requirementConclusion, savedRequirementGuidance, workspaceStatusLabel } from "./report-workspace";
+import { taskUsedExternalAI } from "./analysis-status";
+import { invalidNarrativeCitations, readableCitationText } from "./report-citations";
+import { historicalScopeOnly, sourceLimit } from "./source-limits";
 import { displayJobTitle } from "./demo-display-identity.js";
 
 type FollowUpPlan = Pick<GrowthPlan, "deliverable" | "steps" | "acceptanceChecks">;
@@ -16,9 +18,24 @@ export function supplementPlanLines(plan: FollowUpPlan) {
   ];
 }
 
+/** A saved suggestion can guide a manual check without changing its verdict. */
+export function verifiedItemAdvice(report: MatchReport, item: ReportItem) {
+  if (!adoptedReportExplanation(report, item) || !report.aiModel?.trim()
+    || report.aiFallbackUsed !== false || !taskUsedExternalAI(report.aiProvider, report.aiFallbackUsed)
+    || historicalScopeOnly(item) || invalidNarrativeCitations(item).length) return null;
+  const { advice } = savedRequirementGuidance(report, item);
+  if (!advice || item.evidenceList.some(source => source.citationId
+    && advice.citationIds.includes(source.citationId) && sourceLimit(report, source)?.readable === false)) return null;
+  const gap = item.aiInformationGap?.trim();
+  return {
+    suggestion: readableCitationText(item, advice.suggestion),
+    gap: gap && gap !== item.aiExplanation?.trim() && gap !== advice.suggestion
+      ? readableCitationText(item, gap) : null,
+  };
+}
+
 export function followUpGuidance(report: MatchReport, item: ReportItem) {
-  const advice = validatedGrowthAdvice(report, item);
-  const action = savedRequirementAction(report, item);
+  const { action, advice } = savedRequirementGuidance(report, item);
   const gap = advice?.gap || item.evidenceLevelGap?.trim() || action?.evidenceGap?.trim() || requirementConclusion(item);
   const plan = advice?.taskPlan;
   const text = action ? distinctActionText(action, gap) : null;

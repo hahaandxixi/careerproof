@@ -1,11 +1,15 @@
 # CareerProof Backend
 
-当前目标 Provider 为 DeepSeek 官方 API：`AI_PROVIDER=deepseek`，Key 使用 `DEEPSEEK_API_KEY`，成本保护只允许 `deepseek-flash`。详见 [DeepSeek 官方 API 接入](../docs/guides/AI与数据边界.md) 与 [AI 用量和隐私控制](../docs/guides/AI与数据边界.md)。普通自动测试使用合成响应，不消耗 API 额度。
+「职证 CareerProof」的 FastAPI 后端管理岗位、材料版本、匹配任务、私有报告和投递。外部生成使用 DeepSeek 官方 API。规则检索和证据校验留在本地，匹配未获单次外发同意时也可生成规则报告；调用或校验失败时保留标注降级的结果。
 
-「职证 CareerProof」的 FastAPI 后端。当前完成真实岗位、学生材料上传与版本历史、
-私有匹配报告、失败重试和岗位分类筛选。正常产品环境配置DeepSeek；规则负责检索候选证据和限制评级边界。
-学生未同意向外部AI发送材料时，仍可生成本地规则报告，不调用外部模型；明确同意后，
-DeepSeek逐项解释候选证据、返回引用和材料缺口，调用或校验失败时自动保留本地兜底报告。
+## 运行环境
+
+| 用途 | 前端 / 后端 | 配置 |
+| --- | --- | --- |
+| 本机正式 V1 | 3140 / 8140 | 沿用统一数据与材料，从[正式工作树](../docs/guides/使用与启动.md#本机-v1-日常入口)运行 `Start-V1.cmd`。后端 ready 为 `/api/v1/ready`。 |
+| 新机或新解包产品 | 3000 / 8000 | 从根目录运行 `Start-Local.cmd`，使用新环境对应的数据库和材料。 |
+| 开发者手动启动 | 8000 是下方后端示例端口 | 在选定开发目录运行 FastAPI，使用自己的数据库和前端代理配置。 |
+| 合成验收 | 3001 / 8001，或隔离复现 3107 / 8107 | 使用专属数据库和存储，禁用外部调用。见[隔离验收指南](../docs/guides/使用与启动.md#隔离验收与旧3001账号)及本页隔离复现。 |
 
 ## 架构边界
 
@@ -23,7 +27,7 @@ API -> Services -> Repositories -> PostgreSQL
 
 ## DeepSeek 证据分析
 
-API Key仅写入本地 `.env`。`.env.example` 不包含Key；完成连通测试后，本地产品启动必须设置：
+`Start-V1.cmd` 和 `Start-Local.cmd` 的产品启动分支检查 `AI_PROVIDER=deepseek`、`AI_EXTERNAL_ENABLED=true` 和本机 Key。独立开发、隔离验收和普通测试可以关闭外部调用。外部生成由成本保护限制为 `deepseek-flash`。下面是启用外部生成时的配置示例，Key 只保存在本地 `.env`。
 
 ```dotenv
 AI_PROVIDER=deepseek
@@ -49,10 +53,10 @@ Key 或模型正文。正式分析发送岗位要求、规则判定、相关简�
 模型返回要求编号、解释、引用编号、
 信息缺口、建议和置信度；后端拒绝跨要求引用、不存在的引用和越过规则边界的输出。
 
-## 本地启动
+## 开发者单独启动
 
-要求 Python 3.12 与 Docker。以下是开发者手动启动方式，命令在 PowerShell 的 `backend` 目录执行；日常双击启动按[使用与启动](../docs/guides/使用与启动.md)，不要同时运行两套服务。
-已有 `.env` 时不要覆盖；只需检查新增配置，未填写的任务配置使用默认值。新机器复制模板后，先按上面的配置节填写本机Key并核对DATABASE_URL，再执行连接数据库/迁移和启动命令；模板不是可直接外发的凭据。
+要求 Python 3.12 与 Docker。以下是使用独立开发配置手动运行 FastAPI 的示例，命令从 PowerShell 的 `backend` 目录执行。日常使用 V1 或新机产品站按上表启动。
+已有 `.env` 时保留现有配置。新建独立开发环境先核对 `DATABASE_URL` 和材料目录。若仅做本地规则开发，将 `AI_PROVIDER` 设为 `mock` 并将 `AI_EXTERNAL_ENABLED` 设为 `false`。需要外部生成时再按上节配置。
 
 ```powershell
 if (!(Test-Path .env)) { Copy-Item .env.example .env }
@@ -60,7 +64,7 @@ docker compose up -d --wait postgres
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
 .\.venv\Scripts\alembic.exe upgrade head
-.\.venv\Scripts\uvicorn.exe app.main:app --reload --port 8000
+.\.venv\Scripts\uvicorn.exe app.main:app --reload --no-proxy-headers --port 8000
 ```
 
 接口文档：<http://127.0.0.1:8000/docs>
@@ -69,7 +73,7 @@ python -m venv .venv
 
 ## 无外部AI的隔离交付复现
 
-此路线只用于专属合成环境。新目录安装依赖，不修改正常站配置；日常双击入口仍要求DeepSeek，不能拿它启动下面的自定义端口。先另建PostgreSQL/pgvector容器与专属数据库，核实55441、8107、3107空闲；数据库仅绑定本机55441，不使用正常库或默认compose目标。
+此路线只用于专属合成环境。在独立目录安装依赖，使用下方自定义端口和隔离配置。先另建PostgreSQL/pgvector容器与专属数据库，核实55441、8107、3107空闲；数据库仅绑定本机55441，不使用正常库或默认compose目标。
 
 在新解包目录的 `backend/.env` 配置以下字段。数据库用户名、口令、库名须对应本轮专属容器；已有配置不能覆盖。迁移前核对目标，不用Alembic的 `-x dburl` 选择环境。
 
@@ -162,8 +166,7 @@ PATCH /api/v1/match-reports/{report_id}/items/{requirement_id}/review
 `POST /matches` 返回 `202 Accepted` 与 `taskId`。前端可以轮询任务状态，或使用
 SSE 接收任务事件。
 
-请求只提交 `jobId`、`resumeVersionId`、`projectVersionIds`，身份取自登录用户，
-文件内容从服务端已上传版本读取；不能再使用前端模拟的简历正文或项目快照创建报告。
+请求提交 `jobId`、`resumeVersionId`、`projectVersionIds`，可提供 `externalAiConsent` 与 `usePreviousReport`。身份取自登录用户，文件从服务端已上传版本读取。
 简历必选，项目最多 10 个版本，必须属于本人且解析完成。
 
 `GET /applications/mine`、`GET /jobs/{job_id}/applications`、`GET /growth-tasks`、`GET /match-reports` 的 `data` 均为 `{items,total,page,pageSize}`，不再返回裸数组。`page>=1`、`pageSize=1..100`（默认20），越界页回退到末页、空集为第1页，按创建时间和ID降序。学生投递列表可用 `jobId` 在本人归属内先过滤再分页；补证任务另含本页 `unavailableCount`，总数仍包含不可读的已保存记录。通知使用 `pageSize`（默认20、上限50），兼容旧 `page_size`，两者冲突返回422。更新调用脚本时同步读取 `data.items`，不要用当前页条数推断总数。
@@ -177,7 +180,7 @@ skill_evidence → match_items`，包含文件哈希、版本与行号。后续�
 
 ## 评分范围与限制
 
-- `evidence-v3` 计算材料支持度：强证据 65、中等 40、仅依赖/配置 15、仅简历声明 10；当前补充 FastAPI、PostgreSQL 和 pytest 的可追溯规则。
+- 当前规则公式为 `evidence-v4`，基础分档为强证据 65、中等 40、仅依赖或配置 15、仅简历声明 10。报告保存生成时采用的公式版本。
 - README、TODO、注释不是已实现的功能证据；高级能力要求另有限制，代码片段不证明熟练度。
 - 未支持的技能返回 `unsupported` 和空分数，不参与分母；不等于用户缺少该能力。
 - 非计算机方向先支持「活动策划、用户调研、内容运营」文档结构核查，不能证明执行效果或原创性。
@@ -239,8 +242,7 @@ PostgreSQL对项目行加锁来串行分配版本号。旧客户端不传编号�
 - 单页 OCR 渲染像素默认上限20,000,000（20MP），`OCR_MAX_IMAGE_PIXELS` 可设置为1,000,000–50,000,000。超限在分配位图前返回错误码4026，渲染后仍保留复核。此限制不等于10MB文件限制；应缩小超大页面尺寸或提供文字版 PDF，单纯压缩文件大小未必有效。扫描图片的限制以对应图片解析路径为准，不将 PDF 单页预算套用于所有格式。
 
 - 规则覆盖有限，分类入口不代表每个专业都具备完整评价器。
-- 当前是规则、词法与可选本地语义文档候选组成的受控生成闭环，不宣称通用向量 RAG；语音
-  企业投递授权、候选人对照、站内回复和通知中心已接线；在线面试和SMTP邮件尚未实现。截图观察已使用同一DeepSeek Key完成一次合成图片真实验收，区域定位及语义准确性仍待独立人工核验。
+- 证据生成使用规则、词法与可选本地语义文档候选。当前提供两轮文字模拟面试。企业沟通使用站内回复与通知；招聘方实时音视频面试和 SMTP 邮件发送未实现。已有一次合成截图的真实模型观察记录，区域定位与语义准确性仍待独立人工核验。
 
 ### 材料容量与失败恢复
 

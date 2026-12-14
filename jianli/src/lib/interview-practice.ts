@@ -2,6 +2,34 @@
 
 export type PracticeIssue = NonNullable<PracticeSummary["issueTrail"]>[number];
 
+function locateSavedAnswerQuote(turns: PracticeTurn[], turnIndex: number, quote: string | null | undefined) {
+  if (!quote?.trim()) return null;
+  const turn = turns.find(item => item.turnIndex === turnIndex);
+  if (!turn?.answerText) return null;
+  const start = turn.answerText.indexOf(quote);
+  if (start < 0 || start !== turn.answerText.lastIndexOf(quote)) return null;
+  return { turnIndex, start, text: quote };
+}
+
+export function locatePracticeAnswerQuote(issue: PracticeIssue, turns: PracticeTurn[]) {
+  if (issue.turnIndex == null) return null;
+  let quote = issue.answerQuote;
+  // A resolved issue can still carry a previous round's conflict.
+  if (quote == null && issue.kind === "inconsistent" && issue.issueId.startsWith(`${issue.turnIndex}:inconsistent:`)) {
+    quote = issue.conflict?.answerQuote;
+  }
+  return locateSavedAnswerQuote(turns, issue.turnIndex, quote);
+}
+
+export function locatePracticeOriginAnswerQuote(issue: PracticeIssue, turns: PracticeTurn[]) {
+  const origin = /^(\d+):inconsistent:\d+$/.exec(issue.origin.issueId);
+  if (!origin || issue.turnIndex == null) return null;
+  const turnIndex = Number(origin[1]);
+  return turnIndex < issue.turnIndex
+    ? locateSavedAnswerQuote(turns, turnIndex, issue.origin.conflict?.answerQuote)
+    : null;
+}
+
 export function practiceKnowledgeCaption(source: Pick<InterviewSession["knowledge"][number], "sourceLabel" | "sourceVersion" | "section">) {
   const version = source.sourceVersion.trim();
   const sections = source.section.split("·").map(part => part.trim()).filter(Boolean);
@@ -25,9 +53,9 @@ export function activePracticeView(session: InterviewSession, selected: "summary
   return selectedPracticeTurn(session, null)?.turnIndex ?? null;
 }
 
-export function practiceIssueSources(issue: PracticeIssue, session: InterviewSession) {
+export function practiceIssueSources(issue: PracticeIssue, session: InterviewSession, answerQuote: ReturnType<typeof locatePracticeAnswerQuote>) {
   const origin = issueOriginIndex(issue);
-  return [...new Set([origin, issue.turnIndex ?? origin])].map(turnIndex => {
+  const sources = [...new Set([origin, issue.turnIndex ?? origin])].map(turnIndex => {
     const turn = session.turns.find(entry => entry.turnIndex === turnIndex);
     const basisId = issueBasisId(issue, turnIndex);
     const citations = turn?.feedback?.citations ?? [];
@@ -38,6 +66,13 @@ export function practiceIssueSources(issue: PracticeIssue, session: InterviewSes
       knowledge: basisId ? knowledge.filter(item => item.knowledgeId === basisId) : knowledge,
     };
   });
+  const [originSource, followUpSource] = sources;
+  if (followUpSource && !originSource.basisId && !followUpSource.basisId
+    && (followUpSource.citations.length || followUpSource.knowledge.length)
+    && answerQuote?.turnIndex === followUpSource.turnIndex) {
+    return [followUpSource, originSource];
+  }
+  return sources;
 }
 
 export const PRACTICE_DRAFT_PREFIX = "careerproof.interview.draft";

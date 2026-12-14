@@ -8,7 +8,7 @@ from contextlib import suppress
 from pathlib import Path
 from uuid import UUID
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -104,7 +104,9 @@ class PortfolioService:
         student = await self._student(current_user)
         resumes = await self.portfolios.list_resumes(student.id, include_archived)
         versions: dict[UUID, list[MaterialVersionView]] = {}
-        for version, task in await self.portfolios.resume_versions(student.id):
+        selected_ids = (resume.id for resume in resumes)
+        rows = await self.portfolios.resume_versions(student.id, selected_ids)
+        for version, task in rows:
             versions.setdefault(version.resume_id, []).append(self._version_view(version, task))
         return [
             ResumeHistoryView(
@@ -123,7 +125,9 @@ class PortfolioService:
         student = await self._student(current_user)
         projects = await self.portfolios.list_projects(student.id, include_archived)
         versions: dict[UUID, list[MaterialVersionView]] = {}
-        for version, task in await self.portfolios.project_versions(student.id):
+        selected_ids = (project.id for project in projects)
+        rows = await self.portfolios.project_versions(student.id, selected_ids)
+        for version, task in rows:
             versions.setdefault(version.project_id, []).append(self._version_view(version, task))
         return [
             ProjectHistoryView(
@@ -176,7 +180,7 @@ class PortfolioService:
             raise AppError("简历不存在或无权访问", code=4045, status_code=404)
         return [
             self._version_view(version, task)
-            for version, task in await self.portfolios.resume_versions(student.id, resume_id)
+            for version, task in await self.portfolios.resume_versions(student.id, (resume_id,))
         ]
 
     async def list_project_versions(
@@ -187,7 +191,7 @@ class PortfolioService:
             raise AppError("项目不存在或无权访问", code=4043, status_code=404)
         return [
             self._version_view(version, task)
-            for version, task in await self.portfolios.project_versions(student.id, project_id)
+            for version, task in await self.portfolios.project_versions(student.id, (project_id,))
         ]
 
     async def create_resume_upload(
@@ -199,9 +203,11 @@ class PortfolioService:
         content: bytes,
         current_user: User,
         request_id: UUID | None = None,
+        resume_id: UUID | None = None,
     ) -> ResumeUploadData:
         student = await self._student(current_user)
         student_id = student.id
+        owner_id = current_user.id
         if len(content) > RESUME_MAX_BYTES:
             raise AppError("简历文件不得超过10MB", code=4021, status_code=413)
         suffix = Path(filename).suffix.lower()
@@ -212,6 +218,17 @@ class PortfolioService:
                 status_code=415,
             )
         content_hash = hashlib.sha256(content).hexdigest()
+        await lock_material_owner(self.session, current_user.id)
+        resume = None
+        if resume_id is not None:
+            resume = await self.session.scalar(
+                select(Resume).where(
+                    Resume.id == resume_id, Resume.student_id == student_id,
+                ).with_for_update()
+            )
+            if resume is None or resume.is_archived:
+                raise AppError("简历不存在或已归档", code=4045, status_code=404)
+            title = resume.title
         fingerprint = hashlib.sha256(
             json.dumps(
                 {"title": title, "filename": filename, "contentHash": content_hash},
@@ -219,33 +236,47 @@ class PortfolioService:
                 sort_keys=True,
             ).encode("utf-8")
         ).hexdigest()
-        await lock_material_owner(self.session, current_user.id)
         if request_id:
             existing = await self.portfolios.resume_by_request(student_id, request_id)
             if existing:
+                if resume_id is not None:
+                    raise AppError("上传请求编号已用于新建简历", code=4093, status_code=409)
                 return await self._replay_resume(existing, fingerprint)
+            replay = await self._replay_resume_version(
+                owner_id, resume_id, request_id, fingerprint
+            )
+            if replay:
+                return replay
         await admit_material(self.session, current_user.id, student_id,
                              size=len(content), project=False)
-        resume = Resume(
-            student_id=student_id,
-            title=title,
-            upload_request_id=request_id,
-            upload_request_hash=fingerprint if request_id else None,
-        )
-        self.session.add(resume)
-        try:
-            await self.session.flush()
-        except IntegrityError:
-            # SQLite does not lock owner rows. Replay a committed winner for this key.
-            await self.session.rollback()
-            if request_id:
-                existing = await self.portfolios.resume_by_request(student_id, request_id)
-                if existing:
-                    return await self._replay_resume(existing, fingerprint)
-            raise
+        version_number = 1
+        if resume is None:
+            resume = Resume(
+                student_id=student_id,
+                title=title,
+                upload_request_id=request_id,
+                upload_request_hash=fingerprint if request_id else None,
+            )
+            self.session.add(resume)
+            try:
+                await self.session.flush()
+            except IntegrityError:
+                # SQLite does not lock owner rows. Replay a committed winner for this key.
+                await self.session.rollback()
+                if request_id:
+                    existing = await self.portfolios.resume_by_request(student_id, request_id)
+                    if existing:
+                        return await self._replay_resume(existing, fingerprint)
+                raise
+        else:
+            latest = await self.session.scalar(
+                select(func.max(ResumeVersion.version_number))
+                .where(ResumeVersion.resume_id == resume.id)
+            )
+            version_number = (latest or 0) + 1
         version = ResumeVersion(
             resume_id=resume.id,
-            version_number=1,
+            version_number=version_number,
             storage_key="",
             content_hash=content_hash,
             mime_type=mime_type,
@@ -254,7 +285,18 @@ class PortfolioService:
             original_filename=Path(filename.replace("\\", "/")).name[:255],
         )
         self.session.add(version)
-        await self.session.flush()
+        try:
+            await self.session.flush()
+        except IntegrityError:
+            # SQLite lacks row locks. A concurrent request may have won this version.
+            await self.session.rollback()
+            if resume_id and request_id:
+                replay = await self._replay_resume_version(
+                    owner_id, resume_id, request_id, fingerprint
+                )
+                if replay:
+                    return replay
+            raise
         object_key = f"resumes/{resume.id}/{version.id}{suffix}"
         async with persisted_upload(
             self.session, self.storage, object_key, content, async_session_factory
@@ -266,6 +308,11 @@ class PortfolioService:
                 status=TaskStatus.PENDING,
                 current_step="等待解析",
             )
+            if resume_id is not None and request_id is not None:
+                task.input_snapshot = {
+                    "resumeUploadRequestId": str(request_id),
+                    "resumeUploadFingerprint": fingerprint,
+                }
             self.analysis.add_task(task)
             await self.session.flush()
             version.analysis_task_id = task.id
@@ -275,6 +322,29 @@ class PortfolioService:
             version_id=version.id,
             task_id=task.id,
             status=task.status,
+        )
+
+    async def _replay_resume_version(
+        self, owner_id: UUID, resume_id: UUID | None, request_id: UUID, fingerprint: str
+    ) -> ResumeUploadData | None:
+        # Only append operations use this key. The first version still uses Resume.
+        row = (await self.session.execute(
+            select(ResumeVersion, AnalysisTask)
+            .join(AnalysisTask, ResumeVersion.analysis_task_id == AnalysisTask.id)
+            .where(
+                AnalysisTask.created_by == owner_id,
+                AnalysisTask.task_type == "resume_parse",
+                AnalysisTask.input_snapshot["resumeUploadRequestId"].as_string() == str(request_id),
+            )
+        )).one_or_none()
+        if row is None:
+            return None
+        version, task = row
+        if (version.resume_id != resume_id
+                or task.input_snapshot.get("resumeUploadFingerprint") != fingerprint):
+            raise AppError("该请求已用于其他简历或内容", code=4093, status_code=409)
+        return ResumeUploadData(
+            resume_id=version.resume_id, version_id=version.id, task_id=task.id, status=task.status,
         )
 
     async def _replay_resume(self, resume: Resume, fingerprint: str) -> ResumeUploadData:
@@ -316,11 +386,10 @@ class PortfolioService:
         self, version_id: UUID, current_user: User
     ) -> list[ProjectFileView]:
         student = await self._student(current_user)
-        if not await self.portfolios.owned_project_version(version_id, student.id):
+        files = await self.portfolios.owned_project_files(version_id, student.id)
+        if files is None:
             raise AppError("项目版本不存在或无权访问", code=4043, status_code=404)
-        return [
-            ProjectFileView.model_validate(item) for item in await self.portfolios.files(version_id)
-        ]
+        return [ProjectFileView.model_validate(item) for item in files]
 
     async def preview_project_file(self, file_id: UUID, current_user: User) -> ProjectFilePreview:
         student = await self._student(current_user)
@@ -330,7 +399,7 @@ class PortfolioService:
         try:
             content = await asyncio.to_thread(self.storage.resolve(file.storage_key).read_bytes)
         except (OSError, ValueError) as exc:
-            raise AppError("文件暂不可用，请重新上传材料", code=4046, status_code=404) from exc
+            raise AppError("文件暂不可用。", code=4046, status_code=404) from exc
         return ProjectFilePreview(
             id=file.id,
             relative_path=file.relative_path,

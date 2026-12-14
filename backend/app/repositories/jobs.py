@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.analysis import AnalysisTask, MatchReport
@@ -31,7 +31,7 @@ class JobRepository:
         language: str | None = None,
         manager_id: UUID | None = None,
         include_all: bool = False,
-    ) -> tuple[list[tuple[Job, int]], int]:
+    ) -> tuple[list[tuple[Job, int]], int, int]:
         conditions = []
         if manager_id is not None:
             conditions.append(Job.enterprise_id.in_(self.managed_enterprise_ids(manager_id)))
@@ -45,8 +45,14 @@ class JobRepository:
             conditions.append(Job.id.not_in(fixture_job_ids()))
         if manager_id is not None or not include_all:
             conditions.append(Job.id.not_in(retired_demo_job_ids()))
+        management = manager_id is not None or include_all
+        if q and management:
+            q = q.strip()
         if q:
-            conditions.append(keyword_condition(q))
+            keyword = keyword_condition(q)
+            if management:
+                keyword = or_(keyword, Job.description.icontains(q, autoescape=True))
+            conditions.append(keyword)
         if category:
             conditions.append(Job.category == category)
         if city:
@@ -54,9 +60,12 @@ class JobRepository:
         if employment_type:
             conditions.append(Job.employment_type == employment_type)
         conditions.extend(discovery_conditions(direction, specialty, language))
-        count_result = await self.session.scalar(
+        total = await self.session.scalar(
             select(func.count()).select_from(Job).where(*conditions)
         )
+        page = min(page, max(1, (total + page_size - 1) // page_size))
+        if total == 0:
+            return [], total, page
         query = (
             select(Job, func.count(JobRequirement.id))
             .outerjoin(JobRequirement, JobRequirement.job_id == Job.id)
@@ -67,7 +76,7 @@ class JobRepository:
             .limit(page_size)
         )
         rows = list((await self.session.execute(query)).all())
-        return rows, int(count_result or 0)
+        return rows, total, page
 
     async def recommendation_candidates(self, limit: int) -> list[Job]:
         """Published jobs that may be recommended — the same visibility predicate as discovery."""

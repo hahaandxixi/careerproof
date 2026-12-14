@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { displayJobTitle } from "@/lib/demo-display-identity.js";
 import { sourceLabel } from "@/lib/source-label";
 import type { GrowthTask } from "@/lib/api/domain";
 import { GROWTH_CHANGES } from "@/lib/growth-workflow";
@@ -18,7 +19,7 @@ export default function GrowthComparison({ task }: { task: GrowthTask }) {
     <h2 className="text-lg font-semibold">4. 与任务固定基准逐项对比</h2>
     <p className="text-sm">变化背景：{comparison.contextChanges.map(k => GROWTH_CHANGES[k] || k).join("、") || "没有已记录的背景变化"}</p>
     {crossJob && <div className="space-y-1 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm leading-6 text-amber-900">
-      <p>对比岗位：{comparison.baseJobTitle || task.jobTitle}（基准） → {comparison.targetJobTitle || "已选新岗位"}（目标）。不同岗位的 requirementId 不同，本对比按“原要求不再展示 / 新要求新增展示”逐条列出，不按技能名合并。</p>
+      <p>对比岗位：{displayJobTitle(comparison.baseJobTitle || task.jobTitle, baseJobId)}（基准） → {displayJobTitle(comparison.targetJobTitle, comparison.targetJobId) || "已选新岗位"}（目标）。不同岗位的 requirementId 不同，本对比按“原要求不再展示 / 新要求新增展示”逐条列出，不按技能名合并。</p>
       <p>原企业问题、缺口与基准引用仍关联基准岗位的基准要求；目标岗位更换不能直接认定原问题已被回答，也不能把新岗位要求的满足当作原岗位的核验结论。</p>
     </div>}
     {comparison.items.map(item => <article id={`growth-requirement-${item.requirementId}`} key={item.requirementId} className="scroll-mt-24 space-y-3 rounded-xl border p-4 text-sm">

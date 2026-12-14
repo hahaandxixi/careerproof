@@ -1,4 +1,10 @@
+import "../../recommendations/material-selection.css";
+import "../../styles/job-match.css";
 import JobDetailView from "@/components/JobDetailView";
+import { normalizeJobsContext, recommendationDiscoveryReturnHref } from "@/lib/job-discovery";
+import { managedJobListHref } from "@/lib/managed-job-navigation";
+import { recommendationJobReturnHref } from "@/lib/recommendation-selection";
+import { applicationWorkspaceOrigin, recommendationWorkbenchOrigin } from "@/lib/report-navigation";
 export default async function JobDetailPage({
   params,
   searchParams,
@@ -9,6 +15,12 @@ export default async function JobDetailPage({
     projectVersionId?: string | string[];
     compareTo?: string | string[];
     sourceRequirement?: string | string[];
+    jobsContext?: string | string[];
+    manage?: string | string[];
+    returnPlan?: string | string[];
+    returnTask?: string | string[];
+    returnRecommendations?: string | string[];
+    from?: string;
   }>;
 }) {
   const { id } = await params;
@@ -23,5 +35,16 @@ export default async function JobDetailPage({
       : [];
   const compareTo = Array.isArray(query.compareTo) ? query.compareTo[0] ?? "" : query.compareTo ?? "";
   const sourceRequirement = typeof query.sourceRequirement === "string" ? query.sourceRequirement : "";
-  return <JobDetailView id={id} initialResumeVersionId={initialResumeVersionId} initialProjectVersionIds={initialProjectVersionIds} compareTo={compareTo} sourceRequirement={sourceRequirement} />;
+  const jobsContext = normalizeJobsContext(query.jobsContext);
+  const discoveryBackHref = recommendationDiscoveryReturnHref(jobsContext);
+  const workbenchOrigin = recommendationWorkbenchOrigin(query.from);
+  const recommendationBackHref = recommendationJobReturnHref(id, initialResumeVersionId, initialProjectVersionIds, {
+    currentRecommendations: query.returnRecommendations === "1" && query.returnPlan === undefined && query.returnTask === undefined,
+    planId: typeof query.returnPlan === "string" && query.returnTask === undefined ? query.returnPlan : undefined,
+    taskId: typeof query.returnTask === "string" && query.returnPlan === undefined ? query.returnTask : undefined,
+    jobsContext, workbenchOrigin,
+  });
+  const managementBackHref = typeof query.manage === "string" ? managedJobListHref(query.manage) : undefined;
+  const applicationBackHref = !(workbenchOrigin && recommendationBackHref) && typeof query.from === "string" ? applicationWorkspaceOrigin(query.from) ?? undefined : undefined;
+  return <JobDetailView id={id} initialResumeVersionId={initialResumeVersionId} initialProjectVersionIds={initialProjectVersionIds} compareTo={compareTo} sourceRequirement={sourceRequirement} discoveryBackHref={discoveryBackHref} managementBackHref={managementBackHref} recommendationBackHref={recommendationBackHref} applicationBackHref={applicationBackHref} />;
 }

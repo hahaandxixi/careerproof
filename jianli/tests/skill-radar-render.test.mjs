@@ -51,6 +51,7 @@ const React = require("react");
 const { renderToStaticMarkup } = require("react-dom/server");
 const { default: SkillRadar } = await import(pathToFileURL(path.join(SRC, "components/SkillRadar.tsx")).href);
 const {default: HeatmapDemo,DemoSupportValue}=await import("../src/components/HeatmapDemo.tsx");
+const {default: HeatmapDemoPage}=await import("../src/app/demo/heatmap/page.tsx");
 const {default: SupportMeasureDetails}=await import("../src/components/SupportMeasureDetails.tsx");
 const {resolveSupportScale}=await import("../src/lib/support-index.js");
 const dim = (id,verdict,score) => ({requirementId:id,title:id,skill:id,verdict,score,weight:1,evidenceLevel:null});
@@ -71,6 +72,53 @@ test("actual demo parent uses one index scale for table and radar without presen
  const unknown=dim("SQL","supported",38.27);
  assert.match(renderToStaticMarkup(React.createElement(DemoSupportValue,{dimension:unknown,dimensions:[unknown]})),/原值（未换算） 38.27/);
 });
+test("public heatmap identifies the example and keeps its original cell controls and scale", () => {
+  const html = renderToStaticMarkup(React.createElement(HeatmapDemoPage));
+  assert.match(html, /<h1[^>]*>候选人材料对照示例<\/h1>/);
+  assert.match(html, /显示 3 位候选人/);
+  assert.equal((html.match(/<button[^>]*aria-label="[^"]+，查看证据"/g) ?? []).length, 12);
+  assert.match(html, />计量详情<\/summary><p>指数 = 原始分值 ÷ 65 × 100/);
+  assert.doesNotMatch(html, /筛选逻辑与真实投递页面共用|点选候选人后|数据说明|来源说明|不读取真实投递|固定材料 v1|<pre\b/);
+});
+
+test("the public heatmap cell still chooses its candidate and requirement together", async () => {
+  const hooks = [];
+  let cursor = 0;
+  const modules = {
+    react: { useState(value) {
+      const index = cursor++;
+      if (!(index in hooks)) hooks[index] = value;
+      return [hooks[index], next => { hooks[index] = next; }];
+    } },
+    "react/jsx-runtime": require("react/jsx-runtime"),
+    "@/lib/verdict-display.js": await import("../src/lib/verdict-display.js"),
+    "@/lib/application-comparison": await import("../src/lib/application-comparison.ts"),
+    "@/lib/heatmap-demo": await import("../src/lib/heatmap-demo.ts"),
+    "@/lib/support-index.js": await import("../src/lib/support-index.js"),
+    "./SkillRadar": { default: SkillRadar, __esModule: true },
+  };
+  const source = readFileSync(path.join(SRC, "components/HeatmapDemo.tsx"), "utf8");
+  const compiled = transform(source, {
+    transforms: ["typescript", "jsx", "imports"], jsxRuntime: "automatic", production: true,
+  }).code;
+  const mod = { exports: {} };
+  new Function("require", "module", "exports", compiled)(id => {
+    assert.ok(id in modules, id);
+    return modules[id];
+  }, mod, mod.exports);
+  const walk = node => !node || typeof node !== "object" ? []
+    : [node, ...React.Children.toArray(node.props?.children).flatMap(walk)];
+  const redraw = () => { cursor = 0; return walk(mod.exports.default()); };
+  const cell = redraw().find(node => typeof node.props?.["aria-label"] === "string" && node.props["aria-label"].startsWith("唐同学，SQL 聚合查询，") && node.props["aria-label"].endsWith("，查看证据"));
+  assert.ok(cell);
+  cell.props.onClick();
+  const selected = redraw();
+  assert.ok(selected.some(node => node.type === "h2" && node.props.children === "唐同学"));
+  const radar = selected.find(node => node.type === SkillRadar);
+  assert.equal(radar.props.initialRequirementId, "demo-sql");
+  assert.equal(radar.props.dimensions.find(d => d.requirementId === "demo-sql").verdict, "supported");
+});
+
 test("raw measurement details preserve API precision while only index labels are rounded",()=>{
  const scale=resolveSupportScale([knownDim("SQL","partial",38.27)]);
  const html=renderToStaticMarkup(React.createElement(SupportMeasureDetails,{raw:38.27,formulaVersion:"evidence-v4",scale}));
@@ -85,8 +133,55 @@ test("desktop radar stays visible without a collapsed overview control and retai
  const html=render({dimensions:[dim("FastAPI long requirement","supported",65),dim("SQL","partial",40),dim("pytest","gap",0)]});
  assert.ok(html.includes("<svg"));assert.ok(!html.includes("hidden xl:block"));assert.ok(!html.includes("展开整体雷达"));
  assert.ok(html.includes("<title>FastAPI long requirement</title>"));
- assert.ok(html.includes(">100</text>"));assert.ok(!html.includes("65%"));
+ const rings = [...html.matchAll(/class="radar-grid-ring"[^>]* r="(\d+)"/g)].map(([, radius]) => Number(radius));
+ assert.deepEqual(rings,[27,54,81,108]);
+ assert.doesNotMatch(html,/class="radar-grid-tick"|>100<\/text>|65%/);
 });
+test("enterprise overview draws regular grid polygons and keeps unboxed axes accessible", () => {
+  for (const count of [3, 5, 8]) {
+    const dimensions = Array.from({ length: count }, (_, index) => knownDim(`Skill ${index}`, "supported", 40));
+    const html = render({ dimensions, variant: "overview", initialRequirementId: "Skill 1" });
+    const rings = [...html.matchAll(/<polygon class="radar-grid-polygon" points="([^"]+)"/g)];
+    assert.equal(rings.length, 4);
+    for (const [ringIndex, [, points]] of rings.entries()) {
+      const radius = 27 * (ringIndex + 1);
+      const vertices = points.split(" ").map(point => point.split(",").map(Number));
+      assert.equal(vertices.length, count);
+      assert.deepEqual(vertices[0], [200, 200 - radius]);
+      for (const [index, [x, y]] of vertices.entries()) {
+        const angle = index * 2 * Math.PI / count - Math.PI / 2;
+        assert.ok(Math.abs(x - 200 - radius * Math.cos(angle)) < 1e-10);
+        assert.ok(Math.abs(y - 200 - radius * Math.sin(angle)) < 1e-10);
+      }
+    }
+    assert.doesNotMatch(html, /radar-grid-ring|radar-grid-tick|radar-label-frame|>(25|50|75|100)<\/text>/);
+    assert.match(html, /role="button" tabindex="0" aria-label="Skill 1，[^"]+查看证据" aria-pressed="true"/);
+    assert.equal((html.match(/class="radar-label-hit-area"/g) ?? []).length, count);
+  }
+});
+test("enterprise overview uses the fixed report wording for visible, accessible and tooltip labels only", () => {
+  const dimensions = [
+    knownDim("SQL","partial",40), knownDim("Redis","gap",0), knownDim("Git","unsupported",null),
+    knownDim("API","not_evaluated",null), knownDim("Linux","future_value",null), knownDim("CI","",null),
+  ];
+  const items = dimensions.map(({requirementId, verdict}) => ({requirementId, verdict, evidenceList:[]}));
+  const html = render({dimensions,items,variant:"overview"});
+  assert.match(html, /61\.5 · 部分支持<\/text>/);
+  assert.match(html, /<title>SQL：材料支持度指数 61\.5，部分支持<\/title>/);
+  assert.match(html, /aria-label="SQL，部分支持，61\.5，查看证据"/);
+  for (const [skill,label] of [["Redis","证据不足"],["Git","规则暂未支持"],["API","尚未评估"],["Linux","待核实"],["CI","未记录判断"]]) {
+    assert.ok(html.includes(`aria-label="${skill}，${label}，查看证据"`));
+    assert.ok(html.includes(`>${label}</text>`));
+  }
+  assert.doesNotMatch(html, /材料待补充|future_value|0 · 证据不足/);
+  assert.equal((html.match(/radar-data-dot/g)??[]).length, 1);
+  for (const props of [{variant:"full"}, {variant:"overview", synthetic:true}, {compact:true}]) {
+    const other = render({dimensions,items,...props});
+    assert.match(other, /61\.5 · 材料待补充/);
+    assert.match(other, /aria-label="Redis，材料待补充，查看证据"/);
+  }
+});
+
 test("axis labels distinguish missing evidence from a scored zero without changing stored values",()=>{
  const html=render({dimensions:[dim("材料缺口","gap",0),dim("可评零值","supported",0),dim("规则未覆盖","unsupported",null)]});
  assert.ok(html.includes('aria-label="材料缺口，材料待补充，查看证据"'));
@@ -114,6 +209,11 @@ test("known whole-chart index changes geometry and readable values together; sel
 test("unknown versions keep a whole raw chart; anomalous known raw values remain visible without a dot",()=>{
  const dimensions=[knownDim("FastAPI","supported",65),{...knownDim("SQL","partial",40),formulaVersion:"unknown"},knownDim("pytest","gap",0)];
  const html=render({dimensions});assert.match(html,/未换算/);assert.match(html,/65 · 有证据支持/);assert.match(html,/40 · 材料待补充/);
+ assert.match(html, /<summary[^>]*>计量详情<\/summary><p>整图规则上限未能一致确认/);
+ assert.doesNotMatch(html, /<p role="status"[^>]*>整图规则上限未能一致确认/);
+ const overview = render({ dimensions, variant: "overview" });
+ assert.match(overview, /40 · 部分支持/);
+ assert.doesNotMatch(overview, /整图规则上限未能一致确认/);
  const bad=render({dimensions:[knownDim("FastAPI","supported",66),knownDim("SQL","partial",40),knownDim("pytest","gap",0)]});
  assert.match(bad,/超过已确认规则上限65/);assert.match(bad,/原始值 66/);
  assert.doesNotMatch(bad,/<title>FastAPI：材料支持度指数/);
@@ -126,12 +226,13 @@ test("actual requirement buttons and keyboard axes change the selected evidence 
  const hooks={useId:()=>"radar-detail",useEffect(){},useState(value){const i=cursor++;if(!(i in cells))cells[i]=value;return[cells[i],v=>{cells[i]=v;}];}};
  const stub=()=>null;
  const modules={react:hooks,"react/jsx-runtime":require("react/jsx-runtime"),"./EvidenceSnippet":{default:stub,__esModule:true},"./SourceIdentity":{default:stub,SourceIdentityDetails:stub,__esModule:true},"./SupportMeasureDetails":{default:stub,__esModule:true},"@/lib/skill-radar":lib,"@/lib/evidence-workspace":evidenceWorkspace,"@/lib/report-workspace":reportWorkspace,"@/lib/evidence-display":{evidenceLevelName:String},"@/lib/support-index.js":support,"@/lib/report-citations":citations};
+ modules["./ApplicationFixedReport"] = await import("../src/components/ApplicationFixedReport.tsx");
  const code=transform(readFileSync(path.join(SRC,"components/SkillRadar.tsx"),"utf8"),{transforms:["typescript","jsx","imports"],jsxRuntime:"automatic",production:true}).code;
  const mod={exports:{}};new Function("require","module","exports",code)(id=>{assert.ok(id in modules,id);return modules[id];},mod,mod.exports);
  const nodes=n=>!n||typeof n!=="object"?[]:[n,...React.Children.toArray(n.props?.children).flatMap(nodes)];
  const dimensions=[knownDim("FastAPI","supported",65),knownDim("SQL","partial",40),knownDim("pytest","gap",0)],changes=[];
  const items=dimensions.map(d=>({requirementId:d.requirementId,explanation:`source-for-${d.requirementId}`,evidenceList:[]}));
- const redraw=()=>{cursor=0;return mod.exports.default({dimensions,items,onRequirementChange:id=>changes.push(id)});};
+ const redraw=(selectedRequirementId)=>{cursor=0;return mod.exports.default({dimensions,items,selectedRequirementId,onRequirementChange:id=>changes.push(id)});};
  let tree=redraw();const points=tree=>nodes(tree).filter(n=>n.type==="circle"&&[5,7].includes(n.props.r)).map(n=>[n.props.cx,n.props.cy]);const initial=points(tree);
  nodes(tree).find(n=>n.type==="button"&&n.props["aria-pressed"]===false).props.onClick();tree=redraw();
  assert.ok(nodes(tree).some(n=>n.type==="p"&&n.props.children==="source-for-SQL"));assert.deepEqual(points(tree),initial);
@@ -139,6 +240,14 @@ test("actual requirement buttons and keyboard axes change the selected evidence 
  axis.props.onKeyDown({key:"Enter",preventDefault(){prevented=true;}});tree=redraw();
  assert.equal(prevented,true);assert.deepEqual(changes,["SQL","pytest"]);assert.deepEqual(points(tree),initial);
  assert.ok(nodes(tree).some(n=>n.type==="p"&&n.props.children==="source-for-pytest"));
+ // A parent filter change must select the new evidence even before effects run.
+ for (const id of ["SQL", "FastAPI"]) {
+   const next = nodes(redraw(id));
+   const active = next.filter(n=>n.type==="g" && n.props["aria-pressed"]);
+   assert.equal(active.length, 1);
+   assert.ok(active[0].props["aria-label"].startsWith(id + "，"));
+   assert.ok(next.some(n=>n.type==="p" && n.props.children==="source-for-" + id));
+ }
 });
 test("linked detail renders only selected requirement citations and keeps sources collapsed", () => {
  // 传智杯48：正常数据改为 evidence-v3 单项可达值 65/40/0（不再用 85/55 假装高分）
@@ -196,7 +305,7 @@ test("same-skill radar axes expose separate full requirements and readable chart
   const html = render({dimensions, variant:"overview"});
   assert.match(html, /要求 1 · 查询启用用户/);
   assert.match(html, /要求 2 · 验证查询索引/);
-  assert.match(html, />1·查询启用用户<\/text>/);
-  assert.match(html, />2·验证查询索引<\/text>/);
+  assert.match(html, />查询启用用户<\/text>/);
+  assert.match(html, />验证查询索引<\/text>/);
   assert.equal(dimensions[0].score,65);
 });

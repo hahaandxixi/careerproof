@@ -6,9 +6,10 @@ from sqlalchemy import func, select, update
 
 from app.core.exceptions import AppError
 from app.models.enums import MembershipRole, UserRole
-from app.models.identity import EnterpriseMembership, StudentProfile, User
+from app.models.identity import Enterprise, EnterpriseMembership, StudentProfile, User
 from app.models.notification import Notification
 from app.models.recruitment import Application, ApplicationEvent, Job
+from app.repositories.jobs import JobRepository
 from app.services.jobs import JobService
 from app.tools.fixture_provenance import fixture_job_ids, is_fixture_job
 
@@ -84,14 +85,39 @@ class NotificationService:
         return event, None, job
 
     async def count(self, user):
-        return int(
-            await self.session.scalar(
-                select(func.count())
-                .select_from(Notification)
-                .where(*self._recipient_scope(user), Notification.read_at.is_(None))
-            )
-            or 0
+        return await self.session.scalar(
+            select(func.count())
+            .select_from(Notification)
+            .where(*self._recipient_scope(user), Notification.read_at.is_(None))
         )
+
+    async def _accessible_job_contexts(self, user, application_ids):
+        if not application_ids:
+            return {}
+        query = (
+            select(Application.id, Application.report_snapshot, Job.id, Job.title, Job.company_name)
+            .join(Job, Job.id == Application.job_id)
+            .where(Application.id.in_(application_ids), Application.consent_at.is_not(None))
+        )
+        if user.role == UserRole.STUDENT:
+            query = query.join(StudentProfile, StudentProfile.id == Application.student_id).where(
+                StudentProfile.user_id == user.id, Job.id.not_in(fixture_job_ids())
+            )
+        elif user.role == UserRole.ENTERPRISE:
+            query = query.join(Enterprise, Enterprise.id == Job.enterprise_id).where(
+                Application.status != "withdrawn",
+                Enterprise.id.in_(JobRepository.managed_enterprise_ids(user.id)),
+            )
+        else:
+            return {}
+
+        # Load each snapshot once and check its truthiness just as _target does.
+        rows = await self.session.execute(query)
+        return {
+            application_id: {"jobId": str(job_id), "jobTitle": title, "companyName": company_name}
+            for application_id, snapshot, job_id, title, company_name in rows
+            if snapshot
+        }
 
     async def list(self, user, page, page_size, unread_only):
         conditions = self._recipient_scope(user)
@@ -100,49 +126,52 @@ class NotificationService:
         total = await self.session.scalar(
             select(func.count()).select_from(Notification).where(*conditions)
         )
-        page = min(page, max(1, ((total or 0) + page_size - 1) // page_size))
-        rows = await self.session.scalars(
-            select(Notification)
+        page = min(page, max(1, (total + page_size - 1) // page_size))
+        items = []
+        response = {
+            "items": items,
+            "total": total,
+            "page": page,
+            "pageSize": page_size,
+            "unreadCount": total,
+        }
+        if total == 0:
+            return response
+
+        result = await self.session.execute(
+            select(Notification, ApplicationEvent.event_type, ApplicationEvent.application_id)
+            .join(ApplicationEvent, ApplicationEvent.id == Notification.event_id)
             .where(*conditions)
             .order_by(Notification.created_at.desc(), Notification.id.desc())
             .offset((page - 1) * page_size)
             .limit(page_size)
         )
-        items = []
-        for row in rows:
-            event, href, job = await self._target(row, user)
+        rows = result.all()
+        job_contexts = await self._accessible_job_contexts(
+            user, {application_id for _, _, application_id in rows}
+        )
+        for row, event_type, application_id in rows:
+            job_context = job_contexts.get(application_id)
             # Never store or expose candidate identity, evidence or reply text in a notice.
-            title = MESSAGES.get(event.event_type, "投递状态已更新")
-            if user.role == UserRole.ENTERPRISE and event.event_type == "submitted":
+            title = MESSAGES.get(event_type, "投递状态已更新")
+            if user.role == UserRole.ENTERPRISE and event_type == "submitted":
                 title = "新投递"
-            if href is None:
+            if job_context is None:
                 title = "投递授权已撤回或当前已无访问权限"
             items.append(
                 {
                     "id": str(row.id),
-                    "type": event.event_type,
+                    "type": event_type,
                     "title": title,
                     "createdAt": row.created_at.isoformat(),
                     "readAt": row.read_at.isoformat() if row.read_at else None,
-                    "accessible": href is not None,
-                    **(
-                        {
-                            "jobId": str(job.id),
-                            "jobTitle": job.title,
-                            "companyName": job.company_name,
-                        }
-                        if href is not None
-                        else {}
-                    ),
+                    "accessible": job_context is not None,
+                    **(job_context or {}),
                 }
             )
-        return {
-            "items": items,
-            "total": int(total or 0),
-            "page": page,
-            "pageSize": page_size,
-            "unreadCount": await self.count(user),
-        }
+        if not unread_only:
+            response["unreadCount"] = await self.count(user)
+        return response
 
     async def read(self, notification_id, user):
         await self._owned(notification_id, user)

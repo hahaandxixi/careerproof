@@ -47,9 +47,12 @@ export function groupContextsByJob(contexts: SkillContext[]): JobContextGroup[] 
   return [...groups.values()].sort((a, b) =>
     (Date.parse(b.contexts[0]?.createdAt ?? "") || 0) - (Date.parse(a.contexts[0]?.createdAt ?? "") || 0));
 }
+type SkillItem = Pick<ReportItem, "requirementId" | "requirementTitle" | "skill" | "verdict" | "confirmationStatus"> & Partial<ReportItem>;
+export type PanoramaReport = ReportSummary & Pick<MatchReport, "materials" | "reviewRevision"> & { items: SkillItem[] };
+
 export interface SkillContext {
   key: string; reportId: string; jobId: string; jobTitle: string; createdAt: string;
-  isLatestForJob?: boolean; jobReportCount?: number; materials: MatchReport["materials"]; item: ReportItem;
+  isLatestForJob?: boolean; jobReportCount?: number; materials: MatchReport["materials"]; evidenceContextVersion: MatchReport["evidenceContextVersion"]; item: SkillItem;
 }
 export interface PanoramaSkill {
   key: string; name: string; category: string; contexts: SkillContext[]; counts: StatusCounts;
@@ -84,14 +87,14 @@ export function countContexts(contexts: SkillContext[]): StatusCounts {
   for (const context of contexts) counts[panoramaStatus(context.item.verdict)]++;
   return counts;
 }
-export function buildSkillPanorama(reports: MatchReport[]) {
+export function buildSkillPanorama(reports: PanoramaReport[]) {
   const grouped = new Map<string, PanoramaSkill>(), unclassified: SkillContext[] = [], seen = new Set<string>();
   for (const report of reports) for (const item of report.items) {
     const key = JSON.stringify([report.id, item.requirementId]);
     if (seen.has(key)) continue;
     seen.add(key);
     const context: SkillContext = { key, reportId: report.id, jobId: report.jobId, jobTitle: report.jobTitle,
-      createdAt: report.createdAt, isLatestForJob: report.isLatestForJob, jobReportCount: report.jobReportCount, materials: report.materials, item };
+      createdAt: report.createdAt, isLatestForJob: report.isLatestForJob, jobReportCount: report.jobReportCount, materials: report.materials, evidenceContextVersion: report.evidenceContextVersion, item };
     const name = skillDisplayName(item.skill || "");
     if (!name) { unclassified.push(context); continue; }
     const normalized = name.toLowerCase();
@@ -118,17 +121,43 @@ export function selectionForFilter(landscape: ReturnType<typeof buildSkillPanora
 }
 
 export interface PanoramaState {
-  summaries: ReportSummary[]; reports: MatchReport[]; total: number | null;
+  summaries: ReportSummary[]; reports: PanoramaReport[]; total: number | null; loadingReportId?: string;
   failures: Record<string, string>; listError: string; busy: boolean; hasMore: boolean; blocked: boolean;
 }
 export function initialPanoramaState(): PanoramaState {
-  return { summaries: [], reports: [], total: null, failures: {}, listError: "", busy: false, hasMore: true, blocked: false };
+  return { summaries: [], reports: [], total: null, failures: {}, loadingReportId: undefined, listError: "", busy: false, hasMore: true, blocked: false };
+}
+
+interface PanoramaReader {
+  listSkillPanorama?(page: number, pageSize: number): Promise<Page<PanoramaReport>>;
+  listReports(page: number, pageSize: number, filters?: { scope?: "product" | "all" }): Promise<Page<ReportSummary>>;
+  getReport(id: string): Promise<MatchReport>;
+}
+
+export function panoramaReader(api: PanoramaReader): PanoramaReader {
+  return { listSkillPanorama: api.listSkillPanorama, listReports: api.listReports, getReport: api.getReport };
+}
+
+// A detail view must belong to exactly the snapshot that supplied the chart.
+// Display names alone cannot distinguish two uploads or two same-title jobs.
+function sameSnapshot(summary: PanoramaReport, detail: PanoramaReport) {
+  if (summary.evidenceContextVersion !== detail.evidenceContextVersion ||
+      (summary.reviewRevision ?? 0) !== (detail.reviewRevision ?? 0) ||
+      summary.materials.length !== detail.materials.length || summary.items.length !== detail.items.length) return false;
+  const materialKey = (m: PanoramaReport["materials"][number]) =>
+    JSON.stringify([m.kind, m.id, m.versionNumber, m.contentHash, m.materialRole ?? "portfolio"]);
+  const keys = new Set(detail.materials.map(materialKey));
+  if (!summary.materials.every(m => keys.has(materialKey(m)))) return false;
+  const requirements = new Map(detail.items.map(item => [item.requirementId, item]));
+  return summary.items.every(item => {
+    const actual = requirements.get(item.requirementId);
+    return actual && actual.skill === item.skill && actual.requirementTitle === item.requirementTitle &&
+      actual.verdict === item.verdict && actual.confirmationStatus === item.confirmationStatus;
+  });
 }
 
 /** One account, one bounded batch. No persistence, prefetch loop, report writes or latest inference. */
-export function createSkillPanoramaSession(ownerId: string, api: {
-  listReports(page: number, pageSize: number, filters?: { scope?: "product" | "all" }): Promise<Page<ReportSummary>>;
-  getReport(id: string): Promise<MatchReport>;
+export function createSkillPanoramaSession(ownerId: string, api: PanoramaReader & {
   errorMessage(error: unknown): string;
 }, publish: (state: PanoramaState) => void) {
   let state = initialPanoramaState(), active = false, generation = 0, nextPage = 1;
@@ -144,25 +173,43 @@ export function createSkillPanoramaSession(ownerId: string, api: {
     block("登录状态已失效，已清空本次读取。请重新登录后查看。");
     return true;
   }
-  function withListMetadata(report: MatchReport, summary: ReportSummary): MatchReport {
+  function withListMetadata(report: PanoramaReport, summary: ReportSummary): PanoramaReport {
     if (report.isLatestForJob === summary.isLatestForJob && report.jobReportCount === summary.jobReportCount) return report;
     return { ...report, isLatestForJob: summary.isLatestForJob, jobReportCount: summary.jobReportCount };
   }
+  const pending = new Set<string>();
   async function details(ids: string[], ticket: number) {
     let cursor = 0;
     await Promise.all(Array.from({ length: Math.min(PANORAMA_CONCURRENCY, ids.length) }, async () => {
       while (current(ticket) && cursor < ids.length) {
         const id = ids[cursor++];
+        if (pending.has(id)) continue;
+        pending.add(id);
+        if (api.listSkillPanorama) update({ loadingReportId: id });
         try {
           const report = await api.getReport(id);
           if (!current(ticket)) return;
           const summary = state.summaries.find(value => value.id === id);
           if (report.id !== id || report.candidateId !== ownerId || report.jobId !== summary?.jobId) { identityFailure(); return; }
+          if (api.listSkillPanorama) {
+            const listed = state.reports.find(value => value.id === id);
+            if (!listed || !sameSnapshot(listed, report)) {
+              update({ failures: { ...state.failures, [id]: "报告或材料版本已变化，请刷新后核对。" } });
+              continue;
+            }
+          }
           const failures = { ...state.failures }; delete failures[id];
-          update({ reports: [...state.reports.filter(value => value.id !== id), withListMetadata(report, summary)], failures });
+          const available = new Map(state.reports.map(value => [value.id, value]));
+          available.set(id, withListMetadata(report, summary));
+          update({ reports: state.summaries.flatMap(row => available.get(row.id) ?? []), failures });
         } catch (error) {
           if (!current(ticket) || sessionFailure(error)) return;
           update({ failures: { ...state.failures, [id]: api.errorMessage(error) } });
+        } finally {
+          if (current(ticket)) {
+            pending.delete(id);
+            if (state.loadingReportId === id) update({ loadingReportId: [...pending].pop() });
+          }
         }
       }
     }));
@@ -172,7 +219,8 @@ export function createSkillPanoramaSession(ownerId: string, api: {
     const ticket = generation;
     update({ busy: true, listError: "" });
     try {
-      const page = await api.listReports(nextPage, PANORAMA_PAGE_SIZE, { scope: "product" });
+      const batch = api.listSkillPanorama ? await api.listSkillPanorama(nextPage, PANORAMA_PAGE_SIZE) : undefined;
+      const page = batch ?? await api.listReports(nextPage, PANORAMA_PAGE_SIZE, { scope: "product" });
       if (!current(ticket)) return;
       if (page.items.some(report => report.candidateId !== ownerId)) { identityFailure(); return; }
       const summariesById = new Map(state.summaries.map(summary => [summary.id, summary]));
@@ -184,21 +232,37 @@ export function createSkillPanoramaSession(ownerId: string, api: {
         summariesById.set(summary.id, summary);
       }
       const summaries = [...summariesById.values()];
-      const reports = state.reports.map(report => withListMetadata(report, summariesById.get(report.id)!));
+      const available = new Map(state.reports.map(report => [report.id, report]));
+      for (const row of batch?.items ?? []) {
+        const previous = available.get(row.id);
+        if (!previous || !sameSnapshot(row, previous)) available.set(row.id, row);
+      }
+      const reports = summaries.flatMap(summary => {
+        const ready = available.get(summary.id);
+        return ready ? [withListMetadata(ready, summary)] : [];
+      });
       nextPage = page.page + 1;
       update({ summaries, reports, total: page.total, hasMore: page.page * page.pageSize < page.total });
-      await details([...fresh], ticket);
+      if (!batch) await details([...fresh], ticket);
     } catch (error) {
       if (current(ticket) && !sessionFailure(error)) update({ listError: api.errorMessage(error) });
     } finally { if (current(ticket)) update({ busy: false }); }
   }
   return {
-    activate() { active = true; generation++; nextPage = 1; update(initialPanoramaState()); },
+    activate() { active = true; generation++; pending.clear(); nextPage = 1; update(initialPanoramaState()); },
     dispose() { active = false; generation++; },
     loadMore,
+    async loadReport(context: SkillContext) {
+      if (!active || state.blocked) return;
+      const row = state.reports.find(value => value.id === context.reportId && value.jobId === context.jobId);
+      const item = row?.items.find(value => value.requirementId === context.item.requirementId);
+      if (!item || item.evidenceList !== undefined) return;
+      await details([context.reportId], generation);
+    },
     async refresh() {
       if (!active || state.busy || state.blocked) return;
       generation++;
+      pending.clear();
       nextPage = 1;
       update(initialPanoramaState());
       await loadMore();
