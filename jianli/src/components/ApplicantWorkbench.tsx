@@ -16,7 +16,6 @@ import { reportVersionHref, WORKBENCH_GAPS, WORKBENCH_RECOMMENDATIONS, WORKBENCH
 import AccessGate from "./AccessGate";
 import ApplicationList from "./ApplicationList";
 import { reportDistributionLegend, reportVersionSummary } from "./ReportHistoryCard";
-import { reportMaterialCount } from "./ReportMaterialVersions";
 import { useWorkbenchSummary } from "./WorkbenchTabs";
 import { WorkbenchTabLinks } from "./WorkbenchTabLinks";
 import styles from "./ApplicantWorkbench.module.css";
@@ -114,6 +113,8 @@ function Metric({ label, value, unit, target }: { label: string; value?: number;
   </li>;
 }
 
+const reportDate = new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit" });
+
 function EvidenceBar({ counts }: { counts: VerdictCounts }) {
   const distribution = workbenchEvidenceDistribution(counts);
   if (!distribution) return <p className={styles.meta}>{counts.total > 0 ? `共 ${counts.total} 项 · 暂无分类明细` : "暂无逐项统计"}</p>;
@@ -122,26 +123,22 @@ function EvidenceBar({ counts }: { counts: VerdictCounts }) {
   return <div className={styles.evidence}>
     <div className={styles.evidenceBar} role="img" aria-label={label}>
       {segments.map(part => <span key={part.tone} className={styles.evidenceSegment} data-evidence-segment
-        data-tone={part.tone} style={{ width: `${part.width}%` }} />)}
+        data-tone={part.tone} style={{ width: `${Math.min(100, part.width)}%` }} />)}
     </div>
     <p className={styles.legend} aria-hidden="true">
-      {rows.map((row, index) => <span key={row.tone} data-tone={row.tone}>{index > 0 && <i> · </i>}{row.label} {row.count}</span>)}
-      {unclassified > 0 && <span><i> · </i>未分类 {unclassified}</span>}
-      <span data-tone="total"><i> · </i>共 {total} 项</span>
+      <span data-tone="supported">有证据支持 <strong>{counts.supported}/{total}</strong></span>
+      {counts.unsupported > 0 && <span data-tone="uncovered">未评估 <strong>{counts.unsupported}</strong></span>}
+      {unclassified > 0 && <span>未分类 <strong>{unclassified}</strong></span>}
     </p>
   </div>;
 }
 
 function ReportRow({ report }: { report: ReportSummary }) {
-  const { title, time, material, identity } = reportVersionSummary(report);
+  const { title, material, identity } = reportVersionSummary(report);
   return <li className={`${styles.reportRow} ${overviewStyles.report}`}>
     <div className={styles.reportCopy}>
-      <div className={styles.reportTitleLine}>
-        <h3>{title}</h3>
-        {report.isLatestForJob !== undefined && <span className={styles.versionMark} data-latest={report.isLatestForJob}>
-          {report.isLatestForJob ? "最新报告" : "历史报告"}</span>}
-      </div>
-      <p className={styles.meta}><time dateTime={report.createdAt}>{time}</time> · {reportMaterialCount(report.materials)}</p>
+      <h3>{title}</h3>
+      <p className={styles.meta}><time dateTime={report.createdAt}>{reportDate.format(new Date(report.createdAt))}</time></p>
       {material && <p className={overviewStyles.version}>{material}</p>}
     </div>
     {report.verdictCounts ? <EvidenceBar counts={report.verdictCounts} /> : <p className={styles.meta}>暂无逐项统计</p>}
@@ -241,7 +238,7 @@ function Overview() {
                 {company && <p className={styles.meta}>{company}</p>}
                 <p className={styles.coverage}>{recommendationCoverage(job)}</p>
                 <div className={styles.recommendationFoot}>
-                  <div className={styles.skills}>{job.matchedSkills.slice(0, 2).map(skill => <span className={styles.tag} key={skill}>{displayFixtureText(skill)}</span>)}</div>
+                  <div className={styles.skills}>{job.matchedSkills.filter(skill => skill.trim().toLowerCase() !== "git").slice(0, 2).map(skill => <span className={styles.tag} key={skill}>{displayFixtureText(skill)}</span>)}</div>
                   <Link className={styles.secondary} href={href} aria-label={`一键对照 · ${[company, title].filter(Boolean).join(" · ")}`}>一键对照</Link>
                 </div>
               </li>;
@@ -263,7 +260,6 @@ function Overview() {
             <div className={styles.gapCopy}>
               <h3>{gap.title}</h3>
               <p className={styles.meta}>{gap.job}</p>
-              {gap.hint && <p className={styles.meta} title={gap.hint}>{gap.hint}</p>}
             </div>
             <Link className={styles.secondary} href={reportVersionHref(gap.reportId, gapOrigin, `#supplement-${gap.requirementId}`)}
               aria-label={`去补证 · ${gap.job} · ${gap.title}`}>去补证</Link>

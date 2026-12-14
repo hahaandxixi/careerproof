@@ -9,7 +9,7 @@ import { readReportListState, reportCardFocusId, reportGroupEntries, reportListH
 import { useAuth } from "./AuthProvider";
 import { ErrorNotice } from "./AccessGate";
 import ListPagination from "./ListPagination";
-import { ReportHistoryCard } from "./ReportHistoryCard";
+import { ReportDistributionLegend, ReportHistoryCard } from "./ReportHistoryCard";
 import WorkbenchTabs from "./WorkbenchTabs";
 import styles from "./ReportList.module.css";
 
@@ -123,6 +123,7 @@ function HistoryWorkspace() {
     {data?.items.length === 0 && <p role="status" className={styles.empty}>
       {q || jobId ? "没有符合条件的报告，可以修改或清除筛选。" : "选择岗位并完成对照后，报告会保存在这里。"}
     </p>}
+    {data && data.items.length > 0 && <ReportDistributionLegend />}
     <div className={data?.items.length ? styles.cards : undefined} aria-busy={loading}>{data?.items.map(report => <ReportHistoryCard report={report} key={report.id} origin={origin} own={user?.role === "student"} onSameJob={!jobId && groupEntries.has(report.id) && (report.jobReportCount ?? 0) > 1 ? (id, candidateId) => { setDraft(""); navigate({ q: "", jobId: id, candidateId, includeHistory: true, page: 1 }); } : undefined} />)}</div>
     {data && data.total > data.pageSize && <ListPagination label={includeHistory ? "报告分页" : "岗位分页"} value={data} busy={loading} onPage={next => navigate({ page: next })} />}
   </div>;

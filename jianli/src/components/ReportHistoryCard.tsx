@@ -41,6 +41,12 @@ export function reportDistributionLegend(rows: EvidenceShare[], total: number) {
   return { unclassified, label: `证据分布：${label}，共 ${total} 项` };
 }
 
+export function ReportDistributionLegend() {
+  return <ul className={styles.legend} aria-label="报告证据图例">
+    {VERDICT_TONES.map(row => <li key={row.tone} data-tone={row.tone}><i className="report-verdict-dot" aria-hidden="true" />{row.label}</li>)}
+  </ul>;
+}
+
 /** One proportional evidence bar for a saved report, over its own requirement total. */
 export function ReportVerdictDistribution({ counts }: { counts: VerdictCounts }) {
   const distribution = evidenceDistribution(
@@ -53,9 +59,9 @@ export function ReportVerdictDistribution({ counts }: { counts: VerdictCounts })
       {segments.map(row => <span key={row.tone} className="report-verdict-segment" data-tone={row.tone} style={{ width: `${Math.min(100, row.width)}%` }} />)}
     </div>
     <p className="report-verdict-counts" aria-hidden="true">
-      {rows.map(row => <span key={row.tone} data-tone={row.tone}><i className="report-verdict-dot" />{row.label} <strong>{row.count}</strong></span>)}
+      <span data-tone="supported">有证据支持 <strong>{counts.supported}/{total}</strong></span>
+      {counts.unsupported > 0 && <span data-tone="unsupported">未评估 <strong>{counts.unsupported}</strong></span>}
       {unclassified > 0 && <span>未分类 <strong>{unclassified}</strong></span>}
-      <span data-tone="total">共 <strong>{total}</strong> 项</span>
     </p>
   </div>;
 }

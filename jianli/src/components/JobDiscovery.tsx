@@ -6,7 +6,7 @@ import { useEffect, useMemo, useState, type ComponentProps } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { api, errorMessage } from "@/lib/api/client";
 import { CATEGORY_LABELS, EMPLOYMENT_LABELS, type JobSummary, type Page } from "@/lib/api/domain";
-import { CAREER_DIRECTIONS, CAREER_LANGUAGES, EMPTY_DISCOVERY, discoveryDetailHref, discoveryHref, discoveryRecommendationHref, discoveryReturnScroll, directionLabel, readDiscoveryQuery, type DiscoveryQuery } from "@/lib/job-discovery";
+import { CAREER_DIRECTIONS, CAREER_LANGUAGES, EMPTY_DISCOVERY, discoveryDetailHref, discoveryHref, discoveryRecommendationHref, discoveryReturnScroll, readDiscoveryQuery, type DiscoveryQuery } from "@/lib/job-discovery";
 import CareerDirectionIcon from "./CareerDirectionIcon";
 import { ErrorNotice } from "./AccessGate";
 import { useAuth } from "./AuthProvider";
@@ -76,6 +76,7 @@ export default function JobDiscovery({ compact = false, preview = false }: { com
     row.focus({ preventScroll: true });
   }, [busy, compact, data, error, query]);
   const direction = CAREER_DIRECTIONS.find(item => item.id === query.direction);
+  const filtered = Boolean(query.q || query.city || query.employmentType || query.language || query.direction || query.specialty || query.category);
   function choose(patch: Partial<DiscoveryQuery>, useDraft = true) {
     const next = { ...query, ...(useDraft && { q: draft.q.trim().slice(0, 200), city: draft.city.trim().slice(0, 100) }), page: 1, ...patch };
     const href = discoveryHref(next);
@@ -128,7 +129,7 @@ export default function JobDiscovery({ compact = false, preview = false }: { com
         </div>
         <label className="job-filter-label form-label min-w-0">工作类型<select aria-label="工作类型" form="job-discovery-search" className="job-filter-control" value={query.employmentType} onChange={event => choose({ employmentType: event.target.value })}><option value="">全部类型</option>{Object.entries(EMPLOYMENT_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
         <label className="job-filter-label form-label min-w-0">技术语言<select aria-label="技术语言" form="job-discovery-search" className="job-filter-control" value={query.language} onChange={event => choose({ language: event.target.value })}><option value="">不限语言</option>{CAREER_LANGUAGES.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
-        <button type="button" className="btn-ghost whitespace-nowrap" onClick={reset}>重置筛选</button>
+        <button type="button" className="btn-ghost whitespace-nowrap" onClick={reset}>{filtered ? "清除筛选" : "重置筛选"}</button>
       </div>
       {!!query.category && <p className="mt-3 text-xs text-slate-500">旧分类条件：{CATEGORY_LABELS[query.category]} <button type="button" className="btn-ghost ml-2" onClick={() => choose({ category: "" })}>清除此条件</button></p>}
     </div>
@@ -143,7 +144,7 @@ export default function JobDiscovery({ compact = false, preview = false }: { com
             {direction.specialties.map(item => <button key={item.id} type="button" className={`career-specialty ${query.specialty === item.id ? "career-specialty-active" : ""}`} aria-pressed={query.specialty === item.id} onClick={() => choose({ specialty: item.id })}>{item.label}</button>)}
           </div>}
         <div aria-live="polite" className="job-results-meta page-meta">
-          <p>{busy ? data ? "正在更新筛选，暂时保留上一组结果…" : "正在查找岗位…" : error ? "岗位暂时无法读取" : data ? `共 ${data.total} 个符合条件的岗位` : ""}</p>
+          <p>{busy ? data ? "正在更新筛选，暂时保留上一组结果…" : "正在查找岗位…" : error ? "岗位暂时无法读取" : data ? `共 ${data.total} 个${filtered ? "符合条件的" : ""}岗位` : ""}</p>
         </div>
         {error && <ErrorNotice message={error} retry={() => setRevision(value => value + 1)}/>}
         {busy && !data && <div aria-label="岗位加载占位" className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{[0, 1, 2].map(i => <div key={i} className="h-44 rounded-2xl border border-slate-200 bg-white p-4"><div className="h-4 w-2/3 rounded bg-slate-100"/><div className="mt-4 h-3 w-1/2 rounded bg-slate-100"/><div className="mt-7 h-8 rounded bg-slate-50"/></div>)}</div>}
@@ -178,7 +179,6 @@ export function DiscoveryJobCard({ job, compact = false, href = `/jobs/${job.id}
       {(alias?.description ?? copy.description) && <p className="mt-1 line-clamp-2 break-words text-sm leading-6 text-slate-700">{alias?.description ?? copy.description}</p>}
     </div>
     <div className="min-w-0">
-      <p className="discovery-job-direction">{directionLabel(job.careerDirection) ?? (`${CATEGORY_LABELS[job.category] ?? "其他方向"} · 未细分`)}</p>
       {!!job.technicalTags?.length && <ul aria-label="岗位要求中已列出的技术" className="discovery-job-skills">{job.technicalTags.slice(0, 4).map(tag => <li key={tag} data-skill={tag}>{tag}</li>)}</ul>}
     </div>
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 md:justify-end">

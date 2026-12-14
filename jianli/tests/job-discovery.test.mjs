@@ -441,7 +441,8 @@ test("empty and failure are separate states; cards only use saved public facts",
   const failed = harness(""); failed.start(); failed.requests[0].reject(new Error("offline")); await tick();
   assert.ok(renderToStaticMarkup(failed.render()).includes("offline"));
   const card = renderToStaticMarkup(React.createElement(h.mod.DiscoveryJobCard, { job: { id: "actual-id", title: "待分类岗位", companyName: "企业原文", city: "", category: "other", employmentType: "full_time", requirementCount: 3, isDemo: true, technicalTags: [] } }));
-  assert.ok(!card.includes("演示岗位") && card.includes("全职") && card.includes("未细分"));
+  assert.ok(!card.includes("演示岗位") && card.includes("全职"));
+  assert.ok(!card.includes("未细分"));
   assert.ok(!card.includes("社招") && !card.includes("匹配度") && !card.includes("薪资"));
 });
 
@@ -501,7 +502,8 @@ test("a single page does not render inert pagination controls", async () => {
   h.requests[0].resolve({ items: [job("target")], total: 1, page: 1, pageSize: 12 });
   await tick();
   const html = renderToStaticMarkup(h.render());
-  assert.match(html, /共 1 个符合条件的岗位/);
+  assert.match(html, /共 1 个岗位/);
+  assert.doesNotMatch(html, /共 1 个符合条件的岗位/);
   assert.doesNotMatch(html, /aria-label="岗位分页"/);
 });
 

@@ -15,14 +15,15 @@ import AccessGate, { ErrorNotice } from "./AccessGate";
 import ProjectVersionPicker from "./ProjectVersionPicker";
 import ResumeVersionPicker from "./ResumeVersionPicker";
 import ScenarioMaterials from "./ScenarioMaterials";
-import PublicMatchExample from "./PublicMatchExample";
 
 export function JobRequirements({ requirements }: { requirements: JobDetail["requirements"] }) {
+  const allRequired = requirements.length > 0 && requirements.every(requirement => requirement.isRequired);
   return <section className="page-card" aria-labelledby="job-requirements-title">
     <h2 id="job-requirements-title" className="page-card-header section-title">岗位要求</h2>
+    {allRequired && <p className="page-meta">以下 {requirements.length} 项均为必备要求。</p>}
     {requirements.length > 0 && <div className="overflow-x-auto">
       <table className="job-requirements-table" aria-labelledby="job-requirements-title">
-        <thead><tr><th scope="col">要求说明</th><th scope="col">技能</th><th scope="col">重要程度</th><th scope="col">要求类型</th></tr></thead>
+        <thead><tr><th scope="col">要求说明</th><th scope="col">技能</th><th scope="col">重要程度</th>{!allRequired && <th scope="col">要求类型</th>}</tr></thead>
         <tbody>{requirements.map((requirement, index) => <tr key={requirement.id}>
           <th scope="row">
             <p>{index + 1}. {requirement.rawText}</p>
@@ -31,7 +32,7 @@ export function JobRequirements({ requirements }: { requirements: JobDetail["req
           </th>
           <td>{requirement.skillName}</td>
           <td>{requirement.weight} / 5</td>
-          <td>{requirement.isRequired ? "必要要求" : "加分项"}</td>
+          {!allRequired && <td>{requirement.isRequired ? "必要要求" : "加分项"}</td>}
         </tr>)}</tbody>
       </table>
     </div>}
@@ -222,6 +223,5 @@ function MatchForm({
         </div>
       </fieldset>
     </form>}
-    <PublicMatchExample />
   </section>;
 }

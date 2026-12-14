@@ -15,7 +15,6 @@ import AccessGate from "./AccessGate";
 import ApplicationReply from "./ApplicationReply";
 import { useAuth } from "./AuthProvider";
 import EditorialPageHeader from "./EditorialPageHeader";
-import JobWorkspaceNextStep from "./JobWorkspaceNextStep";
 import WorkbenchTabs from "./WorkbenchTabs";
 import { applicationWorkspaceHref, reportVersionHref } from "@/lib/report-navigation";
 import { isMaterialGap } from "@/lib/verdict-display.js";
@@ -126,7 +125,6 @@ function Workspace() {
   const [state, setState] = useState<ApplicationListState>({ items: [], loading: true, error: "" });
   const [detail, setDetail] = useState<Detail | null>(null);
   const [revokeId, setRevokeId] = useState<string | null>(null);
-  const [overviewRevision, setOverviewRevision] = useState(0);
   const selected = useRef<string | null>(null);
   const detailTicket = useRef(0);
 
@@ -196,12 +194,13 @@ function Workspace() {
   useEffect(() => {
     session.activate();
     const openAnchor = () => {
-      const returnToPlan = location.hash === "#workspace-career-plan" || history.state?.workspacePlanFocus === true;
-      if (returnToPlan) {
-        document.getElementById("workspace-career-plan")?.focus();
+      const hash = location.hash;
+      const returnToPlan = hash === "#workspace-career-plan" || hash === "#workspace-recent-report" || history.state?.workspacePlanFocus === true;
+      const id = applicationAnchorId();
+      if (returnToPlan && !id) {
+        document.getElementById("workspace-applications-title")?.focus();
         if (history.state?.workspacePlanFocus) history.replaceState({ ...history.state, workspacePlanFocus: false }, "");
       }
-      const id = applicationAnchorId();
       if (!id || document.visibilityState === "hidden") return;
       setRevokeId(null);
       void loadDetail(id, !returnToPlan);
@@ -210,7 +209,6 @@ function Workspace() {
       if (document.visibilityState === "hidden") return;
       setRevokeId(null);
       void session.refresh();
-      setOverviewRevision(value => value + 1);
       if (selected.current) void loadDetail(selected.current);
     };
     const gate = createRefreshGate(refresh);
@@ -274,20 +272,27 @@ function Workspace() {
   const effectivePage = state.pagination?.page ?? page;
   const filtered = savedQuery || view !== "all";
   const detailOutsidePage = detail?.item && !items.some(item => item.id === detail.id);
+  const latestReplyId = items.reduce<{ id: string; at: number } | null>((latest, item) => {
+    if (item.status === "withdrawn" || !item.replyText) return latest;
+    const timestamps = item.events.filter(event => event.type === "replied")
+      .map(event => Date.parse(event.at)).filter(Number.isFinite);
+    if (!timestamps.length) return latest;
+    const at = Math.max(...timestamps);
+    return Number.isFinite(at) && (!latest || at > latest.at) ? { id: item.id, at } : latest;
+  }, null)?.id;
   const refresh = () => {
     setRevokeId(null);
     void session.refresh();
-    setOverviewRevision(value => value + 1);
     if (selected.current) void loadDetail(selected.current);
   };
 
   return <div className="application-workspace student-job-workspace">
     <EditorialPageHeader kicker="求职者端 / 我的资产" title="投递记录" />
     <WorkbenchTabs active="tracking" />
-    <div className="workbench-grid">
+    <div className="workbench-grid" style={{ gridTemplateColumns: "minmax(0, 1fr)" }}>
       <section className="workbench-card job-workspace-applications" aria-labelledby="workspace-applications-title">
         <header className="workbench-card-head">
-          <h2 id="workspace-applications-title" className="section-title">投递列表</h2>
+          <h2 id="workspace-applications-title" tabIndex={-1} className="section-title">投递列表</h2>
           {state.pagination ? <span className="workbench-card-meta">共 {state.pagination.total} 条</span> : null}
         </header>
         <form className="application-toolbar" onSubmit={event => { event.preventDefault(); filter(query, view); }}>
@@ -321,6 +326,7 @@ function Workspace() {
                   <time className="application-summary-date" dateTime={item.events.at(-1)?.at ?? item.createdAt}>{new Date(item.events.at(-1)?.at ?? item.createdAt).toLocaleDateString("zh-CN")}</time>
                   <span className="application-summary-company">{displayJobCompany(item.companyName, item.jobId)}</span>
                   <span className="application-summary-status">{applicationStatusText(item.status)}</span>
+                  {item.id === latestReplyId && <span className="application-summary-reply">本页最新回复</span>}
                 </button>;
               })}
             </nav>}
@@ -343,20 +349,11 @@ function Workspace() {
               onConfirmWithdraw={async id => {
                 setRevokeId(null);
                 await session.withdraw(id);
-                setOverviewRevision(value => value + 1);
                 if (selected.current === id && document.visibilityState !== "hidden") await loadDetail(id);
               }} />}
           </div>}
         </div>
       </section>
-      <aside className="workbench-rail" aria-label="企业回复与下一步">
-        <JobWorkspaceNextStep workspaceHref={applicationWorkspaceHref(savedQuery, view, effectivePage)}
-          refreshVersion={overviewRevision} onViewReplies={() => filter("", "action")} onOpenReply={id => {
-          storeSelection(id);
-          setRevokeId(null);
-          void loadDetail(id, true);
-        }} />
-      </aside>
     </div>
   </div>;
 }

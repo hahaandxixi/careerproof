@@ -144,9 +144,6 @@ function UploadProgress({ item, previewQuery, historical, ownerId }: {
   return (
     <article id={`material-${item.versionId}`} className={`${styles.historyRow} scroll-mt-24`} data-historical={historical || undefined}>
       <div className={styles.heading}>
-        <div className={styles.identity}>
-          <span className={`material-kind-badge ${item.kind}`}>{item.kind === "resume" ? "简历" : "项目"}</span>
-        </div>
         <h3 className={styles.title}>{title}</h3>
         {item.materialRole === "reference" && <span className="text-sm text-slate-600">第三方参考</span>}
         {!complete && <p className="material-row-status" data-status={item.status}>{statusText(item.status)}</p>}
@@ -179,7 +176,6 @@ function MaterialDetailPane({ ownerId, item, history, title, previewQuery, repor
       <MaterialOverflowMenu onArchive={onArchive} disabled={archiveDisabled} />
       <header className={styles.detailHead}>
         <div className={styles.detailTopline}>
-          <span className={`material-kind-badge ${item.kind}`}>{item.kind === "project" ? "项目" : "简历"}</span>
           {isTarget && <span className={styles.targetNote}>当前上传目标</span>}
         </div>
         <h2 className={styles.detailTitle}>{title}</h2>
@@ -235,7 +231,6 @@ function EmptyMaterialPane({ project, title, isTarget, locked, onUpload, onArchi
       <MaterialOverflowMenu onArchive={onArchive} disabled={archiveDisabled} />
       <header className={styles.detailHead}>
         <div className={styles.detailTopline}>
-          <span className="material-kind-badge project">项目</span>
           {isTarget && <span className={styles.targetNote}>当前上传目标</span>}
         </div>
         <h2 className={styles.detailTitle}>{title}</h2>
@@ -810,7 +805,6 @@ function PortfolioWorkspace({ userId }: { userId: string }) {
                   <span className={styles.rowTitle}>{row.title}</span>
                   <span className={styles.rowMeta}>{isTarget ? "当前上传目标 · " : ""}尚未保存文件</span>
                 </span>
-                <span className="material-kind-badge project">项目</span>
               </button>
             </li>;
           })}
@@ -830,7 +824,6 @@ function PortfolioWorkspace({ userId }: { userId: string }) {
                     {item.status !== "completed" && <> · {statusText(item.status)}</>}
                   </span>
                 </span>
-                <span className={`material-kind-badge ${item.kind}`}>{item.kind === "resume" ? "简历" : "项目"}</span>
               </button>
             </li>;
           })}

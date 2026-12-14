@@ -241,8 +241,10 @@ test("overview keeps distinct report, job and gap totals, and exact requirement 
   assert.match(html, /已生成报告<\/span><span><strong>33<\/strong> 份/);
   assert.match(html, /已对照 14 个岗位/);
   assert.match(html, /待补证要求<\/span><span><strong>7<\/strong> 项/);
-  assert.match(html, /证据分布：有证据支持 1，未评估 4，共 5 项/);
   assert.match(html, /任务接口测试 v2/);
+  assert.match(html, /有证据支持 <strong>1\/5<\/strong>/);
+  assert.match(html, /aria-label="证据分布：有证据支持 1，未评估 4，共 5 项"/);
+  assert.doesNotMatch(html, /本次材料 3 份|待补充 <strong>/);
   assert.ok(html.indexOf('id="workbench-gaps"') < html.indexOf('id="workbench-materials"'));
   assert.match(html, /\/reports\/report-b\?from=%2Fapplications%23workbench-gaps#supplement-req-4/);
   assert.match(html, /\/reports\/report-a\?from=%2Fapplications%23workbench-reports#report-comparison/);

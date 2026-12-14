@@ -127,9 +127,16 @@ test("the workbench and interview hub place their content in two calm columns", 
   assert.match(applications, /<EditorialPageHeader kicker="求职者端 \/ 我的资产" title="投递记录" \/>/);
   assert.doesNotMatch(applications, /求职工作台|先处理需要你确认的事/);
   assert.match(applications, /<WorkbenchTabs active="tracking" \/>/);
-  assert.match(applications, /<h2 id="workspace-applications-title" className="section-title">投递列表<\/h2>/);
+  assert.match(applications, /<h2\b(?=[^>]*\bid="workspace-applications-title")(?=[^>]*\bclassName="section-title")[^>]*>投递列表<\/h2>/,
+    "投递列表标题保留 section-title，并允许为链接聚焦附加 tabIndex={-1}，且不受属性顺序影响");
   assert.ok(applications.indexOf('className="workbench-grid"') < applications.indexOf('className="workbench-card job-workspace-applications"'));
-  assert.ok(applications.indexOf('className="workbench-rail"') > applications.indexOf('className="workbench-card job-workspace-applications"'));
+  const masterDetailAt = applications.indexOf('className="application-master-detail"');
+  const recordListAt = applications.indexOf('className="application-record-list"');
+  const recordDetailAt = applications.indexOf('className="application-record-detail"');
+  assert.ok(masterDetailAt >= 0 && recordListAt >= 0 && recordDetailAt >= 0 && masterDetailAt < recordListAt && recordListAt < recordDetailAt,
+    "投递列表使用主从结构，列表在详情之前");
+  assert.doesNotMatch(applications, /workbench-rail|JobWorkspaceNextStep/, "投递记录不再渲染重复的企业回复栏");
+  assert.match(applications, /本页最新回复/, "列表标记本页最新回复");
   assert.match(applications, /data-status=\{item\.status\}/, "列表状态使用胶囊色阶");
 
   const practice = readFileSync(path.join(SRC, "components/InterviewPractice.tsx"), "utf8");
