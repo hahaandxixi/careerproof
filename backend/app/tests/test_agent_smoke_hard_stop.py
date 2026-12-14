@@ -113,7 +113,14 @@ def test_final_log_write_failure_exits_without_success_summary(tmp_path):
         try:
             smoke.main()
         finally:
-            print(json.dumps({"calls": calls, "stopped": holder["guard"].stopped}))
+            # A pre-send guard failure (e.g. reviewed-source mismatch) never
+            # constructs the guard; keep the original traceback visible instead
+            # of masking it with KeyError("guard") and losing stdout entirely.
+            guard = holder.get("guard")
+            print(json.dumps({
+                "calls": calls,
+                "stopped": guard.stopped if guard is not None else None,
+            }))
     """)
     child = subprocess.run(
         [sys.executable, "-c", code, str(tmp_path)],
@@ -123,6 +130,8 @@ def test_final_log_write_failure_exits_without_success_summary(tmp_path):
     )
     assert child.returncode != 0
     assert b"Agent final report persistence failed" in child.stderr
+    # The chained OSError keeps the original write-failure reason readable.
+    assert b"synthetic receipt disk failure" in child.stderr
     assert b"structural_checks_complete" not in child.stdout
     trace = json.loads(child.stdout.decode().splitlines()[-1])
     assert trace == {"calls": [["POST", "AG-01", "planning_1"]], "stopped": True}

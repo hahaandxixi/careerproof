@@ -16,6 +16,11 @@ from evals import bounded_evidence_smoke as smoke
 
 def packet_path() -> Path:
     # Current-source offline regression input is separate from immutable live preflights.
+    return Path(__file__).parent / "fixtures/v3-20261214/agent-offline-input.json"
+
+
+def previous_packet_path() -> Path:
+    # Frozen pre-V3 packet, kept only to prove it is still rejected before any send.
     return Path(__file__).parent / "fixtures/current-20261022/agent-offline-input.json"
 
 
@@ -40,12 +45,33 @@ def test_current_offline_packet_keeps_historical_cases_without_reauthorizing_the
     smoke.check_agent_packet(data)
 
 
+def test_previous_offline_packet_shares_cases_limits_and_offline_only():
+    data = packet()
+    previous = json.loads(previous_packet_path().read_text(encoding="utf-8"))
+    assert data["cases"] == previous["cases"]
+    assert data["limits"] == previous["limits"]
+    assert data["offlineOnly"] is True
+    assert previous["offlineOnly"] is True
+
+
+def test_previous_offline_packet_is_rejected_before_any_send(monkeypatch):
+    data = json.loads(previous_packet_path().read_text(encoding="utf-8"))
+    monkeypatch.setattr(
+        smoke, "get_ai_provider", lambda: pytest.fail("provider constructed before source gate")
+    )
+    with pytest.raises(smoke.SmokeStopped, match="source changed"):
+        smoke.check_agent_packet(data)
+
+
 @pytest.mark.parametrize("relative", [
     "backend/app/agents/evidence_policy.md",
     "backend/app/agents/input_budget.py",
     "backend/app/agents/evidence_workflow.py",
     "backend/app/agents/contracts.py",
     "backend/app/tools/code_analyzer.py",
+    "backend/app/agents/provider.py",
+    "backend/app/tools/matcher.py",
+    "backend/evals/bounded_evidence_smoke.py",
 ])
 def test_reviewed_policy_and_budget_content_mutation_is_rejected(monkeypatch, tmp_path, relative):
     data = packet()
