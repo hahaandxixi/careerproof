@@ -19,6 +19,8 @@ import { compactSourceLabel, sourceRelativePath } from "@/lib/source-label";
 import { sourceLimit } from "@/lib/source-limits";
 import ReportNarrative from "./ReportNarrative";
 import EvidenceSnippet, { evidenceFocusLines } from "./EvidenceSnippet";
+import { pairScreeningRows, pairScreeningView } from "@/lib/enterprise-pair-screening";
+import styles from "./CandidatePairComparison.module.css";
 
 const NARROW_PAIR_VIEW = "(max-width: 640px)";
 const RADAR_CENTER = 200;
@@ -135,6 +137,9 @@ export default function CandidatePairComparison({candidates, evidenceCounts, bus
   onOpenReport?:(candidate:ApplicationView,requirementId:string,reading:PairReadingMode)=>void;
 }) {
   const [selectedId,setFirst]=useState(initialIds?.[0]||candidates[0].dimensions[0]?.requirementId||"");
+  // The screening table unmounts in verification; keep its filter in the pair scope.
+  const [onlyDifferences, setOnlyDifferences] = useState(false);
+  const screeningReturn = useRef<{ requirementId: string; side: number; scrollY: number } | null>(null);
   const [localReading, setLocalReading] = useState<PairReadingMode>({ view: initialView, sourceSide: initialSourceSide, singleSource: initialSingleSource });
   const { view, sourceSide, singleSource } = reading ?? localReading;
   const verificationSources = useRef<HTMLDivElement>(null);
@@ -200,6 +205,13 @@ export default function CandidatePairComparison({candidates, evidenceCounts, bus
   const axes=candidates[0].dimensions;
   const labels=radarRequirementLabels(axes);
   const current=axes.find(d=>d.requirementId===selectedId)??axes[0];
+  // Each side reads its own fixed report item.
+  const pairItems = candidates.map((candidate, index) => {
+    const requirementId = aligned ? current?.requirementId ?? "" : index === 0 ? selectedId : secondId;
+    const item = candidate.report?.items.find(value => value.requirementId === requirementId);
+    return { requirementId, item };
+  });
+  const bothWithoutCitations = pairItems.every(({ item }) => !!item && !item.evidenceList.length);
   const colors = workbench ? ["var(--conclusion-supported)", "var(--ink-primary)"]
     : ["var(--brand-primary)", "var(--radar-supported)"];
   const screening = workbench && aligned && view === "screening";
@@ -220,7 +232,22 @@ export default function CandidatePairComparison({candidates, evidenceCounts, bus
     const labelBottom = Math.max(...axisLabels.map(label => label.y)) + halfLabelHeight + 4;
     radarViewBox = `-6 ${labelTop} 412 ${labelBottom - labelTop}`;
   }
+  const rememberScreeningOrigin = (requirementId: string, side: number) => {
+    if (typeof window === "undefined") return;
+    screeningReturn.current = { requirementId, side, scrollY: window.scrollY };
+  };
+  useLayoutEffect(() => {
+    const origin = screeningReturn.current;
+    if (view !== "screening" || !origin || typeof document === "undefined") return;
+    screeningReturn.current = null;
+    const cell = Array.from(document.querySelectorAll<HTMLElement>(".pair-screening button.pair-judgment"))
+      .find(node => node.dataset.pairRequirement === origin.requirementId && node.dataset.pairSide === String(origin.side));
+    if (!cell) return;
+    cell.focus({ preventScroll: true });
+    window.scrollTo?.({ top: origin.scrollY, behavior: "instant" as ScrollBehavior });
+  }, [view]);
   const verifyRequirement = (id: string, side?: number) => {
+    if (view === "screening") rememberScreeningOrigin(id, side ?? sourceSide);
     setSelectedId(id);
     focusCitation.current = { axisId: side === undefined ? id : undefined };
     updateReading({ view: "verification", sourceSide: side ?? sourceSide, singleSource: true, focusOnCitation: !ready });
@@ -365,6 +392,7 @@ export default function CandidatePairComparison({candidates, evidenceCounts, bus
     {workbench && aligned && <div className="pair-reading-head">
         <h2>{screening ? "岗位要求对照" : "投递时引用的原文"}</h2>
          <PairReadingSwitch view={view} busy={busy} onSelect={nextView => {
+          if (nextView === "verification" && view === "screening" && current) rememberScreeningOrigin(current.requirementId, sourceSide);
           updateReading({ view: nextView, sourceSide, singleSource });
           if (nextView === "verification" && !ready) onOpen();
          }}/>
@@ -379,7 +407,8 @@ export default function CandidatePairComparison({candidates, evidenceCounts, bus
     </>}
     </div>
     {screening && <div className="pair-screening-layout">
-      <ScreeningTable candidates={candidates} judgments={judgments} busy={busy} onSelectRequirement={verifyRequirement}/>
+      <ScreeningTable candidates={candidates} judgments={judgments} busy={busy} onSelectRequirement={verifyRequirement}
+        onlyDifferences={onlyDifferences} onToggleDifferences={() => setOnlyDifferences(!onlyDifferences)}/>
       {chart}
     </div>}
     {ready&&!screening&&<div className={workbench ? "enterprise-pair-content" : `grid min-w-0 items-start gap-5 ${chart ? "pair-reading-grid" : ""}`}>
@@ -398,40 +427,42 @@ export default function CandidatePairComparison({candidates, evidenceCounts, bus
             </fieldset>
           </div>}
           {candidates.map((candidate,index)=>{
-            const requirementId = aligned ? current?.requirementId ?? "" : index===0 ? selectedId : secondId;
+            const requirementId = pairItems[index].requirementId;
             return <div className={workbench ? "pair-source-column" : "contents"} data-selected={sourceSide===index} key={candidate.id}>
               <EvidenceColumn candidate={candidate} color={colors[index]}
                 requirementId={requirementId} independent={!aligned} side={workbench ? (index === 0 ? "A" : "B") : undefined} onSelect={index===0 ? setSelectedId : setSecondId}
+                suppressEmptyCitationNote={bothWithoutCitations}
                 onOpenReport={onOpenReport ? ()=>onOpenReport(candidate,requirementId,{view:"verification",sourceSide,singleSource}) : undefined}/>
             </div>;
           })}
+          {bothWithoutCitations && <p className="pair-no-citation-note text-sm text-slate-600">两份固定报告在这一项都没有记录引用；判读依据与原报告判断记录仍可核对。</p>}
         </div>
         {chart}
       </div>}
   </section>;
 }
 
-function ScreeningTable({ candidates, judgments, busy, onSelectRequirement }: {
+function ScreeningTable({ candidates, judgments, busy, onSelectRequirement, onlyDifferences, onToggleDifferences }: {
   candidates: [ApplicationView, ApplicationView];
   judgments: ReturnType<typeof savedJudgments>[];
   busy: boolean;
   onSelectRequirement(requirementId: string, side: number): void;
+  onlyDifferences: boolean;
+  onToggleDifferences(): void;
 }) {
-  const rows = candidates[0].dimensions.map((requirement, index) => {
-    const cells = candidates.map((candidate, side) => ({
-      candidate, ...judgments[side].get(requirement.requirementId)!,
-    }));
-    const pending = cells.some(cell => !cell.comparable);
-    const differs = !pending && cells[0].status !== cells[1].status;
-    return { requirement, number: String(index + 1).padStart(2, "0"), cells, differs, pending };
-  });
-  const different = rows.filter(row => row.differs);
-  const pendingRows = rows.filter(row => row.pending);
-  const same = rows.filter(row => !row.pending && !row.differs);
-  return <div className="pair-screening">
-    <p className="pair-screening-basis">投递时的报告判断 <span aria-hidden="true">·</span> {different.length} / {rows.length} 项判断不同
-      {pendingRows.length > 0 && ` · ${same.length} 项相同 · ${pendingRows.length} 项待核实`}
-      {different.length > 0 && <span className="pair-screening-sort">已按差异排序</span>}
+  // Rows keep their authored number; a difference is decided per requirement
+  // identity and recorded status, never by the wording shown in the cell.
+  const rows = pairScreeningRows(candidates[0].dimensions, judgments);
+  const view = pairScreeningView(rows, onlyDifferences ? "differences" : "all");
+  return <div className={`pair-screening ${styles.screening}`}>
+    <p className="pair-screening-basis">投递时的报告判断 <span aria-hidden="true">·</span>{" "}
+      <button type="button" className={styles.differenceCount} aria-pressed={onlyDifferences}
+        disabled={busy || view.different === 0}
+        onClick={onToggleDifferences}>
+        {view.different} / {view.total} 项判断不同{onlyDifferences && "（仅显示差异）"}
+      </button>
+      {view.pending > 0 && ` · ${view.same} 项相同 · ${view.pending} 项待核实`}
+      {view.different > 0 && <span className="pair-screening-sort">已按差异排序</span>}
     </p>
     <p className="pair-screening-guide">点选判断，查看判读依据与原文
       {candidates.some(candidate => !candidate.report && candidate.status === "submitted") && "。核验将打开两份报告并记录企业查看。"}
@@ -444,16 +475,18 @@ function ScreeningTable({ candidates, judgments, busy, onSelectRequirement }: {
           <IdentityName name={candidate.candidateName} identityId={candidate.candidateId}/>
         </th>)}
       </tr></thead>
-      <tbody>{[...different, ...pendingRows, ...same].map(({ requirement, number, cells, differs, pending }) =>
-        <tr key={requirement.requirementId} data-differs={differs}>
-          <th scope="row"><div className="pair-requirement-label"><span className="pair-requirement-number">{number}</span><span>{requirement.title}{differs && <span className="pair-difference-label">有差异</span>}{pending && <span className="block text-xs font-normal text-slate-600">待核实</span>}</span></div></th>
-          {cells.map(({ candidate, status, label }, index) => {
+      <tbody>{view.rows.map(({ requirementId, number, title, cells, differs, pending }) =>
+        <tr key={requirementId} data-differs={differs}>
+          <th scope="row"><div className="pair-requirement-label"><span className="pair-requirement-number">{number}</span><span>{title}{differs && <span className="pair-difference-label">有差异</span>}{pending && <span className="block text-xs font-normal text-slate-600">待核实</span>}</span></div></th>
+          {cells.map(({ status, label }, index) => {
+            const candidate = candidates[index];
             const name = identityLabel(candidate.candidateName, candidate.candidateId);
-            const actionLabel = `${index === 0 ? "A" : "B"} · ${name} · ${requirement.title} · ${label} · 判读依据（技术核验）`;
+            const actionLabel = `${index === 0 ? "A" : "B"} · ${name} · ${title} · ${label} · 判读依据（技术核验）`;
             return <td key={candidate.id}>
               <button type="button" className="pair-judgment" data-status={status} disabled={busy}
+                data-pair-requirement={requirementId} data-pair-side={index}
                 aria-label={actionLabel} title={actionLabel}
-                onClick={() => onSelectRequirement(requirement.requirementId, index)}>{label}</button>
+                onClick={() => onSelectRequirement(requirementId, index)}>{label}</button>
             </td>;
           })}
         </tr>,
@@ -464,9 +497,12 @@ function ScreeningTable({ candidates, judgments, busy, onSelectRequirement }: {
 
 export function EvidenceColumn({
   candidate, color, requirementId, independent, onSelect, onOpenReport, side,
+  suppressEmptyCitationNote = false,
 }: {
   candidate: ApplicationView; color: string; requirementId: string; independent: boolean;
   onSelect(id: string): void; onOpenReport?: () => void; side?: "A" | "B";
+  /** The pair states a shared missing citation once instead of in both columns. */
+  suppressEmptyCitationNote?: boolean;
 }) {
   const compact = side !== undefined;
   const report=candidate.report;
@@ -537,7 +573,7 @@ export function EvidenceColumn({
             {source.provenance === "reference" && <p className="text-sm text-amber-900">第三方参考，不作为本人实践证明。</p>}
           </li>;
         })}
-      </ul> : <p className="text-sm text-slate-600">当前授权报告没有对应引用。</p>}
+      </ul> : suppressEmptyCitationNote ? null : <p className="text-sm text-slate-600">当前授权报告没有对应引用。</p>}
       {compact && <div className="pair-source-followup">{openReport}</div>}
       <details className="text-sm"><summary className="disclosure">原报告判断记录</summary>
         {review && <p>原判断：{pairJudgment(item.verdict).label}</p>}

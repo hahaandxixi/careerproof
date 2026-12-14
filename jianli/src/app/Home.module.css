@@ -27,8 +27,18 @@
 }
 .primary:global(.btn):hover { background: var(--nav-raised); }
 .secondary { font-size: 17px; font-weight: 600; }
-.enterpriseEntry { margin-top: 17px; color: var(--ink-muted); font-size: 15px; }
-.secondary:hover, .enterpriseEntry a:hover, .exampleLink:hover { text-decoration: underline; text-underline-offset: 4px; }
+.enterpriseEntry {
+  width: fit-content; max-width: 100%; margin: 22px 0 0;
+  border: 1px solid var(--ink-line); border-radius: 6px; background: var(--paper-bg);
+}
+.enterpriseEntry a {
+  display: inline-flex; align-items: center; gap: 10px; min-height: 42px; padding: 0 18px;
+  color: var(--ink-nav); border-radius: 5px; font-size: 16px; font-weight: 700; text-decoration: none;
+}
+.enterpriseEntry a::after { content: "→"; font-weight: 600; }
+.enterpriseEntry a:hover { background: var(--ink-nav); color: var(--paper-bg); }
+.enterpriseEntry a:focus-visible { outline: 2px solid var(--ink-nav); outline-offset: 2px; }
+.secondary:hover, .exampleLink:hover { text-decoration: underline; text-underline-offset: 4px; }
 
 .paperStack { position: relative; isolation: isolate; min-width: 0; }
 .paperStack::before, .paperStack::after {

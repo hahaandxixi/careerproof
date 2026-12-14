@@ -15,6 +15,7 @@ import * as applicationComparison from "../src/lib/application-comparison.ts";
 import * as evidenceWorkspace from "../src/lib/evidence-workspace.ts";
 import * as skillRadar from "../src/lib/skill-radar.ts";
 import * as supportIndex from "../src/lib/support-index.js";
+import * as pairScreening from "../src/lib/enterprise-pair-screening.ts";
 
 function source(overrides = {}) {
   return { citationId: "R1-E1", sourceId: "source-1", projectVersionId: "version-1", projectFileId: "file-1", filePath: "version-1/src/service.py", lineStart: 10, lineEnd: 20, snippet: "def register():\n    return save()", contentHash: "hash", provenance: "portfolio", contextComplete: true, contextNote: "", evidenceType: "implementation", ...overrides };
@@ -294,6 +295,8 @@ test("selecting a screening status opens technical verification for its requirem
     "./SourceIdentity": {},
     "./ReportNarrative": {},
     "./EvidenceSnippet": {},
+    "@/lib/enterprise-pair-screening": pairScreening,
+    "./CandidatePairComparison.module.css": { __esModule: true, default: { screening: "screening", table: "table", requirement: "requirement", differenceCount: "differenceCount", judgment: "judgment" } },
   });
   const draw = () => {
     cursor = 0;
@@ -634,4 +637,178 @@ test("restored view selects the saved requirement and focuses only its surviving
     effects.splice(0).forEach(run => run());
     assert.equal(focused.length, 1);
   } finally { globalThis.window = previous; }
+});
+
+const axis = (id, title) => ({ requirementId: id, title });
+const judged = (status, label, comparable = true) => ({ status, label, comparable });
+
+test("equal totals still keep the same total while a supported item moves to another requirement", () => {
+  const axes = [axis("r1", "接口实现"), axis("r2", "业务测试"), axis("r3", "SQL持久化")];
+  const a = new Map([["r1", judged("supported", "有证据支持")], ["r2", judged("gap", "未找到支持依据")], ["r3", judged("gap", "未找到支持依据")]]);
+  const b = new Map([["r1", judged("gap", "未找到支持依据")], ["r2", judged("gap", "未找到支持依据")], ["r3", judged("supported", "有证据支持")]]);
+  const rows = pairScreening.pairScreeningRows(axes, [a, b]);
+  const view = pairScreening.pairScreeningView(rows);
+  assert.equal(view.total, 3);
+  assert.equal(view.different, 2);
+  assert.equal(view.same, 1);
+  assert.deepEqual(view.rows.map(row => row.number), ["01", "03", "02"]);
+  assert.deepEqual(rows.map(row => row.differs), [true, false, true]);
+});
+
+test("two distinct raw statuses sharing one label are still reported as a difference", () => {
+  const rows = pairScreening.pairScreeningRows(
+    [axis("r1", "业务测试")],
+    [new Map([["r1", judged("partial", "待核实")]]), new Map([["r1", judged("claimed_only", "待核实")]])],
+  );
+  assert.equal(rows[0].differs, true);
+  assert.equal(rows[0].pending, false);
+  assert.deepEqual(rows[0].cells.map(cell => cell.status), ["partial", "claimed_only"]);
+});
+
+test("a requirement missing from one candidate's judgments stays unrecorded and pending, never a difference", () => {
+  const rows = pairScreening.pairScreeningRows(
+    [axis("r1", "接口实现"), axis("r2", "业务测试")],
+    [new Map([["r1", judged("supported", "有证据支持")], ["r2", judged("supported", "有证据支持")]]), new Map([["r1", judged("supported", "有证据支持")]])],
+  );
+  assert.deepEqual(rows.map(row => [row.differs, row.pending]), [[false, false], [false, true]]);
+  assert.equal(rows[1].cells[1].status, "unrecorded");
+  const view = pairScreening.pairScreeningView(rows);
+  assert.deepEqual([view.different, view.pending, view.same, view.total], [0, 1, 1, 2]);
+});
+
+test("zero differences keep every authored row and the difference filter stays empty", () => {
+  const axes = [axis("r1", "接口实现"), axis("r2", "业务测试")];
+  const same = new Map([["r1", judged("supported", "有证据支持")], ["r2", judged("gap", "未找到支持依据")]]);
+  const rows = pairScreening.pairScreeningRows(axes, [same, new Map(same)]);
+  const view = pairScreening.pairScreeningView(rows);
+  assert.deepEqual([view.different, view.pending, view.same, view.total], [0, 0, 2, 2]);
+  assert.deepEqual(view.rows.map(row => row.number), ["01", "02"]);
+  assert.deepEqual(pairScreening.pairScreeningView(rows, "differences").rows, []);
+});
+
+test("switching screening and verification keeps the difference filter, candidate and requirement", () => {
+  const { base, current } = fixture({ verdict: "gap", sources: [] });
+  const dimensions = [
+    { requirementId: "first", title: "校验输入", skill: "validation", weight: 2 },
+    { requirementId: "req", title: "实现报名接口", skill: "FastAPI", weight: 3 },
+  ];
+  const candidates = [base, current].map((report, index) => ({
+    id: `application-${index}`,
+    jobId: "job",
+    candidateName: index ? "候选人乙" : "候选人甲",
+    comparisonBasis: "same-requirements",
+    fixedRequirementBasisComplete: true,
+    dimensions,
+    reportId: report.id,
+    report,
+  }));
+  const cells = [];
+  let cursor = 0;
+  const Pair = load("../src/components/CandidatePairComparison.tsx", {
+    react: {
+      useState(initial) {
+        const index = cursor++;
+        if (!(index in cells)) cells[index] = initial;
+        return [cells[index], value => { cells[index] = value; }];
+      },
+      useRef: value => ({ current: value }),
+      useLayoutEffect() {},
+    },
+    "react/jsx-runtime": require("react/jsx-runtime"),
+    "@/lib/demo-display-identity.js": demoPresentation,
+    "@/lib/evidence-workspace": evidenceWorkspace,
+    "@/lib/application-comparison": applicationComparison,
+    "@/lib/skill-radar": skillRadar,
+    "@/lib/support-index.js": supportIndex,
+    "@/lib/report-display": {},
+    "@/lib/report-workspace": {},
+    "@/lib/heatmap-cell.js": {},
+    "@/lib/report-citations": {},
+    "@/lib/source-label": sourceLabels,
+    "@/lib/source-limits": {},
+    "./IdentityName": { __esModule: true, default: ({ name }) => name },
+    "./SupportMeasureDetails": {},
+    "./SourceIdentity": {},
+    "./ReportNarrative": {},
+    "./EvidenceSnippet": {},
+    "@/lib/enterprise-pair-screening": pairScreening,
+    "./CandidatePairComparison.module.css": { __esModule: true, default: { screening: "screening", differenceCount: "differenceCount" } },
+  });
+  const draw = () => {
+    cursor = 0;
+    return Pair({ candidates, workbench: true, busy: false, onOpen: assert.fail });
+  };
+  const tableOf = tree => find(tree, node => node.type?.name === "ScreeningTable");
+  const filterButton = tree => find(tableOf(tree).type(tableOf(tree).props),
+    node => node.type === "button" && node.props.className === "differenceCount");
+  const cell = (tree, side) => find(tableOf(tree).type(tableOf(tree).props),
+    node => node.type === "button" && node.props.className === "pair-judgment"
+      && node.props["data-pair-requirement"] === "req" && node.props["data-pair-side"] === side);
+
+  const screening = draw();
+  assert.equal(screening.props["data-pair-view"], "screening");
+  assert.equal(filterButton(screening).props["aria-pressed"], false);
+  filterButton(screening).props.onClick();
+
+  const filtered = draw();
+  assert.equal(filterButton(filtered).props["aria-pressed"], true, "筛选在同一次对照内保持");
+  assert.equal(cell(filtered, 1).props["data-status"], "gap");
+  cell(filtered, 1).props.onClick();
+
+  const verification = draw();
+  assert.equal(verification.props["data-pair-view"], "verification");
+  const requirements = find(verification, node => node.props?.["aria-label"] === "双人共同岗位要求");
+  assert.equal(find(requirements, node => node.type === "button" && node.props["aria-pressed"] === true).props.children, "FastAPI");
+  const source = find(verification, node => node.props?.className === "pair-source-column" && node.props["data-selected"] === true);
+  assert.equal(source.props.children.props.candidate, candidates[1]);
+
+  const stage = find(verification, node => node.type?.name === "PairReadingSwitch");
+  const back = find(stage.type(stage.props), node => node.type === "button" && node.props.children === "HR 初筛");
+  back.props.onClick();
+
+  const restored = draw();
+  assert.equal(restored.props["data-pair-view"], "screening");
+  assert.equal(filterButton(restored).props["aria-pressed"], true, "返回初筛后筛选未被重置");
+  assert.ok(cell(restored, 1), "原候选人与原要求仍可定位");
+});
+
+test("difference filter drops pending rows while the all view and counts keep them", () => {
+  const axes = [axis("r1", "接口实现"), axis("r2", "业务测试"), axis("r3", "SQL持久化"), axis("r4", "日志排查")];
+  const a = new Map([
+    ["r1", judged("supported", "有证据支持")],
+    ["r2", judged("partial", "部分支持")],
+    ["r3", judged("supported", "有证据支持")],
+    ["r4", judged("gap", "未找到支持依据")],
+  ]);
+  const b = new Map([
+    ["r1", judged("gap", "未找到支持依据")],
+    ["r2", judged("claimed_only", "仅简历声明")],
+    ["r4", judged("gap", "未找到支持依据")],
+  ]);
+  const rows = pairScreening.pairScreeningRows(axes, [a, b]);
+  const all = pairScreening.pairScreeningView(rows);
+  assert.deepEqual([all.different, all.pending, all.same, all.total], [2, 1, 1, 4]);
+  assert.deepEqual(all.rows.map(row => row.number), ["01", "02", "03", "04"]);
+  assert.deepEqual(all.rows.map(row => row.differs), [true, true, false, false]);
+  const filtered = pairScreening.pairScreeningView(rows, "differences");
+  assert.deepEqual(filtered.rows.map(row => row.number), ["01", "02"]);
+  assert.deepEqual(filtered.rows.map(row => row.pending), [false, false]);
+  assert.deepEqual([filtered.different, filtered.pending, filtered.same, filtered.total], [2, 1, 1, 4]);
+});
+
+test("screening styles target the restored table markup and the landing page keeps a visible enterprise entry", () => {
+  const moduleCss = readFileSync(new URL("../src/components/CandidatePairComparison.module.css", import.meta.url), "utf8");
+  assert.doesNotMatch(moduleCss, /\.screening\s+\.table\b/);
+  assert.doesNotMatch(moduleCss, /\.screening\s+\.requirement\b/);
+  assert.doesNotMatch(moduleCss, /\.screening\s+\.judgment\b/);
+  assert.match(moduleCss, /\.screening table\b/);
+  assert.match(moduleCss, /\.screening table tbody th\b/);
+  assert.match(moduleCss, /\.screening table button:global\(\.pair-judgment\)/);
+  assert.match(moduleCss, /border-radius:\s*0/);
+
+  const page = readFileSync(new URL("../src/app/page.tsx", import.meta.url), "utf8");
+  assert.match(page, /企业入口/);
+  assert.match(page, /href="\/jobs\/manage"/);
+  const homeCss = readFileSync(new URL("../src/app/Home.module.css", import.meta.url), "utf8");
+  assert.match(homeCss, /\.enterpriseEntry\s*\{[^}]*border:/);
 });

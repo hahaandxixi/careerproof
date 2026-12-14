@@ -32,7 +32,7 @@ export default function HomePage() {
             <Link href="/jobs" className={`btn ${styles.primary}`}>选个岗位 <span aria-hidden="true">→</span></Link>
             <Link href="/demo" className={styles.secondary}>打开示例材料库</Link>
           </div>
-          <p className={styles.enterpriseEntry}><Link href="/jobs/manage">企业岗位管理</Link></p>
+          <div role="group" aria-label="企业入口"><p className={styles.enterpriseEntry}><Link href="/jobs/manage">企业岗位管理</Link></p></div>
         </nav>
       </div>
       <section aria-labelledby="home-example-title" className={styles.paperStack}>

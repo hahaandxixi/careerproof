@@ -36,6 +36,7 @@ registerHooks({
     return nextResolve(specifier, context);
   },
   load(url, context, nextLoad) {
+    if (url.endsWith("/CandidatePairComparison.module.css")) return { format: "module", source: "export default new Proxy({}, { get: (_, key) => typeof key === \"string\" ? key : undefined })", shortCircuit: true };
     if (["/ReportList.module.css", "/CandidateOverview.module.css", "/VerificationPrintPreview.module.css", "/ApplicantWorkbench.module.css"].some(file => url.endsWith(file))) return { format: "module", source: "export default {}", shortCircuit: true };
     if (url.endsWith(".ts") || url.endsWith(".tsx")) {
       const out = transform(readFileSync(fileURLToPath(url), "utf8"), {
