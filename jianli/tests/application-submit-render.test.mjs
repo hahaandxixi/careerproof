@@ -6,6 +6,7 @@ import * as presentation from "../src/lib/demo-display-identity.js";
 import {safeCitationPath} from "../src/lib/safe-citation-path.ts";
 import {createApplicationSubmitSession} from '../src/lib/application-submit-session.ts';
 import {TRACKING_HREF} from '../src/lib/notification-session.ts';
+import * as reportTimestampModule from '../src/lib/report-timestamp.ts';
 
 // Real component/session, controlled hooks and API. Not browser acceptance.
 const require=createRequire(import.meta.url), React=require('react'), jsx=require('react/jsx-runtime'), {transform}=require('sucrase');
@@ -52,6 +53,7 @@ function mount(overrides={}) {
   };
   const modules={react:hooks,'react/jsx-runtime':jsx,'next/link':{__esModule:true,default:(props)=>React.createElement('a',{href:props.href},props.children)},'@/lib/application-submit-session':{createApplicationSubmitSession}, '@/lib/notification-session':{TRACKING_HREF}, '@/lib/demo-display-identity.js':presentation, '@/lib/api/client':{api, ApiError, errorMessage:e=>e.message}};
   modules['@/lib/safe-citation-path']={safeCitationPath};
+  modules['@/lib/report-timestamp']=reportTimestampModule;
   modules['./ConsentSources']={__esModule:true,default:()=>null};
   const source=readFileSync(new URL('../src/components/ApplicationSubmit.tsx',import.meta.url),'utf8');
   const mod={exports:{}};
@@ -324,4 +326,28 @@ test('selection is bound to the material versions and never keeps consent after 
   h.submit(h.render()).props.onClick();
   await h.settle();
   assert.deepEqual(h.calls, [['r', 3, ['new']]]);
+});
+
+test('saved report timestamps preserve bare UTC across midnight and keep explicit offsets and invalid fallback', async () => {
+  for (const [raw, expected] of [
+    ['2026-12-15T17:31:14.123456', '2026-12-15T17:31:14.123456Z'],
+    ['2026-12-15T17:31:14Z', '2026-12-15T17:31:14Z'],
+    ['2026-12-16T01:31:14.123456+08:00', '2026-12-16T01:31:14.123456+08:00'],
+  ]) {
+    const h = mount({ reportDate: raw });
+    const tree = await h.settle();
+    const time = nodes(tree).find(n => n.type === 'time');
+    assert.ok(time);
+    assert.equal(time.props.dateTime, expected);
+    const shown = new Date(expected).toLocaleString('zh-CN');
+    assert.equal(text(time), shown);
+    assert.ok(text(tree).includes(`生成于 ${shown}`));
+  }
+  for (const raw of ['', 'not-a-date']) {
+    const h = mount({ reportDate: raw });
+    const tree = await h.settle();
+    assert.equal(nodes(tree).find(n => n.type === 'time'), undefined);
+    assert.match(text(tree), /生成时间未记录/);
+    assert.doesNotMatch(text(tree), /Invalid Date/);
+  }
 });

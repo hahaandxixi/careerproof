@@ -1,3 +1,4 @@
+import { reportTimestamp } from "../src/lib/report-timestamp.ts";
 // Round 8 editorial pages: one shared masthead, one white content card per
 // surface, and the workbench reply rail. These tests render the real components
 // with seeded state; they do not exercise network effects or browser layout.
@@ -83,6 +84,7 @@ test("the workbench rail leads with the latest employer reply inside one white c
     "next/link": { __esModule: true, default: ({ children, ...props }) => React.createElement("a", props, children) },
     "@/lib/api/client": { api: {} },
     "@/lib/application-display": { applicationReplyInfo },
+    "@/lib/report-timestamp": { reportTimestamp },
     "@/lib/api/domain": { CATEGORY_LABELS: {} },
     "@/lib/demo-display-identity.js": demoPresentation,
     "@/lib/job-workspace-next-step": { jobWorkspaceNextStep },
@@ -110,6 +112,7 @@ test("a workbench without an employer reply titles the rail by its next step", (
     "next/link": { __esModule: true, default: ({ children, ...props }) => React.createElement("a", props, children) },
     "@/lib/api/client": { api: {} },
     "@/lib/application-display": { applicationReplyInfo },
+    "@/lib/report-timestamp": { reportTimestamp },
     "@/lib/api/domain": { CATEGORY_LABELS: {} },
     "@/lib/demo-display-identity.js": demoPresentation,
     "@/lib/job-workspace-next-step": { jobWorkspaceNextStep },

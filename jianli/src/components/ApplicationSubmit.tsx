@@ -8,6 +8,7 @@ import ConsentSources from "./ConsentSources";
 import type { MatchReport } from "@/lib/api/domain";
 import { createApplicationSubmitSession, type ApplicationSubmitState } from "@/lib/application-submit-session";
 import { TRACKING_HREF } from "@/lib/notification-session";
+import { reportTimestamp } from "@/lib/report-timestamp";
 
 type SharingReport = Pick<MatchReport, "id" | "jobId" | "jobTitle" | "createdAt" | "reviewRevision"> & {
   materials?: MatchReport["materials"] | null;
@@ -101,7 +102,8 @@ export default function ApplicationSubmit({ report, blocked = false, onRefresh }
     });
   }
   const reportTitle = report.jobTitle?.trim() ? displayJobTitle(report.jobTitle, jobId) : "";
-  const reportTimeKnown = Number.isFinite(Date.parse(report.createdAt));
+  const reportTime = report.createdAt && reportTimestamp(report.createdAt);
+  const reportTimeKnown = Boolean(reportTime) && Number.isFinite(Date.parse(reportTime));
   const resumeLabel = resume?.title?.trim() && Number.isInteger(resume.versionNumber) && resume.versionNumber > 0
     ? `${materialTitle(resume)} · 第 ${resume.versionNumber} 版` : "";
   useEffect(() => { setSelection(null); }, [scopeKey]);
@@ -156,7 +158,7 @@ export default function ApplicationSubmit({ report, blocked = false, onRefresh }
         ? <><strong>{recipient.companyName ? `${recipient.companyName} · ${recipient.title}` : recipient.title}</strong>{!recipient.companyName && <p>该岗位未记录接收企业。</p>}</>
         : recipient.status === "unavailable" ? "接收方暂未核对" : "正在读取接收方…"}</dd></div>
       <div className="applicant-consent-fact"><dt>报告</dt><dd><strong>{reportTitle || "报告名称未记录"}</strong><p>{reportTimeKnown
-        ? <>生成于 <time dateTime={report.createdAt}>{new Date(report.createdAt).toLocaleString("zh-CN")}</time></> : "生成时间未记录"}</p></dd></div>
+        ? <>生成于 <time dateTime={reportTime}>{new Date(reportTime).toLocaleString("zh-CN")}</time></> : "生成时间未记录"}</p></dd></div>
       <div className="applicant-consent-fact"><dt>可查看</dt><dd>
         <strong>{partial ? "仅共享选中材料及其可核对的引用片段" : "投递时固定的报告和代码引用片段"}</strong>
         <p>用人部门先查看本次投递。转交后，同企业的 HR 才能查看相同范围的内容并安排面试。</p>

@@ -2,6 +2,7 @@ import { jobWorkspaceNextStep } from "../src/lib/job-workspace-next-step.ts";
 import * as demoPresentation from "../src/lib/demo-display-identity.js";
 import { applicationReplyInfo } from "../src/lib/application-display.ts";
 import { reportVersionHref } from "../src/lib/report-navigation.ts";
+import * as reportTimestampModule from "../src/lib/report-timestamp.ts";
 // Real component SSR with controlled saved state. Effects/network are deliberately
 // not executed; this does not verify late responses, identity races or browser behavior.
 import test from "node:test";
@@ -58,6 +59,7 @@ test("the workspace names the company and job of the exact saved reply without r
     "@/lib/demo-display-identity.js": demoPresentation,
     "@/lib/job-workspace-next-step": { jobWorkspaceNextStep },
     "@/lib/report-navigation": { reportVersionHref },
+    "@/lib/report-timestamp": reportTimestampModule,
     "./JobWorkspaceNextStep.module.css": { __esModule: true, default: { priority: "priority", history: "history", cta: "cta", replyCard: "replyCard", direction: "direction", footer: "footer" } },
   });
   const opened = [];
@@ -75,6 +77,12 @@ test("the workspace names the company and job of the exact saved reply without r
     const dated = renderToStaticMarkup(component({refreshVersion: 0, workspaceHref: "/applications"}));
     assert.ok(dated.includes(expected));
     assert.ok(dated.includes(new Date(expected).toLocaleDateString("zh-CN")));
+  }
+  for (const raw of ["", "not-a-date"]) {
+    cursor = 0;
+    values[0] = { ...values[0], report: {id: "report-a", jobId: reply.jobId, jobTitle: reply.jobTitle, createdAt: raw} };
+    const invalid = renderToStaticMarkup(component({refreshVersion: 0, workspaceHref: "/applications"}));
+    assert.doesNotMatch(invalid, /<time|Invalid Date/);
   }
   assert.match(html, /href="\/tasks\/existing-task"/);
   assert.match(html, /正在处理 · 林知远\.pdf/);
@@ -184,6 +192,7 @@ const workspaceModules = react => ({
   "@/lib/demo-display-identity.js": demoPresentation,
   "@/lib/job-workspace-next-step": { jobWorkspaceNextStep },
   "@/lib/report-navigation": { reportVersionHref },
+  "@/lib/report-timestamp": reportTimestampModule,
   "./JobWorkspaceNextStep.module.css": { __esModule: true, default: { priority: "priority", history: "history", cta: "cta", replyCard: "replyCard", direction: "direction", footer: "footer" } },
 });
 

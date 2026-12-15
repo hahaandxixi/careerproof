@@ -21,6 +21,7 @@ import { trackReadRetryFocus } from "../src/lib/read-retry-focus.ts";
 import * as radar from "../src/lib/skill-radar.ts";
 import * as verificationDraft from "../src/lib/verification-reply-draft.ts";
 import * as sourceLabel from "../src/lib/source-label.ts";
+import * as reportTimestampModule from "../src/lib/report-timestamp.ts";
 
 const require=createRequire(import.meta.url),React=require("react"),{transform}=require("sucrase");
 const {renderToStaticMarkup}=require("react-dom/server");
@@ -94,7 +95,7 @@ function fixture(count=2,editRow=value=>value,options={}){
   "@/lib/application-board-history":boardHistory,"@/lib/read-retry-focus":{trackReadRetryFocus},
   "./ApplicationVerification":{default:stub("verification"),__esModule:true},"@/lib/skill-radar":radar,"@/lib/verification-reply-draft":verificationDraft,
   "@/lib/verdict-display.js":{VERDICT_LABELS,APPLICATION_STATUS_LABELS,EVIDENCE_FILTERS,verdictLabel},
-  "@/lib/source-label":sourceLabel,"react-dom":{createPortal:element=>element,flushSync:fn=>fn()}};
+  "@/lib/source-label":sourceLabel,"react-dom":{createPortal:element=>element,flushSync:fn=>fn()},"@/lib/report-timestamp":reportTimestampModule};
  const loadComponent=name=>{
   const code=transform(readFileSync(new URL(`../src/components/${name}.tsx`,import.meta.url),"utf8"),{transforms:["typescript","jsx","imports"],jsxRuntime:"automatic",production:true}).code;
   const mod={exports:{}};new Function("require","module","exports",code)(id=>{assert.ok(id in modules,id);return modules[id];},mod,mod.exports);

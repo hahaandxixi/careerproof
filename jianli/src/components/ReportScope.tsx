@@ -1,4 +1,5 @@
 import type { MatchReport, ReportEvidence, ReportItem } from "@/lib/api/domain";
+import { reportTimestamp } from "@/lib/report-timestamp";
 
 type SavedReport = { report: MatchReport };
 
@@ -12,9 +13,10 @@ function ruleLabel(version?: string) {
 
 export function ReportStamp({ report }: SavedReport) {
   const versions = [...new Set((report.items ?? []).map(item => item.formulaVersion?.trim() || "未记录"))];
-  const hasDate = report.createdAt && Number.isFinite(Date.parse(report.createdAt));
+  const reportTime = report.createdAt && reportTimestamp(report.createdAt);
+  const hasDate = Boolean(reportTime) && Number.isFinite(Date.parse(reportTime));
   return <>
-    {hasDate ? <time dateTime={report.createdAt}>生成于 {new Date(report.createdAt).toLocaleString("zh-CN")}</time>
+    {hasDate ? <time dateTime={reportTime}>生成于 {new Date(reportTime).toLocaleString("zh-CN")}</time>
       : <span>生成时间未记录</span>}
     <span className="break-words" title={versions.join(" / ")}>规则 {versions.length > 1 ? "按项记录 · " : ""}{versions.map(ruleLabel).join(" / ") || "未记录"}</span>
   </>;

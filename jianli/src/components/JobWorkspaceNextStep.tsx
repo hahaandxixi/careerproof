@@ -8,12 +8,8 @@ import { displayJobCompany, displayJobTitle } from "@/lib/demo-display-identity.
 import { CATEGORY_LABELS, type CareerPlanResult, type ReportSummary } from "@/lib/api/domain";
 import { jobWorkspaceNextStep } from "@/lib/job-workspace-next-step";
 import { reportVersionHref } from "@/lib/report-navigation";
+import { reportTimestamp } from "@/lib/report-timestamp";
 import styles from "./JobWorkspaceNextStep.module.css";
-
-// Reports are stored in UTC. SQLite can return the ISO time without its offset.
-function reportTimestamp(value: string) {
-  return /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?$/.test(value) ? value + "Z" : value;
-}
 
 // Date.parse normalizes offsets but drops sub-millisecond digits sent by the API.
 function sameValidTime(left?: string | null, right?: string | null) {
@@ -118,7 +114,8 @@ export default function JobWorkspaceNextStep({ refreshVersion, workspaceHref, on
   ));
   const reply = alreadyReading && !keepFocusedReply ? undefined : latest;
   const report = state?.report;
-  const reportTime = report && reportTimestamp(report.createdAt);
+  const storedReportTime = report && reportTimestamp(report.createdAt);
+  const reportTime = storedReportTime && Number.isFinite(Date.parse(storedReportTime)) ? storedReportTime : null;
   const replyMeta = reply ? [displayJobCompany(reply.companyName, reply.jobId), displayJobTitle(reply.jobTitle, reply.jobId)].filter(Boolean).join(" · ") : "";
   const readFailed = planFailed || state?.tasksIncomplete || (state && report === undefined);
   const retry = () => setRevision(value => value + 1);

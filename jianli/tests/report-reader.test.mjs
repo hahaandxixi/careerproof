@@ -113,6 +113,21 @@ test("saved reference material marks older excerpts without widening file access
 });
 
 test("requirement scope follows saved skip IDs and treats change notes as unverified", async () => {
+  const { ReportStamp } = await load("components/ReportScope.tsx");
+  for (const [raw, expected] of [
+    ["2026-12-15T17:31:14.123456", "2026-12-15T17:31:14.123456Z"],
+    ["2026-12-15T17:31:14Z", "2026-12-15T17:31:14Z"],
+    ["2026-12-16T01:31:14.123456+08:00", "2026-12-16T01:31:14.123456+08:00"],
+  ]) {
+    const html = renderToStaticMarkup(React.createElement(ReportStamp, { report: { createdAt: raw, items: [] } }));
+    assert.match(html, new RegExp(`<time [^>]*dateTime="${expected.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`, "i"));
+    assert.ok(html.includes(`生成于 ${new Date(expected).toLocaleString("zh-CN")}`));
+  }
+  for (const raw of [null, "", "not-a-date"]) {
+    const html = renderToStaticMarkup(React.createElement(ReportStamp, { report: { createdAt: raw, items: [] } }));
+    assert.match(html, /<span>生成时间未记录<\/span>/);
+    assert.doesNotMatch(html, /<time|Invalid Date/);
+  }
   const { RequirementScope, SavedScope } = await load("components/ReportScope.tsx");
   const step = {
     engine: "multilingual-minilm-docs-v1", searchedRequirementIds: ["second"],
@@ -671,6 +686,7 @@ async function mountApplicantReport(t, suffix = "") {
     "@/lib/evidence-workspace": evidenceWorkspace, "@/lib/report-reader": helpers, "@/lib/report-workspace": workspace,
     "@/lib/report-review-session": await load("lib/report-review-session.ts"),
     "@/lib/report-navigation": await load("lib/report-navigation.ts"),
+    "@/lib/report-timestamp": await load("lib/report-timestamp.ts"),
     "@/lib/report-follow-up": await load("lib/report-follow-up.ts"), "@/lib/source-label": await load("lib/source-label.ts"),
     "@/lib/source-limits": await load("lib/source-limits.ts"),
     "@/lib/material-report-link": await load("lib/material-report-link.ts"),
