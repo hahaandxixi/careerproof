@@ -13,8 +13,6 @@ from app.models.recruitment import Application
 from app.tests.submission_helpers import application_payload
 from app.tests.test_applications_api import close, setup
 
-pytest_plugins = ["app.tests.test_real_matching"]
-
 
 @pytest.mark.parametrize("new_report", [False, True])
 async def test_reconsent_keeps_old_snapshot_and_revocation(matching_db, tmp_path, monkeypatch,
@@ -115,10 +113,39 @@ async def test_reconsent_does_not_bypass_closed_job_or_daily_limit(
     try:
         payload = await application_payload(student, rid)
         old_id = (await student.post("/api/v1/applications", json=payload)).json()["data"]["id"]
+        detail_path = f"/api/v1/applications/{old_id}"
+        job_path = f"/api/v1/jobs/{job['id']}"
+        assert (await hr.post(f"{detail_path}/view")).status_code == 200
+        assert (await hr.post(f"{detail_path}/reply", json={
+            "kind": "continue", "text": "请补充合成运行记录",
+        })).status_code == 200
         await student.post(f"/api/v1/applications/{old_id}/withdraw")
-        await hr.patch(f"/api/v1/jobs/{job['id']}", json={"status": "closed"})
-        assert (await student.post("/api/v1/applications", json=payload)).status_code == 409
-        await hr.patch(f"/api/v1/jobs/{job['id']}", json={"status": "published"})
+
+        async def read_withdrawn():
+            mine = await student.get("/api/v1/applications/mine?view=withdrawn&scope=product")
+            detail = await student.get(f"{detail_path}?scope=product")
+            assert (mine.status_code, detail.status_code) == (200, 200)
+            item = detail.json()["data"]
+            assert mine.json()["data"]["items"] == [item]
+            assert item["status"] == "withdrawn"
+            assert item["reportId"] == str(rid)
+            assert item["replyText"] == "请补充合成运行记录"
+            assert item["events"][-1]["type"] == "withdrawn"
+            return item
+
+        before = await read_withdrawn()
+        assert before["jobAcceptingApplications"] is True
+        assert (await hr.patch(job_path, json={"status": "closed"})).status_code == 200
+        hidden = await student.get(job_path)
+        assert (hidden.status_code, hidden.json()["code"]) == (404, 4040)
+        assert await read_withdrawn() == {**before, "jobAcceptingApplications": False}
+        assert await application_payload(student, rid) == payload
+        race = await student.post("/api/v1/applications", json=payload)
+        assert (race.status_code, race.json()["code"], race.json()["message"]) == (
+            409, 4098, "岗位已关闭，不能投递",
+        )
+        assert (await hr.patch(job_path, json={"status": "published"})).status_code == 200
+        assert await read_withdrawn() == before
         async with factory() as session:
             old = await session.get(Application, UUID(old_id))
             for _ in range(19):

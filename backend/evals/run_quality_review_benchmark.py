@@ -281,6 +281,8 @@ def build_report(
     input_path: Path = DEFAULT_INPUT,
     review_path: Path = DEFAULT_REVIEW,
     cases_path: Path | None = None,
+    *,
+    frozen_labels: bool = False,
 ) -> dict:
     """Validate the blind-review evidence, replay it, and run the production
     structural suite; assemble the joint report with both verdicts separate."""
@@ -293,7 +295,7 @@ def build_report(
     )
     metrics = replay_metrics(rows, dims)
 
-    cases = run_quality_dimensions.load_cases(cases_path)
+    cases = run_quality_dimensions.load_cases(cases_path, frozen_labels=frozen_labels)
     structural = run_quality_dimensions.evaluate(cases, fixture_path=cases_path)
     structural["generatedAt"] = generated_at
 
@@ -370,6 +372,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--input", type=Path, default=DEFAULT_INPUT)
     parser.add_argument("--review", type=Path, default=DEFAULT_REVIEW)
     parser.add_argument("--cases", type=Path, default=None)
+    parser.add_argument(
+        "--frozen-labels", action="store_true",
+        help="Replay the original authored requirement verdicts in the structural suite.",
+    )
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
     if args.output.exists():
@@ -379,6 +385,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         report = build_report(
             input_path=args.input, review_path=args.review, cases_path=args.cases,
+            frozen_labels=args.frozen_labels,
         )
     except ValueError as error:
         print(f"benchmark input invalid: {error}", file=sys.stderr)
@@ -388,6 +395,11 @@ def main(argv: list[str] | None = None) -> int:
         stream.write(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
     summary = {
         "structuralSuitePass": report["metrics"]["structuralSuitePass"],
+        "labelVersion": report["structuralSuite"]["labelAudit"]["version"],
+        "citationFailures": len(report["structuralSuite"]["metrics"]["citation"]["failures"]),
+        "requirementVerdictFailures": len(
+            report["structuralSuite"]["metrics"]["requirementVerdict"]["failures"]
+        ),
         "reviewedAuthoredDrafts": report["metrics"]["reviewedAuthoredDrafts"],
         "blindReviewStrictPass": report["metrics"]["blindReviewStrictPass"],
         "blindReviewUnscored": report["blindReviewReplay"]["metrics"]["unscored"][

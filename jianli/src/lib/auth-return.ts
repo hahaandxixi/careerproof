@@ -1,10 +1,12 @@
 // Navigation is an allowlist; APIs remain the authority for each saved resource.
+const ENTERPRISE_ONLY = /^\/jobs\/(?:(?:new|mine|manage)|[^/]+\/(?:applications|edit))$/;
+
 export function safeReturnPath(raw: string | null | undefined): string | null {
   if (!raw || raw.length > 2048 || !raw.startsWith("/") || raw.startsWith("//") || /[\\\s\u0000-\u001f\u007f]/.test(raw)) return null;
   try {
     const url = new URL(raw, "https://careerproof.invalid");
     if (url.origin !== "https://careerproof.invalid" || /%|\\/.test(url.pathname)) return null;
-    if (!/^\/(?:$|skills$|interview(?:\/[a-zA-Z0-9-]+)?$|portfolio$|recommendations$|applications$|notifications$|jobs(?:\/(?:[a-zA-Z0-9-]+)(?:\/(?:applications|edit))?)?$|reports(?:\/[a-zA-Z0-9-]+)?$|growth(?:\/[a-zA-Z0-9-]+)?$|tasks\/[a-zA-Z0-9-]+$|materials\/(?:resume|project)\/[a-zA-Z0-9-]+$)/.test(url.pathname)) return null;
+    if (!/^\/(?:$|demo$|skills$|interview(?:\/[a-zA-Z0-9-]+)?$|portfolio$|recommendations$|applications$|notifications$|jobs(?:\/(?:[a-zA-Z0-9-]+)(?:\/(?:applications|edit))?)?$|reports(?:\/[a-zA-Z0-9-]+)?$|growth(?:\/[a-zA-Z0-9-]+)?$|tasks\/[a-zA-Z0-9-]+$|materials\/(?:resume|project)\/[a-zA-Z0-9-]+$)/.test(url.pathname)) return null;
     return `${url.pathname}${url.search}${url.hash}`;
   } catch { return null; }
 }
@@ -19,10 +21,15 @@ export function roleReturnPath(raw: string | null | undefined, role: string): st
   const fallback = role === "student" ? "/portfolio" : role === "enterprise" ? "/jobs/mine" : "/jobs";
   if (!target) return fallback;
   const path = new URL(target, "https://careerproof.invalid").pathname;
-  const enterpriseOnly = /^\/jobs\/(new|mine|manage)$|^\/jobs\/[^/]+\/(applications|edit)$/.test(path);
+  const enterpriseOnly = ENTERPRISE_ONLY.test(path);
   const studentOnly = /^\/(portfolio|recommendations|applications|growth|reports|tasks)(\/|$)|^\/materials\//.test(path);
   if ((enterpriseOnly && role === "student") || (studentOnly && role === "enterprise") || ((path === "/skills" || /^\/interview(?:\/|$)/.test(path)) && role !== "student")) return fallback;
   return target;
+}
+
+export function registrationDefaultRole(raw: string | null | undefined): "student" | "enterprise" {
+  const target = safeReturnPath(raw);
+  return target && ENTERPRISE_ONLY.test(new URL(target, "https://careerproof.invalid").pathname) ? "enterprise" : "student";
 }
 
 export interface ReturnChecks {

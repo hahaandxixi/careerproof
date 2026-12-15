@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select
+from sqlalchemy import event, select
 
 from app.models.analysis import AnalysisTask, MatchReport
 from app.models.enums import TaskStatus
@@ -23,7 +23,10 @@ def test_only_matrix_diagnostic_is_excluded_not_curated_experience_scenarios():
     assert expected == fixture_provenance.FIXTURE_JOB_OWNERS
 
 
-async def test_fixture_discovery_default_history_and_authorized_direct_access(jobs_db, monkeypatch):  # noqa: F811
+async def test_fixture_discovery_default_history_and_authorized_direct_access(
+    jobs_db,  # noqa: F811
+    monkeypatch,
+):
     app, factory = jobs_db
     async with (
         AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as hr,
@@ -61,7 +64,8 @@ async def test_fixture_discovery_default_history_and_authorized_direct_access(jo
             candidates = await JobRepository(session).recommendation_candidates(100)
             assert {job.id for job in candidates} == {normal_id, owner_mismatch_id}
             report_ids = []
-            for index, job_id in enumerate([normal_id, fixture_id]):
+            job_ids = [normal_id, fixture_id, owner_mismatch_id] + [normal_id] * 18
+            for index, job_id in enumerate(job_ids):
                 task = AnalysisTask(
                     created_by=UUID(user["id"]), task_type="job_match", status=TaskStatus.COMPLETED,
                 )
@@ -102,14 +106,43 @@ async def test_fixture_discovery_default_history_and_authorized_direct_access(jo
         assert (await hr.post(f"/api/v1/applications/{application_id}/view")).status_code == 404
         verification = await hr.get(f"/api/v1/applications/{application_id}/verification")
         assert verification.status_code == 404
-        normal, fixture = map(str, report_ids)
-        default = (await student.get("/api/v1/match-reports")).json()["data"]
-        assert default["total"] == 1 and default["items"][0]["id"] == normal
-        assert default["items"][0]["analysisMode"] == "rules", "ordinary rules reports are retained"
-        audit = (await student.get("/api/v1/match-reports?scope=all")).json()["data"]
-        assert audit["total"] == 2
-        fixture_row = next(row for row in audit["items"] if row["id"] == fixture)
-        assert fixture_row["recordProvenance"] == "test_fixture"
+        normal, fixture = map(str, report_ids[:2])
+        expected_all = list(map(str, reversed(report_ids)))
+        expected_product = [rid for rid in expected_all if rid != fixture]
+        statements = []
+
+        def record(_conn, _cursor, statement, _parameters, _context, _executemany):
+            sql = statement.lstrip().lower()
+            # Count list reads separately from the route's authentication lookup.
+            if sql.startswith(("select ", "with ")) and not sql.startswith("select users."):
+                statements.append(sql)
+
+        query_counts = {}
+        engine = factory.kw["bind"].sync_engine
+        event.listen(engine, "before_cursor_execute", record)
+        try:
+            for scope, page_size in [("product", 1), ("product", 20), ("all", 21)]:
+                statements.clear()
+                params = {"pageSize": page_size}
+                if scope == "all":
+                    params["scope"] = scope
+                response = await student.get("/api/v1/match-reports", params=params)
+                assert response.status_code == 200, response.text
+                result = response.json()["data"]
+                items = result["items"]
+                expected_ids = expected_all if scope == "all" else expected_product
+                assert result["total"] == len(expected_ids)
+                assert [row["id"] for row in items] == expected_ids[:page_size]
+                assert all(row["analysisMode"] == "rules" for row in items)
+                provenance = {
+                    row["id"]: row["recordProvenance"]
+                    for row in items if row["recordProvenance"] is not None
+                }
+                assert provenance == ({fixture: "test_fixture"} if scope == "all" else {})
+                standalone = sum(sql.startswith("select jobs.id") for sql in statements)
+                query_counts[scope, page_size] = (len(statements), standalone)
+        finally:
+            event.remove(engine, "before_cursor_execute", record)
         direct = await student.get(f"/api/v1/match-reports/{fixture}")
         assert direct.status_code == 200 and direct.json()["data"]["summary"] == "保存原文不变"
         hidden = await student.get(f"/api/v1/match-reports/{fixture}?scope=product")
@@ -118,6 +151,7 @@ async def test_fixture_discovery_default_history_and_authorized_direct_access(jo
         assert normal_detail.status_code == 200
         assert normal_detail.json()["data"]["summary"] == "保存原文不变"
         assert (await stranger.get(f"/api/v1/match-reports/{fixture}")).status_code == 404
+        assert (await stranger.get("/api/v1/match-reports")).json()["data"]["total"] == 0
         assert (await stranger.get("/api/v1/match-reports?scope=all")).json()["data"]["total"] == 0
         for target in (normal, fixture):
             comparison = await student.get(
@@ -127,6 +161,11 @@ async def test_fixture_discovery_default_history_and_authorized_direct_access(jo
         async with factory() as session:
             saved = await session.get(MatchReport, report_ids[1])
             assert saved.summary == "保存原文不变" and saved.analysis_metadata == {"mode": "rules"}
+        assert query_counts == {
+            ("product", 1): (3, 0),
+            ("product", 20): (3, 0),
+            ("all", 21): (4, 1),
+        }
 
 
 async def test_retired_demo_keeps_authorized_direct_access(jobs_db, monkeypatch):  # noqa: F811

@@ -61,14 +61,17 @@ export function withdrawnNotificationStatus(outcome) {
   return "blocked"; // Missing notice/report cannot prove withdrawn authorization.
 }
 
+export function redactSecrets(text, secrets) {
+  let value = String(text);
+  for (const secret of secrets) {
+    if (secret) value = value.split(secret).join("<redacted>");
+  }
+  return value;
+}
+
 export function prepareEvidenceRecord(step, n, secrets, at) {
   const entry = { n, at, ...step };
-  if (entry.detail !== undefined) {
-    entry.detail = String(entry.detail);
-    for (const secret of secrets) {
-      if (secret) entry.detail = entry.detail.split(secret).join("<redacted>");
-    }
-  }
+  if (entry.detail !== undefined) entry.detail = redactSecrets(entry.detail, secrets);
   const line = `[${entry.n}] ${entry.status ?? "info"} ${entry.name}${entry.detail ? " :: " + entry.detail : ""}`;
   return { entry, line };
 }

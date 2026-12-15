@@ -18,7 +18,6 @@ from app.models.portfolio import Project, ProjectVersion
 from app.services import portfolio as portfolio_service
 from app.services.portfolio import PortfolioService
 
-pytest_plugins = ["app.tests.test_real_matching"]
 pytestmark = pytest.mark.skipif(
     not os.environ.get("CAREERPROOF_TEST_DATABASE_URL", "").startswith("postgresql+asyncpg://"),
     reason="requires an explicit isolated PostgreSQL integration database",

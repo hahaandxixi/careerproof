@@ -1,3 +1,5 @@
+import { displayOriginalFilename } from "./demo-display-identity.js";
+
 type MaterialVersion = {
   status: string;
   taskId?: string | null;
@@ -15,7 +17,7 @@ export function jobWorkspaceNextStep({ versions, incomplete }: {
     const failed = active.status === "failed";
     const status = failed ? "处理失败" : active.status === "pending" ? "等待处理" : "正在处理";
     return {
-      description: `${status} · ${active.originalFilename ?? "已上传材料"}`,
+      description: `${status} · ${displayOriginalFilename(active.originalFilename) || "已上传材料"}`,
       href: `/tasks/${active.taskId}`,
       action: failed ? "处理上传问题" : "查看材料处理",
     };

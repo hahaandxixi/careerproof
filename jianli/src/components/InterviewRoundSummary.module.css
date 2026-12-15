@@ -1,0 +1,124 @@
+.summary {
+  container: round-summary / inline-size;
+  min-width: 0;
+  color: var(--ic-ink);
+  font-size: var(--ic-text, 13px);
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+
+.scope,
+.legend,
+.values {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  color: var(--ic-muted);
+}
+
+.scope p,
+.grid,
+.item dd {
+  margin: 0;
+}
+
+.legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.legend span::before,
+.rangeBar {
+  content: "";
+  width: 16px;
+  height: 3px;
+  background: var(--ic-accent);
+}
+
+.legend span:first-child::before,
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ic-ink);
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px 0;
+  margin-block: 12px 5px;
+}
+
+.item {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-width: 0;
+  padding-inline: clamp(6px, 2cqi, 28px);
+  border-inline-start: 1px solid var(--ic-rule);
+  overflow-wrap: anywhere;
+}
+
+.item dt {
+  text-wrap: balance;
+}
+
+.item:first-child {
+  padding-inline-start: 0;
+  border-inline-start: 0;
+}
+
+.item:last-child {
+  padding-inline-end: 0;
+}
+
+.values {
+  gap: 0 6px;
+  margin-block: 2px 7px;
+  white-space: nowrap;
+}
+
+.values strong {
+  font-size: 1.45em;
+  font-weight: 650;
+  color: var(--ic-ink);
+}
+
+.axis {
+  display: block;
+  position: relative;
+  height: 3px;
+  margin-inline: 4px;
+  background: var(--ic-track);
+}
+
+.rangeBar,
+.dot {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.dot {
+  transform: translate(-50%, -50%);
+}
+
+@container round-summary (max-width: 41rem) {
+  .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .item:nth-child(odd) { border-inline-start: 0; padding-inline-start: 0; }
+  .item:nth-child(even) { padding-inline-end: 0; }
+}
+
+@container round-summary (max-width: 24rem) {
+  .values { display: grid; line-height: 1.3; }
+}
+
+@container round-summary (max-width: 14rem) {
+  .grid { grid-template-columns: minmax(0, 1fr); }
+  .grid .item { padding: 0; border-inline-start: 0; }
+  .values { display: flex; }
+}

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
 from uuid import UUID
@@ -11,11 +12,14 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from app.agents.attempt_receipts import parse_usage_receipt
+from app.core.config import settings
 from app.models.ai_budget import AiBudgetReservation
 from app.models.ai_request_attempt import AiRequestAttempt
 from app.models.analysis import AiUsageLog, AnalysisTask
 from app.models.enums import TaskStatus
 from app.models.identity import User
+
+logger = logging.getLogger(__name__)
 
 MODE = "attempt_v1"
 SHANGHAI = timezone(timedelta(hours=8))
@@ -25,8 +29,81 @@ class AttemptAdmissionError(RuntimeError):
     """No HTTP may be sent when durable admission fails."""
 
 
+class BudgetAdmissionRequired(ValueError):
+    """Fail-closed refusal: shared-budget admission is required but was skipped."""
+
+
 class ReceiptConflictError(RuntimeError):
     """An existing physical identity cannot be relabelled or silently recharged."""
+
+
+class NoBudgetAdmission:
+    """Explicit "no shared-budget gate here" declaration.
+
+    Passing this sentinel is how a call site says *deliberately* that it runs on
+    the attempt ledger alone. It is counted and logged so the bypass is visible,
+    instead of a bare ``None`` that a new caller can forget to replace.
+    """
+
+    __slots__ = ("reason",)
+
+    def __init__(self, reason: str = "declared_offline_accounting") -> None:
+        self.reason = reason
+
+    def __repr__(self) -> str:
+        return f"NoBudgetAdmission({self.reason!r})"
+
+
+NO_ADMISSION = NoBudgetAdmission()
+
+# Audit counters: how many attempt services bypassed the shared budget gate and
+# why. Process-local on purpose - it is a guard metric, not business state.
+_bypass_counts: dict[str, int] = {}
+_warned_reasons: set[tuple[str, str]] = set()
+
+
+def get_budget_bypass_count(kind: str | None = None) -> int:
+    """Total (or per-kind) admissions that skipped the shared budget gate."""
+    if kind is not None:
+        return _bypass_counts.get(kind, 0)
+    return sum(_bypass_counts.values())
+
+
+def reset_budget_bypass_count() -> None:
+    """Testing hook: clear the counters and the log de-duplication set."""
+    _bypass_counts.clear()
+    _warned_reasons.clear()
+
+
+def _record_budget_bypass(context: AttemptContext, *, kind: str, reason: str) -> None:
+    """Count, log and (when configured) refuse a bypassed budget admission.
+
+    ``kind`` distinguishes a deliberate ``NO_ADMISSION`` from a caller that
+    forgot the argument (``budget_missing``) or passed ``None`` (``budget_none``).
+    With ``settings.ai_budget_require_admission`` every kind fails closed: the
+    physical request is not sent at all.
+    """
+    _bypass_counts[kind] = _bypass_counts.get(kind, 0) + 1
+    if (kind, reason) not in _warned_reasons:
+        _warned_reasons.add((kind, reason))
+        logger.warning(
+            "attempt.budget_admission_bypass kind=%s reason=%s task=%s step=%s "
+            "provider=%s model=%s",
+            kind,
+            reason,
+            context.task_id,
+            context.step,
+            context.provider,
+            context.model,
+            extra={
+                "budget_bypass_kind": kind,
+                "budget_bypass_reason": reason,
+                "task_id": str(context.task_id),
+                "step": context.step,
+            },
+        )
+    if getattr(settings, "ai_budget_require_admission", False):
+        raise BudgetAdmissionRequired(f"shared budget admission required ({kind})")
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,17 +116,36 @@ class AttemptContext:
     model: str
 
 
+_UNSET = object()
+
+
 class AttemptService:
     def __init__(
-        self, factory, context: AttemptContext, *, authorize=None, phase_hook=None, budget=None
+        self, factory, context: AttemptContext, *, authorize=None, phase_hook=None,
+        budget=_UNSET,
     ):
         self.factory = factory
         self.context = context
         self.authorize = authorize
         self.phase_hook = phase_hook
-        # None retains standalone/offline accounting. Workflow constructors must
-        # explicitly supply SharedBudgetService to activate persistent admission.
-        self.budget = budget
+        # Three admission states, all auditable:
+        #   SharedBudgetService   -> enforced gate on every physical send;
+        #   NO_ADMISSION          -> declared offline accounting (counted);
+        #   omitted / None        -> a forgotten argument (counted separately and
+        #                            refused outright when the deployment sets
+        #                            AI_BUDGET_REQUIRE_ADMISSION).
+        if budget is _UNSET:
+            kind, reason, budget = "budget_missing", "argument_omitted", NO_ADMISSION
+        elif budget is None:
+            kind, reason, budget = "budget_none", "explicit_none", NO_ADMISSION
+        elif isinstance(budget, NoBudgetAdmission):
+            kind, reason = "declared_no_admission", budget.reason
+        else:
+            kind, reason = None, None
+        if kind is not None:
+            # Counted once per service; may raise when admission is mandatory.
+            _record_budget_bypass(context, kind=kind, reason=reason)
+        self.budget = None if isinstance(budget, NoBudgetAdmission) else budget
 
     async def _phase(self, name, attempt_id):
         if self.phase_hook:

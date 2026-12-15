@@ -10,7 +10,7 @@ export default function ScoreRing({
   const r = (size - stroke) / 2;
   const c = 2 * Math.PI * r;
   const pct = Math.max(0, Math.min(100, score));
-  const color = pct >= 80 ? "#10b981" : pct >= 60 ? "#6366f1" : "#f43f5e";
+  const color = pct >= 80 ? "var(--score-high)" : pct >= 60 ? "var(--score-medium)" : "var(--status-failure)";
 
   return (
     <div className="relative inline-flex items-center justify-center" style={{ width: size, height: size }}>
@@ -20,7 +20,7 @@ export default function ScoreRing({
           cy={size / 2}
           r={r}
           fill="none"
-          stroke="#e2e8f0"
+          stroke="var(--slate-line)"
           strokeWidth={stroke}
         />
         <circle

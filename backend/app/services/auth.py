@@ -1,7 +1,9 @@
 ﻿from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from uuid import UUID
 
 from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -11,9 +13,10 @@ from app.core.exceptions import AppError
 from app.core.security import (
     create_token,
     decode_token,
-    hash_password,
+    hash_password_async,
+    session_version_matches,
     token_digest,
-    verify_password,
+    verify_password_async,
 )
 from app.models.enums import UserRole
 from app.models.identity import RefreshToken, StudentProfile, User
@@ -29,6 +32,50 @@ class IssuedTokens:
     refresh_token: str
 
 
+class RegistrationLimit:
+    """Per-source registration guard executed before the password is hashed.
+
+    The shared ``login_limits`` table only accepts the ``source``/``pair``
+    scopes, and spending the login source budget here would deny unrelated
+    logins from the same address (or vice versa), so this guard owns its own
+    fixed window instead of writing to that budget.
+
+    The window lives in the process: it exists to bound the expensive Argon2
+    work a single client can trigger, not to be an account-level authority.
+    Each app instance gets its own window so tests and restarts start clean.
+    """
+
+    __slots__ = ("_limit", "_max_sources", "_window", "_windows")
+
+    def __init__(self, limit: int, window_seconds: int, *, max_sources: int = 4096) -> None:
+        self._limit = max(1, limit)
+        self._window = max(1, window_seconds)
+        self._max_sources = max(1, max_sources)
+        self._windows: dict[str, tuple[int, int]] = {}
+
+    def admit(self, source: str, *, now: int | None = None) -> None:
+        """Count one attempt for ``source``; raise 429 once the window is spent."""
+        current = int(time.time()) if now is None else now
+        if len(self._windows) > self._max_sources:
+            # Bounded memory: drop windows that already expired.
+            self._windows = {
+                key: window for key, window in self._windows.items()
+                if window[0] + self._window > current
+            }
+        started, attempts = self._windows.get(source, (current, 0))
+        if current - started >= self._window:
+            started, attempts = current, 0
+        if attempts >= self._limit:
+            retry = max(1, started + self._window - current)
+            raise AppError(
+                f"注册请求过于频繁，请在{retry}秒后重试",
+                code=4293,
+                status_code=429,
+                headers={"Retry-After": str(retry)},
+            )
+        self._windows[source] = (started, attempts + 1)
+
+
 class AuthService:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
@@ -41,7 +88,7 @@ class AuthService:
             raise AppError("邮箱已被注册", code=4090, status_code=409)
         user = User(
             email=str(request.email).lower(),
-            password_hash=hash_password(request.password),
+            password_hash=await hash_password_async(request.password),
             display_name=request.display_name,
             role=request.role,
         )
@@ -56,7 +103,15 @@ class AuthService:
     async def login(self, request: LoginRequest, *,
                     admitted_pair_key: str | None = None) -> IssuedTokens:
         user = await self.users.get_by_email(str(request.email))
-        if not user or not verify_password(request.password, user.password_hash):
+        if not user:
+            raise AppError("账号或密码错误", code=4012, status_code=401)
+        password_digest = user.password_hash
+        if not await verify_password_async(request.password, password_digest):
+            raise AppError("账号或密码错误", code=4012, status_code=401)
+
+        # A password recovery may have committed while Argon2 was running.
+        user = await self.users.lock_for_session_change(user.id)
+        if not user or user.password_hash != password_digest:
             raise AppError("账号或密码错误", code=4012, status_code=401)
         if not user.is_active:
             raise AppError("账号已停用", code=4032, status_code=403)
@@ -70,7 +125,15 @@ class AuthService:
 
     async def refresh(self, encoded_refresh_token: str) -> IssuedTokens:
         payload = decode_token(encoded_refresh_token, "refresh")
-        digest = token_digest(payload["jti"])
+        try:
+            subject = UUID(payload["sub"])
+            digest = token_digest(payload["jti"])
+        except (KeyError, TypeError, ValueError, AttributeError) as exc:
+            raise AppError("刷新凭证内容无效", code=4013, status_code=401) from exc
+        # Session issuance and recovery serialize on the same account row.
+        user = await self.users.lock_for_session_change(subject)
+        if user and not session_version_matches(payload, user.version):
+            raise AppError("刷新凭证已失效", code=4013, status_code=401)
         user_id = await self.users.consume_active_refresh_token(digest)
         if user_id is None:
             stored = await self.users.get_refresh_token(digest)
@@ -85,8 +148,7 @@ class AuthService:
                         "会话可能正在其他窗口刷新，请稍后重试", code=4015, status_code=401
                     )
             raise AppError("刷新凭证已失效", code=4013, status_code=401)
-        user = await self.users.get(user_id)
-        if not user or not user.is_active:
+        if not user or user.id != user_id or not user.is_active:
             raise AppError("账号不存在或已停用", code=4014, status_code=401)
         tokens = await self._issue_tokens(user)
         await self.session.commit()
@@ -106,10 +168,10 @@ class AuthService:
 
     async def _issue_tokens(self, user: User) -> IssuedTokens:
         access_token, _access_jti, _access_expires = create_token(
-            user.id, user.role.value, "access"
+            user.id, user.role.value, "access", session_version=user.version,
         )
         refresh_token, refresh_jti, refresh_expires = create_token(
-            user.id, user.role.value, "refresh"
+            user.id, user.role.value, "refresh", session_version=user.version,
         )
         self.users.add_refresh_token(
             RefreshToken(

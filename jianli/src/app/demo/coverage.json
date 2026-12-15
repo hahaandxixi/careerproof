@@ -1,6 +1,6 @@
 [
   {
-    "job": "Python 后端开发实习生（合成演示）",
+    "job": "Python 后端开发实习生",
     "supported": [
       "Python",
       "FastAPI",
@@ -11,7 +11,7 @@
     "unsupported": []
   },
   {
-    "job": "前端开发工程师（合成演示）",
+    "job": "前端开发工程师",
     "supported": [
       "TypeScript",
       "React"
@@ -23,7 +23,7 @@
     ]
   },
   {
-    "job": "软件测试工程师（合成演示）",
+    "job": "软件测试工程师",
     "supported": [
       "pytest"
     ],
@@ -35,7 +35,7 @@
     ]
   },
   {
-    "job": "数据分析师（合成演示）",
+    "job": "数据分析师",
     "supported": [
       "SQL"
     ],
@@ -47,7 +47,7 @@
     ]
   },
   {
-    "job": "产品助理（合成演示）",
+    "job": "产品助理",
     "supported": [
       "用户调研"
     ],
@@ -59,7 +59,7 @@
     ]
   },
   {
-    "job": "用户运营专员（合成演示）",
+    "job": "用户运营专员",
     "supported": [
       "活动策划",
       "内容运营",
@@ -71,7 +71,7 @@
     ]
   },
   {
-    "job": "自动化运维工程师（合成演示）",
+    "job": "自动化运维工程师",
     "supported": [
       "Linux",
       "Shell",
@@ -82,7 +82,7 @@
     "unsupported": []
   },
   {
-    "job": "数据库工程师 DBA（合成演示）",
+    "job": "数据库工程师 DBA",
     "supported": [
       "SQL",
       "索引优化",
@@ -93,7 +93,7 @@
     "unsupported": []
   },
   {
-    "job": "数据工程师（合成演示）",
+    "job": "数据工程师",
     "supported": [],
     "unsupported": [
       "数据采集",

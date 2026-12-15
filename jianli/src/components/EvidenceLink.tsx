@@ -4,19 +4,18 @@ import type { ReactNode } from "react";
 import { navigateEvidenceFragment, revealEvidenceAnchor } from "@/lib/evidence-anchor";
 
 type Target = { citationId: string; targetId?: never } | { targetId: string; citationId?: never };
-export default function EvidenceLink({ citationId, targetId, children, className }: Target & { children: ReactNode; className?: string }) {
+export default function EvidenceLink({ citationId, targetId, children, className, active }: Target & { children: ReactNode; className?: string; active?: boolean }) {
   const anchor = targetId ?? `citation-${citationId}`;
-  return <a href={`#${anchor}`} className={className} onClick={event => {
+  const hash = `#${anchor}`;
+  return <a href={hash} className={className} aria-current={active ? "true" : undefined} onClick={event => {
     if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     const target = revealEvidenceAnchor(anchor);
     const reportOwnsNavigation = !!target?.closest?.("[data-report-sections]");
-    const hashChanges = window.location.hash !== `#${anchor}`;
-    navigateEvidenceFragment(`#${anchor}`);
-    // ReportSections owns offset scrolling and focus after it reveals the
-    // target's panel. Keep the local fallback for non-report pages and for a
-    // repeated same-fragment click where no hashchange is emitted.
-    if (!reportOwnsNavigation || !hashChanges) {
+    // A repeated citation click may need to reopen a collapsed source before focus.
+    if (reportOwnsNavigation && window.location.hash === hash) window.dispatchEvent(new Event("hashchange"));
+    else navigateEvidenceFragment(hash);
+    if (!reportOwnsNavigation) {
       target?.scrollIntoView({ block: "start" });
       if (target) { target.tabIndex = -1; target.focus({ preventScroll: true }); }
     }

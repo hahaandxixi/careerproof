@@ -1,0 +1,442 @@
+"""Company-scoped handoff, scheduled interviews and HR-only scores."""
+
+import csv
+import io
+from datetime import UTC, datetime, timedelta
+from uuid import uuid4
+
+from sqlalchemy import and_, select
+from sqlalchemy.exc import IntegrityError
+
+from app.core.exceptions import AppError
+from app.models.audit import AuditLog
+from app.models.enums import MembershipRole, UserRole
+from app.models.identity import Enterprise, EnterpriseMembership, StudentProfile, User
+from app.models.notification import Notification
+from app.models.recruitment import Application, ApplicationEvent, HiringRound, Job
+from app.services.application_scope import (
+    granted_to_hr,
+    iso_utc,
+    member_role,
+    memberships,
+    revoke_handoff,
+)
+from app.services.applications import ApplicationService
+from app.services.recruitment_result import (
+    FINAL_RESULT_EVENT,
+    INTERVIEW_RESULTS,
+    confirmed_result_kind,
+    final_result_view,
+    has_final_result,
+    result_options,
+    submitted_rounds_started,
+)
+from app.tools.fixture_provenance import fixture_job_ids
+
+
+def _require(condition, message):
+    if not condition:
+        raise AppError(message, code=4098, status_code=409)
+
+
+def _now():
+    return datetime.now(UTC)
+
+
+def _csv_text(value):
+    # Keep names and titles as text, even when opened by a spreadsheet.
+    value = " ".join((value or "").split()).lstrip("\ufeff").lstrip()
+    return "'" + value if value.startswith(("=", "+", "-", "@", "＝", "＋", "－", "＠")) else value
+
+
+def _summary(item, job, candidate, rounds, result_event=None):
+    return {
+        "applicationId": str(item.id),
+        "jobId": str(job.id),
+        "candidateId": str(candidate.id),
+        "name": candidate.display_name,
+        "jobTitle": job.title,
+        "version": item.version,
+        "archived": item.hr_archived_at is not None,
+        "awaitingInterviewStart": not submitted_rounds_started(
+            (row for row in rounds if row.enterprise_id == job.enterprise_id), _now()
+        ),
+        "finalResult": final_result_view([result_event]) if result_event else None,
+        "replyKind": item.reply_kind,
+        "replyText": item.reply_text,
+        "reviewed": item.status in {"viewed", "downloaded", "replied"},
+        "rounds": [
+            {
+                "roundNumber": r.round_number,
+                "startsAt": "" if r.status == "cancelled" else iso_utc(r.starts_at),
+                "location": r.location if r.status != "cancelled" else "",
+                "status": r.status,
+                "scores": r.scores if r.status in {"draft", "submitted"} else None,
+            }
+            for r in rounds
+            if r.enterprise_id == job.enterprise_id
+        ],
+    }
+
+
+class RecruitmentService:
+    def __init__(self, session):
+        self.session = session
+        self.applications = ApplicationService(session)
+
+    async def _locked(self, application_id, actor, payload, role, *, export=False, archive=False):
+        item, job = await self.applications._access(
+            application_id, actor, enterprise=True, lock=True
+        )
+        if await member_role(self.session, job, actor) != role:
+            raise AppError("投递不存在或无权访问", status_code=404, code=4049)
+        _require(item.version == payload.version, "投递已更新，请刷新后再试")
+        if role == MembershipRole.HR and not export:
+            _require(not item.hr_archived_at, "已归档的面试记录不可修改")
+            if not archive:
+                _require(
+                    not await has_final_result(self.session, item.id),
+                    "招聘结果已确认，无法再次确认或修改面试记录",
+                )
+        if role == MembershipRole.HR:
+            # A foreign round must not occupy a local sequence number, qualify
+            # for archiving, or be silently overwritten during a reschedule.
+            foreign_round = await self.session.scalar(
+                select(HiringRound.id).where(
+                    HiringRound.application_id == item.id,
+                    HiringRound.enterprise_id != job.enterprise_id,
+                ).limit(1)
+            )
+            _require(not foreign_round, "面试记录归属不一致，请联系管理员核对")
+        return item, job
+
+    async def _record(self, item, actor, action, *, number=None, notice=None, previous=None):
+        item.version += 1
+        details = {"round": number, "version": item.version, "previousStart": previous}
+        if action == FINAL_RESULT_EVENT:
+            details = {"kind": notice, "version": item.version}
+        self.session.add(
+            AuditLog(
+                actor_id=actor.id,
+                action="recruitment." + action,
+                resource_type="application",
+                resource_id=str(item.id),
+                details=details,
+            )
+        )
+        if notice:
+            # Only a final result uses the single, unique event key across all versions.
+            event = ApplicationEvent(
+                id=uuid4(),
+                application_id=item.id,
+                actor_id=actor.id,
+                event_type=action if action == FINAL_RESULT_EVENT else f"{action}:{item.version}",
+                detail=notice,
+            )
+            self.session.add(event)
+            await self.session.flush()
+            student = await self.session.get(StudentProfile, item.student_id)
+            recipients = {student.user_id}
+            if action == "handoff":
+                members = await self.session.scalars(
+                    select(EnterpriseMembership.user_id).where(
+                        EnterpriseMembership.enterprise_id == item.hr_enterprise_id,
+                        EnterpriseMembership.is_active.is_(True),
+                        EnterpriseMembership.role == MembershipRole.HR,
+                    )
+                )
+                recipients.update(members)
+            for recipient in recipients:
+                self.session.add(Notification(event_id=event.id, recipient_id=recipient))
+        await self.session.flush()
+
+    async def handoff(self, application_id, actor, payload):
+        item, job = await self._locked(application_id, actor, payload, MembershipRole.OWNER)
+        active = item.hr_enterprise_id == job.enterprise_id
+        if payload.transferred != active:
+            if payload.transferred:
+                _require(item.status in {"viewed", "downloaded", "replied"}, "请先核对本次授权报告")
+                item.hr_enterprise_id = job.enterprise_id
+                action, text = "handoff", "用人部门已将本次投递转交 HR"
+            else:
+                await revoke_handoff(self.session, item)
+                action, text = "revoked", "用人部门已撤回转交，未完成的面试安排已取消"
+            await self._record(item, actor, action, notice=text)
+        result = await self.applications.view(item, job, viewer=actor)
+        await self.session.commit()
+        return result
+
+    async def _rounds(self, ids):
+        by_id = {}
+        if ids:
+            rows = await self.session.scalars(
+                select(HiringRound)
+                .join(Application, Application.id == HiringRound.application_id)
+                .join(Job, Job.id == Application.job_id)
+                .where(
+                    HiringRound.application_id.in_(ids),
+                    HiringRound.enterprise_id == Job.enterprise_id,
+                )
+                .order_by(HiringRound.round_number)
+            )
+            for row in rows:
+                by_id.setdefault(row.application_id, []).append(row)
+        return by_id
+
+    async def roster(self, actor, *, access_only=False):
+        allowed = memberships(actor.id, MembershipRole.HR)
+        if (
+            actor.role != UserRole.ENTERPRISE
+            or not actor.is_active
+            or not await self.session.scalar(allowed.limit(1))
+        ):
+            raise AppError("需要有效的 HR 成员身份", code=4033, status_code=403)
+        scope = (
+            Application.status != "withdrawn",
+            Application.consent_at.is_not(None),
+            Application.report_snapshot.is_not(None),
+            Job.enterprise_id.in_(allowed),
+            granted_to_hr(Job.enterprise_id),
+            Job.id.not_in(fixture_job_ids()),
+        )
+        if access_only:
+            # No identity, material, appointment or score payload on a periodic check.
+            visible = await self.session.execute(
+                select(Application.id, Application.version)
+                .join(Job, Job.id == Application.job_id)
+                .where(*scope)
+            )
+            return {"versions": {str(aid): version for aid, version in visible}}
+        rows = (
+            await self.session.execute(
+                select(Application, Job, User, ApplicationEvent)
+                .join(Job, Job.id == Application.job_id)
+                .join(StudentProfile, StudentProfile.id == Application.student_id)
+                .join(User, User.id == StudentProfile.user_id)
+                .outerjoin(
+                    ApplicationEvent,
+                    and_(
+                        ApplicationEvent.application_id == Application.id,
+                        ApplicationEvent.event_type == FINAL_RESULT_EVENT,
+                    ),
+                )
+                .where(*scope)
+                .order_by(Application.created_at.desc(), Application.id)
+            )
+        ).all()
+        grouped = await self._rounds([item.id for item, *_ in rows])
+        return {
+            "items": [
+                _summary(item, job, user, grouped.get(item.id, []), event)
+                for item, job, user, event in rows
+                if item.report_snapshot
+            ]
+        }
+
+    async def _result_event(self, application_id):
+        return await self.session.scalar(
+            select(ApplicationEvent).where(
+                ApplicationEvent.application_id == application_id,
+                ApplicationEvent.event_type == FINAL_RESULT_EVENT,
+            )
+        )
+
+    async def _finish(self, item, job):
+        student = await self.session.get(StudentProfile, item.student_id)
+        candidate = await self.session.get(User, student.user_id)
+        rounds = (await self._rounds([item.id])).get(item.id, [])
+        result = _summary(item, job, candidate, rounds, await self._result_event(item.id))
+        await self.session.commit()
+        return result
+
+    async def schedule(self, application_id, number, actor, payload):
+        item, job = await self._locked(application_id, actor, payload, MembershipRole.HR)
+        start = payload.starts_at.astimezone(UTC)
+        _require(start > _now(), "预约时间必须晚于当前时间")
+        # Serialize room checks within one organization, including different applications.
+        await self.session.scalar(
+            select(Enterprise.id).where(Enterprise.id == job.enterprise_id).with_for_update()
+        )
+        # An applicant may interview with multiple companies. Share only availability.
+        await self.session.scalar(
+            select(StudentProfile.id).where(StudentProfile.id == item.student_id).with_for_update()
+        )
+        rounds = (await self._rounds([item.id])).get(item.id, [])
+        current = next((r for r in rounds if r.round_number == number), None)
+        if number < 1 or number > len(rounds) + 1:
+            raise AppError("请按顺序创建面试轮次", code=4098, status_code=409)
+        if current:
+            _require(current.status != "submitted", "已提交的面试轮次不可改约")
+        if number > 1:
+            last = rounds[number - 2]
+            _require(last.status == "submitted", "请先提交上一轮评分")
+            _require(
+                start >= datetime.fromisoformat(iso_utc(last.starts_at)) + timedelta(hours=1),
+                "新一轮需在上一轮结束之后",
+            )
+        if current and current.status == "cancelled":
+            _require(number == len(rounds), "只能重新安排最后一个已取消的轮次")
+        hour = timedelta(hours=1)
+        overlaps = [
+            HiringRound.status != "cancelled",
+            Application.status != "withdrawn",
+            HiringRound.enterprise_id == Job.enterprise_id,
+            HiringRound.starts_at > start - hour,
+            HiringRound.starts_at < start + hour,
+        ]
+        if current:
+            overlaps.append(HiringRound.id != current.id)
+        occupied = await self.session.scalar(
+            select(HiringRound.id)
+            .join(Application, Application.id == HiringRound.application_id)
+            .join(Job, Job.id == Application.job_id)
+            .where(*overlaps, Application.student_id == item.student_id)
+            .limit(1)
+        )
+        _require(not occupied, "当前时段不可预约，请选择其他时间")
+        rooms = await self.session.scalars(
+            select(HiringRound.location)
+            .join(Application, Application.id == HiringRound.application_id)
+            .join(Job, Job.id == Application.job_id)
+            .where(*overlaps, HiringRound.enterprise_id == job.enterprise_id)
+        )
+        location = " ".join(payload.location.split())
+        for room in rooms:
+            _require(room.casefold() != location.casefold(), "该场地在此时段已有面试")
+        previous = iso_utc(current.starts_at) if current else None
+        if current is None:
+            current = HiringRound(
+                application_id=item.id,
+                enterprise_id=job.enterprise_id,
+                round_number=number,
+                status="pending",
+            )
+            self.session.add(current)
+        if current.status == "cancelled":
+            current.status = "pending"
+        current.starts_at, current.location = start, location
+        await self._record(
+            item,
+            actor,
+            "scheduled",
+            number=number,
+            previous=previous,
+            notice=f"第 {number} 轮面试安排已更新，请在投递记录中查看",
+        )
+        return await self._finish(item, job)
+
+    async def score(self, application_id, number, actor, payload):
+        item, job = await self._locked(application_id, actor, payload, MembershipRole.HR)
+        current = await self.session.scalar(
+            select(HiringRound).where(
+                HiringRound.application_id == item.id,
+                HiringRound.round_number == number,
+                HiringRound.enterprise_id == job.enterprise_id,
+            )
+        )
+        _require(current and current.status in {"pending", "draft"}, "该轮尚未预约或已结束")
+        current.status = "submitted" if payload.submit else "draft"
+        current.scores = payload.scores
+        current.assessed_by = actor.id
+        await self._record(item, actor, current.status, number=number)
+        return await self._finish(item, job)
+
+    async def confirm_result(self, application_id, actor, payload):
+        item, job = await self._locked(application_id, actor, payload, MembershipRole.HR)
+        # Serialize this irreversible decision with membership deactivation.
+        membership = await self.session.scalar(
+            select(EnterpriseMembership.id)
+            .join(User, User.id == EnterpriseMembership.user_id)
+            .where(
+                EnterpriseMembership.enterprise_id == job.enterprise_id,
+                EnterpriseMembership.user_id == actor.id,
+                EnterpriseMembership.role == MembershipRole.HR,
+                EnterpriseMembership.is_active.is_(True),
+                User.is_active.is_(True),
+                User.role == UserRole.ENTERPRISE,
+            )
+            .with_for_update(of=EnterpriseMembership)
+        )
+        if not membership:
+            raise AppError("投递不存在或无权访问", status_code=404, code=4049)
+        rounds = (await self._rounds([item.id])).get(item.id, [])
+        try:
+            kind = confirmed_result_kind(rounds, payload.kind, payload.confirmed)
+        except ValueError as exc:
+            raise AppError(str(exc), code=4098, status_code=409) from exc
+        _require(
+            submitted_rounds_started(rounds, _now()),
+            "尚有已评分的面试未到开始时间，暂不能确认招聘结果",
+        )
+        try:
+            await self._record(item, actor, FINAL_RESULT_EVENT, notice=kind)
+        except IntegrityError:
+            # SQLite has no row locks. The unique application event guards a concurrent retry.
+            await self.session.rollback()
+            if await has_final_result(self.session, application_id):
+                raise AppError("招聘结果已确认，请刷新后核对", code=4098, status_code=409) from None
+            raise
+        return await self._finish(item, job)
+
+    async def archive(self, application_id, actor, payload):
+        item, job = await self._locked(
+            application_id, actor, payload, MembershipRole.HR, archive=True
+        )
+        rounds = (await self._rounds([item.id])).get(item.id, [])
+        event = await self._result_event(item.id)
+        options = result_options(rounds)
+        # Preserve the earlier interview + one-time reply route without inferring an outcome.
+        _require(
+            event.detail in options if event else item.reply_kind and options == INTERVIEW_RESULTS,
+            "请先处理未完成的面试，并核对站内回复或最终结果",
+        )
+        item.hr_archived_at = _now()
+        await self._record(item, actor, "archived")
+        return await self._finish(item, job)
+
+    async def export_archive(self, application_id, actor, payload):
+        item, job = await self._locked(
+            application_id, actor, payload, MembershipRole.HR, export=True
+        )
+        _require(item.hr_archived_at, "请先完成归档")
+        student = await self.session.get(StudentProfile, item.student_id)
+        candidate = await self.session.get(User, student.user_id)
+        rounds = (await self._rounds([item.id])).get(item.id, [])
+        _require(any(r.status == "submitted" for r in rounds), "没有可导出的正式面试评分")
+        output = io.StringIO(newline="")
+        writer = csv.writer(output, quoting=csv.QUOTE_ALL)
+        writer.writerow(
+            [
+                "姓名",
+                "岗位",
+                "轮次",
+                "底层软素质",
+                "心理成熟度与稳定性",
+                "学习与适应潜力",
+                "成果与价值契合",
+                "归档时间（UTC）",
+            ]
+        )
+        for entry in rounds:
+            if entry.enterprise_id != job.enterprise_id or entry.status != "submitted":
+                continue
+            writer.writerow(
+                [
+                    _csv_text(candidate.display_name),
+                    _csv_text(job.title),
+                    entry.round_number,
+                    *entry.scores,
+                    iso_utc(item.hr_archived_at),
+                ]
+            )
+        self.session.add(
+            AuditLog(
+                actor_id=actor.id,
+                action="recruitment.export",
+                resource_type="application",
+                resource_id=str(item.id),
+                details={"version": item.version},
+            )
+        )
+        await self.session.commit()
+        return output.getvalue().encode("utf-8-sig")

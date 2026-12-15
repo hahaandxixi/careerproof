@@ -1,5 +1,7 @@
 ﻿import type { MatchReport, Page, ReportItem, ReportSummary } from "./api/domain.ts";
 
+import { skillIdentity } from "./skill-identity.js";
+export { skillIdentity };
 import { isMaterialGap, VERDICT_LABELS } from "./verdict-display.js";
 
 export const PANORAMA_PAGE_SIZE = 12;
@@ -48,11 +50,13 @@ export function groupContextsByJob(contexts: SkillContext[]): JobContextGroup[] 
     (Date.parse(b.contexts[0]?.createdAt ?? "") || 0) - (Date.parse(a.contexts[0]?.createdAt ?? "") || 0));
 }
 export interface SkillContext {
+  currentForOverview?: boolean;
   key: string; reportId: string; jobId: string; jobTitle: string; createdAt: string;
-  isLatestForJob?: boolean; jobReportCount?: number; materials: MatchReport["materials"]; item: ReportItem;
+  isLatestForJob?: boolean; jobReportCount?: number; materials: MatchReport["materials"]; evidenceContextVersion: MatchReport["evidenceContextVersion"]; item: ReportItem;
 }
 export interface PanoramaSkill {
   key: string; name: string; category: string; contexts: SkillContext[]; counts: StatusCounts;
+  jobMeasure?: SkillJobMeasure;
 }
 
 /** The denominator is the full loaded, deduplicated record set, never the active status filter. */
@@ -65,12 +69,54 @@ export function skillRecordMeasure(skill: PanoramaSkill) {
     ratio: total && assessed ? supported / total : null };
 }
 
-// Exact display grouping only, not an ontology, alias resolver or ability taxonomy.
+export interface SkillJobMeasure {
+  supported: number; total: number; review: number; unassessed: number;
+  jobs: number; omitted: number; ratio: number | null;
+}
+
+/** One current report per job: an explicit server "latest" flag wins, otherwise the
+ * newest loaded report for that exact jobId, never a display title two jobs may share.
+ * Every requirement record of the chosen report stays in the current set. */
+export function currentJobContexts(contexts: SkillContext[]): { current: SkillContext[]; omitted: number } {
+  const byJob = new Map<string, SkillContext[]>();
+  for (const context of contexts) {
+    const list = byJob.get(context.jobId);
+    if (list) list.push(context); else byJob.set(context.jobId, [context]);
+  }
+  const current: SkillContext[] = [];
+  for (const list of byJob.values()) {
+    if (list.every(context => context.currentForOverview !== undefined)) {
+      current.push(...list.filter(context => context.currentForOverview));
+      continue;
+    }
+    const flagged = list.filter(context => context.isLatestForJob === true);
+    const chosen = (flagged.length ? flagged : list).reduce((best, context) =>
+      (Date.parse(context.createdAt) || 0) > (Date.parse(best.createdAt) || 0) ? context : best);
+    for (const context of list) if (context.reportId === chosen.reportId) current.push(context);
+  }
+  return { current, omitted: contexts.length - current.length };
+}
+
+/** Count assessed requirements on current reports. Keep unsupported, unknown
+ * and older records available in the evidence drawer. */
+export function skillJobMeasure(skill: Pick<PanoramaSkill, "contexts">): SkillJobMeasure {
+  const { current, omitted } = currentJobContexts(skill.contexts);
+  const counts = countContexts(current);
+  const assessed = counts.supported + counts.claimed_only + counts.gap;
+  const total = assessed;
+  return { supported: counts.supported, total,
+    review: current.filter(({ item }) => item.confirmationStatus === "rejected" || item.confirmationStatus === "corrected").length,
+    unassessed: counts.unsupported + counts.unknown,
+    jobs: new Set(current.map(context => context.jobId)).size, omitted,
+    ratio: assessed && total ? counts.supported / total : null };
+}
+
+// Category membership never implies two skills are interchangeable.
 const categories: [string, string[]][] = [
   ["编程语言", ["python", "java", "javascript", "typescript", "c", "c++", "c#", "go", "rust", "r"]],
-  ["数据与存储", ["sql", "mysql", "postgresql", "redis", "mongodb", "pandas", "numpy", "excel", "数据分析", "数据清洗"]],
-  ["框架与应用", ["react", "vue", "django", "flask", "fastapi", "spring", "spring boot", "node.js", "html", "css"]],
-  ["工程与协作", ["git", "linux", "docker", "kubernetes", "pytest", "单元测试", "软件测试", "测试用例", "接口测试", "缺陷记录", "测试报告", "沟通", "团队协作"]],
+  ["数据与存储", ["sql", "mysql", "postgresql", "redis", "mongodb", "pandas", "numpy", "excel", "数据分析", "数据清洗", "数据可视化", "机器学习", "深度学习"]],
+  ["框架与应用", ["react", "vue", "django", "flask", "fastapi", "spring", "spring boot", "node.js", "rest api", "html", "css"]],
+  ["工程与协作", ["git", "linux", "docker", "kubernetes", "ci/cd", "pytest", "单元测试", "软件测试", "测试用例", "接口测试", "缺陷记录", "测试报告", "沟通", "团队协作"]],
 ];
 export const PANORAMA_CATEGORIES = [...categories.map(([name]) => name), "其他 / 未分类"];
 export function skillDisplayName(value: string): string { return value.trim().replace(/\s+/g, " "); }
@@ -86,23 +132,54 @@ export function countContexts(contexts: SkillContext[]): StatusCounts {
 }
 export function buildSkillPanorama(reports: MatchReport[]) {
   const grouped = new Map<string, PanoramaSkill>(), unclassified: SkillContext[] = [], seen = new Set<string>();
+  // Choose the report before grouping skills. A requirement dropped from a later
+  // version belongs to history even if no newer item has the same skill name.
+  const latest = new Map<string, MatchReport>();
+  for (const report of reports) {
+    // Explicit history must not become current while the latest detail is missing.
+    if (report.isLatestForJob === false) continue;
+    const previous = latest.get(report.jobId);
+    const preferred = report.isLatestForJob === true;
+    const flagged = previous?.isLatestForJob === true;
+    if (!previous || (preferred && !flagged) || (preferred === flagged &&
+        (Date.parse(report.createdAt) || 0) > (Date.parse(previous.createdAt) || 0))) {
+      latest.set(report.jobId, report);
+    }
+  }
   for (const report of reports) for (const item of report.items) {
     const key = JSON.stringify([report.id, item.requirementId]);
     if (seen.has(key)) continue;
     seen.add(key);
     const context: SkillContext = { key, reportId: report.id, jobId: report.jobId, jobTitle: report.jobTitle,
-      createdAt: report.createdAt, isLatestForJob: report.isLatestForJob, jobReportCount: report.jobReportCount, materials: report.materials, item };
-    const name = skillDisplayName(item.skill || "");
+      currentForOverview: latest.get(report.jobId)?.id === report.id,
+      createdAt: report.createdAt, isLatestForJob: report.isLatestForJob, jobReportCount: report.jobReportCount, materials: report.materials, evidenceContextVersion: report.evidenceContextVersion, item };
+    const { key: normalized, name } = skillIdentity(item.skill || "");
     if (!name) { unclassified.push(context); continue; }
-    const normalized = name.toLowerCase();
     if (!grouped.has(normalized)) grouped.set(normalized, { key: normalized, name,
       category: categories.find(([, names]) => names.includes(normalized))?.[0] ?? "其他 / 未分类",
       contexts: [], counts: countContexts([]) });
     grouped.get(normalized)!.contexts.push(context);
   }
-  const skills = [...grouped.values()].map(skill => ({ ...skill, counts: countContexts(skill.contexts) }));
+  const skills = [...grouped.values()].map(skill => ({ ...skill, counts: countContexts(skill.contexts),
+    jobMeasure: skillJobMeasure({ contexts: skill.contexts }) }));
   const contexts = [...skills.flatMap(skill => skill.contexts), ...unclassified];
-  return { skills, unclassified, counts: countContexts(contexts), contextCount: contexts.length };
+  return { skills, unclassified, counts: countContexts(contexts), contextCount: contexts.length,
+    currentReports: [...latest.values()] };
+}
+
+/** Compare presence by job, while each requirement keeps its own verdict and provenance. */
+export function compareJobSkills(skills: PanoramaSkill[], left: string, right: string) {
+  const rows = skills.flatMap(skill => {
+    const current = skill.contexts.filter(context => context.currentForOverview);
+    const a = current.filter(context => context.jobId === left);
+    const b = current.filter(context => context.jobId === right);
+    return left !== right && (a.length || b.length) ? [{ skill, a, b }] : [];
+  });
+  return {
+    shared: rows.filter(row => row.a.length && row.b.length),
+    onlyA: rows.filter(row => !row.b.length),
+    onlyB: rows.filter(row => !row.a.length),
+  };
 }
 
 /** Keep the selected skill while it has a record in the new filter; otherwise move

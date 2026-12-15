@@ -11,8 +11,6 @@ from app.models.analysis import AgentStep
 from app.models.portfolio import ResumeSection
 from app.services import portfolio
 
-pytest_plugins = ("app.tests.test_portfolio_api",)
-
 
 @pytest.fixture
 async def content_tables(app_database):

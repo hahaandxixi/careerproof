@@ -19,7 +19,7 @@ function preview(t) {
   globalThis.document = document;
   const mod = { exports: {} };
   const mocks = {
-    react: { ...React, useId: () => "scenario", useState(initial) {
+    react: { ...React, useId: () => "scenario", useRef: current => ({ current }), useLayoutEffect() {}, useState(initial) {
       const index = cursor++;
       if (!(index in states)) states[index] = initial;
       return [states[index], value => { const next = typeof value === "function" ? value(states[index]) : value; if (!Object.is(next, states[index])) { states[index] = next; dirty = true; } }];
@@ -28,7 +28,7 @@ function preview(t) {
       if (!previous || deps.some((value, i) => !Object.is(value, previous.deps[i]))) pending.push(() => { previous?.cleanup?.(); effects[index] = { deps, cleanup: fn() }; });
     } },
     "react/jsx-runtime": require("react/jsx-runtime"),
-    "next/link": { __esModule: true, default: ({ children, ...props }) => React.createElement("a", props, children) },
+    "./PublicDemoEntryLink": { __esModule: true, default: ({ children, ...props }) => React.createElement("a", { ...props, href: "/demo/heatmap" }, children) },
     "@/lib/heatmap-demo": { HEATMAP_DEMO: [{ dimensions: [
       { requirementId: "r1", title: "实际合成要求", verdict: "supported" },
       { requirementId: "r2", title: "自述", verdict: "claimed_only" },

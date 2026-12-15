@@ -1,9 +1,12 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, errorMessage } from "@/lib/api/client";
 import type { ProjectFileSummary, ProjectFileContent } from "@/lib/api/domain";
+import { displayOriginalFilename } from "@/lib/demo-display-identity.js";
+import { navigateEvidenceFragment } from "@/lib/evidence-anchor";
 import { ErrorNotice } from "./AccessGate";
+import { copyEvidenceText, EVIDENCE_CODE_FILE_PATTERN, renderEvidenceCodeLine } from "./EvidenceSnippet";
 
 export function defaultProjectSource(files: readonly ProjectFileSummary[]) {
   return files.reduce<ProjectFileSummary | undefined>((longest, file) => {
@@ -13,15 +16,78 @@ export function defaultProjectSource(files: readonly ProjectFileSummary[]) {
   }, undefined);
 }
 
+/** The parser only lists indexed text. Keep the report's source-only default separate. */
+export function previewProjectSource(files: readonly ProjectFileSummary[], savedId: string | null) {
+  const readable = files.filter(file => file.sizeBytes > 0);
+  return readable.find(file => file.id === savedId)
+    ?? readable.find(file => /^readme(?:\.md|\.txt)?$/i.test(file.relativePath))
+    ?? readable.find(file => /[\\/]readme(?:\.md|\.txt)?$/i.test(file.relativePath))
+    ?? defaultProjectSource(readable)
+    ?? readable[0];
+}
+
+function lastPreviewFile(key: string) {
+  try { return window.sessionStorage.getItem(key); }
+  catch { return null; } // Storage can be blocked even when the user can read the project.
+}
+
+function ProjectCode({ file, heading: Heading, inReport, focusStart, focusEnd }: {
+  file: ProjectFileContent; heading: "h2" | "h4"; inReport: boolean; focusStart?: number; focusEnd?: number;
+}) {
+  const [copy, setCopy] = useState("");
+  const code = useRef<HTMLPreElement>(null);
+  const path = displayOriginalFilename(file.relativePath);
+  const lines = useMemo(() => {
+    const highlightCode = EVIDENCE_CODE_FILE_PATTERN.test(file.relativePath);
+    return file.content.split("\n").map((line, index) => {
+      const number = index + 1;
+      return renderEvidenceCodeLine(line, number, {
+        highlightCode,
+        id: inReport ? undefined : `source-line-${number}`,
+        focused: focusStart !== undefined && focusEnd !== undefined && number >= focusStart && number <= focusEnd,
+      });
+    });
+  }, [file.content, file.relativePath, focusEnd, focusStart, inReport]);
+
+  useEffect(() => {
+    if (!inReport || !focusStart || !focusEnd) return;
+    const pane = code.current;
+    const first = pane?.querySelector<HTMLElement>('[data-evidence-line="focus"]');
+    if (!pane || !first || !pane.getClientRects().length) return;
+    const line = first.getBoundingClientRect();
+    const rangeHeight = line.height * (focusEnd - focusStart + 1);
+    pane.scrollTop += line.top - pane.getBoundingClientRect().top - Math.max(0, (pane.clientHeight - rangeHeight) / 2);
+    pane.focus({ preventScroll: true });
+    first.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [file, focusStart, focusEnd, inReport]);
+
+  return <div className="fixed-project-source evidence-snippet evidence-reader-dark">
+    <div className="evidence-code-shell">
+      <div className="evidence-code-bar">
+        <Heading className="fixed-project-path">{path}</Heading>
+        <div className="evidence-code-actions">
+          <button type="button" className="btn-quiet" onClick={async () => setCopy(await copyEvidenceText(file.content))}>复制原文</button>
+        </div>
+      </div>
+      <pre ref={code} tabIndex={0} aria-label={`${path} 内容`} className="fixed-project-code evidence-code">
+        <code>{lines}</code>
+      </pre>
+    </div>
+    <span role="status" className="fixed-project-copy-status">{copy}</span>
+  </div>;
+}
+
 export default function ProjectFileReader({
-  id, initialFileId, initialLineStart, initialLineEnd, beforeFiles, inReport = false,
+  id, initialFileId, initialLineStart, initialLineEnd, beforeFiles, inReport = false, onChooseFile, previewOwnerId,
 }: {
   id: string;
   initialFileId?: string;
   initialLineStart?: number;
   initialLineEnd?: number;
-  beforeFiles?: ReactNode;
+  beforeFiles?: ReactNode | ((files: readonly ProjectFileSummary[]) => ReactNode);
   inReport?: boolean;
+  previewOwnerId?: string;
+  onChooseFile?: (id: string) => void;
 }) {
   const [files, setFiles] = useState<ProjectFileSummary[]>([]);
   const [selected, setSelected] = useState<ProjectFileContent | null>(null);
@@ -31,6 +97,7 @@ export default function ProjectFileReader({
   const [fileError, setFileError] = useState("");
   const [revision, setRevision] = useState(0);
   const [fileRequest, setFileRequest] = useState<{ fileId: string; seq: number } | null>(null);
+  const previewKey = !inReport && previewOwnerId ? "careerproof:material-file:" + JSON.stringify([previewOwnerId, id]) : undefined;
 
   useEffect(() => {
     let current = true;
@@ -44,16 +111,30 @@ export default function ProjectFileReader({
     api.listProjectFiles(id).then(value => {
       if (!current) return;
       setFiles(value);
-      const initial = initialFileId && value.some(file => file.id === initialFileId)
-        ? initialFileId : inReport ? defaultProjectSource(value)?.id : undefined;
-      if (initial) selectFile(initial);
+
     }).catch(reason => {
       if (current) setError(errorMessage(reason));
     }).finally(() => {
       if (current) setLoading(false);
     });
     return () => { current = false; };
-  }, [id, initialFileId, inReport, revision]);
+  }, [id, revision]);
+
+  useEffect(() => {
+    if (loading) return;
+    const explicit = files.find(file => file.id === initialFileId);
+    let initial = explicit?.id;
+    if (initialFileId === undefined) {
+      if (inReport) initial = defaultProjectSource(files)?.id;
+      else if (previewKey) initial = previewProjectSource(files, lastPreviewFile(previewKey))?.id;
+    } else if (previewKey && explicit?.sizeBytes === 0) {
+      initial = undefined;
+    }
+    setSelected(null);
+    setFileError("");
+    setFileLoading(initial ?? "");
+    setFileRequest(previous => initial ? { fileId: initial, seq: (previous?.seq ?? 0) + 1 } : null);
+  }, [files, initialFileId, inReport, loading, previewKey]);
 
   function selectFile(fileId: string) {
     setFileRequest(previous => ({ fileId, seq: (previous?.seq ?? 0) + 1 }));
@@ -71,6 +152,18 @@ export default function ProjectFileReader({
         setFileError("文件与当前项目版本不一致。");
         return;
       }
+      if ((inReport || previewKey) && value.id !== fileRequest.fileId) {
+        setFileError("返回的文件与所选文件不一致。");
+        return;
+      }
+      if (previewKey) {
+        if (!value.content.trim()) {
+          setFileError("文件没有可预览的文本。");
+          return;
+        }
+        try { window.sessionStorage.setItem(previewKey, value.id); }
+        catch { /* The preview remains available without tab storage. */ }
+      }
       setSelected(value);
     }).catch(reason => {
       if (current) setFileError(errorMessage(reason));
@@ -78,52 +171,67 @@ export default function ProjectFileReader({
       if (current) setFileLoading("");
     });
     return () => { current = false; };
-  }, [fileRequest, id]);
+  }, [fileRequest, id, inReport, previewKey]);
 
+  const target = files.find(file => file.id === initialFileId);
+  const invalidRange = (inReport || !!previewKey) && !!target && (initialLineStart !== undefined || initialLineEnd !== undefined)
+    && (initialLineStart === undefined || initialLineEnd === undefined
+      || !Number.isSafeInteger(initialLineStart) || !Number.isSafeInteger(initialLineEnd)
+      || initialLineStart < 1 || initialLineEnd < initialLineStart || initialLineEnd > target.lineCount);
   useEffect(() => {
-    if (inReport || selected?.id !== initialFileId || !Number.isInteger(initialLineStart) || (initialLineStart ?? 0) < 1) return;
+    if (inReport || invalidRange || selected?.id !== initialFileId || !Number.isInteger(initialLineStart) || (initialLineStart ?? 0) < 1) return;
     document.getElementById("source-line-" + initialLineStart)?.scrollIntoView({ block: "center" });
-  }, [selected, initialFileId, initialLineStart, inReport]);
+  }, [selected, initialFileId, initialLineStart, inReport, invalidRange]);
 
-  if (error) return <ErrorNotice message={error} retry={() => setRevision(value => value + 1)} />;
-  if (loading) return <p role="status" className="text-sm text-slate-500">加载解析结果…</p>;
+  const reportBack = inReport && <a className="fixed-project-return" href="#report-matching" onClick={event => {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    navigateEvidenceFragment("#report-matching");
+  }}><span aria-hidden="true">←</span> 返回岗位对照</a>;
+  if (error) return <>{reportBack}<ErrorNotice message={error} retry={() => setRevision(value => value + 1)} /></>;
+  if (loading) return <>{reportBack}<p role="status" className="text-sm text-slate-500">加载解析结果…</p></>;
 
   const Heading = inReport ? "h4" : "h2";
+  const missingFile = initialFileId !== undefined && !target;
+  const placeholder = missingFile ? "此版本没有指定文件，可选择其他已解析文件。"
+    : inReport ? "此版本没有可默认打开的源码，可选择其他已解析文件。"
+    : !previewKey ? "选择文件查看静态文本，不执行上传内容。"
+    : target?.sizeBytes === 0 ? "指定文件为空，请选择其他文件。"
+    : files.some(file => file.sizeBytes > 0) ? "正在加载文件…" : "此版本没有可预览的文本文件。";
+
+  const renderedBeforeFiles = typeof beforeFiles === "function" ? beforeFiles(files) : beforeFiles;
 
   return <>
-    {beforeFiles}
-    {!files.length && inReport
-      ? <p className="reading-copy">此版本没有可读源码。</p>
-      : <div className={inReport ? "fixed-project-reader" : "grid gap-4 lg:grid-cols-[280px_minmax(0,1fr)]"}>
-          <section className={inReport ? "min-w-0" : "panel"} aria-label="已解析文件">
+    {reportBack}
+    {renderedBeforeFiles}
+    {!files.length
+      ? inReport ? <p className="reading-copy">此版本没有可读源码。</p>
+        : <p className="panel text-sm text-slate-600">{missingFile ? "此版本没有指定文件。" : "此版本没有已解析的文本文件。"}</p>
+      : <div className="fixed-project-reader">
+          <section className="fixed-project-tree" aria-label="已解析文件">
             <Heading className="font-semibold">已解析文件（{files.length}）</Heading>
-            <ul className={inReport ? "fixed-project-files" : "mt-4 max-h-[65vh] space-y-2 overflow-auto"}>
+            <ul className="fixed-project-files">
               {files.map(file => {
                 const active = fileRequest?.fileId === file.id;
+                const size = file.sizeBytes < 1024 ? `${file.sizeBytes} B` : `${(file.sizeBytes / 1024).toFixed(1)} KB`;
                 return <li key={file.id}>
-                  <button type="button" aria-pressed={active}
-                    className={"w-full rounded-lg p-2 text-left transition " + (inReport ? "text-sm " : "text-xs ") + (active ? "bg-brand-surface text-brand-hover" : "bg-slate-50 hover:bg-slate-100")}
-                    onClick={() => selectFile(file.id)}>
-                    <span className="block break-all font-medium">{file.relativePath}</span>
-                    <span className="mt-1 block text-slate-500">{file.lineCount} 行 · {(file.sizeBytes / 1024).toFixed(1)} KB</span>
+                  <button type="button" aria-pressed={active} className="fixed-project-file"
+                    onClick={() => onChooseFile ? onChooseFile(file.id) : selectFile(file.id)}>
+                    <span className="fixed-project-file-path">{displayOriginalFilename(file.relativePath)}</span>
+                    <span className="fixed-project-file-meta">{file.lineCount} 行 · {size}</span>
                   </button>
                 </li>;
               })}
             </ul>
-            {!files.length && <p className="mt-3 text-sm text-slate-500">暂无已解析文件。</p>}
           </section>
-          <section className={inReport ? "min-w-0" : "panel min-w-0"} aria-label="文件内容">
+          <section className="min-w-0" aria-label="文件内容">
             {fileError && fileRequest && <ErrorNotice message={fileError} retry={() => selectFile(fileRequest.fileId)} />}
-            {fileLoading ? <p role="status" className="text-sm text-slate-500">正在加载文件…</p> : selected ? <>
-              <Heading className="break-all text-sm font-semibold">{selected.relativePath}</Heading>
-              <pre tabIndex={0} aria-label={selected.relativePath + " 内容"} className={inReport ? "fixed-project-code" : "mt-4 max-h-[65vh] overflow-auto rounded-xl bg-slate-50 p-3 text-xs leading-6"}>
-                <code>{selected.content.split("\n").map((line, index) => {
-                  const number = index + 1;
-                  const highlighted = selected.id === initialFileId && Number.isInteger(initialLineStart) && Number.isInteger(initialLineEnd) && number >= (initialLineStart ?? 0) && number <= (initialLineEnd ?? 0);
-                  return <span key={index} id={inReport ? undefined : "source-line-" + number} className={highlighted ? "block rounded bg-amber-100" : "block"}>{String(number).padStart(4) + "  " + line}</span>;
-                })}</code>
-              </pre>
-            </> : !fileError && <p className="text-sm text-slate-500">{inReport ? "此版本没有可默认打开的源码，可选择其他已解析文件。" : "选择文件查看静态文本，不执行上传内容。"}</p>}
+            {invalidRange && selected?.id === initialFileId && <p role="status" className="text-sm text-slate-600">指定行号超出文件范围或无效，已打开原文件。</p>}
+            {fileLoading ? <p role="status" className="text-sm text-slate-500">正在加载文件…</p> : selected
+              ? <ProjectCode key={selected.id} file={selected} heading={Heading} inReport={inReport}
+                  focusStart={!invalidRange && selected.id === initialFileId && Number.isInteger(initialLineStart) ? initialLineStart : undefined}
+                  focusEnd={!invalidRange && selected.id === initialFileId && Number.isInteger(initialLineEnd) ? initialLineEnd : undefined} />
+              : !fileError && <p className="text-sm text-slate-500">{placeholder}</p>}
           </section>
         </div>}
   </>;

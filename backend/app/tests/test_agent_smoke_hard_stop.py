@@ -94,7 +94,7 @@ def test_receipt_checkpoint_failure_stops_real_executor_after_one_post(monkeypat
 
 def test_final_log_write_failure_exits_without_success_summary(tmp_path):
     code = textwrap.dedent("""
-        import json, sys
+        import asyncio, json, sys
         from pathlib import Path
         from decimal import Decimal
         import pytest
@@ -105,13 +105,18 @@ def test_final_log_write_failure_exits_without_success_summary(tmp_path):
         data, calls, holder = setup_batch(patch, root)
         output = root / "unsaved.json"
         fail_receipt_write(patch, output, persistent=True)
-        patch.setattr(smoke, "checked_prices", lambda _: (Decimal(2), Decimal(8)))
         packet_path = root / "packet.json"
         packet_path.write_text(json.dumps(data), encoding="utf-8")
         sys.argv = ["smoke", "--agent", "--live", "--packet", str(packet_path),
                     "--output", str(output), "--prices", str(root / "synthetic-price.json")]
-        try:
+        # The CLI must reject an offline packet before the executor is reached.
+        with pytest.raises(SystemExit) as refused:
             smoke.main()
+        assert refused.value.code == 2 and not calls and not output.exists()
+        # Exercise the write failure separately with the injected in-memory transport.
+        try:
+            report = asyncio.run(smoke.execute_agent(data, output, (Decimal(2), Decimal(8))))
+            print(json.dumps(report))
         finally:
             print(json.dumps({"calls": calls, "stopped": holder["guard"].stopped}))
     """)
@@ -122,6 +127,7 @@ def test_final_log_write_failure_exits_without_success_summary(tmp_path):
         timeout=30,
     )
     assert child.returncode != 0
+    assert b"Offline agent input cannot be used with --live" in child.stderr
     assert b"Agent final report persistence failed" in child.stderr
     assert b"structural_checks_complete" not in child.stdout
     trace = json.loads(child.stdout.decode().splitlines()[-1])

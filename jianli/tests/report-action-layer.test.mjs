@@ -250,7 +250,7 @@ test("saved structured plans retain deliverable, steps and checks without changi
  const r={...report([value],[advice(value,{source:"ai_suggestion",action:value.aiSuggestion})]),evidenceContextVersion:"source-context-v2"};
  const before=JSON.stringify(r); const html=render(r);
  for(const t of ["接口验证记录","运行失败场景","记录响应码与源码版本"]) assert.ok(html.includes(t));
- const order=["提交什么","执行步骤","核对项"].map(label=>html.indexOf(label));
+ const order=["缺少的材料","要交什么","执行步骤","核对方法"].map(label=>html.indexOf(label));
  assert.ok(order[0]>=0 && order[0]<order[1] && order[1]<order[2]);
  assert.equal(JSON.stringify(r),before);
 });
@@ -289,7 +289,9 @@ test("action panel has no duplicate evidence shortcut; the article owns a single
   assert.ok(!html.includes("核对具体证据"));
  }
  const detail=readFileSync(path.join(SRC,"components/ReportDetail.tsx"),"utf8");
- assert.equal(count(detail,"<ReportSourcePanel "),1);
+ const reading=readFileSync(path.join(SRC,"components/ReportRequirementReading.tsx"),"utf8");
+ assert.equal(count(detail,"<ReportRequirementReading "),1);
+ assert.equal(count(reading,"<ReportSourcePanel "),1);
  assert.ok(!detail.includes("查看 {item.evidenceList.length} 条来源证据"));
  const entry=item("source","supported",{evidenceList:[{citationId:"S1",filePath:"app.py",lineStart:4,lineEnd:5,snippet:"saved-source",contextComplete:true}]});
  const html=renderToStaticMarkup(React.createElement(SourcePanel,{report:report([entry]),item:entry}));

@@ -1,0 +1,60 @@
+/* The workbench rail keeps the employer reply as the only filled action. */
+
+.replyCard:global(.workbench-card) {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+}
+
+.direction {
+  color: var(--ink-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.priority:global(.job-workspace-action) {
+  align-items: center;
+  gap: 6px 16px;
+  padding: 14px 16px;
+  border: 1px solid var(--ink-line);
+  border-inline-start: 3px solid var(--ink-nav);
+  border-radius: 8px;
+  background: var(--paper-bg);
+  color: var(--ink-primary);
+}
+
+.priority strong, .priority > p {
+  display: block;
+  font-size: 17px;
+  font-weight: 650;
+}
+
+.priority div p { color: var(--ink-muted); }
+
+.cta:global(.btn) {
+  flex: none;
+  background: var(--ink-nav);
+  color: var(--paper-bg);
+}
+
+.cta:global(.btn):hover:not(:disabled) { background: var(--header-bg); }
+
+.history:global(.job-workspace-action) {
+  padding-block: 8px;
+  border: 0;
+  border-block-end: 1px solid var(--ink-line);
+  border-radius: 0;
+  background: transparent;
+}
+
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--ink-line);
+  color: var(--ink-muted);
+  font-size: 13px;
+}

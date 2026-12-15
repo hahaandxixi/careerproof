@@ -1,8 +1,9 @@
-// Verified existing fixture identities only. Never infer example status from names.
+// Historical fixture aliases take precedence over the seeded display names.
 const identities = [
   { userId: "03766867-2df3-442a-8434-296275ee7545", displayName: "林同学" },
   { userId: "2f182cd4-31c1-49aa-8c38-5bb922476ab8", displayName: "唐同学" },
   { userId: "568df462-33af-4824-9ebd-11a9b2760e0a", displayName: "云栈科技" },
+  { userId: "4fe755da-a513-40b9-89e4-b271cec00eb8", displayName: "许同学" },
   {
     "userId": "3e1e80a0-c7e0-4203-9aa9-f770b7ba3fe3",
     "displayName": "陈同学"
@@ -24,6 +25,10 @@ const identities = [
 // Display-only aliases for verified technical fixtures. Stored titles, employers,
 // report text and diagnostic records stay untouched; example disclosure remains.
 const jobAliases = new Map([
+  ["80be904d-28a1-42e2-afa6-4d60858c0345", {
+    title: "Python 后端开发实习生", companyName: "云栈科技",
+    description: "参与课程任务 API 的开发与测试，重视可验证的项目证据。",
+  }],
   ["1233f1e2-169f-4ea5-a5a0-542fa940e897", {
     title: "材料核查实习生", companyName: "云栈科技", description: undefined,
     boundaryFixture: true,
@@ -76,32 +81,102 @@ export function demoJobAlias(id) {
 
 const scenarioCompany = "职证场景实验室（虚构）";
 const scenarioCompanyName = "青禾科技";
-const scenarioOrganizationId = "4d659934-55ec-42f7-a08c-3c26ba44a7f1";
-const scenarioJobIds = new Set([
-  "8af9efe0-2cfa-4a8d-b480-e8cc54a23e87",
-  "7cb8c8cb-0d07-4633-954f-1889b4040dd5",
-  "5c57739e-bb61-498b-ae4b-5664f9e067a2",
-  "9e2ffbba-0bdd-4073-9250-1fa097f19e9f",
-  "0baea00e-e0eb-422a-bb43-3907d9a8a72a",
+const verificationOrganization = "核验界面专项组织";
+const organizationAliases = new Map([
+  [scenarioCompany, scenarioCompanyName],
+  ["CareerProof 合成演示企业", "云栈科技"],
+  ["合成演示企业", "云栈科技"],
+  ["AI验收合成企业", "云栈科技"],
+  ["验收企业（合成）", "云栈科技"],
+  ["演示企业", "云栈科技"],
+  [verificationOrganization, "云栈科技"],
+]);
+const personAliases = new Map([
+  ["演示招聘负责人", "沈若岚"],
+  ["投递点击验收学生", "周予安"],
+]);
+const seededCandidatePrefix = /^演示学生/;
+const seededCandidateName = "林知远";
+// Whole-value aliases only; these never rewrite occurrences inside body text.
+const exactIdentityAliases = new Map([
+  ["合成求职人", "林知远"],
+  ["合成岗位方", "陈静宜"],
+  ["离线合成数据工作室", "数据工作室"],
+]);
+const fixtureMarkers = /[（(](?:合成演示|合成验收|离线合成|合成示例|合成|演示)[）)]/g;
+const bareFixtureMarkers = /合成演示|合成验收|离线合成(?=$|[\s/\\\-_.。])|合成示例/g;
+const fixtureEnterprise = /^(?:核验界面专项|补证闭环).*enterprise/i;
+const fixtureStudent = [[/^核验界面专项.*student/i, "陈同学"], [/^补证闭环.*student/i, "许同学"]];
+const legacyProjectName = /^(?:历史验收项目 \d{8}|视觉(?:与代码组合)?合成验收 \d{8}|Function Calling 合成项目 ?\d{8}|AI完整报告合成项目 ?\d{8}|浏览器(?:全链路|完整链路)(?:合成)?项目[- ]?\d{8}|历史完整报告 |合成视觉并发 |开源归属回归[:：])/u;
+const comparedFixtureTitles = new Map([
+  ["f05872f3-1b5f-4bb3-bfcd-9629d170b471", ["数据工程实习生 · 本地合成验收", "本地合成验收"]],
+  ["6c8ad563-ebf8-427c-b4a3-82905f37dbd0", ["数据工程实习生 · 合成流程验收", "合成流程验收"]],
+  ["72e49e95-4f27-4412-ac94-f1675a5f8970", ["Django 后端开发 · 本地验收", "本地验收"]],
 ]);
 
+function stripDemoTitleMarkers(text) {
+  if (text == null) return text;
+  const clean = text.replace(fixtureMarkers, "").replace(/(?:（合成验证）|\(合成验证\))\s*$/u, "");
+  return clean === text ? text : clean.replace(/[ \t]{2,}/g, " ").trim();
+}
+
+export const sampleProjectDescription = "公开样例作品，未执行，不代表本人贡献。";
+const legacySampleProjectDescription = "合成静态测试作品，未执行，不代表本人贡献。";
+
+export function isSampleProjectDescription(description) {
+  return description === sampleProjectDescription || description === legacySampleProjectDescription;
+}
+
+export function displayFixtureText(text) {
+  if (text == null) return text;
+  for (const [name, replacement] of [...organizationAliases, ...personAliases]) {
+    text = text.replaceAll(name, replacement);
+  }
+  const clean = stripDemoTitleMarkers(text
+    .replace(/(?:本岗位和企业均为本地)?合成演示数据。/g, "")
+    .replaceAll("合成示例岗位，不是真实招聘。", "公开体验岗位，不是真实招聘。")
+    .replaceAll("合成静态测试作品", "公开样例作品")
+    .replaceAll("演示学生", seededCandidateName));
+  const withoutBareMarkers = clean.replace(bareFixtureMarkers, "");
+  return withoutBareMarkers === clean ? clean : withoutBareMarkers.replace(/[ \t]{2,}/g, " ").trim();
+}
+
+export function isHistoricalProjectName(name) {
+  return legacyProjectName.test(name);
+}
+
+/** Prefer the recorded title aliases before removing any remaining fixture markers. */
+export function displayCareerComparisonText(text, jobs) {
+  if (text == null) return text;
+  for (const { jobId } of jobs) {
+    const names = comparedFixtureTitles.get(jobId);
+    const alias = demoJobAlias(jobId);
+    if (names && alias) text = text.replaceAll(names[0], alias.title).replaceAll(`“${names[1]}”`, `“${alias.title}”`);
+  }
+  return displayFixtureText(text.replaceAll("本地合成验收", "本地验收"));
+}
+
 export function displayJobCompany(name, jobId) {
-  return jobAliases.get(jobId)?.companyName
-    ?? (scenarioJobIds.has(jobId) && name === scenarioCompany ? scenarioCompanyName : name);
+  return jobAliases.get(jobId)?.companyName ?? displayOrganizationName(name);
 }
 
 export function displayOrganizationName(name, id) {
   if (id === "015bf297-5cf8-46d1-94bb-cc1cb0e12a60" && name === "验收企业（合成）") return "云栈科技";
-  return id === scenarioOrganizationId && name === scenarioCompany ? scenarioCompanyName : name;
+  if (id === "4d659934-55ec-42f7-a08c-3c26ba44a7f1" && name === scenarioCompany) return scenarioCompanyName;
+  const clean = stripDemoTitleMarkers(name);
+  if (clean?.startsWith(verificationOrganization) || fixtureEnterprise.test(clean) || (clean === "验收企业" && clean !== name)) return "云栈科技";
+  return exactIdentityAliases.get(name) ?? organizationAliases.get(name) ?? organizationAliases.get(clean) ?? displayFixtureText(clean);
 }
 
 export function experienceJobCopy(job) {
-  if (!job.isDemo || !scenarioJobIds.has(job.id) || job.companyName !== scenarioCompany) return job;
-  return {
-    ...job,
-    companyName: scenarioCompanyName,
-    description: job.description.replace(/(?:此为原创体验岗位，不是真实招聘。|合成示例岗位，不是真实招聘。|此为职证体验岗位。)$/, ""),
-  };
+  const companyName = displayJobCompany(job.companyName, job.id);
+  let description = demoJobAlias(job.id)?.description ?? job.description;
+  if (job.isDemo && job.companyName === scenarioCompany) {
+    description = description.replace(/(?:此为原创体验岗位，不是真实招聘。|合成示例岗位，不是真实招聘。|此为职证体验岗位。)$/, "").trimEnd();
+  }
+  description = displayFixtureText(description);
+  if (description !== job.description) description = description.trimEnd();
+  return companyName === job.companyName && description === job.description ? job : { ...job, companyName, description };
 }
 
 /** Explicit historical boundary fixture; never used as a default/demo job. */
@@ -110,11 +185,69 @@ export function boundaryFixtureJob(id) {
 }
 
 export function displayJobTitle(title, id) {
-  return jobAliases.get(id)?.title ?? title;
+  return jobAliases.get(id)?.title ?? displayFixtureText(title);
 }
 
+// Verified library cases, mirroring app/demo/samples.json (resume, project).
+// A stored title is a fixture label only when it repeats a case code together
+// with that case's own resume or project name; other titles stay as authored.
+const caseNames = [
+  ["CP01", "Python 后端", "任务管理 API"],
+  ["CP02", "前端开发", "任务列表页面"],
+  ["CP03", "软件测试", "任务接口测试"],
+  ["CP04", "数据分析", "活动漏斗分析"],
+  ["CP05", "产品助理", "校园失物登记方案"],
+  ["CP06", "用户运营", "七日读书活动方案"],
+  ["CP07", "自动化运维", "服务健康检查"],
+  ["CP08", "数据库 DBA", "任务数据库管理"],
+  ["CP09", "数据工程", "CSV 入库管道"],
+];
+const caseNameKinds = new Map(caseNames.flatMap(([caseId, resume, project]) => [
+  [`${caseId}|${resume}`, "resume"], [`${caseId}|${project}`, "project"],
+]));
+const caseLabel = /^(CP\d{2})\s*[|｜]\s*([^|｜]+?)(?:\s*[|｜]\s*.*)?$/;
+// Only the case label's own role/project segment is shown. A parenthetical
+// walkthrough or test marker on that segment is a fixture suffix, not a name.
+const caseNameSuffix = /(?:[（(](?:视频演示|视频讲解|视频走查|测试项目|测试简历|测试)[）)]|(?:视频演示|视频讲解|视频走查))\s*$/u;
+
+function caseRoleName(name) {
+  return name.replace(caseNameSuffix, "").replace(/\s+/g, " ").trim();
+}
+
+/** Display name of a verified library case label, or undefined for any other title. */
+export function demoCaseMaterialTitle(title) {
+  if (!title) return undefined;
+  const match = caseLabel.exec(title);
+  if (!match) return undefined;
+  const [, caseId, rawName] = match;
+  const name = caseRoleName(rawName);
+  const kind = caseNameKinds.get(`${caseId}|${name}`);
+  if (!kind) return undefined;
+  return kind === "project" ? name : `${seededCandidateName} · ${name}简历`;
+}
+
+export const demoCaseNames = caseNames.map(([caseId, resume, project]) => ({ caseId, resume, project }));
+
 export function displayMaterialTitle(title, id) {
-  return materialAliases.get(id) ?? title;
+  return materialAliases.get(id) ?? demoCaseMaterialTitle(title) ?? displayFixtureText(title);
+}
+
+function displayFilenameSegment(segment) {
+  const clean = displayFixtureText(segment);
+  if (clean === segment) return segment;
+
+  const name = clean
+    .replace(/([-_])(?:[ \t]*[-_])+/g, "$1")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/^[-_ \t]+|[-_ \t]+(?=\.|$)/g, "");
+  return !name || (name.startsWith(".") && !segment.trimStart().startsWith("."))
+    ? `示例材料${name}`
+    : name;
+}
+
+export function displayOriginalFilename(filename) {
+  if (filename == null) return filename;
+  return filename.split(/([\\/])/).map(displayFilenameSegment).join("");
 }
 
 /** Suppress fixture filenames only for these verified historical versions. */
@@ -124,7 +257,11 @@ export function hideOriginalResumeFilename(versionId) {
 
 export function displayIdentity(originalName, identityId) {
   const known = identityId && identities.find(item => item.userId === identityId);
-  return { name: known ? known.displayName : originalName, originalName, isExample: Boolean(known) };
+  const clean = stripDemoTitleMarkers(originalName);
+  const name = known?.displayName ?? (seededCandidatePrefix.test(clean) ? seededCandidateName : undefined)
+    ?? personAliases.get(clean) ?? fixtureStudent.find(([pattern]) => pattern.test(clean))?.[1]
+    ?? displayOrganizationName(originalName);
+  return { name, originalName, isExample: Boolean(known) || name !== originalName };
 }
 
 export function identityLabel(originalName, identityId) {

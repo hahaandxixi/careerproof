@@ -22,15 +22,17 @@ from app.models.portfolio import (
 from app.schemas.analysis import MaterialSelection
 from app.tools.code_analyzer import FrozenRetrievalSource, ProjectFileSnapshot
 from app.tools.evidence_context import enrich_evidence
-from app.tools.matcher import RequirementInput, match_candidate
+from app.tools.matcher import MatchResult, RequirementInput, check_requirement, match_candidate
 from app.tools.resume_parser import mask_resume_text, parse_resume
 from app.tools.semantic_retrieval import (
-    VERSION as SEMANTIC_VERSION,
-)
-from app.tools.semantic_retrieval import (
-    has_document_windows,
+    MAX_REQUIREMENTS,
+    document_windows,
     load_local_model,
     retrieve_semantic_candidates,
+    semantic_requirements,
+)
+from app.tools.semantic_retrieval import (
+    VERSION as SEMANTIC_VERSION,
 )
 from app.tools.storage import LocalStorage
 
@@ -43,7 +45,8 @@ class MatchMaterials:
 
 
 async def resolve_materials(
-    session: AsyncSession, request: MaterialSelection, user: User
+    session: AsyncSession, request: MaterialSelection, user: User,
+    *, skip_unready_projects: bool = False,
 ) -> MatchMaterials:
     if user.role != UserRole.STUDENT:
         raise AppError("请使用学生账号分析自己的材料", code=4037, status_code=403)
@@ -79,53 +82,79 @@ async def resolve_materials(
             "contentHash": version.content_hash,
         }
     ]
-    if len(set(request.project_version_ids)) != len(request.project_version_ids):
+    project_version_ids = request.project_version_ids
+    if len(set(project_version_ids)) != len(project_version_ids):
         raise AppError("请勿重复选择同一项目版本", code=4220, status_code=422)
     files = []
-    for version_id in request.project_version_ids:
-        row = (
-            await session.execute(
-                select(ProjectVersion, Project)
-                .join(Project, Project.id == ProjectVersion.project_id)
-                .where(ProjectVersion.id == version_id, Project.student_id == student.id)
-            )
-        ).first()
-        if not row:
-            raise AppError("项目版本不存在或无权访问", code=4043, status_code=404)
-        project_version, project = row
-        if project_version.analysis_status != "completed":
-            raise AppError("所选项目尚未完成解析", code=4095, status_code=409)
-        snapshots.append(
-            {
-                "kind": "project",
-                "id": str(version_id),
-                "title": project.name,
-                "versionNumber": project_version.version_number,
-                "contentHash": project_version.content_hash,
-                "materialRole": project_version.material_role,
-            }
+    if project_version_ids:
+        rows = await session.execute(
+            select(ProjectVersion, Project.name)
+            .join(Project, Project.id == ProjectVersion.project_id)
+            .where(ProjectVersion.id.in_(project_version_ids), Project.student_id == student.id)
         )
-        records = await session.scalars(
-            select(ProjectFile)
-            .where(ProjectFile.project_version_id == version_id)
-            .order_by(ProjectFile.relative_path)
-        )
-        for record in records:
-            files.append(
+        versions = {version.id: (version, title) for version, title in rows}
+        # Preserve the first error in selection order and validate before reading any files.
+        ready_ids = []
+        for version_id in project_version_ids:
+            row = versions.get(version_id)
+            if not row:
+                raise AppError("项目版本不存在或无权访问", code=4043, status_code=404)
+            project_version, title = row
+            if project_version.analysis_status != "completed":
+                if skip_unready_projects:
+                    continue
+                raise AppError("所选项目尚未完成解析", code=4095, status_code=409)
+            ready_ids.append(version_id)
+            snapshots.append(
                 {
-                    "id": str(record.id),
-                    "versionId": str(version_id),
+                    "kind": "project",
+                    "id": str(version_id),
+                    "title": title,
                     "versionNumber": project_version.version_number,
+                    "contentHash": project_version.content_hash,
                     "materialRole": project_version.material_role,
-                    "sourceModality": "image" if Path(
-                        project_version.original_filename or ""
-                    ).suffix.lower() in {".png", ".jpg", ".jpeg", ".webp", ".bmp"} else "text",
-                    "path": f"{version_id}/{record.relative_path}",
-                    "storageKey": record.storage_key,
-                    "hash": record.content_hash,
-                    "size": record.size_bytes,
                 }
             )
+
+        records = await session.execute(
+            select(
+                ProjectFile.project_version_id,
+                ProjectFile.id,
+                ProjectFile.relative_path,
+                ProjectFile.storage_key,
+                ProjectFile.content_hash,
+                ProjectFile.size_bytes,
+            )
+            .join(ProjectVersion, ProjectVersion.id == ProjectFile.project_version_id)
+            .join(Project, Project.id == ProjectVersion.project_id)
+            .where(
+                ProjectFile.project_version_id.in_(ready_ids),
+                Project.student_id == student.id,
+            )
+            .order_by(ProjectFile.project_version_id, ProjectFile.relative_path)
+        )
+        files_by_version = {version_id: [] for version_id in ready_ids}
+        for record in records:
+            files_by_version[record.project_version_id].append(record)
+
+        for version_id in ready_ids:
+            project_version, _ = versions[version_id]
+            suffix = Path(project_version.original_filename or "").suffix.lower()
+            modality = "image" if suffix in {".png", ".jpg", ".jpeg", ".webp", ".bmp"} else "text"
+            for record in files_by_version[version_id]:
+                files.append(
+                    {
+                        "id": str(record.id),
+                        "versionId": str(version_id),
+                        "versionNumber": project_version.version_number,
+                        "materialRole": project_version.material_role,
+                        "sourceModality": modality,
+                        "path": f"{version_id}/{record.relative_path}",
+                        "storageKey": record.storage_key,
+                        "hash": record.content_hash,
+                        "size": record.size_bytes,
+                    }
+                )
     if len(files) > 4000 or sum(file["size"] for file in files) > settings.max_extracted_bytes:
         raise AppError("选中材料过多，请减少项目数量后重试", code=4023, status_code=413)
     if len(resume_text) > settings.max_document_characters:
@@ -138,24 +167,65 @@ def analyze_materials(
     materials: MatchMaterials,
     base: Path,
     enable_semantic: bool = True,
-):
+) -> MatchResult:
     """Runs trusted static analysis in the killable worker; never runs uploaded code."""
     storage = LocalStorage(base)
+    snapshots = [_read_project_file(storage, file) for file in materials.files]
+    return _analyze_snapshots(requirements, materials, snapshots, enable_semantic)
+
+
+def _read_project_file(
+    storage: LocalStorage, file: dict, *, errors: str = "replace",
+) -> ProjectFileSnapshot:
+    content = storage.resolve(file["storageKey"]).read_bytes()
+    if hashlib.sha256(content).hexdigest() != file["hash"]:
+        raise AppError("项目文件与上传版本不一致，请重新上传", code=4096)
+    return ProjectFileSnapshot(file["path"], content.decode("utf-8", errors=errors))
+
+
+def analyze_recommendation_materials(
+    requirements: list[RequirementInput], materials: MatchMaterials, base: Path,
+) -> tuple[MatchResult, list[dict]]:
+    storage = LocalStorage(base)
+    version_by_path = {file["path"]: file["versionId"] for file in materials.files}
+    with_files = set(version_by_path.values())
+    skipped = {
+        item["id"] for item in materials.snapshots
+        if item["kind"] == "project" and item["id"] not in with_files
+    }
     snapshots = []
-    version_by_path: dict[str, str] = {}
+    for file in materials.files:
+        version_id = file["versionId"]
+        if version_id in skipped:
+            continue
+        try:
+            snapshots.append(_read_project_file(storage, file, errors="strict"))
+        except (OSError, ValueError, AppError):
+            # A version is one fixed input, including any source attribution files.
+            skipped.add(version_id)
+    usable = MatchMaterials(
+        materials.resume_text,
+        [file for file in materials.files if file["versionId"] not in skipped],
+        [item for item in materials.snapshots if item["id"] not in skipped],
+    )
+    result = _analyze_snapshots(
+        requirements, usable,
+        [file for file in snapshots if version_by_path[file.path] not in skipped],
+        enable_semantic=False,
+    )
+    return result, usable.snapshots
+
+
+def _analyze_snapshots(
+    requirements: list[RequirementInput], materials: MatchMaterials,
+    snapshots: list[ProjectFileSnapshot], enable_semantic: bool,
+) -> MatchResult:
+    version_by_path = {file["path"]: str(file.get("versionId", "")) for file in materials.files}
     declared_reference_versions = {
         str(file.get("versionId", ""))
         for file in materials.files
         if file.get("materialRole") == "reference"
     }
-    for file in materials.files:
-        content = storage.resolve(file["storageKey"]).read_bytes()
-        if hashlib.sha256(content).hexdigest() != file["hash"]:
-            raise AppError("项目文件与上传版本不一致，请重新上传", code=4096)
-        snapshots.append(
-            ProjectFileSnapshot(file["path"], content.decode("utf-8", errors="replace"))
-        )
-        version_by_path[file["path"]] = str(file.get("versionId", ""))
     reference_versions = declared_reference_versions | {
         version_by_path[file.path]
         for file in snapshots
@@ -177,15 +247,25 @@ def analyze_materials(
     claims = parse_resume(mask_resume_text(materials.resume_text))
     semantic = None
     semantic_step = None
-    if (
-        enable_semantic
-        and settings.semantic_retrieval_enabled
-        and has_document_windows(portfolio_snapshots)
-    ):
+    rule_evidence = None
+    # Slice the bounded documents once and hand the same windows to retrieval.
+    document_slices = (
+        document_windows(portfolio_snapshots)
+        if enable_semantic and settings.semantic_retrieval_enabled
+        else []
+    )
+    if document_slices:
+        if len(requirements) > MAX_REQUIREMENTS:
+            rule_evidence = {
+                req.id: check_requirement(req, portfolio_snapshots) for req in requirements
+            }
+        selected = semantic_requirements(requirements, portfolio_snapshots, rule_evidence)
+        searched = {req.id for req in selected}
+        skipped = [str(req.id) for req in requirements if req.id not in searched]
         try:
             model = load_local_model(settings.semantic_model_cache_dir)
             semantic, window_count = retrieve_semantic_candidates(
-                requirements, portfolio_snapshots, model
+                selected, portfolio_snapshots, model, windows=document_slices
             )
             semantic_step = {
                 "name": "本地语义文档检索",
@@ -193,6 +273,10 @@ def analyze_materials(
                 "status": "active",
                 "windowCount": window_count,
                 "candidateCount": sum(len(hits) for hits in semantic.values()),
+                "semanticRequirementLimit": MAX_REQUIREMENTS,
+                "searchedRequirementIds": [str(req.id) for req in selected],
+                "skippedRequirementIds": skipped,
+                "skipReason": "requirement_limit" if skipped else None,
                 "changesRuleScore": False,
                 "semanticEmbedding": True,
             }
@@ -203,6 +287,10 @@ def analyze_materials(
                 "engine": SEMANTIC_VERSION,
                 "status": "unavailable",
                 "candidateCount": 0,
+                "semanticRequirementLimit": MAX_REQUIREMENTS,
+                "searchedRequirementIds": [],
+                "skippedRequirementIds": [str(req.id) for req in requirements],
+                "skipReason": "unavailable",
                 "changesRuleScore": False,
                 "semanticEmbedding": False,
             }
@@ -212,6 +300,7 @@ def analyze_materials(
         portfolio_snapshots,
         semantic_candidates=semantic,
         reference_files=reference_snapshots,
+        rule_evidence=rule_evidence,
     )
     if image_versions:
         result = replace(result, retrieval_steps=[*result.retrieval_steps, {
@@ -246,6 +335,7 @@ def analyze_materials(
             result,
             grounding_error=True,
             retrieval_steps=[
+                *result.retrieval_steps,
                 {
                     "name": "补取并核对证据上下文",
                     "sourceExact": False,

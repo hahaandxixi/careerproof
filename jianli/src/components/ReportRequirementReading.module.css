@@ -1,0 +1,116 @@
+.reading {
+  min-width: 0;
+}
+
+.reading .heading :global(.requirement-original) {
+  margin-block-start: 4px;
+  padding-inline-start: 0;
+  border-inline-start: 0;
+}
+
+.weight {
+  margin: 0 0 .5rem;
+  color: var(--ink-muted);
+  font-size: .8125rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.reading > :global(.requirement-document) {
+  margin-block-start: 12px;
+  gap: 10px;
+}
+
+:global(.requirement-reading-panel) .reading :global(.requirement-document) > :global(.requirement-reading-copy) {
+  padding-inline-start: 0;
+  border-inline-start: 0;
+}
+
+.reading :global(.report-source-panel:has(.report-source-reader)) {
+  padding-inline-start: 0;
+  border-inline-start: 0;
+}
+
+.reading .title {
+  display: block;
+  margin-bottom: .875rem;
+  color: var(--ink-primary);
+  font-family: var(--font-display);
+  font-size: clamp(1.375rem, 2vw, 1.625rem);
+  font-weight: 700;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.status {
+  color: var(--ink-secondary);
+  font-size: inherit;
+  font-weight: 600;
+}
+.status[data-supported="true"] { color: var(--sem-verified-fg); }
+
+.reading :global(.report-reading-layout) {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  min-width: 0;
+}
+.reading :global(.report-reading-layout > summary) {
+  width: fit-content;
+  max-width: 100%;
+  padding: .25rem 0;
+  color: var(--ink-secondary);
+  font-size: .875rem;
+  cursor: pointer;
+}
+.reading :global(.report-reading-layout .workbench-mobile-switch) { position: static; }
+
+/* Keep the saved explanation and original excerpt in one reading flow until the
+   reader opens the existing split / single-pane controls. */
+:global(.report-desk .requirement-reading-panel) .reading :global(.requirement-document[data-continuous]) {
+  display: flex;
+  flex-direction: column;
+  gap: .5rem;
+  margin-top: .375rem;
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+:global(.report-desk) .reading :global(.requirement-document[data-continuous]) > :global(.requirement-reading-copy),
+:global(.report-desk) .reading :global(.requirement-document[data-continuous]) > :global(.requirement-source-context) {
+  position: static;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+:global(.requirement-reading-panel) .reading :global(.requirement-document[data-continuous] .report-source-reader) {
+  max-height: none;
+  border: 0;
+  background: transparent;
+}
+.reading :global([data-continuous] .source-reader-heading),
+.reading :global([data-continuous] .source-reader-details) {
+  padding: .5rem 0;
+  border: 0;
+  background: transparent;
+}
+.reading :global([data-continuous] .source-reader-heading) { border-top: 1px solid var(--ink-line); }
+.reading :global([data-continuous] .source-reader-heading > div) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .125rem .625rem;
+}
+.reading :global([data-continuous] .source-reader-heading h4) { font-size: 1rem; }
+.reading :global([data-continuous] .source-reader-heading p),
+.reading :global([data-continuous] .source-reader-heading details) { margin: 0; }
+.reading :global([data-continuous] .source-reader-limit) { flex-basis: 100%; }
+.reading :global([data-continuous] .source-reader-code .evidence-code) { background: var(--source-paper); }
+
+@media (max-width: 639px) {
+  .reading :global(.report-reading-layout) { order: 4; }
+  .reading :global([data-continuous] .source-reader-heading) { gap: .25rem .5rem; padding-block: .375rem; }
+  .reading :global([data-continuous] .source-reader-code .evidence-code-bar) { padding-block: .125rem; }
+  .reading :global([data-continuous] .source-reader-code .evidence-code) { padding-block-start: .375rem; }
+}

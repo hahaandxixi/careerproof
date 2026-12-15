@@ -104,7 +104,9 @@ class PortfolioService:
         student = await self._student(current_user)
         resumes = await self.portfolios.list_resumes(student.id, include_archived)
         versions: dict[UUID, list[MaterialVersionView]] = {}
-        for version, task in await self.portfolios.resume_versions(student.id):
+        selected_ids = (resume.id for resume in resumes)
+        rows = await self.portfolios.resume_versions(student.id, selected_ids)
+        for version, task in rows:
             versions.setdefault(version.resume_id, []).append(self._version_view(version, task))
         return [
             ResumeHistoryView(
@@ -123,7 +125,9 @@ class PortfolioService:
         student = await self._student(current_user)
         projects = await self.portfolios.list_projects(student.id, include_archived)
         versions: dict[UUID, list[MaterialVersionView]] = {}
-        for version, task in await self.portfolios.project_versions(student.id):
+        selected_ids = (project.id for project in projects)
+        rows = await self.portfolios.project_versions(student.id, selected_ids)
+        for version, task in rows:
             versions.setdefault(version.project_id, []).append(self._version_view(version, task))
         return [
             ProjectHistoryView(
@@ -176,7 +180,7 @@ class PortfolioService:
             raise AppError("简历不存在或无权访问", code=4045, status_code=404)
         return [
             self._version_view(version, task)
-            for version, task in await self.portfolios.resume_versions(student.id, resume_id)
+            for version, task in await self.portfolios.resume_versions(student.id, (resume_id,))
         ]
 
     async def list_project_versions(
@@ -187,7 +191,7 @@ class PortfolioService:
             raise AppError("项目不存在或无权访问", code=4043, status_code=404)
         return [
             self._version_view(version, task)
-            for version, task in await self.portfolios.project_versions(student.id, project_id)
+            for version, task in await self.portfolios.project_versions(student.id, (project_id,))
         ]
 
     async def create_resume_upload(
@@ -316,11 +320,10 @@ class PortfolioService:
         self, version_id: UUID, current_user: User
     ) -> list[ProjectFileView]:
         student = await self._student(current_user)
-        if not await self.portfolios.owned_project_version(version_id, student.id):
+        files = await self.portfolios.owned_project_files(version_id, student.id)
+        if files is None:
             raise AppError("项目版本不存在或无权访问", code=4043, status_code=404)
-        return [
-            ProjectFileView.model_validate(item) for item in await self.portfolios.files(version_id)
-        ]
+        return [ProjectFileView.model_validate(item) for item in files]
 
     async def preview_project_file(self, file_id: UUID, current_user: User) -> ProjectFilePreview:
         student = await self._student(current_user)
@@ -330,7 +333,7 @@ class PortfolioService:
         try:
             content = await asyncio.to_thread(self.storage.resolve(file.storage_key).read_bytes)
         except (OSError, ValueError) as exc:
-            raise AppError("文件暂不可用，请重新上传材料", code=4046, status_code=404) from exc
+            raise AppError("文件暂不可用。", code=4046, status_code=404) from exc
         return ProjectFilePreview(
             id=file.id,
             relative_path=file.relative_path,

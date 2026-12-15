@@ -1,3 +1,4 @@
+import logging
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -5,6 +6,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from app.core.request_context import get_request_id
+
+logger = logging.getLogger(__name__)
 
 
 class AppError(Exception):
@@ -51,4 +54,14 @@ def install_exception_handlers(app: FastAPI) -> None:
         return JSONResponse(
             status_code=422,
             content=error_body(4220, "请求参数校验失败", details),
+        )
+
+    @app.exception_handler(Exception)
+    async def handle_unexpected_error(_request: Request, exc: Exception) -> JSONResponse:
+        # Only the exception class is safe: messages can embed SQL parameters,
+        # credentials or uploaded content. Callers receive the standard envelope.
+        logger.error("Unhandled exception: %s", type(exc).__name__)
+        return JSONResponse(
+            status_code=500,
+            content=error_body(5000, "服务器内部错误，请稍后重试"),
         )

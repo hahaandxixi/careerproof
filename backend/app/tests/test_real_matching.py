@@ -1,4 +1,4 @@
-﻿"""Exercise the persisted upload-to-report workflow without the production database.
+"""Exercise the persisted upload-to-report workflow without the production database.
 
 The fixture uses temporary SQLite by default or a unique disposable PostgreSQL
 schema when CAREERPROOF_TEST_DATABASE_URL is explicitly configured. Parsers still
@@ -20,10 +20,13 @@ from sqlalchemy import event, select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.agents.contracts import (
+    AIRating,
     AIRequirementAnalysis,
+    CriterionDecision,
     EvidenceAnalysis,
     EvidenceTaskPlan,
     ModelUsage,
+    validate_grounded_analysis,
 )
 from app.agents.evidence_workflow import EvidenceWorkflowOutcome, build_evidence_contexts
 from app.agents.provider import DeepSeekProvider
@@ -47,6 +50,7 @@ from app.services import analysis as analysis_service
 from app.services import portfolio as portfolio_service
 from app.tests.budget_fixture_helpers import activate_owned_test_budget
 from app.tests.test_jobs_api import organization, register
+from app.tools.storage import LocalStorage
 
 
 @pytest.fixture
@@ -153,7 +157,9 @@ async def create_job(owner, *, category="software", skills=("Python",)):
     return response.json()["data"]
 
 
-async def upload_materials(student, *, document: str | None = None):
+async def upload_materials(
+    student, *, document: str | None = None, source_zip: bytes | None = None,
+):
     response = await student.post(
         "/api/v1/resumes",
         data={"title": "本人简历"},
@@ -175,7 +181,11 @@ async def upload_materials(student, *, document: str | None = None):
     file = (
         ("campaign.txt", document.encode(), "text/plain")
         if document is not None
-        else ("source.zip", source_archive(), "application/zip")
+        else (
+            "source.zip",
+            source_zip if source_zip is not None else source_archive(),
+            "application/zip",
+        )
     )
     response = await student.post(
         f"/api/v1/projects/{project['id']}/versions",
@@ -278,9 +288,9 @@ async def test_real_report_survives_login_and_preserves_sources_and_snapshots(ma
         assert report["jobTitle"] == "原始岗位标题"
         assert 0 < report["overallScore"] < 100
         assert all(item["aiConfidence"] is None for item in report["items"])
-        assert all(item["formulaVersion"] == "evidence-v4" for item in report["items"])
+        assert all(item["formulaVersion"] == "evidence-v6" for item in report["items"])
         assert all(
-            item["evidenceLevelVersion"] == "practice-evidence-v5-redis-operation"
+            item["evidenceLevelVersion"] == "practice-evidence-v6-requirement-conditions"
             for item in report["items"]
         )
         assert report["items"][0]["evidence"]["projectVersionId"] == version["versionId"]
@@ -333,6 +343,88 @@ async def test_real_report_survives_login_and_preserves_sources_and_snapshots(ma
         # Enterprise authors cannot inspect students' privately generated analyses.
         assert (await owner.get(f"/api/v1/match-reports/{report['id']}")).status_code == 404
         assert (await owner.get(f"/api/v1/analysis-tasks/{report['taskId']}")).status_code == 404
+
+
+async def test_stacked_fastapi_routes_keep_second_citation_resolvable(matching_db, monkeypatch):
+    app, _factory = matching_db
+    source_text = (
+        '\n\nfrom fastapi import APIRouter\nrouter = APIRouter()\n\n'
+        '@router.get("/health")\n@router.get("/ready")\n'
+        'async def status():\n    return {"ok": True}\n\n'
+        '@router.get("/version")\nasync def version():\n    return {"version": 1}\n'
+    )
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as package:
+        package.writestr("src/report.py", source_text)
+
+    async def fake_workflow(result, **_kwargs):
+        contexts = build_evidence_contexts(result)
+        answer = EvidenceAnalysis(
+            summary="The submitted source defines FastAPI routes.",
+            model="test-model",
+            items=[AIRequirementAnalysis(
+                requirement_id=contexts[0].requirement_id,
+                explanation="The route definition is visible in R1-E2.",
+                citation_ids=["R1-E2"],
+                information_gap="The stored source does not establish the runtime response.",
+                suggestion="Record one HTTP response for the route.",
+                confidence=0.8,
+                rating=AIRating(
+                    level=1,
+                    reason="The source contains a route handler.",
+                    criteria=[
+                        CriterionDecision(
+                            criterion="relevance", supported=True, citation_ids=["R1-E2"],
+                            reason="The decorator defines the endpoint.",
+                        ),
+                        CriterionDecision(
+                            criterion="operation", supported=False, reason="Only source reviewed.",
+                        ),
+                        CriterionDecision(
+                            criterion="task", supported=False, reason="No runtime result provided.",
+                        ),
+                    ],
+                ),
+            )],
+        )
+        validate_grounded_analysis(contexts, answer)
+        return EvidenceWorkflowOutcome(contexts, answer, "test", "test-model", False, None)
+
+    monkeypatch.setattr(analysis_service, "run_evidence_workflow", fake_workflow)
+    transport = ASGITransport(app=app)
+    async with (
+        AsyncClient(transport=transport, base_url="http://test") as owner,
+        AsyncClient(transport=transport, base_url="http://test") as student,
+    ):
+        await register(owner, "stacked-owner@example.com")
+        job = await create_job(owner, skills=("FastAPI",))
+        await register(student, "stacked-student@example.com", "student")
+        resume, _project, version = await upload_materials(
+            student, source_zip=archive.getvalue(),
+        )
+        report = await match_report(student, job, resume, version, externalAiConsent=True)
+
+        item = report["items"][0]
+        assert item["aiStatus"] == "validated"
+        assert item["aiCitationIds"] == ["R1-E2"]
+        sources = item["evidenceList"]
+        cited = [source for source in sources if source["citationId"] == "R1-E2"]
+        assert len(cited) == 1
+        source = cited[0]
+        routes = [entry for entry in sources if entry["evidenceType"] == "fastapi_route"]
+        assert routes == [sources[0], source]
+        assert '@router.get("/ready")' in routes[0]["snippet"]
+        assert '@router.get("/version")' in source["snippet"]
+        assert routes[0]["lineEnd"] < source["lineStart"]
+        assert source["projectVersionId"] == version["versionId"]
+        preview = await student.get(f'/api/v1/project-files/{source["projectFileId"]}')
+        assert preview.status_code == 200, preview.text
+        file = preview.json()["data"]
+        assert file["projectVersionId"] == source["projectVersionId"]
+        assert file["content"] == source_text
+        assert source["snippet"] == "\n".join(
+            file["content"].splitlines()[source["lineStart"] - 1 : source["lineEnd"]]
+        )
 
 
 @pytest.mark.parametrize(
@@ -926,6 +1018,99 @@ async def test_entirely_unsupported_job_has_null_overall_score(matching_db):
         assert report["items"][0]["evidence"] is None
 
 
+async def test_saved_report_projection_keeps_legacy_defaults_and_missing_evidence(matching_db):
+    app, factory = matching_db
+    transport = ASGITransport(app=app)
+    async with (
+        AsyncClient(transport=transport, base_url="http://test") as owner,
+        AsyncClient(transport=transport, base_url="http://test") as student,
+    ):
+        await register(owner, "legacy-report-owner@example.com")
+        job = await create_job(owner, skills=("Python", "SQL"))
+        await register(student, "legacy-report-student@example.com", "student")
+        resume, _project, version = await upload_materials(student)
+        generated = await match_report(student, job, resume, version)
+        report_id = UUID(generated["id"])
+        async with factory() as session:
+            report = await session.get(MatchReport, report_id)
+            report.job_snapshot = {}
+            report.candidate_name = ""
+            report.overall_score = None
+            report.analysis_metadata = {}
+            items = list(await session.scalars(
+                select(MatchItem).where(MatchItem.report_id == report_id)
+            ))
+            with_source = next(
+                item for item in items if item.evidence_snapshot["skill"] == "Python"
+            )
+            without_source = next(item for item in items if item != with_source)
+            old_source = {
+                key: with_source.evidence_snapshot["evidence"][key]
+                for key in (
+                    "skill", "evidence_type", "file_path", "line_start", "line_end",
+                    "snippet", "strength", "explanation", "content_hash",
+                )
+            }
+            old_source["snippet"] = "    return result\n"
+            with_source.evidence_snapshot = {
+                "requirementTitle": "历史原文",
+                "skill": "Python",
+                "evidence": old_source,
+                "evidenceList": [
+                    {**old_source, "citation_id": "legacy-second"},
+                    {**old_source, "citation_id": "legacy-first"},
+                ],
+                "ai": {"taskPlan": {"invalid": True}},
+            }
+            with_source.evidence_id = None
+            without_source.evidence_snapshot = None
+            without_source.evidence_id = None
+            without_source.final_score = None
+            await session.commit()
+
+        detail = (await student.get(f"/api/v1/match-reports/{report_id}")).json()["data"]
+        history = (await student.get("/api/v1/match-reports")).json()["data"]["items"]
+        expected_summary = {
+            **{key: generated[key] for key in (
+                "id", "taskId", "jobId", "candidateId", "summary", "createdAt",
+            )},
+            "jobTitle": "历史岗位",
+            "jobCategory": "other",
+            "candidateName": "历史用户",
+            "overallScore": None,
+            "analysisMode": "rules",
+            "aiProvider": None,
+            "aiModel": None,
+            "aiFallbackUsed": False,
+            "evidenceContextVersion": None,
+        }
+        assert len(history) == 1
+        assert {key: history[0][key] for key in expected_summary} == expected_summary
+        assert {key: detail[key] for key in expected_summary} == expected_summary
+        assert [item["requirementId"] for item in detail["items"]] == [
+            item["requirementId"] for item in generated["items"]
+        ]
+        items_by_requirement = {item["requirementId"]: item for item in detail["items"]}
+        legacy = items_by_requirement[str(with_source.requirement_id)]
+        missing = items_by_requirement[str(without_source.requirement_id)]
+        assert legacy["requirementTitle"] == "历史原文"
+        assert legacy["evidence"]["snippet"] == old_source["snippet"]
+        assert legacy["evidence"]["contextComplete"] is False
+        assert legacy["evidence"]["projectVersionId"] is None
+        assert [source["citationId"] for source in legacy["evidenceList"]] == [
+            "legacy-second", "legacy-first",
+        ]
+        assert legacy["aiTaskPlan"] is None
+        assert legacy["aiTaskPlanWarning"] == "AI任务草稿格式无效，请重新核对原建议。"
+        assert missing["requirementTitle"] == missing["skill"] == ""
+        assert missing["evidence"] is missing["finalScore"] is None
+        assert missing["evidenceList"] == missing["aiCitationIds"] == []
+        assert missing["aiStatus"] == "not_used"
+        for item in [legacy, missing]:
+            assert item["evidenceId"] is item["confirmationStatus"] is None
+            assert item["confirmedAt"] is item["reviewerNote"] is None
+
+
 async def test_evidence_review_is_owner_scoped_and_persisted(matching_db):
     app, _factory = matching_db
     transport = ASGITransport(app=app)
@@ -950,10 +1135,18 @@ async def test_evidence_review_is_owner_scoped_and_persisted(matching_db):
             json={"status": "accepted", "note": "已核对路由实现与引用行"},
         )
         assert reviewed.status_code == 200, reviewed.text
-        assert reviewed.json()["data"]["confirmationStatus"] == "accepted"
+        review_item = reviewed.json()["data"]
+        assert review_item["confirmationStatus"] == "accepted"
         refreshed = (await student.get(f"/api/v1/match-reports/{report['id']}")).json()["data"]
-        assert refreshed["items"][0]["reviewerNote"] == "已核对路由实现与引用行"
-        assert refreshed["items"][0]["confirmedAt"] is not None
+        read_item = refreshed["items"][0]
+        assert read_item["reviewerNote"] == "已核对路由实现与引用行"
+        # SQLite reloads the timestamp without a timezone.
+        assert review_item["confirmedAt"].removesuffix("Z") == (
+            read_item["confirmedAt"].removesuffix("Z")
+        )
+        assert {k: v for k, v in review_item.items() if k != "confirmedAt"} == {
+            k: v for k, v in read_item.items() if k != "confirmedAt"
+        }
 
 
 async def test_job_recommendations_rank_owned_material_evidence(matching_db):
@@ -992,7 +1185,74 @@ async def test_job_recommendations_rank_owned_material_evidence(matching_db):
         assert first["evidence"][0]["projectVersionId"] == version["versionId"]
         assert first["evidence"][0]["projectFileId"]
         assert first["evidence"][0]["contentHash"]
+        assert first["evidence"][0]["lineStart"] >= 1
+        assert first["evidence"][0]["lineEnd"] >= first["evidence"][0]["lineStart"]
         assert "不代表能力认证或录用概率" in result["summary"]
+
+
+@pytest.mark.parametrize("problem", ["missing", "hash_mismatch", "unparsed", "all_missing"])
+async def test_job_recommendations_keep_usable_material_when_a_project_fails(matching_db, problem):
+    app, factory = matching_db
+    transport = ASGITransport(app=app)
+    async with (
+        AsyncClient(transport=transport, base_url="http://test") as owner,
+        AsyncClient(transport=transport, base_url="http://test") as student,
+        AsyncClient(transport=transport, base_url="http://test") as stranger,
+    ):
+        await register(owner, "recommend-owner@example.com")
+        await create_job(owner, skills=("Python",))
+        await register(student, "recommend-student@example.com", "student")
+        await register(stranger, "stranger@example.com", "student")
+        resume, _, good = await upload_materials(student)
+        _, _, bad = await upload_materials(student)
+        stranger_resume, _, _ = await upload_materials(stranger)
+        bad_id = UUID(bad["versionId"])
+        async with factory() as session:
+            if problem == "unparsed":
+                version = await session.get(ProjectVersion, bad_id)
+                version.analysis_status = "failed"
+                await session.commit()
+            else:
+                storage = LocalStorage(settings.storage_base_dir)
+                bad_ids = [bad_id]
+                if problem == "all_missing":
+                    bad_ids.append(UUID(good["versionId"]))
+                files = await session.scalars(
+                    select(ProjectFile).where(ProjectFile.project_version_id.in_(bad_ids))
+                )
+                for file in files:
+                    path = storage.resolve(file.storage_key)
+                    if problem == "hash_mismatch":
+                        path.write_bytes(b"different from the uploaded version")
+                    else:
+                        path.unlink()
+
+        response = await student.post("/api/v1/job-recommendations", json={
+            "resumeVersionId": resume["versionId"],
+            "projectVersionIds": [bad["versionId"], good["versionId"]],
+        })
+        assert response.status_code == 200, response.text
+        result = response.json()["data"]
+        assert result["skippedProjectCount"] == (2 if problem == "all_missing" else 1)
+        assert [material["id"] for material in result["materials"]] == (
+            [resume["versionId"]] if problem == "all_missing"
+            else [resume["versionId"], good["versionId"]]
+        )
+        [job] = result["recommendations"]
+        if problem == "all_missing":
+            assert job["evidence"] == []
+            assert job["supportedCount"] == 0
+            assert job["priority"] == "explore"
+        else:
+            assert job["supportedCount"] == 1
+            assert {item["projectVersionId"] for item in job["evidence"]} == {good["versionId"]}
+
+        hidden = await stranger.post("/api/v1/job-recommendations", json={
+            "resumeVersionId": stranger_resume["versionId"],
+            "projectVersionIds": [bad["versionId"]],
+        })
+        assert hidden.status_code == 404
+        assert hidden.json()["code"] == 4043
 
 
 async def test_career_plan_cites_shortlist_and_tracks_new_material(matching_db, monkeypatch):

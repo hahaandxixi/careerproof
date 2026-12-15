@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 import logging
 from contextlib import suppress
@@ -10,10 +9,11 @@ from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import exists, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 
 from app.agents.evidence_workflow import citation_for_source, run_evidence_workflow
 from app.agents.provider import EVIDENCE_PROMPT_VERSION
@@ -31,32 +31,44 @@ from app.models.analysis import (
 )
 from app.models.enums import ConfirmationStatus, TaskStatus, UserRole, VerificationStatus
 from app.models.evidence_growth import EvidenceGrowthTask
-from app.models.identity import StudentProfile, User
-from app.models.portfolio import Project, ProjectVersion, Resume, ResumeVersion
+from app.models.identity import User
 from app.models.recruitment import Job, JobRequirement, Skill
 from app.repositories.analysis import AnalysisRepository
 from app.schemas.analysis import (
     AgentStepView,
     AnalysisTaskView,
-    CareerTaskPlan,
-    CodeEvidenceView,
     EvidenceReviewUpdate,
     MatchCreate,
     MatchItemView,
     MatchReportHistorySummary,
-    MatchReportSummary,
+    MatchReportVerdictCounts,
     MatchReportView,
     TaskAccepted,
 )
 from app.schemas.common import PaginatedData
 from app.services.action_plan import build_action_plan
 from app.services.ai_budget import SharedBudgetService
-from app.services.ai_request_attempts import (
-    AttemptContext,
-    AttemptService,
-    DurableRequestObserver,
+from app.services.matching.ledger import (
+    USAGE_LEDGER_TIMEOUT_SECONDS,  # noqa: F401
+    _DurableMatchingLedger,
+    _log_ledger_outcome,  # noqa: F401
+    _matching_observer_factory,
+    _settle_durable_receipts,
+)
+from app.services.matching.preview import (
+    PREVIEW_EVENT,
+    discard_match_preview,
+    read_match_preview,
+    stage_match_preview,
+)
+from app.services.matching.snapshot import (
+    _authorize_matching_snapshot,
+    _configured_ai_identity,  # noqa: F401
+    _materials_still_frozen,  # noqa: F401
+    analysis_cache_key,
 )
 from app.services.matching_materials import analyze_materials, resolve_materials
+from app.services.report_presentation import project_report_item, project_report_summary
 from app.services.task_lifecycle import (
     claim_task,
     finish_task,
@@ -66,12 +78,9 @@ from app.services.task_lifecycle import (
 )
 from app.services.task_runner import run_isolated
 from app.tools.code_analyzer import canonical_skill
+from app.tools.evidence_levels import CANDIDATE_TYPES
 from app.tools.evidence_levels import VERSION as EVIDENCE_LEVEL_VERSION
 from app.tools.fixture_provenance import fixture_job_ids, retired_demo_job_ids
-from app.tools.function_coverage import (
-    redundant_source_request,
-    task_plan_redundant_source_request,
-)
 from app.tools.matcher import FORMULA_VERSION, RequirementInput
 from app.tools.rule_narrative import build_rule_narrative
 from app.tools.semantic_retrieval import VERSION as SEMANTIC_VERSION
@@ -79,207 +88,177 @@ from app.tools.semantic_retrieval import model_available
 
 logger = logging.getLogger(__name__)
 
-USAGE_LEDGER_TIMEOUT_SECONDS = 5
-
-
-def _log_ledger_outcome(booking: asyncio.Task) -> None:
-    if not booking.cancelled() and booking.exception():
-        logger.error(
-            "Usage ledger booking failed after decoupling: %s",
-            booking.exception(),
-            exc_info=booking.exception(),
-        )
-
-
-async def _materials_still_frozen(
-    session: AsyncSession, owner_id: UUID, frozen_materials: list
-) -> bool:
-    """Every frozen material version must still exist, still belong to the
-    owner, and still carry its frozen version number and content hash."""
-    if not frozen_materials:
-        return False
-    for material in frozen_materials:
-        try:
-            version_id = UUID(str(material.get("id")))
-        except (TypeError, ValueError, AttributeError):
-            return False
-        scope = (
-            select(ResumeVersion.id)
-            .join(Resume, Resume.id == ResumeVersion.resume_id)
-            .join(StudentProfile, StudentProfile.id == Resume.student_id)
-            .where(
-                ResumeVersion.id == version_id,
-                ResumeVersion.version_number == material.get("versionNumber"),
-                ResumeVersion.content_hash == material.get("contentHash"),
-                ResumeVersion.parse_status == "completed",
-                StudentProfile.user_id == owner_id,
-            )
-            if material.get("kind") == "resume"
-            else select(ProjectVersion.id)
-            .join(Project, Project.id == ProjectVersion.project_id)
-            .join(StudentProfile, StudentProfile.id == Project.student_id)
-            .where(
-                ProjectVersion.id == version_id,
-                ProjectVersion.version_number == material.get("versionNumber"),
-                ProjectVersion.content_hash == material.get("contentHash"),
-                ProjectVersion.analysis_status == "completed",
-                StudentProfile.user_id == owner_id,
-            )
-        )
-        if material.get("kind") not in {"resume", "project"}:
-            return False
-        # Stable for this short transaction; released before any HTTP.
-        if await session.scalar(scope.with_for_update(key_share=True)) is None:
-            return False
-    return True
-
-
-async def _authorize_matching_snapshot(
-    session: AsyncSession,
-    task_id: UUID,
-    owner_id: UUID,
-    run_token: UUID,
-    frozen_snapshot: dict,
-) -> None:
-    # User -> Task -> materials, both before sending and before publication.
-    # Neither transaction contains network calls.
-    owner = await session.scalar(
-        select(User).where(User.id == owner_id).with_for_update(key_share=True)
-        .execution_options(populate_existing=True)
-    )
-    if not owner or not owner.is_active or owner.role != UserRole.STUDENT:
-        raise AppError("账号不可用", code=4032, status_code=403)
-    task_row = await session.scalar(
-        select(AnalysisTask).where(AnalysisTask.id == task_id)
-        .with_for_update(key_share=True).execution_options(populate_existing=True)
-    )
-    if (not task_row or task_row.created_by != owner_id
-            or task_row.task_type != "job_match" or task_row.status != TaskStatus.RUNNING
-            or task_row.run_token != run_token):
-        raise AppError("任务执行授权已失效", code=4096, status_code=409)
-    current = task_row.input_snapshot or {}
-    if any(current.get(key) != frozen_snapshot.get(key) for key in (
-        "job", "materials", "externalAiConsent", "jobId", "candidateId",
-        "resumeVersionId", "projectVersionIds", "usePreviousReport", "previousReportId",
-    )):
-        raise AppError("任务固定输入已被替换，禁止发送或保存AI结果", code=4096, status_code=409)
-    if not await _materials_still_frozen(
-        session, owner_id, frozen_snapshot.get("materials") or [],
-    ):
-        raise AppError("任务固定材料版本已失效", code=4096, status_code=409)
-
-
-class _DurableMatchingLedger:
-    """Attempt services created for one claimed match run.
-
-    Facts are keyed by (task_id, run_token), so settlement and summary work
-    through whichever service was created last; steps only label the rows.
-    """
-
-    def __init__(self) -> None:
-        self.services: list[AttemptService] = []
-
-    @property
-    def installed(self) -> bool:
-        return bool(self.services)
-
-    @property
-    def active_service(self) -> AttemptService:
-        return self.services[-1]
-
-
-def _matching_observer_factory(
-    session_factory,
-    task_id: UUID,
-    owner_id: UUID,
-    run_token: UUID,
-    frozen_snapshot: dict,
-    ledger: _DurableMatchingLedger,
-):
-    """Server-side binding of task/owner/run_token/provider/model per step.
-
-    The authorize callback re-checks, fresh before every physical send, that
-    the owner is an active student, the frozen material versions still belong
-    to them unchanged, and the task's fixed job/materials/consent fields were
-    not replaced. Routing authorization is never treated as permanent.
-    """
-
-    async def authorize_attempt(attempt_session: AsyncSession) -> None:
-        await _authorize_matching_snapshot(
-            attempt_session, task_id, owner_id, run_token, frozen_snapshot,
-        )
-
-    def factory(provider, step):
-        service = AttemptService(
-            session_factory,
-            AttemptContext(task_id, owner_id, run_token, step, provider.name, provider.model),
-            authorize=authorize_attempt,
-            # Matching uses the configured provider and the normal attempt/usage
-            # ledger. The separate shared-budget admission gate is not part of
-            # this product flow; it previously blocked before any physical send.
-            budget=None,
-        )
-        ledger.services.append(service)
-        return DurableRequestObserver(service)
-
-    return factory
-
-
-async def _settle_durable_receipts(ledger: _DurableMatchingLedger) -> int:
-    """Book trustworthy durable receipts in their own short transactions.
-
-    Bounded and shielded like the verification chain: the write never shares
-    the business finish/report transaction, and a failure leaves
-    received_unbooked rows for reconciliation without resending any HTTP.
-    """
-
-    async def bounded_booking() -> int:
-        return await asyncio.wait_for(
-            ledger.active_service.reconcile(), timeout=USAGE_LEDGER_TIMEOUT_SECONDS
-        )
-
-    booking = asyncio.create_task(bounded_booking())
-    booking.add_done_callback(_log_ledger_outcome)
-    return await asyncio.shield(booking)
-
-
-def _configured_ai_identity() -> tuple[str, str | None]:
-    if not settings.ai_external_enabled or settings.ai_provider == "mock":
-        return "rules", None
-    model = (
-        settings.deepseek_model
-        if settings.ai_provider == "deepseek"
-        else settings.zhipu_model
-        if settings.ai_provider == "zhipu"
-        else settings.bailian_model
-    )
-    return settings.ai_provider, model
-
 
 def _analysis_cache_key(snapshot: dict) -> str:
-    provider, model = _configured_ai_identity()
-    payload = {
-        "job": snapshot.get("job"),
-        "materials": snapshot.get("materials"),
-        "provider": provider,
-        "model": model,
-        "promptVersion": EVIDENCE_PROMPT_VERSION,
-        "formulaVersion": FORMULA_VERSION,
-        "evidenceLevelVersion": EVIDENCE_LEVEL_VERSION,
-        "externalAiConsent": snapshot.get("externalAiConsent", False),
-        "usePreviousReport": snapshot.get("usePreviousReport", False),
-        "previousReportId": snapshot.get("previousReportId"),
-        "visualClaims": snapshot.get("visualClaims", []),
-        "cacheVersion": "report-context-v11-bounded-test-narrative",
-        "semanticEngine": (
-            SEMANTIC_VERSION
-            if settings.semantic_retrieval_enabled
-            and model_available(settings.semantic_model_cache_dir)
+    """Report reuse identity for one fixed job/material/provider combination.
+
+    The computation lives in :mod:`app.services.matching.snapshot`. The rule
+    versions stay module attributes here, so callers that patch
+    ``analysis.FORMULA_VERSION`` or ``analysis.EVIDENCE_LEVEL_VERSION`` still
+    invalidate the reuse cache exactly as before.
+    """
+    return analysis_cache_key(
+        snapshot,
+        formula_version=FORMULA_VERSION,
+        evidence_level_version=EVIDENCE_LEVEL_VERSION,
+    )
+
+
+def _safe_count(value: object) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value
+
+
+def _build_retrieval_summary(
+    retrieval_steps: list[dict] | None,
+    *,
+    semantic_enabled: bool | None = None,
+    model_installed: bool | None = None,
+    grounding_error: bool = False,
+) -> dict:
+    steps = [dict(step) for step in (retrieval_steps or []) if isinstance(step, dict)]
+    semantic_step = next(
+        (step for step in steps if step.get("engine") == SEMANTIC_VERSION),
+        None,
+    )
+    lexical_step = next(
+        (step for step in steps if step.get("engine") == "hybrid-lexical-v1"),
+        None,
+    )
+    if grounding_error:
+        mode = "grounding_failed"
+    elif semantic_step is not None:
+        if (
+            semantic_step.get("status") == "active"
+            and semantic_step.get("semanticEmbedding") is True
+        ):
+            mode = "detector_lexical_semantic"
+        else:
+            mode = "lexical_fallback"
+    elif semantic_enabled is False:
+        mode = "lexical_disabled"
+    elif semantic_enabled is True and model_installed is True:
+        mode = "detector_lexical_semantic_ready"
+    elif semantic_enabled is True and model_installed is False:
+        mode = "lexical_fallback"
+    else:
+        mode = "lexical_only"
+    window_count = _safe_count(semantic_step.get("windowCount", 0)) if semantic_step else 0
+    candidate_count = _safe_count(semantic_step.get("candidateCount", 0)) if semantic_step else 0
+    lexical_count = _safe_count(lexical_step.get("candidateCount", 0)) if lexical_step else 0
+    return {
+        "mode": mode,
+        "semanticEnabled": semantic_enabled if isinstance(semantic_enabled, bool) else None,
+        "modelAvailable": model_installed if isinstance(model_installed, bool) else None,
+        "engine": SEMANTIC_VERSION if semantic_step is not None else None,
+        "windowCount": window_count,
+        "candidateCount": candidate_count,
+        "lexicalCandidateCount": lexical_count,
+        "steps": steps,
+    }
+
+
+def _normalize_retrieval_summary(metadata: dict) -> dict:
+    stored = metadata.get("retrievalSummary")
+    steps = metadata.get("retrievalSteps")
+    if not isinstance(stored, dict):
+        return _build_retrieval_summary(
+            steps if isinstance(steps, list) else None,
+            grounding_error=metadata.get("evidenceContextVersion") is None
+            and isinstance(steps, list)
+            and any(isinstance(s, dict) and s.get("status") == "failed" for s in steps),
+        )
+    allowed_modes = {
+        "detector_lexical_semantic",
+        "detector_lexical_semantic_ready",
+        "lexical_fallback",
+        "lexical_disabled",
+        "lexical_only",
+        "grounding_failed",
+    }
+    mode = stored.get("mode") if stored.get("mode") in allowed_modes else "lexical_only"
+    return {
+        "mode": mode,
+        "semanticEnabled": (
+            stored.get("semanticEnabled")
+            if isinstance(stored.get("semanticEnabled"), bool)
             else None
         ),
+        "modelAvailable": (
+            stored.get("modelAvailable")
+            if isinstance(stored.get("modelAvailable"), bool)
+            else None
+        ),
+        "engine": stored.get("engine") if isinstance(stored.get("engine"), str) else None,
+        "windowCount": _safe_count(stored.get("windowCount")),
+        "candidateCount": _safe_count(stored.get("candidateCount")),
+        "lexicalCandidateCount": _safe_count(stored.get("lexicalCandidateCount")),
+        "steps": [
+            dict(s)
+            for s in (stored.get("steps") or [])
+            if isinstance(s, dict)
+        ] if isinstance(stored.get("steps"), list) else [],
     }
-    serialized = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
+
+
+def _derive_guard_audit(metadata: dict, allowed_requirement_ids: set[str] | None = None) -> dict:
+    stored = metadata.get("guardAudit")
+    if isinstance(stored, dict):
+        safe_rows = []
+        for row in stored.get("interceptions") or []:
+            if not isinstance(row, dict):
+                continue
+            req_id = row.get("requirementId")
+            safe_req_id = (
+                req_id
+                if isinstance(req_id, str)
+                and (allowed_requirement_ids is None or req_id in allowed_requirement_ids)
+                else None
+            )
+            raw_reason_code = row.get("reasonCode")
+            reason_code = (
+                raw_reason_code if isinstance(raw_reason_code, str) else "schema_or_scope"
+            )
+            action = row.get("action") if isinstance(row.get("action"), str) else "repaired"
+            # Strip any legacy free-text fields (rejectedExcerpt / raw reason).
+            safe_rows.append(
+                {
+                    "requirementId": safe_req_id,
+                    **(
+                        {"phase": row["phase"]}
+                        if row.get("phase") in ("analysis", "repair") else {}
+                    ),
+                    "reasonCode": reason_code,
+                    "action": action,
+                }
+            )
+        status = stored.get("status") if isinstance(stored.get("status"), str) else "not_run"
+        repaired = bool(stored.get("repaired", False))
+        return {
+            "status": status,
+            "repaired": repaired,
+            "interceptionCount": len(safe_rows),
+            "interceptions": safe_rows,
+        }
+    mode = metadata.get("mode")
+    repaired = bool(metadata.get("repairUsed", False))
+    fallback_used = bool(metadata.get("fallbackUsed", False))
+    status = (
+        "repaired"
+        if mode == "ai_evidence" and repaired
+        else "passed"
+        if mode == "ai_evidence"
+        else "fallback"
+        if fallback_used
+        else "not_run"
+    )
+    return {
+        "status": status,
+        "repaired": repaired,
+        "interceptionCount": 0,
+        "interceptions": [],
+    }
 
 
 def _retrieval_step_detail(retrieval: dict) -> str:
@@ -334,13 +313,35 @@ async def _daily_ai_budget(session: AsyncSession, user_id: UUID) -> tuple[bool, 
             )
         )
     ).one()
+    reservation_cutoff = max(
+        start_utc,
+        datetime.now(UTC)
+        - timedelta(seconds=max(int(settings.ai_workflow_timeout_seconds * 2), 600)),
+    )
+    active_visual_reservations = int(
+        await session.scalar(
+            select(func.count(AnalysisTask.id)).where(
+                AnalysisTask.created_by == user_id,
+                AnalysisTask.task_type == "visual_review",
+                AnalysisTask.status == TaskStatus.RUNNING,
+                AnalysisTask.created_at >= reservation_cutoff,
+                ~exists(
+                    select(AiUsageLog.id).where(
+                        AiUsageLog.analysis_task_id == AnalysisTask.id
+                    )
+                ),
+            )
+        )
+        or 0
+    )
     report_count, input_tokens, output_tokens = map(int, row)
+    effective_report_count = report_count + active_visual_reservations
     stats = {
-        "reportCount": report_count,
+        "reportCount": effective_report_count,
         "inputTokens": input_tokens,
         "outputTokens": output_tokens,
     }
-    if report_count >= settings.ai_daily_report_limit:
+    if effective_report_count >= settings.ai_daily_report_limit:
         return False, "daily_report_limit", stats
     if (
         input_tokens + settings.ai_per_report_input_token_limit
@@ -353,6 +354,84 @@ async def _daily_ai_budget(session: AsyncSession, user_id: UUID) -> tuple[bool, 
     ):
         return False, "daily_output_token_limit", stats
     return True, None, stats
+
+
+def _log_interrupted_booking(booking: asyncio.Task) -> None:
+    if not booking.cancelled() and booking.exception():
+        # Category only: database errors can embed statement parameters.
+        logger.warning(
+            "ai_usage.interrupted_booking_failed",
+            extra={"db_error": type(booking.exception()).__name__},
+        )
+
+
+async def record_interrupted_usage(
+    *,
+    created_by: UUID,
+    task_type: str,
+    provider_name: str | None,
+    model: str | None,
+    usage: object | None,
+    snapshot: dict | None = None,
+    current_step: str = "请求已取消",
+) -> None:
+    """Best-effort usage ledger row for a cancelled synchronous AI call.
+
+    A cancelled request is unwound while its own session is still open, but that
+    session may hold a cancelled connection. The booking therefore runs in a
+    shielded task on an independent session: the provider has already been paid
+    for these tokens, so losing the row would under-count the daily budget.
+
+    Nothing is written when the provider reported no tokens, and no booking
+    failure may mask the cancellation the caller is re-raising.
+    """
+    if usage is None:
+        return
+    if not (usage.input_tokens or usage.output_tokens or usage.cache_hit_tokens):
+        return
+
+    async def _book() -> None:
+        async with async_session_factory() as session:
+            task = AnalysisTask(
+                created_by=created_by,
+                task_type=task_type,
+                status=TaskStatus.FAILED,
+                progress=100,
+                current_step=current_step,
+                completed_at=datetime.now(UTC),
+                input_snapshot={
+                    **(snapshot or {}),
+                    "interrupted": "request_cancelled",
+                    "usage": usage.model_dump(),
+                },
+            )
+            session.add(task)
+            await session.flush()
+            session.add(
+                AiUsageLog(
+                    analysis_task_id=task.id,
+                    model=model or "unknown",
+                    input_tokens=usage.input_tokens,
+                    output_tokens=usage.output_tokens,
+                    cache_hit_tokens=usage.cache_hit_tokens,
+                    latency_ms=usage.latency_ms,
+                    unit_price_snapshot={"provider": provider_name, "priceVerified": False},
+                )
+            )
+            await session.commit()
+
+    booking = asyncio.create_task(_book())
+    try:
+        await asyncio.shield(booking)
+    except asyncio.CancelledError:
+        # A second cancellation arrived while booking. Leave the shielded write
+        # running and re-raise: the caller's cancellation must never be swallowed.
+        booking.add_done_callback(_log_interrupted_booking)
+        raise
+    except Exception as exc:  # booking is auxiliary; never replace the original error
+        logger.warning(
+            "ai_usage.interrupted_booking_failed", extra={"db_error": type(exc).__name__},
+        )
 
 
 async def _shared_budget_display(session: AsyncSession, user_id: UUID) -> dict:
@@ -504,7 +583,7 @@ class AnalysisService:
         await self.session.commit()
         return TaskAccepted(task_id=task.id, status=task.status)
 
-    async def get_task(self, task_id: UUID, user: User) -> AnalysisTaskView:
+    async def _authorized_task(self, task_id: UUID, user: User) -> AnalysisTask:
         task = await self.analysis.get_task(task_id)
         if not task or (task.created_by != user.id and user.role is not UserRole.ADMIN):
             raise AppError("分析任务不存在或无权访问", code=4041, status_code=404)
@@ -512,6 +591,10 @@ class AnalysisService:
             from app.services.application_verification import ensure_verification_task_access
 
             await ensure_verification_task_access(self.session, task, user)
+        return task
+
+    async def get_task(self, task_id: UUID, user: User) -> AnalysisTaskView:
+        task = await self._authorized_task(task_id, user)
         steps = await self.analysis.steps(task_id)
         report = await self.analysis.report_by_task(task_id)
         return AnalysisTaskView(
@@ -526,6 +609,8 @@ class AnalysisService:
             started_at=task.started_at,
             completed_at=task.completed_at,
             report_id=report.id if report else None,
+            result_id=task_result_id(task),
+            match_preview=read_match_preview(task, steps, user.id),
             steps=[
                 AgentStepView(
                     step=s.step_number,
@@ -534,30 +619,11 @@ class AnalysisService:
                     detail=s.detail,
                     payload=s.payload,
                 )
-                for s in steps
+                for s in steps if s.event_type != PREVIEW_EVENT
             ],
         )
 
-    @staticmethod
-    def summary(report: MatchReport) -> MatchReportSummary:
-        metadata = report.analysis_metadata or {}
-        return MatchReportSummary(
-            id=report.id,
-            task_id=report.analysis_task_id,
-            job_id=report.job_id,
-            job_title=report.job_snapshot.get("title", "历史岗位"),
-            job_category=report.job_snapshot.get("category", "other"),
-            candidate_id=report.candidate_ref,
-            candidate_name=report.candidate_name or "历史用户",
-            overall_score=report.overall_score,
-            summary=report.summary,
-            analysis_mode=metadata.get("mode", "rules"),
-            ai_provider=metadata.get("provider"),
-            ai_model=metadata.get("model"),
-            ai_fallback_used=metadata.get("fallbackUsed", False),
-            evidence_context_version=metadata.get("evidenceContextVersion"),
-            created_at=report.created_at,
-        )
+    summary = staticmethod(project_report_summary)
 
     async def list_reports(
         self, user: User, page: int = 1, page_size: int = 20,
@@ -598,9 +664,11 @@ class AnalysisService:
             .cte("owned_report_history")
         )
         conditions = []
-        fixture_ids = set(await self.session.scalars(fixture_job_ids()))
-        if scope != "all":
-            conditions.append(MatchReport.job_id.not_in(fixture_ids))
+        if scope == "all":
+            fixture_ids = set(await self.session.scalars(fixture_job_ids()))
+        else:
+            fixture_ids = set()
+            conditions.append(MatchReport.job_id.not_in(fixture_job_ids()))
             conditions.append(MatchReport.job_id.not_in(retired_demo_job_ids()))
         if q and q.strip():
             conditions.append(MatchReport.job_snapshot["title"].as_string().icontains(
@@ -610,24 +678,28 @@ class AnalysisService:
             conditions.append(MatchReport.job_id == job_id)
         if view == "jobs":
             conditions.append(history.c.job_order == 1)
-        total = int(
-            await self.session.scalar(
-                select(func.count())
-                .select_from(MatchReport)
-                .join(history, history.c.report_id == MatchReport.id)
-                .where(*conditions)
-            )
-            or 0
-        )
-        page = min(page, max(1, (total + page_size - 1) // page_size))
-        rows = await self.session.execute(
-            select(MatchReport, history.c.job_count, history.c.version_order)
+        total = await self.session.scalar(
+            select(func.count())
+            .select_from(MatchReport)
             .join(history, history.c.report_id == MatchReport.id)
             .where(*conditions)
-            .order_by(MatchReport.created_at.desc(), MatchReport.id.desc())
-            .offset((page - 1) * page_size)
-            .limit(page_size)
         )
+        page = min(page, max(1, (total + page_size - 1) // page_size))
+        rows = (
+            await self.session.execute(
+                select(MatchReport, history.c.job_count, history.c.version_order)
+                .join(history, history.c.report_id == MatchReport.id)
+                .where(*conditions)
+                .order_by(MatchReport.created_at.desc(), MatchReport.id.desc())
+                .offset((page - 1) * page_size)
+                .limit(page_size)
+                # The list projection reads the identity, job snapshot, materials and
+                # summary only. Gap payloads are large JSON lists used by the report
+                # detail path, so they are fetched there instead of for every row.
+                .options(defer(MatchReport.gaps), defer(MatchReport.claimed_only))
+            )
+        ).all()
+        verdict_counts = await self._verdict_counts([row.id for row, _count, _order in rows])
         return PaginatedData(
             items=[MatchReportHistorySummary(
                 **self.summary(row).model_dump(),
@@ -635,13 +707,44 @@ class AnalysisService:
                 record_provenance="test_fixture" if row.job_id in fixture_ids else None,
                 job_report_count=count,
                 is_latest_for_job=order == 1,
+                verdict_counts=verdict_counts.get(row.id),
             ) for row, count, order in rows],
             total=total,
             page=page,
             page_size=page_size,
         )
 
-    async def _locked_report(
+    async def _verdict_counts(
+        self, report_ids: list[UUID],
+    ) -> dict[UUID, MatchReportVerdictCounts]:
+        """Verdict tallies for a whole page in one ``GROUP BY``.
+
+        One query regardless of page size: a per-report count would turn a page
+        of 20 reports into 21 round trips on the list hot path.
+        """
+        if not report_ids:
+            return {}
+        rows = await self.session.execute(
+            select(MatchItem.report_id, MatchItem.verdict, func.count())
+            .where(MatchItem.report_id.in_(report_ids))
+            .group_by(MatchItem.report_id, MatchItem.verdict)
+        )
+        tallies: dict[UUID, dict[str, int]] = {}
+        for report_id, verdict, count in rows.all():
+            tallies.setdefault(report_id, {})[verdict] = int(count)
+        return {
+            report_id: MatchReportVerdictCounts(
+                supported=counts.get("supported", 0),
+                partial=counts.get("partial", 0),
+                claimed_only=counts.get("claimed_only", 0),
+                gap=counts.get("gap", 0),
+                unsupported=counts.get("unsupported", 0),
+                total=sum(counts.values()),
+            )
+            for report_id, counts in tallies.items()
+        }
+
+    async def get_locked_report(
         self, report_id: UUID, user: User, *, write=False, product=False,
     ) -> MatchReport:
         # Scope authorization before locking; only the report is a lock target.
@@ -664,7 +767,7 @@ class AnalysisService:
         )
         if not report:
             raise AppError("匹配报告不存在或无权访问", code=4042, status_code=404)
-        await self.get_task(report.analysis_task_id, user)
+        await self._authorized_task(report.analysis_task_id, user)
         return report
 
     async def get_report(
@@ -672,7 +775,7 @@ class AnalysisService:
     ) -> MatchReportView:
         # Do not commit here: a consent caller must hold this shared lock until
         # its fixed snapshot and Application are committed together.
-        report = await self._locked_report(report_id, user, product=product)
+        report = await self.get_locked_report(report_id, user, product=product)
         items = await self.analysis.report_items(report.id)
         evidence_ids = [item.evidence_id for item in items if item.evidence_id]
         evidence_by_id = {
@@ -682,7 +785,10 @@ class AnalysisService:
                 .execution_options(populate_existing=True)
             )
         }
-        item_views = [self._item_view(item, evidence_by_id.get(item.evidence_id)) for item in items]
+        item_views = [
+            project_report_item(item, evidence_by_id.get(item.evidence_id)) for item in items
+        ]
+        metadata = report.analysis_metadata or {}
         return MatchReportView(
             **self.summary(report).model_dump(),
             review_revision=report.version,
@@ -690,17 +796,22 @@ class AnalysisService:
             gaps=report.gaps,
             claimed_only=report.claimed_only,
             items=item_views,
-            ai_usage=(report.analysis_metadata or {}).get("usage"),
-            ai_tool_calls=(report.analysis_metadata or {}).get("modelToolCalls") or [],
+            ai_usage=metadata.get("usage"),
+            ai_tool_calls=metadata.get("modelToolCalls") or [],
             ai_process={
                 key: value if isinstance(value, str) else None
                 for key in (
                     "planningSkippedReason", "skippedReason", "fallbackReason", "failureStage",
                 )
-                for value in [(report.analysis_metadata or {}).get(key)]
+                for value in [metadata.get(key)]
             },
+            retrieval_summary=_normalize_retrieval_summary(metadata),
+            guard_audit=_derive_guard_audit(
+                metadata,
+                allowed_requirement_ids={str(item.requirement_id) for item in items},
+            ),
             action_plan=build_action_plan(item_views),
-            visual_claims=(report.analysis_metadata or {}).get("visualClaims", []),
+            visual_claims=metadata.get("visualClaims", []),
         )
 
     async def review_evidence(
@@ -710,7 +821,7 @@ class AnalysisService:
         payload: EvidenceReviewUpdate,
         user: User,
     ) -> MatchItemView:
-        report = await self._locked_report(report_id, user, write=True)
+        report = await self.get_locked_report(report_id, user, write=True)
         item = await self.session.scalar(
             select(MatchItem).where(
                 MatchItem.report_id == report_id,
@@ -736,74 +847,14 @@ class AnalysisService:
         evidence.confirmation_status = payload.status
         evidence.reviewer_note = payload.note or None
         report.version += 1
-        result = self._item_view(item, evidence)
+        result = project_report_item(item, evidence)
         await self.session.commit()
         return result
-
-    @staticmethod
-    def _item_view(item: MatchItem, evidence: SkillEvidence | None = None) -> MatchItemView:
-        from app.tools.evidence_levels import classify_evidence
-
-        snapshot = item.evidence_snapshot or {}
-        ai = snapshot.get("ai") or {}
-        evidence_list = [
-            CodeEvidenceView.model_validate(e) for e in snapshot.get("evidenceList", [])
-        ]
-        raw_task_plan = ai.get("taskPlan")
-        task_plan = None
-        task_plan_warning = None
-        if raw_task_plan is not None:
-            try:
-                task_plan = CareerTaskPlan.model_validate(raw_task_plan)
-                if task_plan_redundant_source_request(
-                    task_plan.model_dump(mode="json", by_alias=True), evidence_list
-                ):
-                    task_plan_warning = "AI任务草稿重复要求提交已完整展示的源码，请重新核对。"
-            except (TypeError, ValueError):
-                task_plan_warning = "AI任务草稿格式无效，请重新核对原建议。"
-        return MatchItemView(
-            **classify_evidence(
-                snapshot, item.verdict, evidence.confirmation_status.value if evidence else None
-            ),
-            requirement_id=item.requirement_id,
-            requirement_title=snapshot.get("requirementTitle", ""),
-            skill=snapshot.get("skill", ""),
-            claimed=snapshot.get("claimed", False),
-            claim_text=snapshot.get("claimText"),
-            evidence=CodeEvidenceView.model_validate(snapshot["evidence"])
-            if snapshot.get("evidence")
-            else None,
-            evidence_list=evidence_list,
-            verdict=item.verdict,
-            ai_confidence=item.ai_confidence,
-            rule_base_score=item.rule_base_score,
-            weight=item.weight,
-            final_score=item.final_score,
-            explanation=item.explanation,
-            formula_version=item.formula_version,
-            evidence_id=item.evidence_id,
-            confirmation_status=evidence.confirmation_status if evidence else None,
-            confirmed_at=evidence.confirmed_at if evidence else None,
-            reviewer_note=evidence.reviewer_note if evidence else None,
-            ai_explanation=ai.get("explanation"),
-            ai_citation_ids=ai.get("citationIds", []),
-            ai_information_gap=ai.get("informationGap"),
-            ai_suggestion=ai.get("suggestion"),
-            ai_task_plan=task_plan,
-            ai_task_plan_warning=task_plan_warning,
-            ai_suggestion_redundant=bool(
-                ai.get("suggestion") and redundant_source_request(ai["suggestion"], evidence_list)
-            ),
-            ai_status=ai.get("status", "not_used"),
-            ai_origin=ai.get("origin"),
-            function_source_coverage=ai.get("functionSourceCoverage", []),
-            file_source_coverage=ai.get("fileSourceCoverage", []),
-        )
 
 
 async def _skill_id(session: AsyncSession, name: str) -> UUID:
     name = canonical_skill(name) or name
-    insert = pg_insert if session.bind.dialect.name == "postgresql" else sqlite_insert
+    insert = pg_insert if session.get_bind().dialect.name == "postgresql" else sqlite_insert
     await session.execute(
         insert(Skill).values(name=name).on_conflict_do_nothing(index_elements=["name"])
     )
@@ -839,6 +890,8 @@ async def execute_match_task(task_id: UUID) -> None:
             result = await run_isolated(
                 analyze_materials, requirements, materials, settings.storage_base_dir
             )
+            await _authorize_matching_snapshot(session, task_id, task.created_by, token, snapshot)
+            await stage_match_preview(session, task, result, materials)
             if not await update_task_progress(
                 session,
                 task_id,
@@ -923,6 +976,8 @@ async def execute_match_task(task_id: UUID) -> None:
                 result = workflow.retrieval_result
             if workflow.analysis:
                 result = replace(result, summary=workflow.analysis.summary)
+            await _authorize_matching_snapshot(session, task_id, task.created_by, token, snapshot)
+            await stage_match_preview(session, task, result, materials, workflow)
             if not await update_task_progress(
                 session,
                 task_id,
@@ -987,11 +1042,34 @@ async def execute_match_task(task_id: UUID) -> None:
                 "modelRequirementCount": workflow.model_requirement_count,
                 "providerFinishReason": workflow.provider_finish_reason,
                 "citationValidation": "passed" if workflow.analysis else "not_run",
+                "guardAudit": {
+                    "status": (
+                        "repaired"
+                        if workflow.analysis
+                        and (workflow.repaired or workflow.guard_interceptions)
+                        else "passed"
+                        if workflow.analysis
+                        else "blocked_fallback"
+                        if workflow.fallback_used and workflow.guard_interceptions
+                        else "fallback"
+                        if workflow.fallback_used
+                        else "not_run"
+                    ),
+                    "repaired": bool(workflow.repaired),
+                    "interceptionCount": len(workflow.guard_interceptions),
+                    "interceptions": list(workflow.guard_interceptions),
+                },
                 "usage": usage,
                 "evidenceContextVersion": (
                     None if result.grounding_error else "source-context-v8-actionable-evidence-gaps"
                 ),
                 "retrievalSteps": result.retrieval_steps,
+                "retrievalSummary": _build_retrieval_summary(
+                    result.retrieval_steps,
+                    semantic_enabled=settings.semantic_retrieval_enabled,
+                    model_installed=model_available(settings.semantic_model_cache_dir),
+                    grounding_error=result.grounding_error,
+                ),
                 "modelToolCalls": list(workflow.tool_calls),
                 "promptVersion": EVIDENCE_PROMPT_VERSION,
                 "analysisCacheKey": snapshot.get("analysisCacheKey"),
@@ -1023,6 +1101,7 @@ async def execute_match_task(task_id: UUID) -> None:
             if not await finish_task(session, task_id, token, step="材料支持度报告已生成"):
                 await session.rollback()
                 return
+            await discard_match_preview(session, task_id)
             report = MatchReport(
                 analysis_task_id=task_id,
                 job_id=UUID(snapshot["jobId"]),
@@ -1089,13 +1168,20 @@ async def execute_match_task(task_id: UUID) -> None:
                         skill_id=skill_ids[canonical_skill(item.skill) or item.skill],
                         evidence_source_id=source.id,
                         confidence=(
-                            item.rule_base_score if evidence.provenance == "portfolio" else 0
+                            item.rule_base_score
+                            if evidence.provenance == "portfolio"
+                            and evidence.evidence_type not in CANDIDATE_TYPES
+                            else 0
                         ),
                         verification_status=VerificationStatus.INFERRED,
                     )
                     session.add(record)
                     await session.flush()
-                    if index == 0 and evidence.provenance == "portfolio":
+                    if (
+                        index == 0
+                        and item.evidence is not None
+                        and evidence.provenance == "portfolio"
+                    ):
                         strongest_id = record.id
                     evidence_list.append(
                         {
@@ -1111,6 +1197,9 @@ async def execute_match_task(task_id: UUID) -> None:
                     build_rule_narrative(evidence_list, result.retrieval_sources)
                     if not ai_item and not result.grounding_error else None
                 )
+                if narrative and item.verdict == "partial":
+                    # Keep the unmet condition visible alongside source observations.
+                    narrative["reason"] = (item.explanation + " " + narrative["reason"])[:2200]
                 session.add(
                     MatchItem(
                         report_id=report.id,
@@ -1325,6 +1414,7 @@ async def execute_match_task(task_id: UUID) -> None:
                 step="分析失败",
                 error_message=message,
             ):
+                await discard_match_preview(session, task_id)
                 await session.commit()
             else:
                 await session.rollback()
@@ -1334,5 +1424,40 @@ async def execute_match_task(task_id: UUID) -> None:
                 await heartbeat
 
 
-def format_sse_event(event_type: str, data: dict) -> str:
-    return f"event: {event_type}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+def task_result_id(task: AnalysisTask) -> UUID | None:
+    """Business result handle a finished task exposes to its client.
+
+    Async flows (career plans) finish an envelope task whose snapshot points at
+    the persisted result, so the client can call the ordinary detail endpoint
+    after ``task.completed`` instead of scanning history. A malformed stored
+    value must degrade to "no result" rather than break the task view.
+    """
+    raw = (task.input_snapshot or {}).get("resultId")
+    if not raw:
+        return None
+    try:
+        return UUID(str(raw))
+    except (TypeError, ValueError):
+        return None
+
+
+def format_sse_event(
+    event_type: str,
+    data: dict,
+    *,
+    event_id: int | None = None,
+    retry_ms: int | None = None,
+) -> str:
+    """Render one Server-Sent-Event frame.
+
+    ``id`` and ``retry`` trail the ``data`` line on purpose: field order inside a
+    frame is irrelevant to SSE clients (EventSource applies its id/retry buffers
+    when the frame is dispatched), and keeping ``event``/``data`` first keeps
+    existing log readers and chunk parsers stable.
+    """
+    lines = [f"event: {event_type}", f"data: {json.dumps(data, ensure_ascii=False)}"]
+    if event_id is not None:
+        lines.append(f"id: {event_id}")
+    if retry_ms is not None:
+        lines.append(f"retry: {retry_ms}")
+    return "\n".join(lines) + "\n\n"

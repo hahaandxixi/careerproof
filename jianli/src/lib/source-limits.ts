@@ -1,7 +1,7 @@
 import type { MatchReport, ReportEvidence, ReportItem } from "./api/domain";
 import { sourceContextVerified } from "./analysis-status";
 
-export function sourceLimit(report: MatchReport, source: ReportEvidence): { label: string; detail: string; readable: boolean } | null {
+export function sourceLimit(report: Pick<MatchReport, "materials" | "evidenceContextVersion">, source: ReportEvidence): { label: string; detail: string; readable: boolean } | null {
   if (source.projectVersionId && !report.materials.some(m => m.id === source.projectVersionId))
     return { label: "不在本报告材料范围", detail: "不能展示未包含在固定材料清单中的来源；请核对原报告授权与版本。", readable: false };
   if (!source.snippet?.trim() || source.lineStart < 1 || source.lineEnd < source.lineStart)

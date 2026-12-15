@@ -1,0 +1,159 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import test from "node:test";
+import { Children } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { transform } from "sucrase";
+import * as recruitment from "../src/lib/recruitment.ts";
+
+const require = createRequire(import.meta.url);
+const source = name => readFileSync(new URL("../src/components/" + name, import.meta.url), "utf8");
+
+function component(name, imports = {}) {
+  const { code } = transform(source(name + ".tsx"), {
+    transforms: ["typescript", "jsx", "imports"], jsxRuntime: "automatic", production: true,
+  });
+  const bindings = {
+    "react/jsx-runtime": require("react/jsx-runtime"),
+    react: require("react"),
+    "@/lib/recruitment": recruitment,
+    ["./" + name + ".module.css"]: new Proxy({}, { get: (_, key) => key === "__esModule" ? false : String(key) }),
+    ...imports,
+  };
+  const mod = { exports: {} };
+  new Function("require", "module", "exports", code)(key => {
+    assert.ok(Object.hasOwn(bindings, key), key);
+    return bindings[key];
+  }, mod, mod.exports);
+  return mod.exports;
+}
+
+const summary = component("InterviewRoundSummary");
+const { default: Comparison } = component("InterviewComparison", { "./InterviewRoundSummary": summary });
+const Summary = summary.default;
+const { comparisonRows, scoreLabels } = recruitment;
+const row = (applicationId, scores, status = "submitted") => ({
+  applicationId, name: "顾林", jobTitle: "后端实习生", status, scores,
+});
+const text = html => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+function summaryNode(node) {
+  if (node?.type === Summary) return node;
+  return Children.toArray(node?.props?.children).map(summaryNode).find(Boolean);
+}
+
+test("总览和评分表都只接受完整提交的四项整数，零分保留，缺项不能补零", () => {
+  const scores = [0, 17, 100, 42];
+  const excluded = [
+    null, [], [88, 87, 86], [11, 12, 13, 14, 15],
+    ...["59", true, null, undefined, Infinity, NaN, 0.5, -1, 101].map(value => [88, 87, 86, value]),
+    new Array(4), [88, , 86, 85],
+  ];
+  const entries = [
+    row("a", scores),
+    ...excluded.map((values, index) => row("invalid-" + index, values)),
+    ...["not_scheduled", "pending", "draft", "cancelled"].map(status => row(status, [96, 95, 94, 93], status)),
+  ];
+  const tree = Comparison({ entries, roundNumber: 5 });
+  const node = summaryNode(tree);
+  assert.ok(node, "本轮总览应接入评分表");
+  assert.equal(node.props.roundNumber, 5);
+  assert.deepEqual(node.props.labels, scoreLabels);
+  assert.deepEqual(node.props.ratings, [scores]);
+  const html = renderToStaticMarkup(tree);
+  const table = html.slice(html.indexOf("<table"));
+  assert.equal(table.match(/data-axis=/g)?.length, 4);
+  assert.match(table, /width:0%/);
+  assert.match(table, /width:100%/);
+  assert.doesNotMatch(table, /width:(?:88|96|undefined|NaN)%/);
+  assert.doesNotMatch(html, /综合能力|排名|推荐录用|综合得分/);
+});
+
+test("每轮仅统计已选投递，同一个人投递两个岗位分别计入", () => {
+  const interview = (roundNumber, scores, status = "submitted") => ({ roundNumber, scores, status });
+  const first = { ...row("a", null), candidateId: "same-person", rounds: [
+    interview(1, [94, 93, 92, 91]), interview(2, [0, 30, 28, 100]),
+  ] };
+  const second = { ...first, applicationId: "b", jobTitle: "数据实习生", rounds: [
+    interview(1, [55, 55, 55, 55], "draft"), interview(2, [67, 80, 17, 48]),
+  ] };
+  const roster = [first, second, { ...first, applicationId: "other", candidateId: "other" }];
+  const picked = new Set(["a", "b"]);
+  const read = roundNumber => Comparison({ entries: comparisonRows(roster, picked, roundNumber), roundNumber });
+  assert.deepEqual(summaryNode(read(1)).props.ratings, [[94, 93, 92, 91]]);
+  const tree = read(2);
+  const node = summaryNode(tree);
+  assert.deepEqual(node.props.ratings, [[0, 30, 28, 100], [67, 80, 17, 48]]);
+  const html = renderToStaticMarkup(tree);
+  const rendered = renderToStaticMarkup(node);
+  assert.equal(html.match(/<h2\b/g)?.length, 1);
+  assert.equal(html.match(/<section [^>]*aria-label="第 2 轮面试评分总览"/g)?.length, 1);
+  assert.ok(html.indexOf(rendered) > html.indexOf("</h2>"));
+  assert.ok(html.indexOf(rendered) < html.indexOf("<table"));
+  const visible = text(rendered);
+  assert.match(visible, /2\s*份/);
+  assert.doesNotMatch(visible, /2\s*人|顾林|实习生|综合能力|排名|推荐/);
+  assert.match(visible, /均分|平均|均值/);
+  const expected = [
+    [33.5, 0, 67], [55, 30, 80], [22.5, 17, 28], [74, 48, 100],
+  ];
+  for (const [index, label] of scoreLabels.entries()) {
+    const start = visible.indexOf(label);
+    assert.ok(start >= 0, label);
+    const end = index + 1 < scoreLabels.length ? visible.indexOf(scoreLabels[index + 1]) : visible.length;
+    const metrics = visible.slice(start, end).match(/\d+(?:\.\d+)?/g)?.map(Number) ?? [];
+    for (const value of expected[index]) assert.ok(metrics.includes(value), label + " 缺少 " + value);
+  }
+  picked.delete("b");
+  assert.deepEqual(summaryNode(read(2)).props.ratings, [[0, 30, 28, 100]]);
+});
+
+test("未选投递或无有效提交时不画分数，单份有效投递不重复渲染相同区间", () => {
+  const empty = renderToStaticMarkup(Comparison({ entries: [], roundNumber: 2 }));
+  assert.doesNotMatch(empty, /<table|data-axis|NaN|Infinity/);
+  const unscored = Comparison({ entries: [row("d", [99, 99, 99, 99], "draft")], roundNumber: 3 });
+  const node = summaryNode(unscored);
+  assert.deepEqual(node.props.ratings, []);
+  const html = renderToStaticMarkup(unscored);
+  assert.doesNotMatch(html, /99|<dl|width:\s*\d+%|data-axis|NaN|Infinity/);
+  assert.match(text(html), /未提交|暂无|未完成/);
+  const single = summaryNode(Comparison({ entries: [row("one", [15, 31, 84, 97])], roundNumber: 4 }));
+  const solo = text(renderToStaticMarkup(single));
+  assert.match(solo, /1\s*份投递/);
+  assert.doesNotMatch(renderToStaticMarkup(single), /<dl|最低分|最高分|均分/);
+  assert.doesNotMatch(solo, /(?:15|31|84|97)(?:\.0)?\s*(?:[-–—~至])\s*(?:15|31|84|97)/);
+  assert.doesNotMatch(solo, /NaN|Infinity|综合得分|排名|推荐/);
+});
+
+test("总览沿用明暗两种面试对比主题，不硬编码颜色", () => {
+  const css = source("InterviewRoundSummary.module.css");
+  assert.doesNotMatch(css, /#[\da-f]{3,8}\b|(?:rgb|hsl)a?\s*\(|\b(?:green|lime|emerald)\b/i);
+  for (const token of ["--ic-ink", "--ic-muted", "--ic-rule", "--ic-accent", "--ic-track"]) {
+    assert.ok(css.includes("var(" + token), token);
+  }
+});
+
+test("总览单独渲染时也拒绝错误分数，等分与两端点的范围不会越界", () => {
+  const valid = Object.freeze([0, 100, 50, 37]);
+  const ratings = Object.freeze([
+    valid, valid,
+    [null, 89, 89, 89], [89, 89, 89], [89, 89, 89, 89, 89],
+    [89, 89, 89, 1.5], [89, 89, 89, 101], new Array(4),
+  ]);
+  const html = renderToStaticMarkup(Summary({ ratings, labels: scoreLabels, roundNumber: 6 }));
+  assert.match(text(html), /2\s*份投递/);
+  assert.equal(html.match(/width:0%/g)?.length, 4);
+  for (const score of [0, 100, 50, 37]) {
+    assert.ok(html.includes("left:" + score + "%"));
+    assert.ok(text(html).includes(score.toFixed(1)));
+  }
+  assert.doesNotMatch(text(html), /89|undefined|NaN|Infinity/);
+});
+
+test("四维均分按整数总和四舍五入至一位小数，标记保留原均值", () => {
+  const ratings = Array.from({ length: 20 }, () => [0, 0, 0, 0]);
+  ratings[0] = [51, 53, 55, 57];
+  const html = renderToStaticMarkup(Summary({ ratings, labels: scoreLabels, roundNumber: 3 }));
+  for (const value of ["2.6", "2.7", "2.8", "2.9"]) assert.ok(text(html).includes(value));
+  assert.ok(html.includes("left:2.55%"));
+});

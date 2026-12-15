@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import type { ProjectHistory, ResumeHistory } from "@/lib/api/client";
+import { displayMaterialTitle, displayOriginalFilename } from "@/lib/demo-display-identity.js";
 import { growthUploadReturnHref, materialVersionTime, uploadedMaterialFromQuery, type UploadedMaterial } from "@/lib/material-upload";
 import ResumeVersionPicker from "./ResumeVersionPicker";
 import ProjectVersionPicker from "./ProjectVersionPicker";
@@ -24,10 +25,11 @@ export function GrowthMaterialReview({ resumes, projects, resumeId, projectIds, 
     ? resumes.find(value => value.versions.some(version => version.id === uploaded.versionId))
     : uploaded?.kind === "project" ? projects.find(value => value.versions.some(version => version.id === uploaded.versionId)) : null;
   const version = source?.versions.find(value => value.id === uploaded?.versionId);
+  const title = source && displayMaterialTitle("title" in source ? source.title : source.name, version?.id ?? source.id);
   const selected = uploaded?.kind === "resume" ? resumeId === uploaded.versionId : !!uploaded && projectIds.includes(uploaded.versionId);
   return <>
     {uploaded && <aside className="space-y-2 rounded-xl border border-brand-line bg-brand-surface p-3 text-sm" aria-label="刚上传的补证版本">
-      {source && version ? <><p className="break-words font-medium text-brand-ink">刚上传：{"title" in source ? source.title : source.name} · 第 {version.versionNumber} 版 · {version.originalFilename}</p>{materialVersionTime(version.createdAt) && <p className="text-xs text-slate-600"><time dateTime={version.createdAt}>上传于 {materialVersionTime(version.createdAt)}</time></p>}<p className="leading-6 text-slate-700">{version.status === "completed" ? selected ? "已加入当前选择；请核对下方已保存记录，再确认保存。" : "解析已完成，尚未加入当前选择。请在下方明确选择，核对后保存。" : version.status === "failed" || version.status === "cancelled" ? "该版本未完成解析，暂不可选择。请回材料中心查看原因或重试。" : "该版本正在处理，暂不可选择。处理完成后点击“读取已保存任务”刷新材料。"}</p></> : <p className="leading-6 text-slate-700">尚未在当前账号材料列表中找到返回的版本。请读取已保存任务；页面不会根据链接自动关联材料。</p>}
+      {source && version ? <><p className="break-words font-medium text-brand-ink">刚上传：{title} · 第 {version.versionNumber} 版 · {displayOriginalFilename(version.originalFilename)}</p>{materialVersionTime(version.createdAt) && <p className="text-xs text-slate-600"><time dateTime={version.createdAt}>上传于 {materialVersionTime(version.createdAt)}</time></p>}<p className="leading-6 text-slate-700">{version.status === "completed" ? selected ? "已加入当前选择；请核对下方已保存记录，再确认保存。" : "解析已完成，尚未加入当前选择。请在下方明确选择，核对后保存。" : version.status === "failed" || version.status === "cancelled" ? "该版本未完成解析，暂不可选择。请回材料中心查看原因或重试。" : "该版本正在处理，暂不可选择。处理完成后点击“读取已保存任务”刷新材料。"}</p></> : <p className="leading-6 text-slate-700">尚未在当前账号材料列表中找到返回的版本。请读取已保存任务；页面不会根据链接自动关联材料。</p>}
     </aside>}
     <ResumeVersionPicker resumes={resumes} selectedId={resumeId} onChange={onResumeChange} />
     <ProjectVersionPicker projects={projects} selectedIds={projectIds} onChange={onProjectsChange} highlightedVersionId={uploaded?.kind === "project" && version ? uploaded.versionId : undefined} />

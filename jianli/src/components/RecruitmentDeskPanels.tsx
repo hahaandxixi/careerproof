@@ -1,0 +1,398 @@
+import { useRef, useState } from "react";
+import type { ApplicationView } from "@/lib/api/client";
+import { APPLICATION_REPLY_TEXT, applicationReplyText } from "@/lib/application-display";
+import {
+  archiveStep, canExportScores, editableRound, localDateTime, readAppointment, readScores, readyToArchive,
+  roundStatus, scoreLabels, submittedScores,
+  type InterviewRound, type RecruitmentEntry, type RecruitmentStep,
+} from "@/lib/recruitment";
+import type { RecruitmentAction } from "@/lib/recruitment-api";
+import { archiveReview, scoreReview } from "@/lib/recruitment-review";
+import { AuthorizedReportReader, CompleteFixedRequirements, FixedReportOverview, frozenReport } from "./ApplicationFixedReport";
+import ApplicationReply from "./ApplicationReply";
+import RecruitmentDeskFinalResult, { FinalResultRecord } from "./RecruitmentDeskFinalResult";
+import styles from "./RecruitmentDesk.module.css";
+
+type PanelProps = {
+  entry: RecruitmentEntry;
+  application: ApplicationView | null;
+  step: Exclude<RecruitmentStep, "results">;
+  busy: boolean;
+  act: (action: RecruitmentAction) => Promise<void>;
+};
+
+const dateFormat = new Intl.DateTimeFormat("zh-CN", {
+  dateStyle: "medium", timeStyle: "short", hour12: false,
+});
+
+function AppointmentInfo({ round }: { round: InterviewRound }) {
+  if (round.status === "cancelled") return null;
+  return (
+    <p className={styles.muted}>
+      <time dateTime={round.startsAt}>{dateFormat.format(new Date(round.startsAt))}</time>
+      {" · "}{round.location}
+    </p>
+  );
+}
+
+function RatingList({ scores }: { scores: number[] }) {
+  return (
+    <dl className={styles.ratings}>
+      {scoreLabels.map((label, index) => <div key={label}><dt>{label}</dt><dd>{scores[index]} 分</dd></div>)}
+    </dl>
+  );
+}
+
+function RoundHistory({ entry, showScores = false }: { entry: RecruitmentEntry; showScores?: boolean }) {
+  if (!entry.rounds.length) return <p className={styles.muted}>{entry.finalResult ? "本次没有面试记录。" : "尚未预约面试"}</p>;
+  return (
+    <ol className={styles.history} aria-label="历轮面试">
+      {entry.rounds.map(round => {
+        const scores = showScores && submittedScores(round);
+        return (
+          <li key={round.roundNumber}>
+            <div className={styles.line}>
+              <strong>第 {round.roundNumber} 轮</strong>
+              <AppointmentInfo round={round} />
+              <span className="status-chip">{roundStatus[round.status]}</span>
+            </div>
+            {scores && <RatingList scores={scores} />}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+export function RoundPicker({ rounds, value, onChange, disabled }: {
+  rounds: number[];
+  value: number;
+  onChange: (round: number) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <fieldset className={styles.rounds} disabled={disabled}>
+      <legend className="sr-only">面试轮次</legend>
+      {rounds.map(number => (
+        <button type="button" key={number} aria-pressed={value === number} onClick={() => onChange(number)}>
+          第 {number} 轮
+        </button>
+      ))}
+    </fieldset>
+  );
+}
+
+function Preview({ entry, application, busy, act }: PanelProps) {
+  const report = application && frozenReport(application);
+  return (
+    <>
+      <h3>面试进度</h3>
+      <RoundHistory entry={entry} />
+      <div className={styles.actions}>
+        {!report && <button type="button" className="btn" disabled={busy} onClick={() => void act({ kind: "view" })}>
+          查看授权报告
+        </button>}
+        {!entry.archived && !entry.finalResult && <a className="btn-secondary" href="#schedule">面试预约</a>}
+        {!!entry.rounds.length && <a className="action-link" href="#results">面试结果</a>}
+      </div>
+      {application && report ? (
+        <>
+          {application.partialShare ? <AuthorizedReportReader report={report} /> : <>
+            <FixedReportOverview application={application} />
+            <CompleteFixedRequirements report={report} />
+          </>}
+          <ApplicationReply application={application} sent />
+        </>
+      ) : (
+        <p className={styles.muted}>{application?.report === undefined && application?.status !== "replied" && application
+          ? "该次投递的固定报告暂时不可用。"
+          : "打开报告会记录本次查看。仅可阅读候选人授权给该岗位的投递版本。"}</p>
+      )}
+    </>
+  );
+}
+
+function Schedule({ entry, busy, act }: PanelProps) {
+  const number = editableRound(entry);
+  const current = entry.rounds.find(round => round.roundNumber === number);
+  const existing = current && current.status !== "cancelled" ? current : null;
+  const [date, time] = existing ? localDateTime(new Date(existing.startsAt)).split("T") : ["", ""];
+  const [error, setError] = useState("");
+  if (!number) return <RoundHistory entry={entry} />;
+  return (
+    <>
+      <h3>第 {number} 轮面试</h3>
+      <form className={styles.stack} aria-label="面试预约" onSubmit={event => {
+        event.preventDefault();
+        const data = new FormData(event.currentTarget);
+        const result = readAppointment(String(data.get("date")), String(data.get("time")), String(data.get("location")));
+        if (result.error !== undefined) { setError(result.error); return; }
+        setError("");
+        void act({ kind: "schedule", roundNumber: number, ...result });
+      }}>
+        <fieldset className={styles.schedule} disabled={busy} onChange={() => setError("")}>
+          <label>面试日期<input className="field" name="date" type="date" required defaultValue={date}
+            min={localDateTime(new Date()).slice(0, 10)} /></label>
+          <label>开始时间<input className="field" name="time" type="time" required defaultValue={time} /></label>
+          <label>面试地点<input className="field" name="location" maxLength={120} required defaultValue={existing?.location ?? ""}
+            placeholder="填写会议室或线上会议地点" /></label>
+        </fieldset>
+        <p className={styles.muted}>按本地时间预约，每轮 1 小时。提交本轮评分后可预约下一轮。</p>
+        {error && <p role="alert" className={styles.warning}>{error}</p>}
+        <div className={styles.actions}>
+          <button className="btn" type="submit" disabled={busy}>{existing ? "更新预约" : "保存预约"}</button>
+          {existing && <a href="#score" className="btn-secondary">填写评分</a>}
+        </div>
+      </form>
+      {!!entry.rounds.length && <RoundHistory entry={entry} />}
+    </>
+  );
+}
+
+function focusScoreReview(node: HTMLElement | null) {
+  node?.focus();
+}
+
+function useReviewConfirmation(key: string | undefined) {
+  const [approved, setApproved] = useState<string | null>(null);
+  const confirmed = approved !== null && approved === key;
+  // A refresh can change the start flag without advancing the application version.
+  // Discard the old approval even if a later refresh restores the same facts.
+  if (approved !== null && !confirmed) setApproved(null);
+  return [confirmed, (checked: boolean) => setApproved(checked && key ? key : null)] as const;
+}
+
+function ScoreEditor({ entry, round, busy, act }: Pick<PanelProps, "entry" | "busy" | "act"> & { round: InterviewRound }) {
+  const [values, setValues] = useState(() => scoreLabels.map((_, i) => String(round.scores?.[i] ?? "")));
+  const [error, setError] = useState("");
+  const firstInput = useRef<HTMLInputElement>(null);
+  const review = scoreReview(entry, round.roundNumber, values);
+  const [reviewed, setReviewed] = useReviewConfirmation(review?.key);
+
+  function prepare(submit: boolean) {
+    if (busy) return;
+    const result = readScores(values, submit);
+    if (result.error !== undefined) { setError(result.error); return; }
+    setError("");
+    if (submit) {
+      if (!review) { setError("面试记录已变更，请刷新名单后重新核对。"); return; }
+      setReviewed(true);
+      return;
+    }
+    setReviewed(false);
+    void act({ kind: "score", roundNumber: round.roundNumber, scores: result.scores, submit: false });
+  }
+
+  function submitReviewed() {
+    if (busy || !review || !reviewed) return;
+    setReviewed(false);
+    void act({ kind: "score", roundNumber: round.roundNumber, scores: review.scores, submit: true });
+  }
+
+  return (
+    <>
+      <fieldset disabled={busy}>
+        <legend className={styles.muted}>每项填写 0 至 100 的整数，草稿可以留空。</legend>
+        <div className={styles.scores}>
+          {scoreLabels.map((label, index) => (
+            <label key={label}>
+              {label}
+              <input ref={index === 0 ? firstInput : undefined} className="field" type="number" min={0} max={100} step={1} inputMode="numeric" value={values[index]}
+                onChange={event => {
+                  const text = event.target.value;
+                  setReviewed(false);
+                  setValues(previous => previous.map((value, i) => i === index ? text : value));
+                  setError("");
+                }} />
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      {error && <p role="alert" className={styles.warning}>{error}</p>}
+      <p className={styles.muted}>面试尚未开始时，建议先保存草稿。草稿不计入面试结果。正式提交后，本轮不能改分或改约。</p>
+      {review && reviewed ? (
+        <section className={styles.notice} aria-label="核对本轮评分" tabIndex={-1} ref={focusScoreReview}>
+          <strong>{entry.name} · {entry.jobTitle} · 第 {round.roundNumber} 轮</strong>
+          <AppointmentInfo round={round} />
+          <RatingList scores={review.scores} />
+          <div className={styles.actions}>
+            <button className="btn-secondary" type="button" disabled={busy} onClick={() => {
+              setReviewed(false);
+              firstInput.current?.focus();
+            }}>返回修改</button>
+            <button className="btn" type="button" disabled={busy} onClick={submitReviewed}>确认提交评分</button>
+          </div>
+        </section>
+      ) : (
+        <div className={styles.actions}>
+          <button className="btn-secondary" type="button" disabled={busy} onClick={() => prepare(false)}>保存草稿</button>
+          <button className="btn" type="button" disabled={busy} onClick={() => prepare(true)}>核对评分</button>
+        </div>
+      )}
+    </>
+  );
+}
+
+function Score({ entry, busy, act }: PanelProps) {
+  const [number, setNumber] = useState(entry.rounds.at(-1)?.roundNumber);
+  const round = entry.rounds.find(item => item.roundNumber === number);
+  if (!round && (entry.finalResult || entry.archived)) return <p className={styles.muted}>本次没有面试评分。</p>;
+  if (!round) return (
+    <div className={styles.line}>
+      <span>尚未预约面试。</span><a href="#schedule" className="btn">预约第一轮</a>
+    </div>
+  );
+  const scores = submittedScores(round);
+  return (
+    <>
+      <RoundPicker rounds={entry.rounds.map(item => item.roundNumber)} value={round.roundNumber} onChange={setNumber} disabled={busy} />
+      <div className={styles.line}>
+        <AppointmentInfo round={round} />
+        <span className="status-chip">{roundStatus[round.status]}</span>
+      </div>
+      {(round.status === "pending" || round.status === "draft") && !entry.archived && !entry.finalResult
+        ? <ScoreEditor key={round.roundNumber} entry={entry} round={round} busy={busy} act={act} />
+        : scores ? <RatingList scores={scores} /> : <p className={styles.muted}>本轮暂无完整评分。</p>}
+      {round.status === "submitted" && (
+        <div className={styles.actions}>
+          <a className="btn" href="#results">查看面试结果</a>
+          {!entry.archived && !entry.finalResult && <a className="btn-secondary" href="#schedule">面试预约</a>}
+        </div>
+      )}
+    </>
+  );
+}
+
+function Reply({ entry, application, busy, act }: PanelProps) {
+  const [kind, setKind] = useState("");
+  const [text, setText] = useState("");
+  const [preview, setPreview] = useState(false);
+  if (entry.replyKind) {
+    if (application?.replyText && application.replyText === entry.replyText) return <ApplicationReply application={application} sent />;
+    return (
+      <blockquote className={styles.message}>
+        <strong>已发送 · {applicationReplyText(entry.replyKind)}</strong>
+        <p>{entry.replyText}</p>
+      </blockquote>
+    );
+  }
+  if (entry.archived || entry.finalResult) return <p className={styles.muted}>未另行发送站内回复。</p>;
+  if (!entry.reviewed) return <a className="action-link" href="#preview">请先查看授权报告</a>;
+  if (preview) return (
+    <>
+      <div className={styles.message}>
+        <strong>收件人 · {entry.name} · {entry.jobTitle}</strong>
+        <h4>{applicationReplyText(kind)}</h4><p>{text.trim()}</p>
+      </div>
+      <p className={styles.muted}>确认后会发送到对方的求职者端。每份投递只能回复一次。</p>
+      <div className={styles.actions}>
+        <button type="button" className="btn-secondary" disabled={busy} onClick={() => setPreview(false)}>继续编辑</button>
+        <button type="button" className="btn" disabled={busy} onClick={() => {
+          setPreview(false);
+          void act({ kind: "reply", replyKind: kind, text: text.trim() });
+        }}>确认发送站内回复</button>
+      </div>
+    </>
+  );
+  return (
+    <>
+      <fieldset className={styles.stack} disabled={busy}>
+        <label>回复类型
+          <select className="field" value={kind} onChange={event => setKind(event.target.value)}>
+            <option value="">请选择</option>
+            {Object.entries(APPLICATION_REPLY_TEXT).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          </select>
+        </label>
+        <label>回复正文<textarea className="field" rows={4} maxLength={2000} value={text} onChange={event => setText(event.target.value)} /></label>
+      </fieldset>
+      <div className={styles.actions}>
+        <button type="button" className="btn" disabled={busy || !kind || !text.trim()} onClick={() => setPreview(true)}>预览回复</button>
+      </div>
+    </>
+  );
+}
+
+function Archive({ entry, busy, act }: PanelProps) {
+  const step = archiveStep(entry);
+  const review = archiveReview(entry);
+  const [confirmed, setConfirmed] = useReviewConfirmation(review?.key);
+  return (
+    <>
+      <h3>归档清单</h3>
+      <FinalResultRecord entry={entry} />
+      <RoundHistory entry={entry} showScores />
+      <p>站内回复 · {entry.replyKind ? applicationReplyText(entry.replyKind) : "未发送"}</p>
+      {step === "archived" ? canExportScores(entry) ? <>
+        <p className={styles.notice}>该投递已归档。导出仅含姓名、岗位、轮次、已提交的四项评分和归档时间。</p>
+        <div className={styles.actions}>
+          <button type="button" className="btn-secondary" disabled={busy} onClick={() => void act({ kind: "export" })}>导出本次评分 CSV</button>
+        </div>
+      </> : <p className={styles.notice}>该投递已归档，没有可导出的正式面试评分。</p>
+        : review ? (
+          <>
+            {review.kind !== "final" && (review.kind === "reply_waiting" ? (
+              <p className={styles.warning} role="status">
+                有已评分的面试尚未开始，暂时不能确认最终结果。现在归档将无法补发结果，建议等面试开始后刷新再处理。
+              </p>
+            ) : (
+              <p className={styles.muted}>
+                本次已有站内回复，归档后无法再确认最终结果。
+                <a className="action-link" href="#feedback">先确认最终结果</a>
+              </p>
+            ))}
+            <label className={styles.check}>
+              <input type="checkbox" checked={confirmed} disabled={busy}
+                onChange={event => setConfirmed(!busy && event.target.checked)} />
+              {review.kind === "final"
+                ? "已核对该岗位的招聘记录，确认归档"
+                : "我确认不发送最终结果并归档，归档后无法补发。"}
+            </label>
+            <div className={styles.actions}>
+              <button className="btn" type="button" disabled={busy || !confirmed} onClick={() => {
+                if (busy || !confirmed) return;
+                setConfirmed(false);
+                void act({ kind: "archive" });
+              }}>确认归档</button>
+            </div>
+          </>
+        ) : (
+          <div className={styles.line}>
+            {step === "invalid" && <p role="alert">面试记录异常，暂时无法归档。请刷新后重新核对。</p>}
+            {step === "schedule" && <>
+              <p className={styles.muted}>尚无已提交的面试评分。如本次不再面试，可确认未面试结束后归档。</p>
+              <a href="#schedule" className="action-link">面试预约</a>
+              <a href="#feedback" className="action-link">确认未面试结束</a>
+            </>}
+            {step === "score" && <>
+              <p className={styles.muted}>还有面试评分未提交，请先核对。</p>
+              <a href="#score" className="action-link">核对评分</a>
+            </>}
+            {step === "feedback" && <>
+              <p className={styles.muted}>评分已提交，确认最终结果或发送站内回复后即可归档。</p>
+              <a href="#feedback" className="action-link">前往反馈与汇报</a>
+            </>}
+          </div>
+        )}
+    </>
+  );
+}
+
+export default function RecruitmentDeskPanels(props: PanelProps) {
+  switch (props.step) {
+    case "preview": return <Preview {...props} />;
+    case "schedule": return <Schedule {...props} />;
+    case "score": return <Score {...props} />;
+    case "feedback": return (
+      <>
+        <h3>内部汇报</h3>
+        <p className={styles.muted}>仅列出面试事实，评分和内部记录不会随站内回复发送。</p>
+        <RoundHistory entry={props.entry} showScores />
+        <RecruitmentDeskFinalResult {...props} />
+        <h3>站内回复</h3>
+        <Reply {...props} />
+        {readyToArchive(props.entry) && <a className="action-link" href="#archive">核对归档清单</a>}
+      </>
+    );
+    case "archive": return <Archive {...props} />;
+  }
+}

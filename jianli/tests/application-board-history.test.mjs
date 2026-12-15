@@ -41,3 +41,16 @@ test("server-clamped page and pruned authorized IDs replace the old history book
   assert.deepEqual(readApplicationBoardHistory(updated, "employer-a", "job-a").comparisonIds, ["b", "u"]);
   assert.equal(readApplicationBoardHistory(previous, "employer-a", "job-a").page, 2);
 });
+
+test("history keeps ordered A/B slots containing only distinct shortlisted IDs or empty slots", () => {
+  const shortlist = { ...navigation, comparisonIds: ["a", "b", "u", "v"] };
+  for (const [pairIds, expected] of [
+    [["v", "a"], ["v", "a"]], [["a", "a"], undefined], [["v", "missing"], undefined],
+    [["v", ""], ["v", ""]], [["", "v"], ["", "v"]], [["", ""], ["", ""]],
+    [["a", "b", "u"], undefined], [[42, "a"], undefined],
+  ]) {
+    const state = applicationBoardHistoryState(null, "employer-a", "job-a", { ...shortlist, pairIds });
+    assert.deepEqual(readApplicationBoardHistory(state, "employer-a", "job-a").pairIds, expected);
+    assert.equal(readApplicationBoardHistory(state, "employer-b", "job-a").pairIds, undefined);
+  }
+});

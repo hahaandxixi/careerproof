@@ -15,8 +15,6 @@ from app.tests.test_real_matching import (
     upload_materials,
 )
 
-pytest_plugins = ["app.tests.test_real_matching"]
-
 
 async def test_project_removal_hides_all_versions_but_preserves_authorized_history(matching_db):
     app, factory = matching_db

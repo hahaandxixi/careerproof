@@ -224,7 +224,7 @@ def build(output: Path, as_of: str, font_path: Path) -> None:
     add("提交前必须补齐", "sub")
     add("冻结候选的复现与最终回归；首次独立用户反馈与真实AI语义复核；视频录制及完整回放；最终源码包的凭据与真实数据排除；第三方许可处置；评审访问和赛事格式确认；成员核对、签署与最终提交。10月22日停止新增功能、24日冻结候选、25日交付核对是项目目标，不替代官方截止。")
     add("原创、许可与边界", "sub")
-    add("Codex、ZCode、DeepSeek Harness参与开发协作；参赛成员仍需理解代码并对最终核验负责。演示经历与指标是合成数据。第三方直接依赖见THIRD_PARTY_NOTICES.md，最终许可证与PyMuPDF发布方案尚待所有者确认，不把私有仓库或一份清单当作许可核验完成。")
+    add("Codex、ZCode、DeepSeek Harness参与开发协作；参赛成员仍需理解代码并对最终核验负责。演示经历与指标是合成数据。项目根目录已提供MIT开源许可证（LICENSE），第三方直接依赖见THIRD_PARTY_NOTICES.md（PDF解析采用pypdf与独立子进程隔离的pypdfium2）。")
     add("核对入口：docs/任务清单.md；逐项原始证据见20261015-refresh-atomicity、20261015-report-initial-group、20261014-browser-reconsent与20261015-source-regression。本稿未完成赛事格式确认、成员签署或最终上传。", "small")
 
     def footer(canvas, doc):

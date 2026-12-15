@@ -3,9 +3,11 @@
 import Link from "next/link";
 import { useId, useRef, useState } from "react";
 import type { ResumeHistory } from "@/lib/api/client";
-import { filterResumeMaterials, resumeDisplayCategory } from "@/lib/resume-picker";
-import { displayMaterialTitle, hideOriginalResumeFilename } from "@/lib/demo-display-identity.js";
+import { filterResumeMaterials } from "@/lib/resume-picker";
+import { displayMaterialTitle, displayOriginalFilename, hideOriginalResumeFilename } from "@/lib/demo-display-identity.js";
+import { portfolioJobReturnHref } from "@/lib/job-return.js";
 import cases from "@/app/demo/samples.json";
+import { MaterialName, versionDetails } from "./RecommendationMaterialInfo";
 
 const DEMO_TITLES = cases.map(item => item.resumeName);
 const resumeDate = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "short" });
@@ -15,10 +17,13 @@ const GROUPS = [
   { key: "history", label: "历史简历" },
 ] as const;
 
-export default function ResumeVersionPicker({ resumes, selectedId, onChange }: {
+export default function ResumeVersionPicker({ resumes, selectedId, onChange, returnJob = "", jobTitle = "", compact = false }: {
   resumes: ResumeHistory[];
   selectedId: string;
   onChange: (id: string) => void;
+  returnJob?: string;
+  jobTitle?: string;
+  compact?: boolean;
 }) {
   const [query, setQuery] = useState("");
   const [includeHistory, setIncludeHistory] = useState(false);
@@ -28,10 +33,10 @@ export default function ResumeVersionPicker({ resumes, selectedId, onChange }: {
   const visible = filterResumeMaterials(resumes, query, includeHistory, DEMO_TITLES);
   const selectedResume = all.find(resume => resume.versions.some(version => version.id === selectedId));
   const selected = selectedResume?.versions.find(version => version.id === selectedId);
-  const historyCount = all.filter(resume => resumeDisplayCategory(resume.title, DEMO_TITLES) === "history").length;
+  const historyCount = all.filter(resume => resume.category === "history").length;
   const titleCounts = new Map<string, number>();
   for (const resume of all) {
-    const title = displayMaterialTitle(resume.title, resume.versions[0]?.id);
+    const title = displayMaterialTitle(resume.title, resume.versions[0].id);
     titleCounts.set(title, (titleCounts.get(title) ?? 0) + 1);
   }
 
@@ -43,44 +48,82 @@ export default function ResumeVersionPicker({ resumes, selectedId, onChange }: {
     }
   }
 
-  return <section aria-label="简历版本选择" className="space-y-3">
-    <p className="text-sm font-medium">简历版本（选择一份）</p>
-    {selected && selectedResume ? <div aria-label="已选简历版本" className="flex items-start justify-between gap-3 rounded-lg border border-brand-line bg-brand-surface p-3 text-sm">
-      <span className="min-w-0 break-words">{displayMaterialTitle(selectedResume.title, selected.id)} · 第 {selected.versionNumber} 版
-        {dateForDuplicate(selectedResume.title, selectedResume.versions[0].id, selected.createdAt)}
-        {selected.materialRole === "reference" && <span className="mt-1 block text-xs text-slate-600">第三方参考，不计评级</span>}
-      </span>
-      <button type="button" className="btn-quiet btn-compact shrink-0" onClick={() => onChange("")}>取消选择</button>
-    </div> : null}
-    {all.length ? <details ref={chooser} className="rounded-xl border border-slate-200">
-      <summary className="cursor-pointer px-4 py-3 text-sm font-medium text-brand-hover">{selected ? "更换简历版本" : "选择简历版本"} · {all.length} 份简历</summary>
-      <div className="space-y-3 border-t border-slate-200 p-3">
-        <label className="block text-xs text-slate-600">搜索简历名称或文件名
-          <input className="field mt-1" type="search" value={query} placeholder="输入简历名称或文件名" onChange={event => setQuery(event.target.value)} />
-        </label>
-        {historyCount > 0 && <label className="flex items-start gap-2 text-xs leading-6 text-slate-600">
-          <input className="mt-1 shrink-0" type="checkbox" checked={includeHistory} onChange={event => setIncludeHistory(event.target.checked)} />
-          <span>显示历史简历（{historyCount} 份）</span>
-        </label>}
-        <div className="max-h-72 space-y-3 overflow-y-auto">
+  if (compact && !all.length) return <p className="rec-empty">还没有可用的简历。<Link className="underline" href={returnJob ? portfolioJobReturnHref(returnJob, jobTitle) : "/portfolio"}>去上传简历</Link></p>;
+  if (compact) return <details ref={chooser} className="rec-picker" name="rec-materials">
+    <summary className="rec-summary"><span>简历</span>
+      <strong title={selected && versionDetails(selected, true)}>{selected && selectedResume
+        ? <>{displayMaterialTitle(selectedResume.title, selected.id)} <small className="rec-version">v{selected.versionNumber}</small></>
+        : "尚未选择简历"}</strong>
+      <span className="rec-action"><span>{selected ? "更换" : "选择"}</span><span>收起</span><i /></span>
+    </summary>
+    <div className="rec-resumes"><div className="rec-tools"><h3>可选简历</h3>
+      <input type="search" aria-label="搜索简历名称或文件名" placeholder="搜索简历" value={query} onChange={e => setQuery(e.target.value)} />
+      {historyCount > 0 && <label><input type="checkbox" checked={includeHistory} onChange={e => setIncludeHistory(e.target.checked)} />含历史简历</label>}
+      {selected && <button type="button" onClick={() => choose("")}>清除选择</button>}
+    </div><ul className="rec-list" aria-label="简历版本">{visible.flatMap(resume => resume.versions.map(v => {
+      const name = displayMaterialTitle(resume.title, v.id);
+      return <li key={v.id}><MaterialName name={name} versions={[v]} resume />
+        <button type="button" className="rec-version" aria-label={`选择 ${name} v${v.versionNumber}`} aria-pressed={selectedId === v.id}
+          title={versionDetails(v, true)} onClick={() => choose(v.id)}>v{v.versionNumber}</button></li>;
+    }))}</ul>{!visible.length && <p className="rec-empty" role="status">没有找到匹配的简历。</p>}</div>
+  </details>;
+
+  return <section aria-label="简历版本选择" className="material-picker">
+    {all.length ? <details ref={chooser} className="material-picker-row">
+      <summary className="material-row material-row-summary">
+        <span className="material-chip">简历</span>
+        <span className="material-row-main">
+          {selected && selectedResume ? <>
+            <span className="material-row-title">
+              {displayMaterialTitle(selectedResume.title, selected.id)} <span className="material-row-version">· 第 {selected.versionNumber} 版</span>
+              {dateForDuplicate(selectedResume.title, selectedResume.versions[0].id, selected.createdAt)}
+            </span>
+            {selected.materialRole === "reference" && <span className="material-row-note">第三方参考，不计评级</span>}
+          </> : <span className="material-row-title material-row-empty">尚未选择简历版本</span>}
+        </span>
+        <span className="material-row-action">{selected ? "更换" : "选择"} <span className="material-chevron" aria-hidden="true" /></span>
+      </summary>
+      <div className="material-picker-panel">
+        <div className="material-picker-tools">
+          <label className="material-search">搜索简历名称或文件名
+            <input className="field" type="search" value={query} placeholder="输入简历名称或文件名" onChange={event => setQuery(event.target.value)} />
+          </label>
+          {historyCount > 0 && <label className="material-history">
+            <input type="checkbox" checked={includeHistory} onChange={event => setIncludeHistory(event.target.checked)} />
+            <span>显示历史简历（{historyCount} 份）</span>
+          </label>}
+          {selected && <button type="button" className="material-clear" onClick={() => {
+            onChange("");
+            if (chooser.current) {
+              chooser.current.open = false;
+              chooser.current.querySelector("summary")?.focus();
+            }
+          }}>清除当前简历</button>}
+        </div>
+        <div className="material-option-list">
           {GROUPS.map(group => {
             const rows = visible.filter(resume => resume.category === group.key);
             if (group.key === "demo") rows.sort((left, right) => left.title.localeCompare(right.title));
-            return rows.length ? <section key={group.key} aria-label={group.label} className="space-y-2">
-              <h3 className="text-xs font-semibold text-slate-500">{group.label} · {rows.length} 份</h3>
-              {rows.map(resume => <div key={resume.id} className="rounded-lg bg-slate-50 p-3">
-                <p className="break-words text-sm font-medium">{displayMaterialTitle(resume.title, resume.versions[0]?.id)}</p>
-                {resume.versions.length === 1 ? renderVersion(resume.versions[0], resume.title, resume.versions[0].id) : <details className="mt-2">
-                  <summary className="cursor-pointer text-xs text-brand-hover">展开 {resume.versions.length} 个版本{resume.versions.some(version => version.id === selectedId) ? " · 包含已选版本" : ""}</summary>
-                  <div className="mt-2 space-y-2">{resume.versions.map(version => renderVersion(version, resume.title, resume.versions[0].id))}</div>
+            return rows.length ? <section key={group.key} aria-label={group.label} className="material-option-group">
+              <h3 className="material-option-head">{group.label} · {rows.length} 份</h3>
+              {rows.map(resume => <div key={resume.id} className="material-option-project">
+                <p className="material-option-name">{displayMaterialTitle(resume.title, resume.versions[0].id)}</p>
+                {resume.versions.length === 1 ? renderVersion(resume.versions[0], resume.title, resume.versions[0].id) : <details className="material-version-details">
+                  <summary>展开 {resume.versions.length} 个版本{resume.versions.some(version => version.id === selectedId) ? " · 包含已选版本" : ""}</summary>
+                  <div className="material-option-versions">{resume.versions.map(version => renderVersion(version, resume.title, resume.versions[0].id))}</div>
                 </details>}
               </div>)}
             </section> : null;
           })}
-          {!visible.length && <p role="status" className="p-3 text-sm text-slate-500">没有找到匹配的简历，请更换关键词。</p>}
+          {!visible.length && <p role="status" className="material-option-empty">没有找到匹配的简历，请更换关键词。</p>}
         </div>
       </div>
-    </details> : <p className="text-sm text-amber-700">还没有可用简历，请先<Link href="/portfolio" className="underline">上传并完成解析</Link>，也可从<Link href="/demo" className="underline">材料库</Link>下载示例。</p>}
+    </details> : <div className="material-picker-empty">
+      <p>还没有可用简历。上传第一份简历并完成解析后，就能回到这个岗位生成报告。</p>
+      {returnJob
+        ? <Link className="btn inline-flex" href={portfolioJobReturnHref(returnJob, jobTitle)}>上传第一份简历并回到此岗位</Link>
+        : <p>请先<Link href="/portfolio" className="underline">上传并完成解析</Link>，也可从<Link href="/demo" className="underline">材料库</Link>下载示例。</p>}
+    </div>}
   </section>;
 
   function dateForDuplicate(title: string, latestId: string, createdAt: string) {
@@ -91,12 +134,14 @@ export default function ResumeVersionPicker({ resumes, selectedId, onChange }: {
 
   function renderVersion(version: ResumeHistory["versions"][number], title: string, latestId: string) {
     const date = dateForDuplicate(title, latestId, version.createdAt);
-    const filename = date && !hideOriginalResumeFilename(version.id) ? version.originalFilename : "";
+    const filename = date && !hideOriginalResumeFilename(version.id) ? displayOriginalFilename(version.originalFilename) : "";
     const versionName = `第 ${version.versionNumber} 版${date}`;
-    return <label key={version.id} className="material-version mt-2 flex cursor-pointer items-start gap-2 rounded-lg bg-white p-2 text-sm">
-      <input className="mt-1 shrink-0" type="radio" name={radioName} aria-label={[displayMaterialTitle(title, version.id), versionName, filename].filter(Boolean).join(" ")} checked={selectedId === version.id} onChange={() => choose(version.id)} />
-      <span className="min-w-0 break-words">{versionName}{filename && ` · ${filename}`}
-        {version.materialRole === "reference" && <span className="block text-xs text-slate-500">第三方参考，不计评级</span>}
+    return <label key={version.id} className="material-choice" data-selected={selectedId === version.id || undefined}>
+      <input type="radio" name={radioName} aria-label={[displayMaterialTitle(title, version.id), versionName, filename].filter(Boolean).join(" ")} checked={selectedId === version.id} onChange={() => choose(version.id)} />
+      <span className="material-choice-main">
+        <span className="material-choice-title">{versionName}</span>
+        {filename && <span className="material-choice-meta">{filename}</span>}
+        {version.materialRole === "reference" && <span className="material-choice-meta">第三方参考，不计评级</span>}
       </span>
     </label>;
   }

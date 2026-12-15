@@ -4,6 +4,7 @@ import argparse
 import json
 from datetime import datetime
 from pathlib import Path
+from uuid import NAMESPACE_URL, uuid5
 
 import httpx
 
@@ -12,23 +13,40 @@ from evals.verify_deepseek_tool_report import data, wait
 
 ROOT = Path(__file__).resolve().parents[2]
 BASE = "http://127.0.0.1:8000/api/v1"
-DESCRIPTION = "合成静态测试作品，未执行，不代表本人贡献。"
+DESCRIPTION = "公开样例作品，未执行，不代表本人贡献。"
+LEGACY_DESCRIPTION = "合成静态测试作品，未执行，不代表本人贡献。"
+
+
+def find_material(items, name_field, name, filename):
+    # Upload filenames survive edits to the material card. The name also lets
+    # us resume a project created by an interrupted run before its first upload.
+    by_filename = [
+        item for item in items
+        if any(version["originalFilename"] == filename for version in item["versions"])
+    ]
+    matching = by_filename or [item for item in items if item[name_field] == name]
+    if len(matching) > 1:
+        raise ValueError("Ambiguous demo material; leave existing materials unchanged")
+    return matching[0] if matching else None
+
+
+def request_id(case_id, kind):
+    return str(uuid5(NAMESPACE_URL, f"careerproof/demo/role-materials/{case_id}/{kind}"))
 
 
 def seed(client, cases, assets, records):
-    """Reuse exact named fixtures; never rename, delete or merge existing materials."""
-    resumes = data(client.get("/resumes"))
-    projects = data(client.get("/projects"))
+    """Reuse seeded materials, including archived and renamed cards."""
+    resumes = data(client.get("/resumes", params={"includeArchived": "true"}))
+    projects = data(client.get("/projects", params={"includeArchived": "true"}))
     for case in cases:
-        record = {"caseId": case["caseId"], "title": case["title"], "stage": "resume"}
+        case_id = case["caseId"]
+        record = {"caseId": case_id, "title": case["title"], "stage": "resume"}
         records.append(record)
-        matching = [r for r in resumes if r["title"] == case["resumeName"]]
-        if len(matching) > 1:
-            raise ValueError("Ambiguous demo resume; leave existing materials unchanged")
-        if matching:
+        resume = find_material(resumes, "title", case["resumeName"], case["resumeFilename"])
+        if resume:
             versions = [
                 v
-                for v in matching[0]["versions"]
+                for v in resume["versions"]
                 if v["originalFilename"] == case["resumeFilename"]
             ]
             if len(versions) != 1 or versions[0]["status"] != "completed":
@@ -39,7 +57,7 @@ def seed(client, cases, assets, records):
             upload = data(
                 client.post(
                     "/resumes",
-                    data={"title": case["resumeName"]},
+                    data={"title": case["resumeName"], "requestId": request_id(case_id, "resume")},
                     files={
                         "file": (
                             case["resumeFilename"],
@@ -54,25 +72,20 @@ def seed(client, cases, assets, records):
             resume_version_id = upload["versionId"]
             record["resumeReused"] = False
         record.update(resumeVersionId=resume_version_id, stage="project")
-        matching = [p for p in projects if p["name"] == case["projectName"]]
-        if len(matching) > 1:
-            raise ValueError("Ambiguous demo project; leave existing materials unchanged")
-        if matching:
-            project = matching[0]
-            if project["description"] != DESCRIPTION:
-                raise ValueError("Named project outside expected demo scope")
-        else:
+        project = find_material(projects, "name", case["projectName"], case["projectFilename"])
+        versions = project["versions"] if project else []
+        if not project:
             project = data(
                 client.post(
                     "/projects",
                     json={
                         "name": case["projectName"],
                         "description": DESCRIPTION,
+                        "requestId": request_id(case_id, "project"),
                     },
                 )
             )
         record["projectId"] = project["id"]
-        versions = data(client.get(f"/projects/{project['id']}/versions"))
         matching_versions = [
             v for v in versions if v["originalFilename"] == case["projectFilename"]
         ]
@@ -81,11 +94,17 @@ def seed(client, cases, assets, records):
                 raise ValueError("Demo project version needs manual inspection")
             record.update(projectVersionId=matching_versions[0]["id"], projectReused=True)
         else:
+            if project["description"] not in (DESCRIPTION, LEGACY_DESCRIPTION):
+                raise ValueError("Named project outside expected demo scope")
+            if project.get("isArchived"):
+                record.update(stage="archived", projectReused=True)
+                continue
             upload = data(
                 client.post(
                     f"/projects/{project['id']}/versions",
                     data={
                         "materialRole": "portfolio",
+                        "requestId": request_id(case_id, "project-version"),
                     },
                     files={
                         "file": (

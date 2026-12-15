@@ -28,9 +28,13 @@ class JobRecommendationRequest(MaterialSelection):
 
 class CareerPlanRequest(JobRecommendationRequest):
     external_ai_consent: bool = False
+    # Idempotency key may travel in the body as well as X-Idempotency-Key; the
+    # header wins when both are present.
+    idempotency_key: str | None = Field(default=None, min_length=1, max_length=200)
 
 
 class RecommendationEvidence(APIModel):
+    requirement_id: UUID | None = None
     citation_id: str | None = None
     project_file_id: UUID | None = None
     project_version_id: UUID | None = None
@@ -45,6 +49,7 @@ class RecommendationEvidence(APIModel):
 
 
 class RecommendationRequirement(APIModel):
+    requirement_id: UUID | None = None
     text: str
     skill: str
     weight: int
@@ -63,11 +68,22 @@ class JobRecommendationView(APIModel):
     assessed_count: int
     requirement_count: int
     supported_count: int
+    # Older saved plans combined full and partial support. None is not a zero count.
+    partial_count: int | None = Field(default=None, ge=0)
     claimed_count: int
     matched_skills: list[str] = Field(default_factory=list)
     gaps: list[str] = Field(default_factory=list)
     requirements: list[RecommendationRequirement] = Field(default_factory=list)
     evidence: list[RecommendationEvidence] = Field(default_factory=list)
+    requirements_truncated: bool | None = Field(
+        default=None, description="岗位要求超过 12 项预览上限。历史结果未记录时未知。"
+    )
+    evidence_truncated: bool | None = Field(
+        default=None,
+        description=(
+            "仅在已展示要求中，可引用的主证据超过 3 条。每项至多一条，历史结果未记录时未知。"
+        ),
+    )
 
 
 class ReportMaterial(APIModel):
@@ -83,6 +99,7 @@ class JobRecommendationResult(APIModel):
     primary_direction: str | None = None
     summary: str
     materials: list[ReportMaterial] = Field(default_factory=list)
+    skipped_project_count: int | None = Field(default=None, ge=0)
     recommendations: list[JobRecommendationView] = Field(default_factory=list)
 
 
@@ -153,25 +170,12 @@ class AgentStepView(APIModel):
     payload: dict = Field(default_factory=dict)
 
 
-class AnalysisTaskView(APIModel):
-    id: UUID
-    task_type: str
-    status: TaskStatus
-    progress: int
-    current_step: str | None
-    error_message: str | None
-    total_cost_rmb: str
-    created_at: datetime
-    started_at: datetime | None
-    completed_at: datetime | None
-    report_id: UUID | None = None
-    steps: list[AgentStepView] = Field(default_factory=list)
-
-
 class CodeEvidenceView(APIModel):
     citation_id: str | None = None
     provenance: Literal["portfolio", "reference"] = "portfolio"
     context_complete: bool = False
+    unit_complete: bool | None = None
+    truncated_lines: int | None = None
     context_note: str = "历史引用未核验上下文完整性"
     function_line_start: int | None = None
     function_line_end: int | None = None
@@ -188,6 +192,45 @@ class CodeEvidenceView(APIModel):
     project_file_id: UUID | None = None
     project_version_id: UUID | None = None
     source_id: UUID | None = None
+
+
+class MatchPreviewItem(APIModel):
+    requirement_id: UUID
+    requirement_title: str
+    claim_text: str | None
+    verdict: str
+    evidence_list: list[CodeEvidenceView]
+    ai_status: Literal["pending", "validated", "fallback", "not_used"]
+    ai_explanation: str | None = None
+    ai_citation_ids: list[str] = Field(default_factory=list)
+
+
+class MatchPreview(APIModel):
+    external_ai_consent: bool
+    job_title: str
+    materials: list[ReportMaterial]
+    items: list[MatchPreviewItem] = Field(default_factory=list)
+    provider: str | None = None
+    fallback_used: bool = False
+
+
+class AnalysisTaskView(APIModel):
+    id: UUID
+    task_type: str
+    status: TaskStatus
+    progress: int
+    current_step: str | None
+    error_message: str | None
+    total_cost_rmb: str
+    created_at: datetime
+    started_at: datetime | None
+    completed_at: datetime | None
+    report_id: UUID | None = None
+    # Async flows hand the client a business result handle on task.completed
+    # (career plan id for POST /career-plans/async) instead of a report.
+    result_id: UUID | None = None
+    match_preview: MatchPreview | None = None
+    steps: list[AgentStepView] = Field(default_factory=list)
 
 
 class MatchItemView(APIModel):
@@ -253,6 +296,17 @@ class MatchReportSummary(APIModel):
     created_at: datetime
 
 
+class MatchReportVerdictCounts(APIModel):
+    """Per-report verdict tallies; ``claimedOnly`` comes from the camel alias."""
+
+    supported: int = 0
+    partial: int = 0
+    claimed_only: int = 0
+    gap: int = 0
+    unsupported: int = 0
+    total: int = 0
+
+
 class MatchReportHistorySummary(MatchReportSummary):
     """List-only facts; do not add new fields to old application snapshots."""
 
@@ -260,6 +314,8 @@ class MatchReportHistorySummary(MatchReportSummary):
     job_report_count: int
     is_latest_for_job: bool
     record_provenance: Literal["test_fixture"] | None = None
+    # Optional so stored responses and older clients keep validating unchanged.
+    verdict_counts: MatchReportVerdictCounts | None = None
 
 
 class EvidenceActionView(APIModel):
@@ -285,4 +341,6 @@ class MatchReportView(MatchReportSummary):
     ai_usage: dict | None = None
     ai_tool_calls: list[dict] = Field(default_factory=list)
     ai_process: dict[str, str | None] = Field(default_factory=dict)
+    retrieval_summary: dict | None = None
+    guard_audit: dict | None = None
     action_plan: list[EvidenceActionView] = Field(default_factory=list)

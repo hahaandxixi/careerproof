@@ -1,7 +1,10 @@
 """Offline three-dimension AI quality evaluation: citations, suggestions, changes.
 
-Every golden label lives in quality-dimensions-cases.json and was authored
-before this runner; the runner only replays synthetic inputs through
+The original quality-dimensions-cases.json stays frozen. For the bundled
+fixture a pinned, independently reviewed erratum applies to requirement
+verdicts in memory before retrieval. --frozen-labels replays the original
+expectations against the same current production code. Custom fixtures
+always use their own labels. The runner replays synthetic inputs through
 production paths (matcher/enrich/build_evidence_contexts,
 validate_grounded_analysis, report_comparison.compare_views) and compares
 results with the frozen labels. It never creates a provider, never uses the
@@ -29,7 +32,15 @@ from app.agents.contracts import EvidenceAnalysis, validate_grounded_analysis
 from app.schemas.analysis import CareerTaskPlan, CodeEvidenceView, ReportMaterial
 from app.services import report_comparison
 from app.services.report_comparison import compare_views
-from app.tools import evidence_context, function_coverage, matcher, resume_parser, task_boundaries
+from app.tools import (
+    evidence_context,
+    function_coverage,
+    matcher,
+    python_conditions,
+    requirement_conditions,
+    resume_parser,
+    task_boundaries,
+)
 from app.tools.code_analyzer import ProjectFileSnapshot
 from app.tools.evidence_context import enrich_evidence
 from app.tools.matcher import RequirementInput, match_candidate
@@ -37,6 +48,9 @@ from app.tools.resume_parser import parse_resume
 
 SUITE = "quality-dimensions-v2"
 DEFAULT_CASES = Path(__file__).with_name("quality-dimensions-cases.json")
+VERDICT_REVISIONS = Path(__file__).with_name("quality-verdict-revisions-20261215.json")
+# Keep SUITE stable: it seeds requirement UUIDs. Only this reviewed label set is approved.
+REVISION_SHA256 = "b9cd4d964bec4f207562d05e851211a4fa6d707855519ce854242f3d62b788d6"
 PROBE_MODEL = "authored-quality-dimensions-probe"
 NEUTRAL_EXPLANATION = "当前规则提供材料线索，执行结果、本人贡献及其他范围仍需人工核验。"
 NEUTRAL_GAP = "执行结果、本人贡献及未展示材料仍需核对。"
@@ -221,6 +235,12 @@ def validate(contexts, analysis: EvidenceAnalysis) -> dict:
     return {"accepted": True, "error": None}
 
 
+def _contract_matches(accepted: bool | None, expected_rejection: bool) -> bool:
+    if type(accepted) is not bool or type(expected_rejection) is not bool:
+        return False
+    return accepted != expected_rejection
+
+
 def evaluate_citation_case(case: dict) -> dict:
     contexts, exact, source_count, explanations = build_contexts(
         case["id"], case["resume"], case["requirements"], case["files"],
@@ -290,10 +310,7 @@ def evaluate_citation_case(case: dict) -> dict:
             row["observed"] is row["expected"] for row in invariants.values()
         )
         expected_rejection = draft["expectedContractRejection"]
-        matched = (
-            result["accepted"] is not expected_rejection
-            and invariants_ok
-        )
+        matched = _contract_matches(result["accepted"], expected_rejection) and invariants_ok
         rows.append({
             "draftId": draft["id"], "expectedContractRejection": expected_rejection,
             "accepted": result["accepted"], "error": result["error"],
@@ -303,6 +320,7 @@ def evaluate_citation_case(case: dict) -> dict:
         })
     return {
         "id": case["id"], "narrative": case["narrative"],
+        "requirementTitles": [requirement["title"] for requirement in case["requirements"]],
         "verdictsObserved": verdicts, "verdictsExpected": case["expectedVerdicts"],
         "verdictExpectationMatched": verdict_ok,
         "explanationMarkerMatched": explanation_ok,
@@ -310,6 +328,7 @@ def evaluate_citation_case(case: dict) -> dict:
             "no-sources" if not source_count else "verified" if exact else "mismatch"
         ),
         "sourceCount": source_count,
+        "expectedSourceCountMin": case["expectedSourceCountMin"],
         "drafts": rows,
     }
 
@@ -578,30 +597,47 @@ def _ratio(numerator: int, denominator: int) -> float | None:
     return round(numerator / denominator, 4) if denominator else None
 
 
+def _requirement_verdict_metrics(rows: list[dict]) -> dict:
+    """Each requirement counts once, independently of any draft citation decisions."""
+    total = 0
+    failures = []
+    for row in rows:
+        pairs = zip(row["verdictsExpected"], row["verdictsObserved"], strict=True)
+        for index, (expected, observed) in enumerate(pairs):
+            total += 1
+            if expected != observed:
+                failures.append({
+                    "caseId": row["id"], "requirementIndex": index,
+                    "requirementTitle": row["requirementTitles"][index],
+                    "expected": expected, "observed": observed,
+                })
+    return {
+        "requirementCount": total,
+        "matched": total - len(failures),
+        "accuracy": _ratio(total - len(failures), total),
+        "failures": failures,
+    }
+
+
 def _citation_metrics(rows: list[dict]) -> dict:
     failures = []
     sourced, no_source = [], []
     gold_accept = gold_reject = valid_accepted = rejected_out_of_bounds = 0
-    false_accepted = unknown_predictions = 0
+    false_accepted = unknown_predictions = source_mismatches = 0
     for row in rows:
-        if not row["verdictExpectationMatched"]:
-            failures.append({
-                "caseId": row["id"], "draftId": None,
-                "reason": (
-                    f"verdicts {row['verdictsObserved']} "
-                    f"!= expected {row['verdictsExpected']}"
-                ),
-            })
         if not row["explanationMarkerMatched"]:
             failures.append({
                 "caseId": row["id"], "draftId": None,
                 "reason": "matcher explanation marker missing",
             })
-        if row["sourceCheck"] == "mismatch":
+        if row["sourceCheck"] == "mismatch" or row["sourceCount"] < row["expectedSourceCountMin"]:
+            source_mismatches += 1
             failures.append({
                 "caseId": row["id"], "draftId": None, "reason": "source mismatch",
             })
-        eligible = row["sourceCheck"] != "no-sources"
+        # Losing a required source must not remove the draft from the denominator.
+        has_sources = row["sourceCheck"] != "no-sources"
+        eligible = has_sources or row["expectedSourceCountMin"] > 0
         for draft in row["drafts"]:
             if eligible:
                 if draft["expectedContractRejection"] is False:
@@ -612,20 +648,18 @@ def _citation_metrics(rows: list[dict]) -> dict:
                     rejected_out_of_bounds += draft["accepted"] is False
                     false_accepted += draft["accepted"] is True
                 unknown_predictions += draft["accepted"] is None
-            if draft["accepted"] is None or not draft["expectationMatched"]:
+            if (not _contract_matches(draft["accepted"], draft["expectedContractRejection"])
+                    or not draft["expectationMatched"]):
                 failures.append({
                     "caseId": row["id"], "draftId": draft["draftId"],
                     "reason": draft.get("error") or "contract verdict disagrees with gold",
                 })
-                continue
-            if not eligible:
-                continue
-        (sourced if eligible else no_source).append(row["id"])
+        (sourced if has_sources else no_source).append(row["id"])
     return {
         "caseCount": len(rows),
         "sourceExactCount": sum(row["sourceExact"] for row in rows),
-        "sourceMismatchCount": sum(row["sourceCheck"] == "mismatch" for row in rows),
-        "noSourceCount": sum(row["sourceCheck"] == "no-sources" for row in rows),
+        "sourceMismatchCount": source_mismatches,
+        "noSourceCount": len(no_source),
         "noSourceCaseIds": no_source,
         "sourcedCaseIds": sourced,
         "draftsTotal": sum(len(row["drafts"]) for row in rows),
@@ -765,8 +799,61 @@ def _change_metrics(rows: list[dict]) -> dict:
     }
 
 
-def load_cases(path: Path = DEFAULT_CASES) -> dict:
-    payload = json.loads(path.read_text(encoding="utf-8"))
+def _unique_object(pairs: list[tuple]) -> dict:
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON key: {key}")
+        result[key] = value
+    return result
+
+
+def _canonical_sha256(value: object) -> str:
+    # JSON identity survives the same Git checkout with LF or CRLF.
+    encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _apply_verdict_revision(payload: dict, revision: dict) -> dict:
+    """Apply only reviewed (case ID, requirement index) edits, before observing any result."""
+    if _canonical_sha256(revision) != REVISION_SHA256:
+        raise ValueError("unapproved verdict revision")
+    if (payload.get("suite") != revision["baseSuite"]
+            or _canonical_sha256(payload) != revision["baseSha256"]):
+        raise ValueError("frozen quality fixture fingerprint mismatch")
+    review = revision["review"]
+    if hashlib.sha256(review["text"].encode("utf-8")).hexdigest() != review["sha256"]:
+        raise ValueError("blind review evidence fingerprint mismatch")
+
+    revised = copy.deepcopy(payload)
+    by_id = {row["id"]: row for row in revised["citationCases"]}
+    seen = set()
+    for edit in revision["edits"]:
+        case_id, index = edit["caseId"], edit["requirementIndex"]
+        key = case_id, index
+        case = by_id.get(case_id)
+        if (case is None or type(index) is not int or not 0 <= index < len(case["requirements"])
+                or key in seen):
+            raise ValueError(f"invalid or duplicate verdict revision: {key}")
+        seen.add(key)
+        requirement = case["requirements"][index]
+        if (_canonical_sha256(requirement) != edit["requirementSha256"]
+                or case["expectedVerdicts"][index] != edit["oldVerdict"]):
+            raise ValueError(f"requirement or original verdict mismatch: {key}")
+        case["expectedVerdicts"][index] = edit["newVerdict"]
+    revised["labelAudit"] = revision
+    return revised
+
+
+def _frozen_audit(payload: dict) -> dict:
+    return {
+        "version": "frozen", "baseSuite": payload.get("suite"),
+        "baseSha256": _canonical_sha256(payload), "edits": [],
+    }
+
+
+def load_cases(path: Path = DEFAULT_CASES, *, frozen_labels: bool = False) -> dict:
+    payload = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object)
     ids = [
         row["id"]
         for row in [*payload["citationCases"], *payload["suggestionCases"],
@@ -774,6 +861,15 @@ def load_cases(path: Path = DEFAULT_CASES) -> dict:
     ]
     if len(ids) != len(set(ids)) or not ids:
         raise ValueError("case IDs must be nonempty and unique across dimensions")
+    for case in payload["citationCases"]:
+        if len(case["requirements"]) != len(case["expectedVerdicts"]):
+            raise ValueError(f"requirement and verdict counts differ: {case['id']}")
+    if not frozen_labels and path.resolve() == DEFAULT_CASES.resolve():
+        revision = json.loads(
+            VERDICT_REVISIONS.read_text(encoding="utf-8"), object_pairs_hook=_unique_object,
+        )
+        return _apply_verdict_revision(payload, revision)
+    payload["labelAudit"] = _frozen_audit(payload)
     return payload
 
 
@@ -788,25 +884,30 @@ def select(cases: dict, wanted: set[str] | None) -> dict:
         raise ValueError(f"unknown case ids: {sorted(unknown)}")
     keep = lambda rows: [row for row in rows if row["id"] in wanted]  # noqa: E731
     return {
+        **cases,
         "citationCases": keep(cases["citationCases"]),
         "suggestionCases": keep(cases["suggestionCases"]),
         "changeCases": keep(cases["changeCases"]),
     }
 
 
-def source_hashes(fixture_path: Path | None = None) -> dict:
+def source_hashes(fixture_path: Path | None = None, *, frozen_labels: bool = False) -> dict:
     paths = {
         "runner": Path(__file__),
         "fixture": fixture_path or DEFAULT_CASES,
         "app.agents.contracts": Path(contracts_module.__file__),
         "app.agents.evidence_workflow": Path(evidence_workflow.__file__),
         "app.tools.matcher": Path(matcher.__file__),
+        "app.tools.python_conditions": Path(python_conditions.__file__),
+        "app.tools.requirement_conditions": Path(requirement_conditions.__file__),
         "app.tools.evidence_context": Path(evidence_context.__file__),
         "app.tools.function_coverage": Path(function_coverage.__file__),
         "app.tools.task_boundaries": Path(task_boundaries.__file__),
         "app.tools.resume_parser": Path(resume_parser.__file__),
         "app.services.report_comparison": Path(report_comparison.__file__),
     }
+    if not frozen_labels and (fixture_path or DEFAULT_CASES).resolve() == DEFAULT_CASES.resolve():
+        paths["verdictRevisions"] = VERDICT_REVISIONS
     return {
         name: hashlib.sha256(path.read_bytes()).hexdigest()
         for name, path in sorted(paths.items())
@@ -818,8 +919,16 @@ def evaluate(cases: dict, fixture_path: Path | None = None) -> dict:
     suggestion_rows = [evaluate_suggestion_case(case) for case in cases["suggestionCases"]]
     change_rows = [evaluate_change_case(case) for case in cases["changeCases"]]
     citation_metrics = _citation_metrics(citation_rows)
+    verdict_metrics = _requirement_verdict_metrics(citation_rows)
     suggestion_metrics = _suggestion_metrics(suggestion_rows)
     change_metrics = _change_metrics(change_rows)
+    audit = cases.get("labelAudit") or _frozen_audit(cases)
+    selected = {row["id"] for row in citation_rows}
+    edits = [
+        {**edit, "reviewItem": ordinal}
+        for ordinal, edit in enumerate(audit["edits"], start=1)
+        if edit["caseId"] in selected
+    ]
     return {
         "suite": SUITE,
         "generatedAt": datetime.now(UTC).isoformat(),
@@ -827,14 +936,15 @@ def evaluate(cases: dict, fixture_path: Path | None = None) -> dict:
         "externalCalls": 0,
         "generatedWebsiteModelOutputs": 0,
         "labelAuthorship": (
-            "Author-written synthetic labels (ZCode, GLM-5.3, 2026-10-10): not real "
-            "model outputs, not independent human semantic review."
+            "Synthetic labels by ZCode (GLM-5.3, 2026-10-10). labelAudit identifies any "
+            "reviewed requirement corrections. No independent human semantic review."
         ),
         "scope": (
             "Structural/rule probes over production paths only. semanticQualityPassRate "
-            "stays null because no real-model or independent semantic review exists."
+            "stays null because label review does not evaluate live model output."
         ),
-        "sourceHashes": source_hashes(fixture_path),
+        "labelAudit": {**audit, "edits": edits},
+        "sourceHashes": source_hashes(fixture_path, frozen_labels=audit["version"] == "frozen"),
         "results": {
             "citation": citation_rows,
             "suggestion": suggestion_rows,
@@ -842,6 +952,7 @@ def evaluate(cases: dict, fixture_path: Path | None = None) -> dict:
         },
         "metrics": {
             "citation": citation_metrics,
+            "requirementVerdict": verdict_metrics,
             "suggestion": suggestion_metrics,
             "change": change_metrics,
             "independentSemanticReviews": 0,
@@ -855,28 +966,37 @@ def suite_exit_ok(report: dict) -> bool:
     return (
         metrics["citation"]["sourceMismatchCount"] == 0
         and not metrics["citation"]["failures"]
+        and not metrics["requirementVerdict"]["failures"]
+        and all(row["verdictExpectationMatched"] for row in report["results"]["citation"])
         and not metrics["suggestion"]["failures"]
         and not metrics["change"]["failures"]
     )
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cases", type=Path, default=DEFAULT_CASES)
+    parser.add_argument(
+        "--frozen-labels", action="store_true",
+        help="Replay the original authored verdicts without the reviewed corrections.",
+    )
     parser.add_argument(
         "--case", default=None,
         help="Comma-separated case ids to run (across all three dimensions)",
     )
     parser.add_argument("--output", type=Path, required=True)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.output.exists():
         parser.error(
             "Output already exists; choose a new filename to preserve baselines"
         )
-    cases = select(
-        load_cases(args.cases),
-        set(args.case.split(",")) if args.case else None,
-    )
+    try:
+        cases = select(
+            load_cases(args.cases, frozen_labels=args.frozen_labels),
+            set(args.case.split(",")) if args.case else None,
+        )
+    except ValueError as error:
+        parser.error(str(error))
     report = evaluate(cases, fixture_path=args.cases)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("x", encoding="utf-8") as stream:

@@ -42,6 +42,26 @@ class Settings(BaseSettings):
     task_lease_seconds: int = Field(default=120, ge=30, le=3600)
     task_pending_timeout_seconds: int = Field(default=600, ge=60, le=7200)
     task_dispatch_interval_seconds: float = Field(default=2, ge=0.5, le=30)
+    # API-only deployments turn the in-process spin loop off and run one or more
+    # `python -m app.worker` dispatcher processes instead.
+    enable_dispatcher: bool = True
+    # Explicit opt-in for a single node that wants ENABLE_DISPATCHER=false (no
+    # in-process spin loop) while still executing submitted tasks inside the API
+    # process. Off by default: with it off, submissions only leave a PENDING row
+    # for `python -m app.worker`, instead of racing the worker in-process.
+    enable_inline_task_submission: bool = False
+    # Standalone workers refresh this marker every dispatch round; /ready reads
+    # it in dispatcher-less deployments instead of trusting a stale flag.
+    worker_heartbeat_path: Path = Path("./storage/worker-heartbeat.json")
+    worker_heartbeat_timeout_seconds: float = Field(default=60.0, gt=0, le=3600)
+    sse_max_concurrent_streams: int = Field(default=100, ge=1, le=5000)
+    sse_max_duration_seconds: float = Field(default=300.0, gt=0, le=3600)
+    sse_poll_fallback_seconds: float = Field(default=2.0, gt=0, le=30)
+    # Silence budget before a `: ping` comment frame is written, so a reverse
+    # proxy with a 60s idle timeout never cuts a slow task's stream.
+    sse_keepalive_seconds: float = Field(default=15.0, gt=0, le=120)
+    # Reconnect delay handed to EventSource through the first frame's `retry`.
+    sse_retry_ms: int = Field(default=3000, ge=0, le=60_000)
     max_document_characters: int = Field(default=500_000, ge=1000, le=2_000_000)
     ocr_enabled: bool = True
     ocr_max_pages: int = Field(default=10, ge=1, le=50)
@@ -71,6 +91,10 @@ class Settings(BaseSettings):
     ai_max_requirements: int = Field(default=8, ge=1, le=50)
     ai_max_retrieval_calls: int = Field(default=2, ge=0, le=2)
     ai_context_evidence_limit: int = Field(default=2, ge=1, le=3)
+    # Display budget for one evidence anchor: a whole logic unit inside these
+    # bounds is quoted verbatim, anything larger keeps one bounded window.
+    ai_context_max_lines: int = Field(default=120, ge=40, le=400)
+    ai_context_max_characters: int = Field(default=12_000, ge=1000, le=40_000)
     # Legacy setting name: also caps the conservative full-request UTF-8 byte
     # preflight, independently of provider-reported cumulative input tokens.
     # 40k admits the frozen five-requirement full-project prompt (~37.5k bytes).
@@ -81,6 +105,11 @@ class Settings(BaseSettings):
     ai_daily_output_token_limit: int = Field(default=40_000, ge=1000, le=2_000_000)
     ai_skip_when_no_evidence: bool = True
     ai_local_fallback_enabled: bool = True
+    # Fail-closed switch for shared-budget admission: when true, any attempt
+    # service constructed without a real SharedBudgetService refuses to run
+    # instead of accounting offline. Default false keeps the documented
+    # standalone/offline accounting path; bypasses are still counted and logged.
+    ai_budget_require_admission: bool = False
     semantic_retrieval_enabled: bool = True
     semantic_model_cache_dir: Path = Path("./.tmp/models")
 

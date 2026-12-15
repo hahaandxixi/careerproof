@@ -2,10 +2,12 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { api, ApiError, errorMessage } from "@/lib/api/client";
+import { api, errorMessage } from "@/lib/api/client";
 import type { VisualReview } from "@/lib/api/domain";
 
 const LABELS: Record<string, string> = { architecture: "架构图", runtime: "运行界面", monitoring: "监控面板", document: "文档图片", other: "其他图片" };
+
+const IMAGE_FILENAME_RE = /\.(png|jpe?g|webp|bmp)$/i;
 
 export default function VisualEvidencePanel({ versionId }: { versionId: string }) {
   const [supported, setSupported] = useState(false);
@@ -17,8 +19,24 @@ export default function VisualEvidencePanel({ versionId }: { versionId: string }
   const [selected, setSelected] = useState<number | null>(null);
   useEffect(() => {
     let current = true;
-    api.getVisualReview(versionId).then(value => { if (current) { setSupported(true); setResult(value); setNote(value?.reviewerNote ?? ""); } })
-      .catch(reason => { if (current && (!(reason instanceof ApiError) || reason.status !== 422)) setError(errorMessage(reason)); });
+    (async () => {
+      try {
+        const projects = await api.listProjects(true);
+        if (!current) return;
+        const version = projects.flatMap(project => project.versions).find(item => item.id === versionId);
+        // Only single-image uploads support visual review; wait for verified image metadata
+        // before querying so non-image materials never trigger an expected 422, while true
+        // image errors (e.g. corrupt image 422/409) still surface honestly.
+        if (!version?.originalFilename || !IMAGE_FILENAME_RE.test(version.originalFilename)) return;
+        const value = await api.getVisualReview(versionId);
+        if (!current) return;
+        setSupported(true);
+        setResult(value);
+        setNote(value?.reviewerNote ?? "");
+      } catch (reason) {
+        if (current) setError(errorMessage(reason));
+      }
+    })();
     return () => { current = false; };
   }, [versionId]);
   async function observe() {

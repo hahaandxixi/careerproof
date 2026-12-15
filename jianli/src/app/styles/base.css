@@ -1,0 +1,451 @@
+/* CareerProof base layer: document typography, focus rings, tabular figures,
+   disclosure chevrons, tactile buttons/fields, status badges, the Ctrl+K dialog
+   motion and this module's own prefers-reduced-motion guardrails. */
+
+
+/* Brand type ships with the app: real Inter / JetBrains Mono variable faces,
+   local files only, so the UI renders the same offline or on an intranet.
+   Latin subsets cover brand text; CJK falls through to --font-sans' system
+   stack (PingFang / Microsoft YaHei / Noto Sans SC). */
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("/fonts/InterVariable.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 800;
+  src: url("/fonts/JetBrainsMonoVariable.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+html {
+  color-scheme: light;
+  scrollbar-gutter: stable;
+  scroll-padding-top: calc(var(--nav-h, 68px) + 20px);
+}
+
+body {
+  @apply antialiased;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.6;
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  background: var(--bg-paper);
+  color: var(--ink-primary);
+  accent-color: var(--brand-primary);
+  text-rendering: optimizeLegibility;
+  text-autospace: normal;
+  -webkit-font-smoothing: antialiased;
+}
+
+button, input, optgroup, option, select, textarea {
+  font-variant-numeric: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 2px;
+}
+/* Scripted reading anchors (tabindex=-1 headings/sections) keep focusability
+   for scroll+AT without the full interactive ring. Real controls keep it. */
+h3[tabindex="-1"]:focus-visible,
+section[tabindex="-1"]:focus-visible,
+div[tabindex="-1"]:focus-visible {
+  outline: none;
+}
+/* Locator flash: a brief, restrained highlight on the revealed reading title. */
+.requirement-title:focus {
+  animation: reading-locate 1.2s ease-out;
+}
+@keyframes reading-locate {
+  0%, 45% { background-color: var(--brand-surface); }
+  100% { background-color: transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .requirement-title:focus { animation: none; background-color: var(--brand-surface); }
+}
+
+/* CJK headings keep whole words on one line instead of splitting 材料/报告
+   across lines; counts, line numbers and timestamps use tabular figures so
+   chips, matrices and version labels never jitter between records. */
+.page-title, .section-title, .home-hero h1, .requirement-title {
+  text-wrap: balance;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+time, .badge, .material-kind-badge, .report-latest-chip, .report-heatmap-row,
+.enterprise-matrix td, .career-matrix td, .career-matrix-table td,
+.source-reader-code, .report-source-location, [data-tabular] {
+  font-variant-numeric: tabular-nums;
+}
+.badge, .status-chip, .material-kind-badge, .report-retrieval-chip, [data-tabular] {
+  font-variant-ligatures: none;
+}
+.source-reader-code, .enterprise-source-pane pre,
+.report-source-reader code, .report-source-reader pre {
+  font-family: var(--font-mono);
+}
+
+/* One disclosure language everywhere: thin linear chevron, same hit area,
+   keyboard focus stays on the summary itself. */
+summary { list-style: none; }
+summary::-webkit-details-marker { display: none; }
+summary::before {
+  content: "";
+  display: inline-block;
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  margin-right: 8px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 140ms ease;
+  vertical-align: 1px;
+}
+details[open] > summary::before { transform: rotate(45deg); }
+@media (prefers-reduced-motion: reduce) {
+  summary::before { transition: none; }
+}
+
+@keyframes task-stage-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.85); }
+}
+
+/* Explicit native progress styling keeps Chromium from using its green default. */
+.task-progress { appearance: none; overflow: hidden; border: 0; border-radius: 9999px; background: var(--ink-line); }
+.task-progress::-webkit-progress-bar { background: var(--ink-line); }
+
+@media (prefers-reduced-motion: reduce) {
+  .career-job-card { transition: none; }
+  /* Reduced motion: the stage dot stays visible but never pulses. */
+  .task-stage-dot { animation: none; }
+}
+/* One launcher across public, applicant and enterprise pages. */
+.quick-command-bubble,
+.quick-command-dialog {
+  position: fixed;
+  right: 14px;
+  bottom: 24px;
+  transform-origin: bottom right;
+}
+.quick-command-bubble {
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: radial-gradient(circle at 32% 22%,
+    color-mix(in srgb, var(--header-bg) 70%, var(--nav-focus)),
+    var(--header-bg) 48%, var(--ink-nav) 95%);
+  color: var(--paper-bg);
+  box-shadow: inset 0 1px 2px color-mix(in srgb, var(--paper-bg) 38%, transparent),
+    0 2px 5px color-mix(in srgb, var(--ink-nav) 16%, transparent),
+    0 7px 16px color-mix(in srgb, var(--ink-nav) 18%, transparent);
+  transition: var(--surface-hover-transition);
+}
+.quick-command-trigger:hover { transform: translateY(-2px); }
+.quick-command-bubble:focus-visible { outline: 2px solid var(--brand-primary); outline-offset: 3px; }
+.quick-command-bubble[aria-expanded="true"] { visibility: hidden; }
+.quick-command-bubble-icon {
+  flex: none;
+  color: var(--paper-bg);
+  font: 700 24px/1 var(--font-display);
+}
+.quick-command-bubble :where(.quick-command-trigger-label, kbd) {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  visibility: hidden;
+  pointer-events: none;
+  white-space: nowrap;
+  font: 600 13px/1.5 var(--font-sans);
+}
+.quick-command-trigger-label {
+  right: 0;
+  padding: 8px 68px 8px 12px;
+  font: 700 16px/20px var(--font-display);
+  border-radius: 8px;
+  background: var(--ink-nav);
+}
+.quick-command-bubble kbd {
+  right: 10px;
+  bottom: calc(100% + 16px);
+  padding: 1px 5px;
+  border: 1px solid var(--nav-muted);
+  border-radius: 5px;
+}
+.quick-command-bubble[aria-expanded="false"]:is(:hover, :focus-visible) :is(.quick-command-trigger-label, kbd) {
+  display: block;
+  visibility: visible;
+}
+.quick-command-dialog {
+  z-index: 61;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  width: min(376px, calc(100vw - 2 * min(24px, 4vw)));
+  max-width: calc(100% - 28px);
+  height: min(486px, calc(100dvh - 94px));
+  overflow: hidden;
+  border: 1px solid var(--brand-border);
+  border-radius: 14px;
+  background: var(--paper-bg);
+  color: var(--ink-primary);
+  box-shadow: 0 3px 9px color-mix(in srgb, var(--ink-nav) 10%, transparent),
+    0 18px 44px color-mix(in srgb, var(--ink-nav) 24%, transparent);
+}
+/* Leave the scrolling controls clear of the 48px launcher and its 14px inset.
+   Job recommendations and report details already reserve their own edge. */
+@media (max-width: 1399px) {
+  .job-discovery[data-compact="false"] { margin-inline-end: 48px; }
+  #main-content:has(.report-workspace, .enterprise-review-page, .student-job-workspace) { padding-inline-end: 68px; }
+  #main-content:has(.interview-hub) { padding-inline-end: 48px; }
+}
+@media (max-width: 1199px) {
+  #main-content:has(.interview-practice-page) { padding-inline-end: 48px; }
+}
+@media (max-width: 1023px) {
+  #main-content:has(.skills-page) { padding-inline-end: 44px; }
+}
+.quick-command-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 50px;
+  padding: 8px 12px 8px 16px;
+  background: var(--ink-nav);
+  color: var(--nav-text);
+}
+.quick-command-head h2 { margin: 0; font: 700 17px/1.3 var(--font-display); }
+.quick-command-head .quick-command-bubble-icon { font-size: 20px; }
+.quick-command-thinking {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--nav-text) 15%, transparent);
+  color: var(--nav-text);
+  font-size: 12px;
+}
+.quick-command-close {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin-inline-start: auto;
+  border-radius: 8px;
+  color: var(--nav-text);
+  font-size: 23px;
+  line-height: 1;
+}
+.quick-command-close:hover { background: var(--nav-raised); }
+.quick-command-close:focus-visible { outline-color: var(--nav-focus); }
+.quick-command-content {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  min-height: 0;
+  background: var(--page-canvas);
+}
+.quick-command-stream {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  overflow: auto;
+  padding: 14px 14px 16px;
+  overscroll-behavior: contain;
+}
+.quick-command-message {
+  flex: none;
+  max-width: 96%;
+  margin: 0;
+  padding: 9px 12px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  border: 1px solid var(--ink-line);
+  border-radius: 5px 13px 13px;
+  background: var(--paper-bg);
+  color: var(--ink-primary);
+  font-size: 14px;
+  line-height: 1.6;
+}
+.quick-command-message p { margin: 0; }
+.quick-command-message-user {
+  align-self: flex-end;
+  max-width: 88%;
+  border-color: var(--ink-nav);
+  border-radius: 16px 5px 16px 16px;
+  background: var(--ink-nav);
+  color: var(--nav-text);
+}
+.quick-command-loading { color: var(--ink-muted); letter-spacing: .18em; }
+.quick-command-actions,
+.quick-command-prompts { display: flex; flex-wrap: wrap; gap: 6px; }
+.quick-command-actions { margin-top: 9px; }
+.quick-command-action,
+.quick-command-prompt {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 3px 9px;
+  border: 1px solid var(--ink-line);
+  border-radius: 999px;
+  color: var(--ink-nav);
+  font-size: 12px;
+  line-height: 1.45;
+  text-align: start;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.quick-command-action { background: var(--brand-surface); font-weight: 650; text-decoration: none; }
+.quick-command-prompt { background: var(--paper-bg); }
+.quick-command-action:hover,
+.quick-command-prompt:hover:not(:disabled) { border-color: var(--control-line); background: var(--brand-surface); }
+.quick-command-results {
+  max-height: min(152px, 25dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 5px 8px;
+  border-top: 1px solid var(--ink-line);
+  background: var(--paper-bg);
+}
+.quick-command-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 8px;
+  border-radius: 5px;
+  text-align: left;
+  color: var(--ink-primary);
+  font-size: 13px;
+  transition: background-color 120ms ease;
+}
+.quick-command-item:is([aria-selected="true"], :hover) { background: var(--brand-surface); }
+.quick-command-item strong { font-weight: 650; }
+.quick-command-item span { color: var(--ink-muted); font-size: 12px; }
+.quick-command-empty { padding: 8px; color: var(--ink-muted); font-size: 13px; }
+.quick-command-footer {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px 7px;
+  border-top: 1px solid var(--ink-line);
+}
+.quick-command-composer { display: flex; align-items: stretch; gap: 7px; }
+.quick-command-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 40px;
+  padding: 8px 10px;
+  border: 1px solid var(--control-line);
+  border-radius: 10px;
+  background: var(--paper-bg);
+  color: var(--ink-primary);
+  font-size: 14px;
+}
+.quick-command-input::placeholder { color: var(--ink-muted); }
+.quick-command-send {
+  flex: none;
+  padding: 0 13px;
+  border-radius: 10px;
+  background: var(--ink-nav);
+  color: var(--nav-text);
+  font-size: 14px;
+  font-weight: 650;
+  transition: background-color 120ms ease;
+}
+.quick-command-send:disabled { background: var(--control-disabled-bg); color: var(--control-disabled-ink); }
+.quick-command-send:hover:not(:disabled) { background: var(--brand-hover); }
+.quick-command-hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px 10px;
+  min-height: 23px;
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+.quick-command-link { min-height: 24px; padding: 1px 0; text-align: start; }
+.quick-command-link:hover { color: var(--ink-primary); text-decoration: underline; }
+@media (prefers-reduced-motion: reduce) {
+  .case-card { transition: none; }
+}
+.material-kind-badge { display: inline-flex; align-items: center; min-height: 22px; padding: 1px 7px; border: 1px solid var(--ink-line); border-radius: 4px; background: var(--bg-subtle); color: var(--ink-secondary); font-size: 13px; font-weight: 600; white-space: nowrap; }
+.material-kind-badge.resume { border-color: var(--sem-rag-sem-border); background: var(--sem-rag-sem-bg); color: var(--sem-rag-sem-fg); }
+.material-kind-badge.project { border-color: var(--sem-verified-border); background: var(--sem-verified-bg); color: var(--sem-verified-fg); }
+.material-row-status { display: inline-flex; align-items: center; gap: 5px; margin: 0; font-size: 13px; font-weight: 600; line-height: 1.6; }
+.material-row-status::before { content: ""; width: 6px; height: 6px; border-radius: 99px; background: currentColor; }
+.material-row-status[data-status="completed"] { color: var(--radar-supported); }
+.material-row-status[data-status="running"] { color: var(--ink-primary); font-weight: 600; }
+.material-row-status[data-status="pending"] { color: var(--ink-muted); }
+.material-row-status[data-status="failed"] { color: var(--sem-revoked-fg); font-weight: 600; }
+.material-row-status[data-status="cancelled"] { color: var(--ink-muted); }
+.btn {
+  box-shadow: none;
+}
+.btn-secondary {
+  border-color: var(--control-border);
+  box-shadow: none;
+}
+.btn, .btn-secondary {
+  transition: background-color 140ms ease, var(--surface-hover-transition);
+}
+@media (hover: hover) {
+  .btn:hover:not(:disabled) {
+    transform: translateY(-1px);
+    box-shadow: 0 4px 12px color-mix(in srgb, var(--ink-nav) 18%, transparent);
+  }
+  .btn-secondary:hover:not(:disabled) {
+    border-color: var(--brand-border);
+    transform: translateY(-1px);
+    box-shadow: 0 2px 8px color-mix(in srgb, var(--ink-nav) 9%, transparent);
+  }
+}
+.btn-ghost { transition: color 160ms var(--ease-ui-out), background-color 160ms var(--ease-ui-out), transform 140ms var(--ease-ui-out); }
+.btn-quiet { transition: background-color 140ms ease, border-color 140ms ease, transform 140ms var(--ease-ui-out); }
+:is(.btn, .btn-secondary, .btn-ghost, .btn-quiet):active:not(:disabled):not([aria-disabled="true"]) {
+  transform: scale(.985);
+  transition-duration: 90ms;
+}
+/* 5 — CJK headings: explicit 600 semibold avoids Microsoft YaHei 500 fallback gap and synthetic bold. */
+:root h1 { font-family: var(--font-display); font-weight: 700; line-height: 1.25; letter-spacing: -0.02em; }
+.section-title { font-size: 18px; font-weight: 600; line-height: 1.4; }
+.home-hero-accent { color: var(--brand-primary); }
+/* Bring the assistant in from its launcher. */
+.quick-command-dialog { animation: command-pop 140ms var(--ease-ui-out); }
+@keyframes command-pop { from { opacity: 0; transform: translateY(6px) scale(0.985); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .quick-command-trigger,
+  .quick-command-dialog,
+  .quick-command-item,
+  .quick-command-action,
+  .quick-command-prompt,
+  .quick-command-send,
+  .btn,
+  .btn-secondary,
+  .btn-ghost,
+  .btn-quiet { animation: none; transition: none; }
+  .quick-command-trigger:hover,
+  .btn:hover:not(:disabled),
+  .btn-secondary:hover:not(:disabled),
+  :is(.btn, .btn-secondary, .btn-ghost, .btn-quiet):active:not(:disabled):not([aria-disabled="true"]) {
+    transform: none;
+    transition: none;
+  }
+}
+
+/* Tracking uses the regular page gutters once the assistant moves to the header. */
+@media (max-width: 840px) {
+  #main-content:has(.student-job-workspace) { padding-inline: 24px; }
+}

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import pickle
 import subprocess
@@ -22,6 +23,8 @@ from app.services.worker_identity import (
     publish_identity,
     read_identity_record,
 )
+
+logger = logging.getLogger(__name__)
 
 _limits: WeakKeyDictionary = WeakKeyDictionary()
 
@@ -169,3 +172,51 @@ class FastAPIBackgroundTaskRunner:
         *args: Any,
     ) -> None:
         background_tasks.add_task(run_bounded, function, *args)
+
+
+class TaskSubmissionService:
+    """Single front door for handing a freshly created PENDING task to an executor.
+
+    Which process may run the task is a deployment decision, so it is decided
+    here once instead of in six routers:
+
+    * in-process dispatcher (``enable_dispatcher=True``) - enqueue right after
+      the response through FastAPI's ``BackgroundTasks`` (the historical path);
+    * standalone worker (``enable_dispatcher=False``) - enqueue nothing. The row
+      stays ``PENDING`` and ``python -m app.worker`` claims it with a
+      compare-and-set lease. Submitting in-process here would be a pre-emption
+      race: two executors, one lease, and request latency paid twice;
+    * single node that turned the spin loop off but still wants in-process
+      execution - ``enable_inline_task_submission=True`` restores the
+      background enqueue explicitly (also the seam tests use).
+    """
+
+    def __init__(self, runner: TaskRunner | None = None) -> None:
+        self._runner: TaskRunner = runner or FastAPIBackgroundTaskRunner()
+
+    @staticmethod
+    def background_submission_enabled() -> bool:
+        return bool(
+            getattr(settings, "enable_dispatcher", True)
+            or getattr(settings, "enable_inline_task_submission", False)
+        )
+
+    def submit(
+        self,
+        background_tasks: BackgroundTasks,
+        function: Callable[..., Awaitable[None]],
+        *args: Any,
+    ) -> bool:
+        """Enqueue ``function(*args)`` in this process, or leave it for the worker.
+
+        Returns whether the task was enqueued. Never raises: a deployment
+        decision must not turn a successfully persisted task into a 500.
+        """
+        if not self.background_submission_enabled():
+            logger.debug(
+                "task_submission.deferred_to_worker task=%s",
+                getattr(function, "__name__", "callable"),
+            )
+            return False
+        self._runner.submit(background_tasks, function, *args)
+        return True

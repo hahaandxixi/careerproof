@@ -3,9 +3,27 @@ import assert from "node:assert/strict";
 import {
   careerPlanHref,
   jobAnalysisHref,
+  recommendationJobReturnHref,
   resolveInitialMaterialSelection,
   unavailableRequestedMaterials,
 } from "../src/lib/recommendation-selection.ts";
+
+test("temporary jobs and their return links use the same bounded version selection and exact task", () => {
+  const taskId = "70000000-0000-4000-9000-000000000123";
+  const origin = {taskId, jobsContext:"q=Python", workbenchOrigin:"workbench"};
+  const projects = Array.from({length:12}, (_, i) => "version-" + i);
+  const job = new URL(jobAnalysisHref("job/a", "resume-v2", projects, origin), "http://localhost");
+  const back = new URL(recommendationJobReturnHref("job/a", "resume-v2", projects, origin), job);
+  assert.equal(back.pathname, "/recommendations");
+  assert.equal(back.hash, "#plan-job-job%2Fa");
+  assert.equal(back.search, job.search);
+  assert.deepEqual(back.searchParams.getAll("projectVersionId"), projects.slice(0,10));
+  assert.equal(back.searchParams.get("returnTask"), taskId);
+  assert.ok(!back.searchParams.has("returnPlan"));
+  assert.equal(back.searchParams.get("from"), "workbench");
+  assert.equal(back.searchParams.get("jobsContext"), "q=Python");
+  assert.equal(recommendationJobReturnHref("job", "", [], {workbenchOrigin:"workbench"}), undefined);
+});
 
 test("missing requested versions are reported without replacing valid selections", () => {
   const requested = ["current", "archived", "outside-account", "archived"];

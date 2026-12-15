@@ -37,6 +37,10 @@ export interface ResumePreview {
 }
 export interface ProjectFileSummary { id: string; relativePath: string; language: string | null; sizeBytes: number; lineCount: number }
 export interface ProjectFileContent { id: string; relativePath: string; content: string; projectVersionId: string }
+/** Per-report verdict tallies returned by the history list only. */
+export interface VerdictCounts {
+  supported: number; partial: number; claimedOnly: number; gap: number; unsupported: number; total: number;
+}
 export interface ReportSummary {
   id: string; jobId: string; jobTitle: string; candidateId: string; candidateName: string;
   overallScore: number | null; summary: string; createdAt: string; taskId: string; jobCategory: string;
@@ -45,11 +49,18 @@ export interface ReportSummary {
   materials?: { kind: string; id: string; title: string; versionNumber: number; contentHash: string; materialRole?: "portfolio" | "reference" | null }[];
   jobReportCount?: number; isLatestForJob?: boolean;
   recordProvenance?: "test_fixture" | null;
+  // Optional so older stored lists and fixtures keep validating unchanged.
+  verdictCounts?: VerdictCounts | null;
 }
 export interface ReportEvidence {
   citationId: string | null;
   provenance?: "portfolio" | "reference";
   contextComplete: boolean; contextNote: string;
+  // Newer snapshots know whether the saved unit is complete and how many
+  // lines the single-pass snippet cap omitted; contextComplete stays as the
+  // legacy compatibility flag.
+  unitComplete?: boolean | null;
+  truncatedLines?: number | null;
   functionLineStart?: number | null; functionLineEnd?: number | null; sourceLineCount?: number | null;
   skill: string; evidenceType: string; filePath: string; lineStart: number; lineEnd: number;
   snippet: string; strength: string; explanation: string; contentHash: string;
@@ -78,9 +89,32 @@ export interface ReportItem {
   aiTaskPlanWarning?: string | null;
   aiSuggestionRedundant?: boolean; aiStatus: string; aiOrigin?: string | null;
 }
+export interface RetrievalSummary {
+  mode: string;
+  semanticEnabled?: boolean | null;
+  modelAvailable?: boolean | null;
+  engine?: string | null;
+  windowCount?: number | null;
+  candidateCount?: number | null;
+  lexicalCandidateCount?: number | null;
+  steps?: Record<string, unknown>[];
+}
+export interface GuardInterception {
+  requirementId?: string | null;
+  reasonCode: string;
+  action: string;
+}
+export interface GuardAudit {
+  status: string;
+  repaired: boolean;
+  interceptionCount: number;
+  interceptions: GuardInterception[];
+}
 export interface MatchReport extends ReportSummary {
   reviewRevision?: number | null;
   aiProcess?: { planningSkippedReason?: string | null; skippedReason?: string | null; fallbackReason?: string | null; failureStage?: string | null };
+  retrievalSummary?: RetrievalSummary | null;
+  guardAudit?: GuardAudit | null;
   visualClaims?: VisualReview[];
   materials: { kind: string; id: string; title: string; versionNumber: number; contentHash: string; materialRole?: "portfolio" | "reference" | null }[];
   gaps: string[]; claimedOnly: string[]; items: ReportItem[];
@@ -189,13 +223,20 @@ export interface VisualReview {
 export interface JobRecommendation {
   jobId: string; jobTitle: string; companyName: string; category: string; city: string; employmentType: string;
   priority: "high" | "medium" | "explore"; assessedCount: number; requirementCount: number;
-  supportedCount: number; claimedCount: number; matchedSkills: string[]; gaps: string[];
-  requirements?: { text: string; skill: string; weight: number; isRequired: boolean; ruleVerdict: string }[];
-  evidence: { citationId?: string | null; projectFileId?: string | null; projectVersionId?: string | null; skill: string; filePath: string; lineStart: number; lineEnd: number; strength: string; explanation: string; snippet?: string; contentHash?: string }[];
+  /** Older snapshots combined full and partial support in supportedCount. */
+  supportedCount: number; partialCount?: number | null; claimedCount: number; matchedSkills: string[]; gaps: string[];
+  /** Missing or null means the saved preview did not record truncation. */
+  requirementsTruncated?: boolean | null;
+  /** Only primary citations for the returned requirements count toward the limit. */
+  evidenceTruncated?: boolean | null;
+  requirements?: { requirementId?: string | null; text: string; skill: string; weight: number; isRequired: boolean; ruleVerdict: string }[];
+  evidence: { requirementId?: string | null; citationId?: string | null; projectFileId?: string | null; projectVersionId?: string | null; skill: string; filePath: string; lineStart: number; lineEnd: number; strength: string; explanation: string; snippet?: string; contentHash?: string }[];
 }
 export interface JobRecommendationResult {
   primaryDirection: string | null; summary: string;
   materials: { kind: string; id: string; title: string; versionNumber: number; contentHash: string }[];
+  /** Missing or null means the skipped count was not recorded. Zero is a known count. */
+  skippedProjectCount?: number | null;
   recommendations: JobRecommendation[];
 }
 export interface CareerPlanResult extends JobRecommendationResult {

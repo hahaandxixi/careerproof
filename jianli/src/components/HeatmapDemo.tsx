@@ -7,19 +7,134 @@ import SkillRadar from "./SkillRadar";
 import { DEMO_SUPPORT_SCALE, resolveSupportScale, supportMeasure } from "@/lib/support-index.js";
 import type { ApplicationView } from "@/lib/api/client";
 
-export function DemoSupportValue({dimension, dimensions}:{dimension:ApplicationView["dimensions"][number];dimensions:ApplicationView["dimensions"]}) {
-  const scale=resolveSupportScale(dimensions,DEMO_SUPPORT_SCALE),measure=supportMeasure(dimension,scale);
-  return <>{DEMO_LABELS[dimension.verdict]}{dimension.verdict==="gap"?null:dimension.verdict==="unsupported"?" · —":measure.ratio!=null?` · ${scale.mode==="raw"?"原值（未换算） ":""}${measure.text}`:` · ${measure.issue||"不可评"}`}</>;
+function demoSupportText(dimension: ApplicationView["dimensions"][number], dimensions: ApplicationView["dimensions"]) {
+  const scale = resolveSupportScale(dimensions, DEMO_SUPPORT_SCALE);
+  const measure = supportMeasure(dimension, scale);
+  const label = DEMO_LABELS[dimension.verdict];
+  if (dimension.verdict === "gap") return label;
+  if (dimension.verdict === "unsupported") return `${label} · —`;
+  if (measure.ratio != null) return `${label} · ${scale.mode === "raw" ? "原值（未换算） " : ""}${measure.text}`;
+  return `${label} · ${measure.issue || "不可评"}`;
 }
-export default function HeatmapDemo() {
-  const [query, setQuery] = useState(""); const [focus, setFocus] = useState(""); const [verdict, setVerdict] = useState(""); const [selectedId, setSelectedId] = useState(HEATMAP_DEMO[0].id);
-  const [selectedRequirement,setSelectedRequirement] = useState("");
-  const rows = filterApplications(HEATMAP_DEMO, query, focus, verdict);
-  const selected = rows.find(row => row.id === selectedId) ?? rows[0];
+
+export function DemoSupportValue({dimension, dimensions}:{dimension:ApplicationView["dimensions"][number];dimensions:ApplicationView["dimensions"]}) {
+  return <>{demoSupportText(dimension, dimensions)}</>;
+}
+
+type Dimension = ApplicationView["dimensions"][number];
+const MATRIX_ORIGIN = "预设数据，不含个人原文";
+const initialChoice = { query: "", focus: "", verdict: "", candidateId: "", requirementId: "" };
+export type DemoChoice = typeof initialChoice;
+
+// The shared list filter accepts a match on any axis. For the selected detail,
+// the keyword and verdict must describe the same axis of the same candidate.
+function matchesCell(row: ApplicationView, dimension: Dimension, query: string, verdict: string) {
+  return filterApplications([{ ...row, dimensions: [dimension] }], query, "", verdict).length > 0;
+}
+
+export default function HeatmapDemo({initial = initialChoice, onChange}: {initial?: DemoChoice; onChange?: (value: DemoChoice) => void} = {}) {
+  const [choice, setChoice] = useState(initial);
+  const { query, focus, verdict } = choice;
+  const rows = filterApplications(HEATMAP_DEMO, query, focus, verdict)
+    .map(row => ({
+      row,
+      matches: row.dimensions.filter(d => (!focus || d.requirementId === focus)
+        && matchesCell(row, d, query, verdict)),
+    }))
+    .filter(entry => entry.matches.length);
+  const current = rows.find(entry => entry.row.id === choice.candidateId) ?? rows[0];
+  const selected = current?.row;
+  const selectedDimension = current?.matches.find(d => d.requirementId === choice.requirementId) ?? current?.matches[0];
+  const selectedRequirement = selectedDimension?.requirementId ?? "";
+
+  function select(next: DemoChoice) {
+    setChoice(next);
+    onChange?.(next);
+  }
+
+  function update(change: Partial<DemoChoice>) {
+    select({ query, focus, verdict, candidateId: selected?.id ?? "", requirementId: selectedRequirement, ...change });
+  }
+
+  function selectCell(row: ApplicationView, dimension: Dimension) {
+    update({
+      candidateId: row.id,
+      requirementId: dimension.requirementId,
+      focus: focus ? dimension.requirementId : "",
+      query: matchesCell(row, dimension, query, "") ? query : "",
+      verdict: matchesCell(row, dimension, "", verdict) ? verdict : "",
+    });
+  }
+
   return <div className="space-y-5">
-    <details className="text-sm text-slate-600"><summary className="disclosure">数据说明</summary><p className="py-2 leading-6">此处使用3位虚构人物及4项预设要求，状态和分值用于交互体验。页面不读取真实投递，不调用模型。</p></details>
-    <div className="panel grid gap-4 sm:grid-cols-3"><label>关键词<input className="field mt-2" value={query} onChange={e=>setQuery(e.target.value)} placeholder="候选人或技能" /></label><label>聚焦岗位要求<select className="field mt-2" value={focus} onChange={e=>setFocus(e.target.value)}><option value="">全部要求</option>{DEMO_REQUIREMENTS.map(r=><option key={r.id} value={r.id}>{r.title}</option>)}</select></label><label>证据状态筛选<select className="field mt-2" value={verdict} onChange={e=>setVerdict(e.target.value)}><option value="">全部状态</option>{EVIDENCE_FILTERS.map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label></div>
-    <div className="panel space-y-4"><p className="text-sm text-slate-600" role="status">显示 {rows.length} 位候选人；分数只演示材料支持程度，不代表能力或录用顺序。筛选逻辑与真实投递页面共用。</p><div className="overflow-x-auto"><table className="w-full min-w-[650px] text-left text-sm"><caption className="mb-3 text-left font-semibold">岗位要求 × 候选人 · 材料支持度指数</caption><thead><tr><th scope="col" className="p-3">候选人</th>{DEMO_REQUIREMENTS.map(r=><th scope="col" key={r.id} className="p-3">{r.title}</th>)}</tr></thead><tbody>{rows.map(row=><tr key={row.id} className={`border-t border-slate-200 ${selected?.id===row.id ? "bg-brand-surface/70" : "hover:bg-slate-50"}`}><th scope="row" className="p-3"><button type="button" className="candidate-select" aria-pressed={selected?.id===row.id} onClick={()=>{setSelectedId(row.id);setSelectedRequirement("");}}>{row.candidateName}{selected?.id===row.id&&<span className="mt-1 block text-xs">当前候选人</span>}</button></th>{row.dimensions.map(d=><td key={d.requirementId} className="p-2"><button type="button" aria-label={`${row.candidateName}，${d.title}，查看证据`} onClick={()=>{setSelectedId(row.id);setSelectedRequirement(d.requirementId);}} className={`block w-full rounded-lg border border-slate-200 px-3 py-3 text-left ${demoCellClass(d.verdict)}`}><DemoSupportValue dimension={d} dimensions={row.dimensions}/></button></td>)}</tr>)}</tbody></table></div>{!rows.length&&<p>没有符合当前筛选的示例。<button className="btn-secondary btn-compact ml-2" onClick={()=>{setQuery("");setFocus("");setVerdict("");}}>清除筛选</button></p>}</div>
-    {selected&&<section className="panel space-y-4" aria-label="候选人证据对照"><h2 className="text-lg font-semibold">{selected.candidateName} · 固定材料 v1</h2><p className="text-sm leading-6 text-slate-600">点选候选人后，本面板与雷达图一起切换。不可评用“—”，缺材料不代表没有能力。</p><SkillRadar key={`${selected.id}:${selectedRequirement}`} dimensions={selected.dimensions} initialRequirementId={selectedRequirement} synthetic sampleScale={DEMO_SUPPORT_SCALE}/><details><summary className="cursor-pointer py-3 text-sm text-brand-hover">查看这份示例的来源说明</summary><p className="text-sm leading-6 text-slate-600">本页数据来自仓库中明确标注的合成界面夹具，没有真实文件、作者身份或核验结论。真实投递页面仅展示候选人明确授权的原报告快照与可定位引用。</p></details></section>}
+    <div className="page-card demo-filters grid gap-4 sm:grid-cols-3">
+      <label>关键词<input className="field mt-2" value={query} onChange={e => update({ query: e.target.value })} placeholder="候选人或技能" /></label>
+      <label>聚焦岗位要求
+        <select className="field mt-2" value={focus} onChange={e => update({ focus: e.target.value })}>
+          <option value="">全部要求</option>
+          {DEMO_REQUIREMENTS.map(r => <option key={r.id} value={r.id}>{r.title}</option>)}
+        </select>
+      </label>
+      <label>证据状态筛选
+        <select className="field mt-2" value={verdict} onChange={e => update({ verdict: e.target.value })}>
+          <option value="">全部状态</option>
+          {EVIDENCE_FILTERS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+        </select>
+      </label>
+    </div>
+    <div className="page-card space-y-4">
+      <p className="text-sm text-slate-600" role="status" aria-atomic="true">
+        显示 {rows.length} 位候选人
+        {selected && selectedDimension && <>
+          {" · 当前选中 "}
+          <strong className="text-brand-ink">
+            {selected.candidateName} · {selectedDimension.title} · {demoSupportText(selectedDimension, selected.dimensions)}
+          </strong>
+          <span className="sr-only">，{MATRIX_ORIGIN}</span>
+        </>}
+      </p>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[650px] text-left text-sm">
+          <caption className="mb-3 text-left font-semibold">岗位要求 × 候选人 · 材料支持度指数
+            <span className="ml-3 text-sm font-normal text-slate-600">三人对照使用{MATRIX_ORIGIN}</span>
+          </caption>
+          <thead><tr>
+            <th scope="col" className="p-3">候选人</th>
+            {DEMO_REQUIREMENTS.map(r => <th scope="col" key={r.id} className="p-3">{r.title}</th>)}
+          </tr></thead>
+          <tbody>{rows.map(({ row }) => <tr key={row.id} className={`border-t border-slate-200 ${selected?.id === row.id ? "bg-brand-surface/70" : "hover:bg-slate-50"}`}>
+            <th scope="row" className="p-3">
+              <button type="button" className="candidate-select" aria-pressed={selected?.id === row.id}
+                onClick={() => update({ candidateId: row.id })}>
+                {row.candidateName}{selected?.id === row.id && <span className="mt-1 block text-xs">当前候选人</span>}
+              </button>
+            </th>
+            {row.dimensions.map(d => {
+              const active = selected?.id === row.id && selectedRequirement === d.requirementId;
+              return <td key={d.requirementId} className="p-2">
+                <button type="button" aria-label={`${row.candidateName}，${d.title}，${demoSupportText(d, row.dimensions)}，${MATRIX_ORIGIN}，查看证据`}
+                  aria-pressed={active} onClick={() => selectCell(row, d)}
+                  className={`block w-full rounded-lg border border-slate-200 px-3 py-3 text-left ${demoCellClass(d.verdict)}`}>
+                  <DemoSupportValue dimension={d} dimensions={row.dimensions} />
+                  {active && <span className="block text-xs font-semibold text-brand-ink" aria-hidden="true">已选 · 无个人原文</span>}
+                </button>
+              </td>;
+            })}
+          </tr>)}</tbody>
+        </table>
+      </div>
+      {!rows.length && <p>没有符合当前筛选的示例。
+        <button className="btn-secondary btn-compact ml-2" onClick={() => select(initialChoice)}>清除筛选</button>
+      </p>}
+    </div>
+    {selected && <section className="page-card space-y-4" aria-label="候选人证据对照">
+      <h2 className="page-card-header section-title">{selected.candidateName}</h2>
+      <SkillRadar key={selected.id} dimensions={selected.dimensions} initialRequirementId={selectedRequirement}
+        selectedRequirementId={selectedRequirement} synthetic sampleScale={DEMO_SUPPORT_SCALE}
+        onRequirementChange={id => {
+          const dimension = selected.dimensions.find(d => d.requirementId === id);
+          if (dimension) selectCell(selected, dimension);
+        }} />
+    </section>}
   </div>;
 }

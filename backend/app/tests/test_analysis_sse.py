@@ -31,3 +31,4 @@ async def test_task_events_releases_authorization_transaction_before_stream(
     response = await analysis.task_events(uuid4(), SimpleNamespace(), session)
     assert session.committed
     assert response.media_type == "text/event-stream"
+    assert ("no-transform" in response.headers["cache-control"]) == (task_type == "job_match")

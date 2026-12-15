@@ -1,0 +1,304 @@
+.board {
+  min-inline-size: 0;
+}
+
+.board :global(#selected-application-report) > section[aria-label="本次授权材料"] > section > h3 {
+  font-size: 16px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.board :global(#selected-application-report) > section[aria-label="本次授权材料"] > section + section {
+  margin-block-start: 20px;
+}
+
+.board :global(.board-main),
+.board :global(.enterprise-fixed-source),
+.board :global(.pair-source-column) {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.board :global(.enterprise-fixed-source pre),
+.board :global(.pair-source-column pre) {
+  max-inline-size: 100%;
+  overflow-x: auto;
+}
+
+.board :global(.pair-source-tabs button),
+.board :global([data-pair-report]),
+.board :global([data-single-report]) {
+  max-inline-size: 100%;
+  scroll-margin-block-start: var(--report-sticky-offset, 88px);
+}
+
+.board :global(.enterprise-review-workbench[data-mode="compare"]) {
+  display: block;
+  border: 0;
+  border-block-start: 1px solid var(--ink-line);
+  padding: 12px 0 0;
+  background: transparent;
+}
+
+.board :global(.enterprise-shortlist[data-compact="true"]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  padding-block: 4px;
+  border-block-start: 0;
+}
+
+.board :global(.enterprise-shortlist[data-compact="true"] .enterprise-shortlist-members) {
+  min-inline-size: 0;
+}
+
+.board :global(.enterprise-shortlist[data-compact="true"] + .enterprise-review-workbench[data-mode="compare"]) {
+  border-block-start: 0;
+  padding-block-start: 0;
+}
+
+.board :global(.enterprise-pair-workbench) {
+  display: block;
+  container: candidate-pair / inline-size;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.board :global(.enterprise-pair-content) {
+  display: grid;
+  gap: 16px;
+  margin-block-start: 8px;
+}
+
+.board :global(.pair-source-controls) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  grid-column: 1 / -1;
+}
+
+.board :global(.pair-source-controls .pair-current-requirement) {
+  min-inline-size: 0;
+  padding: 0;
+  border: 0;
+}
+
+.board :global(.pair-workbench-heading .review-view-nav button),
+.board :global(.pair-workbench-sources .pair-source-tabs button) {
+  min-block-size: 44px;
+  max-inline-size: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.board :global(.pair-workbench-sources .pair-source-tabs) {
+  gap: 6px;
+  margin: 0;
+  padding-block-end: 0;
+  border-block-end: 0;
+}
+
+.board :global(.pair-workbench-sources .pair-source-tabs button) {
+  padding: 6px 12px;
+  font-size: 14px;
+  color: var(--ink-primary);
+}
+
+.board :global(.pair-workbench-sources .pair-source-tabs button[aria-pressed="true"]) {
+  color: var(--paper-bg);
+}
+
+.board :global(.pair-workbench-sources .pair-source-tabs button:focus-visible) {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 2px;
+}
+
+.board :global(.pair-workbench-sources),
+.board :global(.pair-workbench-sources[data-reading="auto"]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px 24px;
+}
+
+.board :global(.pair-workbench-sources[data-reading="single"] .pair-source-column[data-selected="false"]),
+.board :global(.pair-workbench-sources[data-reading] .pair-both-sources) {
+  display: none;
+}
+
+.board :global(.pair-workbench-sources[data-reading="auto"] .pair-source-column[data-selected="false"]) {
+  display: block;
+}
+
+/* Keep the mode switch in the tab sequence until focus leaves it. */
+.board :global(.pair-workbench-sources[data-reading="single"] .pair-both-sources),
+.board :global(.pair-workbench-sources[data-reading="auto"] .pair-both-sources:focus) {
+  display: inline-flex;
+  align-items: center;
+}
+
+.board :global(.pair-evidence-column) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  min-inline-size: 0;
+  gap: 16px;
+  background: var(--paper-bg);
+}
+
+.board :global(.pair-interpretation) {
+  padding-block: 6px;
+  border-inline-start-color: var(--ink-primary);
+}
+
+.board :global(.pair-interpretation h4) {
+  justify-self: start;
+}
+
+.board :global(.pair-evidence-column .comparison-source:first-child) {
+  border-block-start: 0;
+  padding-block-start: 0;
+}
+
+.board :global(.pair-source-identity) {
+  justify-content: space-between;
+}
+
+.board :global(.pair-source-identity .comparison-candidate-name) {
+  min-inline-size: 0;
+  color: var(--ink-primary);
+  overflow-wrap: anywhere;
+}
+
+.board :global(.pair-source-side) {
+  display: inline-block;
+  margin-inline-end: 8px;
+  padding-inline-end: 8px;
+  border-inline-end: 1px solid var(--ink-line);
+  font-weight: 600;
+}
+
+.board :global(.pair-source-label) {
+  display: inline-grid;
+  vertical-align: top;
+  gap: 2px;
+  max-inline-size: calc(100% - 1.5rem);
+  color: var(--ink-primary);
+}
+
+.board :global(.pair-source-location) {
+  color: var(--ink-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.board :global(.pair-source-followup [data-pair-report]) {
+  min-block-size: 44px;
+  padding-inline: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  border: 0;
+  background: transparent;
+}
+
+.board :global(.pair-overview) {
+  border-block-start: 1px solid var(--ink-line);
+  padding-block: 8px;
+}
+
+.board :global(.pair-overview .pair-workbench-chart) {
+  inline-size: min(100%, 35rem);
+  padding: 0;
+}
+
+.board :global(.enterprise-fixed-review) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.board :global(.enterprise-fixed-review > .enterprise-fixed-source) {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.board :global(.enterprise-fixed-source > .panel) {
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+
+.board :global(.enterprise-fixed-source .enterprise-source-code-meta) {
+  font-size: 0.75rem;
+}
+
+@media (min-width: 1101px) {
+  .board :global(.enterprise-fixed-review) {
+    grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
+    gap: 24px;
+  }
+}
+
+@container candidate-pair (min-width: 48rem) {
+  .board :global(.pair-workbench-sources[data-reading="auto"]) {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  }
+
+  .board :global(.pair-source-controls) {
+    grid-column: 1 / -1;
+  }
+}
+
+/* The assistant moves into the header here. Restore the regular site gutters. */
+@media (max-width: 840px) {
+  :global(main#main-content):has(.board) { padding-inline-end: 1.5rem; }
+}
+
+@media (max-width: 639px) {
+  :global(main#main-content):has(.board) { padding-inline-end: 1rem; }
+}
+
+@media (max-width: 640px) {
+  .board :global(.enterprise-radar-select) {
+    flex-wrap: wrap;
+  }
+
+  .board :global(.enterprise-radar-select select) {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
+
+  .board :global(.workbench-difference) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .board :global(.workbench-difference > div:first-child) {
+    grid-column: 1 / -1;
+  }
+
+  .board :global(.board-work-layout) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .board :global(.enterprise-compact-head .enterprise-review-switcher) {
+    inline-size: 100%;
+  }
+
+  .board :global(.enterprise-compact-head .enterprise-review-views button) {
+    min-block-size: 44px;
+    padding-inline: 9px;
+  }
+
+  .board :global(.enterprise-source-tabs button),
+  .board :global(.review-view-nav button) {
+    min-block-size: 44px;
+  }
+
+  .board :global(#selected-application-report) {
+    padding-inline: 12px;
+  }
+}

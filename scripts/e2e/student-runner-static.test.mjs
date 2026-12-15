@@ -10,7 +10,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const RUNNER = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "student-browser-runner.mjs");
-const SOURCE = fs.readFileSync(RUNNER, "utf8");
+const SOURCE = fs.readFileSync(RUNNER, "utf8").replace(/\r\n/g, "\n");
 
 test("runner parses as valid ESM (no half-edited try blocks)", () => {
   const check = spawnSync(process.execPath, ["--check", RUNNER], { encoding: "utf8" });

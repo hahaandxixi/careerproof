@@ -1,0 +1,313 @@
+/* 求职者端「投递记录」页专用样式，仅作用于 .application-workspace.student-job-workspace 内。 */
+
+.application-workspace.student-job-workspace .workbench-grid {
+  grid-template-columns: minmax(0, 1fr) 260px;
+  column-gap: 20px;
+  align-items: start;
+}
+
+.application-workspace.student-job-workspace .workbench-rail {
+  min-width: 0;
+}
+
+.application-workspace.student-job-workspace .application-toolbar {
+  gap: 10px;
+  padding: 10px 0 12px;
+  border: 0;
+  border-bottom: 1px solid var(--ink-line);
+  background: transparent;
+}
+
+.application-workspace.student-job-workspace .application-view-actions {
+  gap: 2px;
+}
+
+.application-workspace.student-job-workspace .application-view-actions .selection-toggle {
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.application-workspace.student-job-workspace .application-view-actions .selection-toggle:hover {
+  background: var(--brand-surface);
+  color: var(--ink-primary);
+}
+
+.application-workspace.student-job-workspace .application-view-actions .selection-toggle[aria-pressed="true"],
+.application-workspace.student-job-workspace .application-view-actions .selection-toggle[aria-pressed="true"]:hover {
+  background: var(--brand-surface);
+  color: var(--ink-nav);
+  font-weight: 600;
+  box-shadow: inset 0 -2px 0 var(--brand-primary);
+}
+
+.application-workspace.student-job-workspace .application-view-actions .selection-toggle:focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 2px;
+}
+
+.application-workspace.student-job-workspace .application-master-detail {
+  grid-template-columns: 230px minmax(0, 1fr);
+}
+
+.application-workspace.student-job-workspace .application-record-detail {
+  min-width: 0;
+  padding: 12px 16px 12px 20px;
+}
+
+.application-workspace.student-job-workspace .application-record-detail .application-record {
+  gap: 16px;
+}
+
+.application-workspace.student-job-workspace .application-record-list {
+  padding: 0 12px 0 0;
+  background: transparent;
+  border-color: var(--border-subtle);
+  gap: 4px;
+}
+
+.application-workspace.student-job-workspace .application-record-summary {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 4px 8px;
+  padding: 14px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-primary);
+}
+
+.application-workspace.student-job-workspace .application-record-summary:not(.is-selected):hover {
+  background: color-mix(in srgb, var(--bg-paper) 65%, var(--bg-surface));
+}
+
+.application-workspace.student-job-workspace .application-record-summary.is-selected,
+.application-workspace.student-job-workspace .application-record-summary.is-selected:hover {
+  background: var(--bg-paper);
+  border: 0;
+  box-shadow: none;
+}
+
+.application-workspace.student-job-workspace .application-record-summary:focus-visible {
+  outline: 2px solid var(--ink-nav);
+  outline-offset: -2px;
+}
+
+.application-workspace.student-job-workspace .application-record-summary .application-summary-title,
+.application-workspace.student-job-workspace .application-record-summary .application-summary-company {
+  grid-column: 1 / -1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+  margin: 0;
+}
+
+.application-workspace.student-job-workspace .application-record-summary .application-summary-title {
+  grid-row: 1;
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.application-workspace.student-job-workspace .application-record-summary.is-selected .application-summary-title {
+  font-weight: 650;
+}
+
+.application-workspace.student-job-workspace .application-record-summary .application-summary-company {
+  grid-row: 2;
+  color: var(--ink-muted);
+  font-size: 13px;
+}
+
+.application-workspace.student-job-workspace .application-record-summary .application-summary-date,
+.application-workspace.student-job-workspace .application-record-summary[data-status] .application-summary-status {
+  grid-row: 3;
+  margin: 8px 0 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink-muted);
+}
+
+.application-workspace.student-job-workspace .application-record-summary .application-summary-date {
+  grid-column: 2;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.application-workspace.student-job-workspace .application-record-summary[data-status] .application-summary-status {
+  grid-column: 1;
+  justify-self: start;
+  font-weight: 500;
+  color: var(--ink-nav);
+}
+
+.application-workspace.student-job-workspace .application-record-head h2 a {
+  text-decoration: none;
+}
+
+.application-workspace.student-job-workspace .application-record-head h2 a:hover,
+.application-workspace.student-job-workspace .application-record-head h2 a:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.application-workspace.student-job-workspace .application-record-head .application-status {
+  flex: none;
+  max-width: 100%;
+  padding: 2px 10px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  color: var(--ink-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.6;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.application-workspace.student-job-workspace .application-share-summary {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 13px;
+  line-height: 1.7;
+  text-wrap: pretty;
+}
+
+.application-workspace.student-job-workspace .application-reply {
+  margin: 0;
+  padding: 16px 0 0;
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink-primary);
+}
+
+.application-workspace.student-job-workspace .application-reply-heading {
+  margin-bottom: 7px;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+
+.application-workspace.student-job-workspace .application-reply-heading > span:first-child {
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.application-workspace.student-job-workspace .application-reply-heading time {
+  font-size: 13px;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.application-workspace.student-job-workspace .application-reply-content {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+  font-size: 15px;
+  line-height: 1.8;
+  color: var(--ink-secondary);
+}
+
+.application-workspace.student-job-workspace .application-record .application-actions {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.application-workspace.student-job-workspace .application-progress {
+  padding-block: 10px 0;
+  border-block: 0;
+  border-top: 1px solid var(--ink-line);
+}
+
+.application-workspace.student-job-workspace .application-event-flow li {
+  grid-template-rows: 10px auto;
+  gap: 3px;
+  min-height: 44px;
+  align-content: start;
+}
+
+.application-workspace.student-job-workspace .application-event-flow li:not(:last-child)::after {
+  top: 4px;
+}
+
+.application-workspace.student-job-workspace .application-event-dot {
+  width: 10px;
+  height: 10px;
+}
+
+.application-workspace.student-job-workspace .application-event-flow strong {
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.application-workspace.student-job-workspace .application-event-flow time {
+  display: block;
+  font-size: 13px;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+
+.application-workspace.student-job-workspace .application-event-recent {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border-subtle);
+  font-size: 13px;
+}
+
+.application-workspace.student-job-workspace .application-event-recent time {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.application-workspace.student-job-workspace .workbench-rail .job-workspace-actions,
+.application-workspace.student-job-workspace .workbench-rail .job-workspace-action,
+.application-workspace.student-job-workspace .workbench-rail .job-workspace-action > div {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.application-workspace.student-job-workspace .workbench-rail .application-rail-meta,
+.application-workspace.student-job-workspace .workbench-rail .application-rail-title {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.application-workspace.student-job-workspace .workbench-rail .application-rail-meta {
+  margin: 4px 0 6px;
+  font-size: 13px;
+  color: var(--ink-muted);
+}
+
+.application-workspace.student-job-workspace .workbench-rail .application-rail-title {
+  padding: 0;
+  text-align: left;
+  font-weight: 500;
+  color: var(--ink-nav);
+}
+
+@media (max-width: 1023px) {
+  .application-workspace.student-job-workspace .workbench-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 719px) {
+  .application-workspace.student-job-workspace .application-master-detail {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

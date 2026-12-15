@@ -1,0 +1,46 @@
+.sheet {
+  --rec-ink: var(--header-bg);
+  --rec-line: var(--ink-line);
+  max-width: 1080px;
+  margin: 20px auto;
+  padding: 28px 36px;
+  background: var(--paper-bg);
+  color: var(--ink-primary);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.sheet h1, .sheet h2, .scope strong {
+  margin: 0;
+  color: var(--header-bg);
+  font: 700 32px/1.4 var(--font-display);
+}
+.sheet h2, .scope strong { font-size: 24px; }
+.sheet p, .scope span, .source summary > span {
+  margin: 6px 0;
+  font-size: 15px;
+  color: var(--ink-muted);
+}
+.sheet p a { color: var(--accent-primary); text-decoration: underline; }
+.sheet .warning { color: var(--sem-guardrail-fg); }
+.picker {
+  min-width: 0;
+  padding: 0 16px;
+  margin: 22px 0 10px;
+  border: 1px solid var(--rec-line);
+  border-radius: 6px;
+}
+.actions, .scope, .job header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+.actions p { flex: 1; }
+.scope { margin-top: 30px; padding-top: 18px; border-top: 2px solid var(--header-bg); }
+.job { margin-top: 16px; padding: 20px 0 8px; border-top: 1px solid var(--rec-line); }
+.source { margin-top: 10px; min-width: 0; }
+.source summary { cursor: pointer; padding: 10px 14px; background: var(--bg-subtle); }
+.source summary:hover { background: var(--brand-surface); }
+.source summary > span { display: block; margin: 2px 0 0 20px; font-size: 14px; }
+.sheet :is(summary,button,a,input):focus-visible { outline: 2px solid var(--header-bg); outline-offset: 2px; }

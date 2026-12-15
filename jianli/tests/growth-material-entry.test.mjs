@@ -1,10 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { growthNextAction } from "../src/lib/growth-next-action.ts";
 import * as workflow from "../src/lib/growth-workflow.ts";
 import * as materialUpload from "../src/lib/material-upload.ts";
+import * as demoPresentation from "../src/lib/demo-display-identity.js";
 
 const require = createRequire(import.meta.url);
 const { transform } = require("sucrase");
@@ -33,6 +35,7 @@ function renderTask(status, extra = {}) {
     "@/lib/api/client": { api: new Proxy({}, { get() { return () => { throw Error("unexpected API call"); }; } }), errorMessage: String },
     "@/lib/growth-workflow": workflow,
     "@/lib/material-upload": materialUpload,
+    "@/lib/demo-display-identity.js": demoPresentation,
     "./GrowthUploadReturn": { GrowthMaterialReview: () => jsx("div", { children: "resume-picker project-picker" }) },
     "./AuthProvider": { useAuth: () => ({ user: { id: "owner", role: "student" } }) },
     "./ResumeVersionPicker": picker("resume-picker"),
@@ -75,6 +78,31 @@ test("planned, selected and failed tasks retain explicit upload and save", () =>
     assert.match(html, /保存本次材料选择/);
     assert.doesNotMatch(html, /从新报告选择下一条缺口/);
   }
+});
+
+test("growth upload return keeps the filename extension and projects the owned version's name", () => {
+  const version = { id: randomUUID(), versionNumber: 2, originalFilename: "演示学生（合成演示）.pdf", status: "completed" };
+  const picker = { __esModule: true, default: () => null };
+  const modules = {
+    "react/jsx-runtime": require("react/jsx-runtime"),
+    "next/link": { __esModule: true, default: props => jsx("a", props) },
+    "next/navigation": { useSearchParams: () => new URLSearchParams({ uploadedKind: "resume", uploadedVersion: version.id }) },
+    "@/lib/demo-display-identity.js": demoPresentation,
+    "@/lib/material-upload": materialUpload,
+    "./ResumeVersionPicker": picker,
+    "./ProjectVersionPicker": picker,
+  };
+  const source = readFileSync(new URL("../src/components/GrowthUploadReturn.tsx", import.meta.url), "utf8");
+  const code = transform(source, { transforms: ["typescript", "jsx", "imports"], jsxRuntime: "automatic", production: true }).code;
+  const mod = { exports: {} };
+  new Function("require", "module", "exports", code)(id => modules[id], mod, mod.exports);
+  const html = renderToStaticMarkup(jsx(mod.exports.GrowthMaterialReview, {
+    resumes: [{ id: randomUUID(), title: "补证简历", versions: [version] }], projects: [],
+    resumeId: "", projectIds: [], onResumeChange() {}, onProjectsChange() {},
+  }));
+  assert.match(html, /刚上传：补证简历 · 第 2 版 · 林知远\.pdf/);
+  assert.doesNotMatch(html, /演示学生|合成演示/);
+  assert.equal(version.originalFilename, "演示学生（合成演示）.pdf");
 });
 
 test("next action is navigation only and prioritizes saved task facts", () => {

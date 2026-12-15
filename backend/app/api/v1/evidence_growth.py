@@ -13,7 +13,7 @@ from app.schemas.pagination import GrowthTaskPage
 from app.services.analysis import execute_match_task
 from app.services.evidence_growth import EvidenceGrowthService
 from app.services.growth_answer import GrowthAnswerService
-from app.services.task_runner import FastAPIBackgroundTaskRunner
+from app.services.task_runner import FastAPIBackgroundTaskRunner, TaskSubmissionService
 
 router = APIRouter()
 
@@ -69,7 +69,7 @@ async def analyze(
 ):
     result = await EvidenceGrowthService(session).analyze(task_id, payload, user)
     if result["analysisStatus"] == "pending":
-        FastAPIBackgroundTaskRunner().submit(
+        TaskSubmissionService(FastAPIBackgroundTaskRunner()).submit(
             background_tasks, execute_match_task, UUID(result["analysisTaskId"])
         )
     return success(result)
@@ -128,6 +128,9 @@ async def enterprise_reply(
     requirement_id: UUID,
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
+    application_id: UUID | None = Query(default=None, alias="applicationId"),
 ):
-    result = await EvidenceGrowthService(session).enterprise_reply(report_id, requirement_id, user)
+    result = await EvidenceGrowthService(session).enterprise_reply(
+        report_id, requirement_id, user, application_id=application_id
+    )
     return success(result)

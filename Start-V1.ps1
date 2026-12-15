@@ -24,18 +24,7 @@ try {
     }
     $configPath = Join-Path $backend '.tmp\unified-runtime.private.json'
     if (!(Test-Path -LiteralPath $configPath)) { throw 'Local unified configuration missing. This launcher does not create or reset data.' }
-    $raw = $null
-    try { $raw = Get-Content -LiteralPath $configPath -Raw -Encoding UTF8 }
-    catch { throw "Local unified configuration at $configPath could not be read. Confirm no services are live, then move the file aside manually; it was not removed automatically." }
-    try { $config = $raw | ConvertFrom-Json }
-    catch { throw "Local unified configuration at $configPath is unreadable JSON. Confirm no services are live, then move the file aside manually; it was not removed automatically." }
-    $invalid = $true
-    if ($config -is [System.Management.Automation.PSCustomObject]) {
-        $invalid = @('python','node','container') | Where-Object { $p = $config.PSObject.Properties[$_]; (-not $p) -or ($p.Value -isnot [string]) -or ([string]::IsNullOrWhiteSpace($p.Value)) }
-    }
-    if ($null -eq $config -or $invalid) {
-        throw "Local unified configuration at $configPath is structurally invalid: the runtime profile must be an object with python, node and container. Confirm no services are live, then move the file aside manually; it was not removed automatically."
-    }
+    $config = Read-V1RuntimeProfile $configPath
     # The accepted artifact is persistent configuration, not an inherited env
     # variable or the disposable process record. Validate before any native work.
     $build = Get-LocalFrontendBuild $frontend $config.frontendBuild

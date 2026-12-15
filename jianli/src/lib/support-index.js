@@ -1,6 +1,5 @@
-// Display only. evidence-v3 and v4 use high=.65 and final_score=rule_score*100.
-// c458812 changes the detector v3→v4 without changing those weights.
-const RULE_CAPS = Object.freeze({ "evidence-v3": 65, "evidence-v4": 65 });
+// Display only. These versions use high=.65 and final_score=rule_score*100.
+const RULE_CAPS = Object.freeze({ "evidence-v3": 65, "evidence-v4": 65, "evidence-v5": 65, "evidence-v6": 65 });
 export const SUPPORT_INDEX_LABEL = "材料支持度指数";
 // Explicit metadata for the public interface fixture, never inferred for saved reports.
 export const DEMO_SUPPORT_SCALE = Object.freeze({ formulaVersion: "synthetic-only", cap: 65 });

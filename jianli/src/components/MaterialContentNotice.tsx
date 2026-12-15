@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { displayOriginalFilename } from "../lib/demo-display-identity.js";
 
 const CATEGORIES = {
   sexual_solicitation: "疑似色情招揽",
@@ -44,7 +45,7 @@ export default function MaterialContentNotice({ report }: { report: unknown }) {
       <summary className="cursor-pointer font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary">查看命中类别与位置（最多 30 条）</summary>
       <ul className="mt-2 space-y-2">{findings.map((finding, index) => <li key={`${finding.category}-${finding.path}-${finding.line}-${index}`}>
         <span className="font-medium">{CATEGORIES[finding.category]}</span>
-        <span className="block break-all">{finding.path} · 第 {finding.line} 行</span>
+        <span className="block break-all">{displayOriginalFilename(finding.path)} · 第 {finding.line} 行</span>
       </li>)}</ul>
     </details>}
     <p className="mt-3"><Link href="/portfolio" className="btn-secondary">返回材料，上传修正后的新版本</Link></p>

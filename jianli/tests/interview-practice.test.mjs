@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  PRACTICE_DRAFT_PREFIX, activePracticeView, canRetryFeedback, canSubmit, consentItems, draftKey, issueBasisId, newClientToken, openTurn,
+  PRACTICE_DRAFT_PREFIX, activePracticeView, canRetryFeedback, canSubmit, consentItems, draftKey, issueBasisId, locatePracticeAnswerQuote, locatePracticeOriginAnswerQuote, newClientToken, openTurn,
   feedbackStatusLabel, practiceIssueSources, practiceKnowledgeCaption, practiceStatusLabel, practiceTurnSources, selectedPracticeTurn, questionRetryNote, savedSubmission, summaryLine, tokenKey, turnLabel, turnNotice, visibleSummaryNextStep,
 } from "../src/lib/interview-practice.ts";
 
@@ -26,6 +26,71 @@ const turn = (turnIndex, state, kind = "first") => ({
   turnIndex, kind, question: `question ${turnIndex}`, focus: "", state, answerText: null,
   answeredAt: null, failureReason: null, citations: [], knowledge: [], feedback: null,
 });
+test("a summary answer quote locates exactly one verbatim passage in its own saved turn", () => {
+  const quote = "先判断输入类型";
+  const turns = [0, 1].map(turnIndex => ({ ...turn(turnIndex, "reviewed"), answerText: "我会" + quote + "。"}));
+  for (const turnIndex of [0, 1]) {
+    assert.deepEqual(locatePracticeAnswerQuote({ turnIndex, answerQuote: quote }, turns), { turnIndex, start: 2, text: quote });
+  }
+  const issue = { turnIndex: 1, answerQuote: quote, questionQuote: quote };
+  for (const answerText of [null, "先判断 输入类型", quote + "，" + quote]) {
+    assert.equal(locatePracticeAnswerQuote(issue, [turns[0], { ...turns[1], answerText }]), null);
+  }
+  for (const turnIndex of [null, undefined, 2]) {
+    assert.equal(locatePracticeAnswerQuote({ ...issue, turnIndex }, turns), null);
+  }
+  for (const answerQuote of [undefined, null, "", "  "]) {
+    assert.equal(locatePracticeAnswerQuote({ ...issue, answerQuote }, turns), null);
+  }
+  assert.equal(locatePracticeAnswerQuote({ turnIndex: 0, answerQuote: "aa" }, [{ ...turns[0], answerText: "aaa" }]), null);
+});
+test("only the current round's unresolved conflict can locate an incorrect answer", () => {
+  const conflict = answerQuote => ({ answerQuote, reason: "计数口径有误", basisId: "sql-count" });
+  const first = { ...turn(0, "feedback"), answerText: "COUNT 不统计任何行" };
+  const second = { ...turn(1, "feedback", "follow_up"), answerText: "COUNT 不统计任何行，AVG 统计全部行" };
+  const issue = { issueId: "1:inconsistent:0", kind: "inconsistent", turnIndex: 1, answerQuote: null,
+    conflict: conflict("AVG 统计全部行"), origin: { issueId: "0:inconsistent:0", conflict: conflict(first.answerText) } };
+  const turns = [first, second];
+  const locate = patch => locatePracticeAnswerQuote({ ...issue, ...patch }, turns);
+  assert.deepEqual(locate({}), { turnIndex: 1, start: second.answerText.indexOf("AVG"), text: "AVG 统计全部行" });
+  assert.deepEqual(locate({ issueId: "0:inconsistent:0", turnIndex: 0, conflict: issue.origin.conflict }),
+    { turnIndex: 0, start: 0, text: first.answerText });
+  assert.equal(locate({ conflict: null }), null);
+  assert.equal(locate({ kind: "missing" }), null);
+  assert.equal(locate({ issueId: "0:inconsistent:0", conflict: issue.origin.conflict }), null);
+  assert.equal(locatePracticeAnswerQuote(issue, [first, { ...second, answerText: second.answerText + second.answerText }]), null);
+  // Resolved items retain their older conflict and issue ID, while turnIndex points to the new answer.
+  const resolved = { issueId: "0:inconsistent:0", answerQuote: "统计全部行", conflict: issue.origin.conflict };
+  assert.deepEqual(locate(resolved), { turnIndex: 1, start: second.answerText.indexOf("统计全部行"), text: "统计全部行" });
+  assert.equal(locate({ ...resolved, answerQuote: "没有保存在本轮的补答" }), null);
+});
+
+test("a corrected issue locates its original conflict and correction in their own saved answers", () => {
+  const original = "COUNT ignores NULL.";
+  const correction = "COUNT includes all rows.";
+  const conflict = { answerQuote: original, reason: "计数口径有误", basisId: "count-basis" };
+  const issueId = "0:inconsistent:0";
+  const origin = { issueId, text: conflict.reason, conflict, questionQuote: original };
+  const issue = { issueId, kind: "inconsistent", origin, turnIndex: 1, conflict, answerQuote: correction };
+  const first = { ...turn(0, "feedback"), question: original, answerText: "原话：" + original };
+  const second = { ...turn(1, "feedback", "follow_up"), answerText: correction + " 我之前误说过：" + original };
+  const turns = [first, second];
+
+  assert.deepEqual(locatePracticeOriginAnswerQuote(issue, turns), { turnIndex: 0, start: 3, text: original });
+  assert.deepEqual(locatePracticeAnswerQuote(issue, turns), { turnIndex: 1, start: 0, text: correction });
+  assert.equal(locatePracticeAnswerQuote({ ...issue, answerQuote: null }, turns), null);
+  for (const answerText of [null, "COUNT ignores  NULL.", original + " 再说一次：" + original]) {
+    assert.equal(locatePracticeOriginAnswerQuote(issue, [{ ...first, answerText }, second]), null);
+  }
+  assert.equal(locatePracticeOriginAnswerQuote(issue, [second]), null);
+  assert.equal(locatePracticeOriginAnswerQuote({ ...issue, origin: { ...origin, conflict: null } }, turns), null);
+  assert.equal(locatePracticeOriginAnswerQuote({ ...issue, origin: { ...origin, issueId: ":inconsistent:0" } }, turns), null);
+  assert.equal(locatePracticeOriginAnswerQuote({ ...issue, turnIndex: null }, turns), null);
+  const sameRound = { ...issue, turnIndex: 0, answerQuote: null };
+  assert.equal(locatePracticeOriginAnswerQuote(sameRound, turns), null);
+  assert.deepEqual(locatePracticeAnswerQuote(sameRound, turns), { turnIndex: 0, start: 3, text: original });
+});
+
 const session = (overrides = {}) => ({
   id: "session-1", status: "in_progress", reportId: "report-1", requirementId: "req-1",
   requirementTitle: "编写可复现的 pytest 测试", skill: "pytest", jobTitle: "数据工程实习生",
@@ -183,9 +248,65 @@ test("one issue shows only its linked basis within each round and never borrows 
  const issue = {origin:{issueId:"0:inconsistent:0",conflict:conflict("file1")},turnIndex:1,conflict:conflict("topic2")};
  const first = {...turn(0,"feedback"),feedback:{citations:[evidence("file1"),evidence("other")],knowledge:[]}};
  const second = {...turn(1,"feedback","follow_up"),feedback:{citations:[evidence("file2")],knowledge:[{knowledgeId:"topic2"}]}};
- const result=practiceIssueSources(issue,session({turns:[first,second]}));
+ const result=practiceIssueSources(issue,session({turns:[first,second]}),null);
  assert.deepEqual(result.map(source=>[source.turnIndex,source.basisId,source.citations.map(item=>item.citationId),source.knowledge.map(item=>item.knowledgeId)]),[[0,"file1",["file1"],[]],[1,"topic2",[],["topic2"]]]);
- const [origin,followUp]=practiceIssueSources({...issue,answerQuote:"补答"},session({turns:[first,{...second,feedback:null,citations:[evidence("file1")]}]}));
+ const [origin,followUp]=practiceIssueSources({...issue,answerQuote:"补答"},session({turns:[first,{...second,feedback:null,citations:[evidence("file1")]}]}),null);
  assert.equal(origin.basisId,"file1");
  assert.deepEqual(followUp,{turnIndex:1,basisId:undefined,kind:"feedback",citations:[],knowledge:[]});
+});
+
+test("a uniquely located follow-up answer puts its whole-round basis first, with repeated citation IDs scoped to each round", () => {
+  const quote = "先区分字符串和列表";
+  const issue = { issueId: "0:missing:0", kind: "missing", origin: { issueId: "0:missing:0" }, turnIndex: 1, answerQuote: quote };
+  const first = { ...turn(0, "feedback"), answerText: quote,
+    feedback: { citations: [evidence("R1-E1", "first/pipeline.py")], knowledge: [] } };
+  const second = { ...turn(1, "feedback", "follow_up"), answerText: `我会${quote}。`,
+    feedback: { citations: [evidence("R1-E1", "second/pipeline.py")], knowledge: [] } };
+  const sourcePaths = (point, turns) => practiceIssueSources(point, session({ turns }), locatePracticeAnswerQuote(point, turns)).map(
+    source => [source.turnIndex, source.basisId, source.citations.map(item => item.filePath)],
+  );
+  const expected = [[1, undefined, ["second/pipeline.py"]], [0, undefined, ["first/pipeline.py"]]];
+  assert.deepEqual(sourcePaths(issue, [first, second]), expected);
+
+  const originalOrder = [...expected].reverse();
+  assert.deepEqual(sourcePaths({ ...issue, answerQuote: null }, [first, second]), originalOrder);
+  for (const answerText of ["没有保存这句话", `${quote}。再次：${quote}。`]) {
+    assert.deepEqual(sourcePaths(issue, [first, { ...second, answerText }]), originalOrder);
+  }
+  assert.deepEqual(sourcePaths({ ...issue, turnIndex: null }, [first, second]), [originalOrder[0]]);
+});
+
+test("a follow-up answer keeps original explicit basis ahead and never uses a sibling round to fill a missing reference", () => {
+  const quote = "我已补答";
+  const conflict = { answerQuote: "原话", reason: "说明", basisId: "same-id" };
+  const issue = { issueId: "0:inconsistent:0", kind: "inconsistent", origin: { issueId: "0:inconsistent:0", conflict },
+    turnIndex: 1, conflict, answerQuote: quote };
+  const other = evidence("other");
+  const firstEvidence = evidence("same-id", "first/pipeline.py");
+  const followUpEvidence = evidence("same-id", "second/pipeline.py");
+  const first = { ...turn(0, "feedback"), feedback: { citations: [firstEvidence, other], knowledge: [] } };
+  const second = { ...turn(1, "feedback", "follow_up"), answerText: quote,
+    feedback: { citations: [followUpEvidence, other], knowledge: [] } };
+  const sourceRows = origin => {
+    const turns = [origin, second];
+    return practiceIssueSources(issue, session({ turns }), locatePracticeAnswerQuote(issue, turns))
+      .map(source => [source.turnIndex, source.basisId, source.citations]);
+  };
+  assert.deepEqual(sourceRows(first), [[0, "same-id", [firstEvidence]], [1, undefined, [followUpEvidence, other]]]);
+  assert.deepEqual(sourceRows({ ...first, feedback: { citations: [other], knowledge: [] } }),
+    [[0, "same-id", []], [1, undefined, [followUpEvidence, other]]]);
+});
+
+test("a verbatim follow-up moves ahead only when its own saved feedback has sources", () => {
+  const quote = "先写复现步骤";
+  const issue = { origin: { issueId: "0:missing:0" }, turnIndex: 1, answerQuote: quote };
+  const first = { ...turn(0, "feedback"), feedback: { citations: [evidence("first")], knowledge: [] } };
+  const second = { ...turn(1, "feedback", "follow_up"), answerText: quote, citations: [evidence("question")] };
+  const order = turns => practiceIssueSources(issue, session({ turns }), locatePracticeAnswerQuote(issue, turns))
+    .map(source => [source.turnIndex, source.citations.length, source.knowledge.length]);
+  const emptyFeedback = { citations: [], knowledge: [] };
+  assert.deepEqual(order([first, second]), [[0, 1, 0], [1, 0, 0]]);
+  assert.deepEqual(order([first, { ...second, feedback: emptyFeedback }]), [[0, 1, 0], [1, 0, 0]]);
+  const savedKnowledge = { ...emptyFeedback, knowledge: [{ knowledgeId: "saved-follow-up" }] };
+  assert.deepEqual(order([{ ...first, feedback: null }, { ...second, feedback: savedKnowledge }]), [[1, 0, 1], [0, 0, 0]]);
 });

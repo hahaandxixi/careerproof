@@ -10,7 +10,7 @@ if errorlevel 1 (
   echo.
   echo CareerProof did not start. Read the error above: dependency mismatches name the
   echo exact path and version that failed, and nothing was installed or downgraded.
-  pause
+  if "%~1"=="" pause
   exit /b 1
 )
 

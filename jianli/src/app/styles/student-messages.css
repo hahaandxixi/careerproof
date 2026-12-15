@@ -1,0 +1,40 @@
+/* Student messages use a modal drawer. Keep the header and footer in view while the list scrolls. */
+#job-workspace-messages { overflow: hidden; background: var(--paper-bg); border-color: var(--notice-rule); --notice-rule: color-mix(in srgb, var(--ink-muted) 18%, var(--paper-bg)); }
+#job-workspace-messages::backdrop { background: color-mix(in srgb, var(--ink-nav) 19%, transparent); }
+#job-workspace-messages .job-workspace-drawer-inner { height: 100%; min-height: 0; padding: 0; display: flex; flex-direction: column; }
+#job-workspace-messages .job-workspace-drawer-heading { margin: 0; padding: 30px 29px 16px 31px; }
+#job-workspace-message-title { margin: 0; font: 700 32px/1.22 var(--font-display); color: var(--ink-nav); }
+.student-notice-close { width: 30px; height: 30px; font: 24px/1 Arial,sans-serif; color: var(--ink-muted); }
+.student-notice-workspace { min-height: 0; flex: 1; display: flex; flex-direction: column; }
+.student-notice-tools { display: flex; align-items: stretch; gap: 26px; padding-inline: 31px 29px; min-height: 53px; border-bottom: 1px solid var(--notice-rule); }
+.student-notice-tools > button { color: var(--ink-muted); font-size: 14px; }
+.student-notice-tools > button[aria-pressed] { border-bottom: 2px solid transparent; }
+.student-notice-tools > button[aria-pressed=true] { border-color: var(--header-bg); color: var(--ink-nav); font-weight: 650; }
+.student-notice-tools small { font-size: 12px; font-variant-numeric: tabular-nums; }
+.student-notice-tools-more { margin-left: auto; width: 30px; }
+.student-notice-tools-more, .student-notice-more { letter-spacing: 2px; font-weight: bold; }
+.student-notice-scroll { flex: 1; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; min-height: 0; }
+.student-notice-scroll ul { margin: 0; padding: 0 29px 0 31px; list-style: none; }
+.student-notice { position: relative; padding: 18px 0 18px 15px; border-bottom: 1px solid var(--notice-rule); }
+.student-notice[data-unread]::before { position: absolute; top: 27px; left: 0; content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--header-bg); }
+.student-notice-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 16px; line-height: 24px; color: var(--ink-secondary); }
+.student-notice[data-unread] .student-notice-heading { color: var(--header-bg); font-weight: 650; }
+.student-notice-open { text-align: left; }
+.student-notice-open::after { content: ""; position: absolute; inset: 0; }
+.student-notice:has(.student-notice-open):is(:hover,:focus-within) { background: var(--bg-paper); }
+.student-notice-open:focus-visible { outline: none; }
+.student-notice-open:focus-visible::after { outline: 2px solid var(--header-bg); outline-offset: -2px; }
+.student-notice time { flex: none; color: var(--ink-muted); font: 400 12px/24px "Segoe UI",sans-serif; font-variant-numeric: tabular-nums; }
+.student-notice-context { margin: 3px 0 0; font-size: 14px; line-height: 22px; color: var(--ink-muted); overflow-wrap: anywhere; }
+.student-notice-context span { display: inline-block; }
+.student-notice-note { margin: 3px 0 0; font-size: 12px; line-height: 20px; color: var(--ink-muted); }
+.student-notice-more { position: absolute; right: 0; top: 16px; min-width: 32px; height: 28px; opacity: 0; background: var(--bg-paper); color: var(--header-bg); pointer-events: none; }
+.student-notice:is(:hover,:focus-within) .student-notice-more { opacity: 1; pointer-events: auto; }
+.student-notice:has(.student-notice-more):is(:hover,:focus-within) time { visibility: hidden; }
+.student-notice-menu { position: fixed; margin: 2px 0; inset: auto; top: anchor(bottom); right: anchor(right); position-try-fallbacks: flip-block; padding: 4px; background: var(--paper-bg); border: 1px solid var(--notice-rule); border-radius: 6px; color: var(--ink-primary); }
+.student-notice-menu button { display: block; width: 100%; padding: 6px 12px; text-align: left; font-size: 14px; }
+.student-notice-menu button:hover:not(:disabled) { background: var(--bg-paper); }
+.student-notice-footer { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 12px 30px 12px 46px; font-size: 12px; color: var(--ink-muted); border-top: 1px solid var(--notice-rule); background: var(--bg-paper); }
+.student-notice-status { margin: 18px 32px; font-size: 14px; color: var(--ink-muted); }
+.student-notice-status a { text-decoration: underline; }
+.student-notice-pager { display: flex; align-items: center; gap: 12px; }

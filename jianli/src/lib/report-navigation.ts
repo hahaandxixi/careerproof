@@ -1,10 +1,50 @@
-type ReportListState = { q: string; jobId: string; page: number; includeHistory: boolean; candidateId?: string };
+import type { ComparisonFilter } from "./report-comparison-display";
+
+type ReportListState = { q: string; jobId: string; page: number; includeHistory: boolean; candidateId?: string; cardFocus?: string };
+
+export type ReportComparisonSelection = { filter: ComparisonFilter; requirementId: string; side: "A" | "B" };
+type ReportComparisonScope = { ownerId: string; candidateId: string; jobId: string; reportId: string };
+export type ReportComparisonReturn = ReportComparisonSelection & { baseId: string; targetId: string; hash: string };
+type ComparisonHistory = Pick<Window, "history" | "location">;
+const comparisonFilters: readonly ComparisonFilter[] = ["changed", "all", "evidence", "status", "needs", "unchanged"];
+const isReportNavigationId = (value: unknown): value is string => typeof value === "string" && /^[\w-]{1,200}$/.test(value);
+
+export function readReportComparisonReturn(scope: ReportComparisonScope, view: ComparisonHistory = window): ReportComparisonReturn | undefined {
+  const saved = view.history.state?.reportComparisonReturn as Partial<ReportComparisonScope & ReportComparisonReturn> | undefined;
+  if (!scope.ownerId || view.location.pathname !== `/reports/${scope.reportId}` ||
+      !saved || saved.ownerId !== scope.ownerId || saved.candidateId !== scope.candidateId ||
+      saved.jobId !== scope.jobId || saved.reportId !== scope.reportId || saved.hash !== view.location.hash) return;
+  const { baseId, targetId, hash, filter, requirementId, side } = saved;
+  if (!isReportNavigationId(baseId) || !isReportNavigationId(targetId) || baseId === targetId ||
+      !isReportNavigationId(requirementId) || !filter || !comparisonFilters.includes(filter) || (side !== "A" && side !== "B")) return;
+  return { baseId, targetId, hash, filter, requirementId, side };
+}
+
+export function writeReportComparisonReturn(
+  scope: ReportComparisonScope, selection: Omit<ReportComparisonReturn, "hash"> | null, view: ComparisonHistory = window,
+) {
+  if (!scope.ownerId || view.location.pathname !== `/reports/${scope.reportId}`) return;
+  if (!selection && !readReportComparisonReturn(scope, view)) return;
+  const { ownerId, candidateId, jobId, reportId } = scope;
+  const saved = selection && {
+    ownerId, candidateId, jobId, reportId, hash: view.location.hash,
+    baseId: selection.baseId, targetId: selection.targetId,
+    filter: selection.filter, requirementId: selection.requirementId, side: selection.side,
+  };
+  view.history.replaceState({ ...view.history.state, reportComparisonReturn: saved }, "");
+}
+
+export function reportCardFocusId(value: unknown) {
+  return typeof value === "string" && /^report-card-(title|open|compare)-[\w-]{1,200}$/.test(value) ? value : undefined;
+}
 
 export function readReportListState(params: Pick<URLSearchParams, "get">): ReportListState {
   const jobId = params.get("jobId") ?? "";
   const page = Number(params.get("page"));
   const candidateId = params.get("candidateId");
+  const cardFocus = reportCardFocusId(params.get("focus"));
   return {
+    ...(cardFocus ? { cardFocus } : {}),
     q: (params.get("q") ?? "").trim().slice(0, 200),
     jobId: /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(jobId) ? jobId : "",
     ...(candidateId && /^[\w-]{1,200}$/.test(candidateId) ? { candidateId } : {}),
@@ -22,20 +62,112 @@ export function reportListQuery(state: ReportListState) {
   }
   if (state.page > 1) params.set("page", String(state.page));
   if (state.includeHistory) params.set("history", "1");
+  if (state.cardFocus) params.set("focus", state.cardFocus);
   return params;
 }
 
-export function reportListHref(state: ReportListState) {
+export function reportListHref({ cardFocus, ...state }: ReportListState) {
   const query = reportListQuery(state).toString();
-  return query ? `/reports?${query}` : "/reports";
+  return (query ? `/reports?${query}` : "/reports") + (cardFocus ? `#${cardFocus}` : "");
 }
 
 export function reportOrigin(value?: string | null) {
   return readReportListState(new URLSearchParams(value ?? ""));
 }
 
+export const WORKBENCH_REPORTS = "workbench-reports";
+export const WORKBENCH_RECOMMENDATIONS = "workbench-recommendations";
+export const WORKBENCH_GAPS = "workbench-gaps";
+
+export function applicationWorkspaceHref(q: string, view: string, page: number, anchor = "") {
+  const params = new URLSearchParams();
+  if (q.trim()) params.set("q", q.trim().slice(0, 200));
+  if (["waiting", "action", "withdrawn"].includes(view)) params.set("view", view);
+  if (Number.isSafeInteger(page) && page > 1) params.set("page", String(page));
+  const section = [WORKBENCH_REPORTS, WORKBENCH_RECOMMENDATIONS, WORKBENCH_GAPS].includes(anchor);
+  const fragment = section || /^(application-[\w-]+|workspace-recent-report|workspace-career-plan)$/.test(anchor) ? "#" + anchor : "";
+  return "/applications" + (params.size ? "?" + params : "") + fragment;
+}
+
+export function applicationWorkspaceOrigin(value?: string | null) {
+  if (!value || value.length > 2048 || !/^\/applications(?:[?#]|$)/.test(value)) return null;
+  const url = new URL(value, "https://careerproof.invalid");
+  return applicationWorkspaceHref(url.searchParams.get("q") ?? "", url.searchParams.get("view") ?? "",
+    Number(url.searchParams.get("page")), url.hash.slice(1));
+}
+export function recommendationWorkbenchOrigin(value: unknown) {
+  if (value === "workbench") return value;
+  const origin = typeof value === "string" ? applicationWorkspaceOrigin(value) : null;
+  return origin?.endsWith("#workspace-career-plan") || origin?.endsWith(`#${WORKBENCH_RECOMMENDATIONS}`) ? origin : "";
+}
+
+export function skillEvidenceReturnHref(params: Pick<URLSearchParams, "get">) {
+  const report = params.get("report");
+  const requirement = params.get("requirement");
+  const skill = params.get("skill");
+  if (!report || !/^[\w-]{1,200}$/.test(report) || !requirement || !/^[\w-]{1,200}$/.test(requirement) || skill === null || skill.length > 200) return null;
+  const filter = params.get("filter");
+  const pages = Number(params.get("pages"));
+  const query = new URLSearchParams({ report, requirement, skill });
+  if (params.get("action") === "overview") query.set("action", "overview");
+  if (filter && ["supported", "claimed_only", "gap"].includes(filter)) query.set("filter", filter);
+  if (Number.isInteger(pages) && pages > 1) query.set("pages", String(Math.min(pages, 25)));
+  const source = params.get("source");
+  if (source && /^[1-9]\d*$/.test(source) && Number.isSafeInteger(Number(source))) query.set("source", source);
+  return `/skills?${query}`;
+}
+
+function skillReportOrigin(value?: string | null) {
+  if (!value || value.length > 2048 || !value.startsWith("/skills?")) return null;
+  return skillEvidenceReturnHref(new URL(value, "https://careerproof.invalid").searchParams);
+}
+
+/** Practice accepts only the exact drawer URL for this report, never a free-form return path. */
+export function skillPracticeOrigin(value: string | null | undefined, reportId: string, requirementId?: string) {
+  const origin = skillReportOrigin(value);
+  if (!origin || origin !== value) return null;
+  const params = new URLSearchParams(origin.slice("/skills?".length));
+  if (params.get("report") !== reportId || (requirementId !== undefined && params.get("requirement") !== requirementId)) return null;
+  return origin;
+}
+
+export function interviewHref(sessionId: string, origin?: string | null) {
+  return `/interview/${encodeURIComponent(sessionId)}` + (origin ? "?" + new URLSearchParams({ from: origin }) : "");
+}
+
+function recommendationReportOrigin(value?: string | null) {
+  if (!value?.startsWith("/recommendations?") || value.length > 4096) return null;
+  const { hash, searchParams } = new URL(value, "https://careerproof.invalid");
+  const plan = /^#plan-job-[\w-]{1,200}$/.test(hash);
+  if (!plan && !/^#recommendation-job-[\w-]{1,200}$/.test(hash)) return null;
+  const handles = [...searchParams.getAll("returnPlan"), ...searchParams.getAll("returnTask")];
+  if (plan ? handles.length !== 1 || !isReportNavigationId(handles[0]) : handles.length > 0) return null;
+  const resumes = searchParams.getAll("resumeVersionId");
+  const projects = searchParams.getAll("projectVersionId");
+  if (resumes.length !== 1 || projects.length > 10 || ![...resumes, ...projects].every(isReportNavigationId)) return null;
+  const allowed = ["resumeVersionId", "projectVersionId", "returnPlan", "returnTask", "jobsContext", "from"];
+  if ([...searchParams.keys()].some(key => !allowed.includes(key))) return null;
+  if (searchParams.has("from") && !recommendationWorkbenchOrigin(searchParams.get("from"))) return null;
+  return `/recommendations?${searchParams}${hash}`;
+}
+
+export function reportReturnOrigin(value?: string | null) {
+  return applicationWorkspaceOrigin(value) ?? skillReportOrigin(value) ?? recommendationReportOrigin(value)
+    ?? reportListQuery(reportOrigin(value)).toString();
+}
+
+export function reportBackLink(origin: string) {
+  const recommendation = recommendationReportOrigin(origin);
+  if (recommendation) return { href: recommendation, label: "推荐岗位" };
+  const skill = skillReportOrigin(origin);
+  if (skill) return { href: skill, label: "技能全景" };
+  const workspace = applicationWorkspaceOrigin(origin);
+  return workspace ? { href: workspace, label: "求职工作台" }
+    : { href: reportListHref(reportOrigin(origin)), label: "我的报告" };
+}
+
 export function reportVersionHref(id: string, origin?: string | null, hash = "") {
-  const query = reportListQuery(reportOrigin(origin)).toString();
+  const query = reportReturnOrigin(origin);
   return `/reports/${id}${query ? "?" + new URLSearchParams({ from: query }) : ""}${hash}`;
 }
 

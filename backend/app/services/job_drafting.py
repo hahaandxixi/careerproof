@@ -18,7 +18,7 @@ from app.models.analysis import AiUsageLog, AnalysisTask
 from app.models.enums import TaskStatus, UserRole
 from app.models.identity import User
 from app.schemas.jobs import JobDraftRequest, JobDraftRequirement, JobDraftResult
-from app.services.analysis import _daily_ai_budget
+from app.services.analysis import _daily_ai_budget, record_interrupted_usage
 
 
 class _DraftRequirement(BaseModel):
@@ -103,12 +103,16 @@ async def draft_job_requirements(
     allowed, _reason, _stats = await _daily_ai_budget(session, user.id)
     if not allowed:
         raise AppError("今日模型用量已达上限，请稍后重试", code=4292, status_code=429)
+    # The budget check locks the owner's user row. Release that transaction
+    # before the network call so a slow model cannot pin a pooled connection.
+    await session.commit()
     try:
         provider = get_ai_provider()
         if not isinstance(provider, OpenAICompatibleProvider):
             raise ValueError("AI provider is unavailable")
     except ValueError as exc:
         raise AppError("模型暂不可用，请手动填写岗位要求", code=5032, status_code=503) from exc
+    interrupted: BaseException | None = None
     try:
         async with _model_semaphore(), asyncio.timeout(settings.ai_workflow_timeout_seconds):
             raw = await provider.generate_bounded_json(
@@ -116,6 +120,28 @@ async def draft_job_requirements(
                 data={"description": request.description},
                 max_tokens=1600,
             )
+    except BaseException as exc:  # CancelledError is not Exception
+        if not isinstance(exc, Exception):
+            interrupted = exc
+        raise
+    finally:
+        if interrupted is not None:
+            # A cancelled request skips the failure ledger below; book the paid
+            # attempt instead of letting its usage disappear.
+            await record_interrupted_usage(
+                created_by=user.id,
+                task_type="job_draft",
+                provider_name=provider.name,
+                model=provider.model,
+                usage=provider.combined_usage(),
+                snapshot={
+                    "descriptionHash": hashlib.sha256(request.description.encode()).hexdigest(),
+                    "requirementCount": 0,
+                    "published": False,
+                },
+                current_step="岗位要求拆解被取消",
+            )
+    try:
         usage = provider.combined_usage()
         result = validate_draft(
             raw,

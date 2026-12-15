@@ -378,3 +378,45 @@ def test_pending_negation_clause_does_not_mask_independent_outcome_assertion():
         ["调用接口并保存响应与时间戳"],
         ["已部署版本待核验，结果另行核验"],
     ) is None
+
+
+# --- Guard precision: own-contribution questions, negated connectors and plan labels. ---
+
+
+def test_own_contribution_question_is_allowed_but_positive_claim_is_rejected():
+    from app.agents.contracts import overclaim_flags
+
+    assert overclaim_flags("请演示样例输入输出，并说明本人负责的部分。") == []
+    assert overclaim_flags("请说明本人负责部分") == []
+    assert overclaim_flags("请说明本人参与的记录") == []
+    assert "authorship_claim" in overclaim_flags("本人负责后端模块")
+    assert "authorship_claim" in overclaim_flags("本人已完成核心模块")
+
+
+def test_unproved_negated_connectors_do_not_become_unsupported_claims():
+    from app.agents.contracts import overclaim_flags
+
+    for phrase in (
+        "源码存在未证明部署成功",
+        "源码存在不等同于已部署",
+        "源码存在未证明已部署",
+    ):
+        assert overclaim_flags(phrase) == [], phrase
+    assert "execution_claim" in overclaim_flags("源码存在等同于已部署")
+    assert "execution_claim" in overclaim_flags("源码存在证明已部署")
+
+
+def test_planned_deployment_evidence_label_is_not_an_execution_claim():
+    from app.agents.contracts import overclaim_flags
+
+    assert overclaim_flags("已部署接口证明", planned_execution=True) == []
+    assert "execution_claim" in overclaim_flags("已部署接口证明")
+    assert "execution_claim" in overclaim_flags(
+        "部署步骤中服务已部署上线", planned_execution=True
+    )
+    assert "execution_claim" in overclaim_flags(
+        "将源码存在作为已部署证明提交", planned_execution=True
+    )
+
+    for statement in ("学校已部署数据报告", "已部署版本运行稳定", "服务已部署接口证明"):
+        assert "execution_claim" in overclaim_flags(statement, planned_execution=True)

@@ -37,6 +37,31 @@ export function applicationReplyInfo(item: { replyKind?: string | null; events?:
   return { kind: item.replyKind ? applicationReplyText(item.replyKind) : "回复类型未记录", at: event?.at ?? null };
 }
 
+export const RESULT_LABELS = {
+  passed: "面试通过", declined: "面试未通过", closed_without_interview: "未面试结束",
+} as const;
+
+export function latestApplicationAction<T extends {
+  status: string;
+  replyText?: string | null;
+  finalResult?: { kind: keyof typeof RESULT_LABELS; at: string } | null;
+  events?: { type: string; at: string }[];
+}>(items: readonly T[]): T | undefined {
+  let best: T | undefined;
+  let latest = -Infinity;
+  for (const item of items) {
+    if (item.status === "withdrawn" || item.events?.some(event => event.type === "withdrawn")) continue;
+    if (!item.finalResult && !(item.status === "replied" && item.replyText?.trim())) continue;
+    const at = item.finalResult ? item.finalResult.at : applicationReplyInfo(item).at;
+    const time = Date.parse(at ?? "");
+    if (!best || time > latest) {
+      best = item;
+      latest = Number.isFinite(time) ? time : -Infinity;
+    }
+  }
+  return best;
+}
+
 export function applicationNextAction(status: string): string {
   return APPLICATION_NEXT_ACTION[status] ?? "刷新投递状态获取最新进展。";
 }

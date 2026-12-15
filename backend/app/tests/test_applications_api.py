@@ -19,12 +19,19 @@ from app.models.enums import TaskStatus
 from app.models.identity import EnterpriseMembership, StudentProfile, User
 from app.models.portfolio import Resume, ResumeVersion
 from app.models.recruitment import Application, ApplicationEvent, Job
-from app.services.applications import _reply_references, reply_context_for_requirement
+from app.services.application_reply import reply_context_for_requirement, validate_reply_references
+from app.tests import test_jobs_api as shared_jobs
 from app.tests.submission_helpers import application_payload
 from app.tests.test_jobs_api import job_payload, organization, register
-from app.tests.test_real_matching import matching_db  # noqa: F401
+from app.tests.test_real_matching import (
+    create_job,
+    match_report,
+    matching_db,  # noqa: F401
+    source_archive,
+    upload_materials,
+)
 
-pytest_plugins = ["app.tests.test_jobs_api"]
+jobs_db = shared_jobs.jobs_db
 
 
 async def setup(jobs_db, tmp_path, monkeypatch):
@@ -115,7 +122,9 @@ def test_legacy_unique_title_reply_reference_remains_readable():
         "evidenceList": [{"citationId": "R1-E1"}],
     }]}
     reference = [{"requirementId": requirement_id, "citationIds": ["R1-E1"]}]
-    assert _reply_references(snapshot, "【唯一要求】\n报告引用编号：R1-E1", reference) == reference
+    assert validate_reply_references(
+        snapshot, "【唯一要求】\n报告引用编号：R1-E1", reference
+    ) == reference
 
 
 def test_bracketed_requirement_title_keeps_reply_reference_and_block_boundary():
@@ -134,7 +143,7 @@ def test_bracketed_requirement_title_keeps_reply_reference_and_block_boundary():
         {"requirementId": str(first_id), "citationIds": ["R1-E1"]},
         {"requirementId": str(second_id), "citationIds": ["R2-E1"]},
     ]
-    assert _reply_references(snapshot, text, references) == references
+    assert validate_reply_references(snapshot, text, references) == references
     item = SimpleNamespace(
         id=uuid4(), report_id=uuid4(), report_snapshot=snapshot,
         reply_text=text, reply_references=references, reply_kind="continue",
@@ -175,6 +184,7 @@ async def test_explicit_consent_owner_scope_idempotency_and_snapshot(
         assert created.json()["data"]["candidateId"] == candidate_id
         detail = (await hr.get(f"/api/v1/applications/{aid}")).json()["data"]
         assert detail["candidateId"] == candidate_id
+        assert "report" not in detail
         assert [event["type"] for event in detail["events"]] == ["submitted"]
         assert (await other.get(f"/api/v1/applications/{aid}")).status_code == 404
         frozen_basis = created.json()["data"]["comparisonBasis"]
@@ -201,6 +211,10 @@ async def test_explicit_consent_owner_scope_idempotency_and_snapshot(
         opened = (await hr.post(f"/api/v1/applications/{aid}/view")).json()["data"]
         assert opened["report"]["summary"] == "合成证据报告"
         assert opened["comparisonBasis"] == frozen_basis
+        for field in ("dimensions", "fixedRequirementBasisComplete", "comparisonBasis"):
+            assert all(
+                row[field] == opened[field] for row in (created.json()["data"], detail, listed[0])
+            )
         await hr.post(f"/api/v1/applications/{aid}/view")
         assert [e["type"] for e in opened["events"]] == ["submitted", "viewed"]
         async with factory() as session:
@@ -357,6 +371,7 @@ async def test_reply_links_only_to_its_frozen_requirement_and_citations(
             await session.commit()
         reread = (await student.get(f"/api/v1/applications/{aid}")).json()["data"]
         assert reread["replyReferences"] == []
+        assert reread["replyText"] == sent.json()["data"]["replyText"]
         async with factory() as session:
             application = await session.get(Application, UUID(aid))
             application.reply_references = expected
@@ -374,6 +389,210 @@ async def test_reply_links_only_to_its_frozen_requirement_and_citations(
         assert (await hr.get(f"/api/v1/applications/{aid}")).status_code == 404
     finally:
         await close(hr, student, other)
+
+
+async def test_reply_context_distinguishes_two_deliveries_of_the_same_report(
+    jobs_db, tmp_path, monkeypatch,
+):
+    hr, student, other, _, report_id, _, _, factory = await setup(
+        jobs_db, tmp_path, monkeypatch
+    )
+    try:
+        report = (await student.get(f"/api/v1/match-reports/{report_id}")).json()["data"]
+        requirement = report["items"][0]
+        requirement_id, title = requirement["requirementId"], requirement["requirementTitle"]
+        context_path = f"/api/v1/match-reports/{report_id}/enterprise-replies/{requirement_id}"
+        references = [{"requirementId": requirement_id, "citationIds": []}]
+
+        async def submit():
+            response = await student.post(
+                "/api/v1/applications", json=await application_payload(student, report_id)
+            )
+            assert response.status_code == 201, response.text
+            return response.json()["data"]["id"]
+
+        async def reply(application_id, excerpt):
+            path = f"/api/v1/applications/{application_id}"
+            assert (await hr.post(path + "/view")).status_code == 200
+            response = await hr.post(path + "/reply", json={
+                "kind": "continue",
+                "text": f"【第1项：{title}】\n{excerpt}",
+                "references": references,
+            })
+            assert response.status_code == 200, response.text
+
+        async def context(application_id=None):
+            params = {} if application_id is None else {"applicationId": application_id}
+            response = await student.get(context_path, params=params)
+            assert response.status_code == 200, response.text
+            return response.json()["data"]
+
+        old = await submit()
+        await reply(old, "第一次投递的问题")
+        first = await context()
+        assert first["applicationId"] == old
+        assert first["text"] == "第一次投递的问题"
+        old_path = f"/api/v1/applications/{old}"
+        assert (await student.post(old_path + "/withdraw")).status_code == 200
+        assert (await hr.get(old_path)).status_code == 404
+        assert (await hr.post(old_path + "/view")).status_code == 404
+        assert await context(old) == first
+        assert await context() == first
+        task = await student.post(f"/api/v1/match-reports/{report_id}/growth-tasks", json={
+            "requirementId": requirement_id,
+            "gapKind": "review",
+            "deliverable": "原始补证记录",
+            "steps": ["核对本人承担的部分"],
+            "acceptanceChecks": ["可定位证据"],
+        })
+        assert task.status_code == 201, task.text
+        task = task.json()["data"]
+        assert task["enterpriseReply"] == first
+        task_path = f"/api/v1/growth-tasks/{task['id']}"
+
+        new = await submit()
+        assert new != old
+        assert await context(new) is None
+        await reply(new, "第二次投递的问题")
+        second = await context(new)
+        assert second["applicationId"] == new
+        assert second["text"] == "第二次投递的问题"
+        assert await context(old) == first
+        assert await context() is None
+        assert (await student.get(task_path)).json()["data"]["enterpriseReply"] is None
+        assert await context(str(uuid4())) is None
+        assert (await other.get(context_path, params={"applicationId": new})).status_code == 403
+
+        # Title-only references saved by older versions still appear in the
+        # original reply. Their text is not a numbered block for the growth view.
+        legacy_text = f"【{title}】\n现存旧版回复"
+        async with factory() as session:
+            saved = await session.get(Application, UUID(old))
+            saved.reply_text = legacy_text
+            await session.commit()
+        old_detail = (await student.get(old_path)).json()["data"]
+        assert old_detail["replyText"] == legacy_text
+        assert old_detail["replyReferences"] == references
+        assert await context(old) is None
+        assert await context(new) == second
+        assert await context() == second
+        assert (await student.get(task_path)).json()["data"]["enterpriseReply"] == second
+    finally:
+        await close(hr, student, other)
+
+
+async def test_updated_resume_and_same_named_sources_keep_reply_with_original_application(
+    matching_db,  # noqa: F811
+    monkeypatch,
+):
+    app, factory = matching_db
+    transport = ASGITransport(app=app)
+    async with (
+        AsyncClient(transport=transport, base_url="http://test") as hr,
+        AsyncClient(transport=transport, base_url="http://test") as first,
+        AsyncClient(transport=transport, base_url="http://test") as second,
+    ):
+        await register(hr, "frozen-source-hr@example.com")
+        job = await create_job(hr)
+        await register(first, "frozen-source-a@example.com", "student")
+        await register(second, "frozen-source-b@example.com", "student")
+        old_resume, _, first_version = await upload_materials(first)
+        old_report = await match_report(first, job, old_resume, first_version)
+        different_code = source_archive(
+            body="    return sum(value for value in values if value < 0)\n"
+        )
+        with monkeypatch.context() as patch:
+            patch.setattr("app.tests.test_real_matching.source_archive", lambda: different_code)
+            second_resume, _, second_version = await upload_materials(second)
+        second_report = await match_report(second, job, second_resume, second_version)
+        paths = []
+        for candidate, report in ((first, old_report), (second, second_report)):
+            submitted = await candidate.post(
+                "/api/v1/applications", json=await application_payload(candidate, report["id"])
+            )
+            assert submitted.status_code == 201, submitted.text
+            paths.append(f"/api/v1/applications/{submitted.json()['data']['id']}")
+        first_path, second_path = paths
+
+        new_resume = await first.post(
+            "/api/v1/resumes",
+            data={"title": "本人简历"},
+            files={
+                "file": ("resume.txt", "更新后的项目说明，包含 Python。".encode(), "text/plain"),
+            },
+        )
+        assert new_resume.status_code == 202, new_resume.text
+        new_resume = new_resume.json()["data"]
+        new_report = await match_report(first, job, new_resume, first_version)
+        assert new_report["id"] != old_report["id"]
+        assert new_resume["versionId"] != old_resume["versionId"]
+
+        before_open = (await hr.get(first_path)).json()["data"]
+        assert "report" not in before_open
+        assert before_open["status"] == "submitted"
+        first_opened = (await hr.post(first_path + "/view")).json()["data"]
+        second_opened = (await hr.post(second_path + "/view")).json()["data"]
+        snapshot = first_opened["report"]
+        assert snapshot["id"] == old_report["id"]
+        assert snapshot["materials"] == old_report["materials"]
+        assert snapshot["items"] == old_report["items"]
+        assert any(material["id"] == old_resume["versionId"] for material in snapshot["materials"])
+        assert any(
+            material["id"] == new_resume["versionId"] for material in new_report["materials"]
+        )
+        assert first_opened["comparisonBasis"] == second_opened["comparisonBasis"]
+        item = snapshot["items"][0]
+        source = item["evidenceList"][0]
+        other_source = second_opened["report"]["items"][0]["evidenceList"][0]
+        assert source["filePath"].split("/", 1)[1] == other_source["filePath"].split("/", 1)[1]
+        assert source["citationId"] == other_source["citationId"]
+        assert source["projectVersionId"] == first_version["versionId"]
+        assert other_source["projectVersionId"] == second_version["versionId"]
+        assert source["snippet"] != other_source["snippet"]
+
+        excerpt = f"请核对原文，报告引用编号：{source['citationId']}"
+        reference = {"requirementId": item["requirementId"], "citationIds": [source["citationId"]]}
+        replied = await hr.post(first_path + "/reply", json={
+            "kind": "continue",
+            "text": f"【第1项：{item['requirementTitle']}】\n{excerpt}",
+            "references": [reference],
+        })
+        assert replied.status_code == 200, replied.text
+        application_id = first_opened["id"]
+        assert replied.json()["data"]["id"] == application_id
+        assert replied.json()["data"]["reportId"] == old_report["id"]
+        own_detail = (await first.get(first_path)).json()["data"]
+        assert own_detail["replyReferences"] == [reference]
+        assert (await second.get(first_path)).status_code == 404
+        assert (await second.get(second_path)).json()["data"]["replyReferences"] == []
+        requirement_id = item["requirementId"]
+        context_path = (
+            f"/api/v1/match-reports/{old_report['id']}/enterprise-replies/{requirement_id}"
+        )
+        context = (await first.get(context_path)).json()["data"]
+        assert context["applicationId"] == application_id and context["text"] == excerpt
+        assert context["citationIds"] == [source["citationId"]]
+        params = {"applicationId": application_id}
+        assert (await first.get(context_path, params=params)).json()["data"] == context
+        assert (await second.get(context_path, params=params)).status_code == 404
+        unrelated = {"applicationId": second_opened["id"]}
+        assert (await first.get(context_path, params=unrelated)).json()["data"] is None
+        for candidate, report in ((first, new_report), (second, second_report)):
+            route = f"/api/v1/match-reports/{report['id']}/enterprise-replies/{requirement_id}"
+            response = await candidate.get(route)
+            assert response.status_code == 200, response.text
+            assert response.json()["data"] is None
+            response = await candidate.get(route, params=params)
+            assert response.status_code == 200, response.text
+            assert response.json()["data"] is None
+
+        assert (await first.post(first_path + "/withdraw")).status_code == 200
+        assert (await hr.get(first_path)).status_code == 404
+        assert (await hr.post(first_path + "/view")).status_code == 404
+        assert (await first.get(context_path)).json()["data"] == context
+        async with factory() as session:
+            saved = await session.get(Application, UUID(application_id))
+            assert saved.report_snapshot == snapshot
 
 
 async def test_missing_or_tampered_download_does_not_record_success(jobs_db, tmp_path, monkeypatch):

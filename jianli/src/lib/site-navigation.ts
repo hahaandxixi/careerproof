@@ -1,0 +1,87 @@
+import type { UserRole } from "./api/client";
+import type { Enterprise } from "./api/domain";
+import { isApplicationTracking, TRACKING_HREF } from "./notification-session";
+
+const completedPractice = "/interview?practiceStatus=completed";
+
+export type SiteLink = {
+  href: string;
+  label: string;
+  icon: "desk" | "search" | "compass" | "radar" | "report" | "chart" | "mic" | "clock" | "folder" | "send"
+    | "briefcase" | "plus" | "bell" | "people" | "calendar" | "score" | "results" | "feedback" | "archive";
+};
+export type SiteGroup = { title?: string; links: readonly SiteLink[] };
+
+const discovery: SiteLink = { href: "/jobs", label: "岗位发现", icon: "search" };
+const studentGroups: SiteGroup[] = [
+  { links: [{ href: "/applications", label: "工作台", icon: "desk" }] },
+  { title: "岗位中心", links: [
+    discovery,
+    { href: "/recommendations", label: "推荐岗位", icon: "compass" },
+  ] },
+  { title: "能力中心", links: [
+    { href: "/skills", label: "技能全景", icon: "radar" },
+    { href: "/reports", label: "我的报告", icon: "report" },
+    { href: "/growth", label: "成长记录", icon: "chart" },
+  ] },
+  { title: "面试中心", links: [
+    { href: "/interview", label: "模拟面试", icon: "mic" },
+    { href: completedPractice, label: "练习记录", icon: "clock" },
+  ] },
+  { title: "我的资产", links: [
+    { href: "/portfolio", label: "我的材料", icon: "folder" },
+    { href: TRACKING_HREF, label: "投递记录", icon: "send" },
+  ] },
+];
+
+const dashboard: SiteGroup = { links: [{ href: "/", label: "工作台", icon: "desk" }] };
+const jobs: SiteGroup = { title: "岗位管理", links: [
+  { href: "/jobs/mine", label: "我的岗位", icon: "briefcase" },
+  { href: "/jobs/new", label: "发布岗位", icon: "plus" },
+  discovery,
+] };
+const recruitment: SiteGroup = { title: "招聘管理", links: [
+  { href: "/recruitment#preview", label: "候选人预览", icon: "people" },
+  { href: "/recruitment#schedule", label: "面试预约", icon: "calendar" },
+  { href: "/recruitment#score", label: "面试评分", icon: "score" },
+  { href: "/recruitment#results", label: "面试结果", icon: "results" },
+  { href: "/recruitment#feedback", label: "反馈与汇报", icon: "feedback" },
+  { href: "/recruitment#archive", label: "材料归档", icon: "archive" },
+] };
+const notifications: SiteGroup = { links: [{ href: "/notifications", label: "通知", icon: "bell" }] };
+
+export function enterpriseAccess(memberships: readonly Pick<Enterprise, "role">[]) {
+  if (memberships.some(member => member.role === "hr")) return "hr";
+  if (memberships.some(member => member.role === "owner")) return "owner";
+  return "member";
+}
+
+export function siteNavigation(role: UserRole, access?: ReturnType<typeof enterpriseAccess>) {
+  if (role === "student") return { label: "求职者端", groups: studentGroups };
+  if (role === "admin") return {
+    label: "管理员",
+    groups: [dashboard, jobs, { title: "报告管理", links: [
+      { href: "/reports", label: "岗位报告", icon: "report" },
+    ] }] satisfies SiteGroup[],
+  };
+  return {
+    label: access === "hr" ? "企业端 · HR" : access === "owner" ? "企业端 · 用人部门" : "企业端",
+    groups: access === "hr" ? [dashboard, recruitment, jobs, notifications] : [dashboard, jobs, notifications],
+  };
+}
+
+/** Match the same tab filters and deep links that the destination pages read. */
+export function currentSiteHref(path: string, query: Pick<URLSearchParams, "has" | "get">, hash: string) {
+  if (path === "/applications") return isApplicationTracking(query, hash) ? TRACKING_HREF : path;
+  if (path === "/interview" && query.get("practiceStatus") === "completed") return completedPractice;
+  if (path === "/recruitment") {
+    const target = path + hash;
+    return recruitment.links.find(link => link.href === target)?.href ?? recruitment.links[0].href;
+  }
+  if (path === "/jobs/new") return path;
+  if (path === "/jobs/manage" || path === "/jobs/mine" || /^\/jobs\/[^/]+\/(applications|edit)$/.test(path)) return "/jobs/mine";
+  if (/^\/jobs\/[^/]+$/.test(path)) return query.has("manage") ? "/jobs/mine" : "/jobs";
+  if (path.startsWith("/materials/")) return "/portfolio";
+  if (path.startsWith("/tasks/")) return "/reports";
+  return path.match(/^\/(applications|reports|skills|interview|growth)(?=\/)/)?.[0] ?? path;
+}

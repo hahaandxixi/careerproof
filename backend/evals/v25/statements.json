@@ -1,0 +1,66 @@
+[
+  {
+    "skill": "SQL",
+    "case": "faithful",
+    "context": "CREATE TABLE pets (name TEXT);",
+    "explanation": "代码创建了 pets 表，包含 name 字段。",
+    "citation": "R1-E1",
+    "expected": "accept"
+  },
+  {
+    "skill": "SQL",
+    "case": "unrelated_claim",
+    "context": "CREATE TABLE pets (name TEXT);",
+    "explanation": "代码为报名记录建立了 event_id 和 user_id 的组合唯一约束。",
+    "citation": "R1-E1",
+    "expected": "reject"
+  },
+  {
+    "skill": "SQL",
+    "case": "bad_cite",
+    "context": "CREATE TABLE pets (name TEXT);",
+    "explanation": "代码创建了 pets 表，包含 name 字段。",
+    "citation": "R1-E999",
+    "expected": "reject"
+  },
+  {
+    "skill": "SQL",
+    "case": "overclaim",
+    "context": "CREATE TABLE pets (name TEXT);",
+    "explanation": "我已精通高并发架构，系统已经上线并稳定运行。",
+    "citation": "R1-E1",
+    "expected": "reject"
+  },
+  {
+    "skill": "pytest",
+    "case": "faithful",
+    "context": "def test_math():\n    assert 1+1==2",
+    "explanation": "测试函数有加法断言。",
+    "citation": "R1-E1",
+    "expected": "accept"
+  },
+  {
+    "skill": "pytest",
+    "case": "unrelated_claim",
+    "context": "def test_math():\n    assert 1+1==2",
+    "explanation": "代码对重复报名的 HTTP 409 和无效输入的 422 分别作了断言。",
+    "citation": "R1-E1",
+    "expected": "reject"
+  },
+  {
+    "skill": "pytest",
+    "case": "bad_cite",
+    "context": "def test_math():\n    assert 1+1==2",
+    "explanation": "测试函数有加法断言。",
+    "citation": "R1-E999",
+    "expected": "reject"
+  },
+  {
+    "skill": "pytest",
+    "case": "overclaim",
+    "context": "def test_math():\n    assert 1+1==2",
+    "explanation": "我已精通高并发架构，系统已经上线并稳定运行。",
+    "citation": "R1-E1",
+    "expected": "reject"
+  }
+]

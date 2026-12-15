@@ -8,11 +8,12 @@ from httpx import ASGITransport, AsyncClient
 
 from app.models.analysis import AnalysisTask, MatchReport
 from app.models.recruitment import Application
+from app.tests import test_jobs_api as shared_jobs
 from app.tests.submission_helpers import application_payload
 from app.tests.test_applications_api import close, setup
 from app.tests.test_jobs_api import job_payload, organization, register
 
-pytest_plugins = ["app.tests.test_jobs_api"]
+jobs_db = shared_jobs.jobs_db
 PROCESS_KEYS = ("planningSkippedReason", "skippedReason", "fallbackReason", "failureStage")
 
 

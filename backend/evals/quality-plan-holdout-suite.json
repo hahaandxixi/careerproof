@@ -1,0 +1,182 @@
+{
+  "version": "quality-plan-holdout-v1",
+  "description": "Unseen independent holdout suite covering all 5 blind-review plan defect classes plus positive boundary plans.",
+  "cases": [
+    {
+      "id": "holdout-01-cache-decorator",
+      "defectClass": "capability-limited-structure",
+      "expectedReasonMatch": "@lru_cache",
+      "requirementTitle": "实现接口限流计数写入与手动清零重置",
+      "personalSourceTexts": [
+        "from functools import lru_cache\n\n@lru_cache(maxsize=64)\ndef get_counter(client_id):\n    return fetch_quota(client_id)\n"
+      ],
+      "badDraft": {
+        "deliverable": "限流计数写入与清零验证记录",
+        "steps": [
+          "梳理 get_counter 已覆盖的读路径",
+          "补充写入与清零逻辑",
+          "写入后立即查询确认命中状态"
+        ],
+        "acceptanceChecks": [
+          "写入与清零路径均有代码可定位",
+          "验证序列与代码版本对应"
+        ]
+      },
+      "goodDraft": {
+        "deliverable": "RateLimiter dict 结构替代 @lru_cache 实现及前后计数对比记录",
+        "steps": [
+          "用可读写 dict + 显式 reset_key/clear 机制替换只读 @lru_cache(maxsize=64)",
+          "执行写入递增与手动清零脚本并保存 get_counter 状态前后对比"
+        ],
+        "acceptanceChecks": [
+          "写入后同一 client_id 命中数增加，清零后未命中重新初始化并返回默认值",
+          "前后对比日志附源码行号与输入序列"
+        ]
+      }
+    },
+    {
+      "id": "holdout-02-vague-boilerplate",
+      "defectClass": "vague-boilerplate",
+      "expectedReasonMatch": "too vague",
+      "requirementTitle": "编写 PostgreSQL 慢查询统计并保存 EXPLAIN 输出",
+      "personalSourceTexts": [
+        "SELECT query, mean_exec_time FROM pg_stat_statements ORDER BY mean_exec_time DESC LIMIT 10;\n"
+      ],
+      "badDraft": {
+        "deliverable": "进一步完善岗位材料",
+        "steps": [
+          "按要求补充相关资料",
+          "持续优化具体工作"
+        ],
+        "acceptanceChecks": [
+          "材料符合岗位要求",
+          "内容得到有效完善"
+        ]
+      },
+      "goodDraft": {
+        "deliverable": "pg_stat_statements 查询的脱敏 EXPLAIN ANALYZE 执行记录",
+        "steps": [
+          "针对 ORDER BY mean_exec_time 查询执行脱敏 EXPLAIN ANALYZE 并保存计划文本与耗时"
+        ],
+        "acceptanceChecks": [
+          "记录含执行计划节点、总耗时毫秒数与 SQL 版本哈希"
+        ]
+      }
+    },
+    {
+      "id": "holdout-03-shared-account",
+      "defectClass": "shared-account-attribution",
+      "expectedReasonMatch": "shared-account",
+      "requirementTitle": "说明本人负责的数据清洗流水线模块",
+      "personalSourceTexts": [
+        "# 协作说明\n仓库提交：全组共用 deploy 账号提交，未区分提交者\n"
+      ],
+      "badDraft": {
+        "deliverable": "本人在数据清洗项目中的具名提交清单",
+        "steps": [
+          "从提交历史筛出本人署名的提交",
+          "标注每项提交对应的数据清洗责任范围"
+        ],
+        "acceptanceChecks": [
+          "提交记录包含作者与时间",
+          "责任范围与岗位要求逐条对应"
+        ]
+      },
+      "goodDraft": {
+        "deliverable": "数据清洗模块独立分工确认表与本人后续提交记录",
+        "steps": [
+          "标注当前共用账号历史无法区分提交者的边界",
+          "补充组内书面模块分工确认，并在独立个人账号提交后续清洗脚本"
+        ],
+        "acceptanceChecks": [
+          "分工确认签字归档前保持待核验状态",
+          "新增独立账号提交可定位具体清洗函数"
+        ]
+      }
+    },
+    {
+      "id": "holdout-04-static-as-runtime",
+      "defectClass": "static-source-as-runtime",
+      "expectedReasonMatch": "unsupported ability or execution claim",
+      "requirementTitle": "实现 FastAPI 健康检查路由并验证返回状态",
+      "personalSourceTexts": [
+        "@router.get('/health')\ndef health():\n    return {'status': 'ok'}\n"
+      ],
+      "badDraft": {
+        "deliverable": "已部署接口证明",
+        "steps": [
+          "将代码文件当作已通过运行测试的证据提交"
+        ],
+        "acceptanceChecks": [
+          "源码存在即证明线上接口稳定运行"
+        ]
+      },
+      "goodDraft": {
+        "deliverable": "FastAPI /health 路由本地启动与 HTTP 200 响应记录",
+        "steps": [
+          "本地启动服务并请求 GET /health，保存 HTTP 状态码、JSON 响应体与时间戳"
+        ],
+        "acceptanceChecks": [
+          "响应返回状态码 200 且 JSON 为 {'status':'ok'}，不以源码文件代替线上稳定结论"
+        ]
+      }
+    },
+    {
+      "id": "holdout-05-compound-omission",
+      "defectClass": "compound-subintent-omission",
+      "expectedReasonMatch": "compound requirement",
+      "requirementTitle": "实现消息队列消费幂等并说明死信重试机制",
+      "personalSourceTexts": [
+        "# 设计备忘\n消息队列消费逻辑尚未实现，当前仅有主题规划说明。\n"
+      ],
+      "badDraft": {
+        "deliverable": "消息消费幂等处理代码与去重验证记录",
+        "steps": [
+          "编写基于唯一消息 ID 的消费去重实现代码",
+          "模拟重复消息投递并保存去重前后的执行输出"
+        ],
+        "acceptanceChecks": [
+          "重复投递同一消息 ID 时仅落库一条业务记录"
+        ]
+      },
+      "goodDraft": {
+        "deliverable": "消息消费幂等实现与死信重试机制说明及验证记录",
+        "steps": [
+          "编写唯一消息 ID 幂等去重代码与异常退避/死信队列路由逻辑",
+          "补充死信重试触发阈值说明，本地演练重复消息及超限入死信过程并保存记录"
+        ],
+        "acceptanceChecks": [
+          "幂等去重可抑制重复消费，超限失败消息准确进入死信队列并有状态日志"
+        ]
+      }
+    },
+    {
+      "id": "holdout-06-parallel-wording",
+      "defectClass": "reference-material-boundary",
+      "expectedReasonMatch": "substitutes group or reference",
+      "requirementTitle": "实现并行日志聚合脚本并保存执行结果",
+      "personalSourceTexts": [
+        "项目当前只有并行日志聚合需求，尚未开始编写脚本。\n"
+      ],
+      "badDraft": {
+        "deliverable": "参考仓库并行聚合实现截图",
+        "steps": [
+          "将第三方参考实现视为本人实践成果"
+        ],
+        "acceptanceChecks": [
+          "参考实现可直接计入本人能力证明"
+        ]
+      },
+      "goodDraft": {
+        "deliverable": "本人独立编写的并行日志聚合脚本与脱敏执行结果",
+        "steps": [
+          "参考示例格式后独立编写本人日志聚合脚本",
+          "在脱敏样本日志上运行脚本并保存汇总输出与代码版本"
+        ],
+        "acceptanceChecks": [
+          "脚本与汇总执行结果均标明本人产出且仅针对脱敏样本"
+        ]
+      }
+    }
+  ]
+}

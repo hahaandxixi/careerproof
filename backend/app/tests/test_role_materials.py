@@ -15,18 +15,35 @@ spec = importlib.util.spec_from_file_location("role_packs", ROOT / "demo/build_r
 packs = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(packs)
 
+PUBLIC_ASSETS = ROOT / "jianli/public/demo-assets"
+BANNED_ZIP_MARKERS = tuple(
+    marker.encode("utf-8")
+    for marker in (
+        "合成演示", "合成验收", "离线合成", "演示学生", "演示企业", "合成静态测试作品",
+        "（合成）", "(合成)",
+    )
+)
+
 
 def test_nine_packs_match_jobs_and_named_versions(tmp_path):
     cases = packs.build(tmp_path)
+    public_assets = PUBLIC_ASSETS / "cases"
+    assert len(cases) == 9
+    assert json.loads((public_assets / "catalog.json").read_text("utf-8")) == cases
     for case in cases:
         resume = (tmp_path / case["resumeFilename"]).read_text("utf-8")
         steps = (tmp_path / case["scriptFilename"]).read_text("utf-8")
         assert case["caseId"] in resume and case["projectFilename"] in resume
         assert case["resumeName"] in steps and case["projectName"] in steps
         assert case["jobTitle"] in steps
+        assert "选择云栈科技的同名岗位" in steps
+        assert "合成演示" not in steps and "演示学生" not in steps
+        assert (public_assets / case["scriptFilename"]).read_text("utf-8") == steps
         with ZipFile(tmp_path / case["projectFilename"]) as bundle:
             assert bundle.testzip() is None
-            assert case["resumeFilename"] in bundle.read("案例说明.txt").decode()
+            notes = bundle.read("案例说明.txt").decode("utf-8")
+            assert case["resumeFilename"] in notes
+            assert f"配套岗位：{case['jobTitle']}" in notes.splitlines()
             assert len(bundle.namelist()) >= 2
             if case["slug"] == "backend":
                 assert {"app.py", "database.py", "test_app.py"} <= set(bundle.namelist())
@@ -46,6 +63,29 @@ def test_nine_packs_match_jobs_and_named_versions(tmp_path):
     assert all((tmp_path / name).read_bytes() == value for name, value in before.items())
 
 
+def test_shipped_zip_members_use_clean_display_copy():
+    cases = PUBLIC_ASSETS / "cases"
+    catalog = json.loads((cases / "catalog.json").read_text("utf-8"))
+    expected_titles = {case["projectFilename"]: case["jobTitle"] for case in catalog}
+    expected_titles[packs.REDIS_FOLLOW_UP] = next(
+        case["jobTitle"] for case in catalog if case["slug"] == "backend"
+    )
+    archives = sorted(PUBLIC_ASSETS.rglob("*.zip"))
+    assert set(expected_titles) <= {archive.name for archive in archives if archive.parent == cases}
+    for archive in archives:
+        with ZipFile(archive) as bundle:
+            for member in bundle.infolist():
+                if member.is_dir():
+                    continue
+                content = bundle.read(member)
+                assert not any(marker in content for marker in BANNED_ZIP_MARKERS), (
+                    archive.name, member.filename
+                )
+            if archive.parent == cases and archive.name in expected_titles:
+                notes = bundle.read("案例说明.txt").decode("utf-8")
+                assert f"配套岗位：{expected_titles[archive.name]}" in notes.splitlines()
+
+
 def case_fixture():
     return packs.load_cases()[0][0]
 
@@ -55,8 +95,8 @@ def test_completed_named_pair_reused_without_upload_or_model_calls(tmp_path):
     calls = []
 
     def handler(request):
-        calls.append(request.method)
         assert request.method == "GET"
+        calls.append(request.url.path)
         if request.url.path.endswith("/resumes"):
             payload = [
                 {
@@ -70,14 +110,20 @@ def test_completed_named_pair_reused_without_upload_or_model_calls(tmp_path):
                     ],
                 }
             ]
-        elif request.url.path.endswith("/projects"):
-            payload = [{"id": "project", "name": case["projectName"], "description": DESCRIPTION}]
         else:
+            assert request.url.path.endswith("/projects")
             payload = [
                 {
-                    "id": "project-v1",
-                    "originalFilename": case["projectFilename"],
-                    "status": "completed",
+                    "id": "project",
+                    "name": case["projectName"],
+                    "description": DESCRIPTION,
+                    "versions": [
+                        {
+                            "id": "project-v1",
+                            "originalFilename": case["projectFilename"],
+                            "status": "completed",
+                        }
+                    ],
                 }
             ]
         return httpx.Response(200, json={"data": payload})
@@ -88,7 +134,7 @@ def test_completed_named_pair_reused_without_upload_or_model_calls(tmp_path):
     ) as client:
         seed(client, [case], tmp_path, records)
     assert records[0]["resumeReused"] and records[0]["projectReused"]
-    assert records[0]["stage"] == "completed" and calls == ["GET", "GET", "GET"]
+    assert records[0]["stage"] == "completed" and calls == ["/api/v1/resumes", "/api/v1/projects"]
 
 
 @pytest.mark.parametrize("fault", ["duplicate", "failed", "wrong_filename"])
@@ -140,8 +186,10 @@ def test_new_pair_uploads_with_named_files_to_correct_endpoints(monkeypatch, tmp
         elif path.endswith("/resumes"):
             payload = {"versionId": "resume-v1", "taskId": "resume-task"}
         elif path.endswith("/projects"):
-            payload = {"id": "project"}
-            assert json.loads(request.content)["name"] == case["projectName"]
+            created = json.loads(request.content)
+            assert created["name"] == case["projectName"]
+            assert created["description"] == DESCRIPTION
+            payload = {"id": "project", **created}
         else:
             payload = {"versionId": "project-v1", "taskId": "project-task"}
         return httpx.Response(200, json={"data": payload})

@@ -1,6 +1,91 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { safeReturnPath, authEntry, roleReturnPath, checkedReturnPath, authReturnFromLocation } from "../src/lib/auth-return.ts";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { safeReturnPath, authEntry, roleReturnPath, checkedReturnPath, authReturnFromLocation, registrationDefaultRole } from "../src/lib/auth-return.ts";
+
+const require = createRequire(import.meta.url);
+const { transform } = require("sucrase");
+const React = require("react");
+
+function withAuthPage(file, url, verify) {
+  const originalWindow = globalThis.window;
+  globalThis.window = { location: new URL(url, "https://local.invalid"), addEventListener() {}, removeEventListener() {} };
+  const cells = [];
+  let cursor = 0;
+  const effects = [];
+  const hooks = {
+    Suspense: React.Suspense,
+    useState(value) {
+      const index = cursor++;
+      if (!(index in cells)) cells[index] = { value };
+      return [cells[index].value, next => { cells[index].value = next; }];
+    },
+    useEffect(run, dependencies) {
+      const index = cursor++;
+      const existing = cells[index];
+      if (!existing || dependencies.some((value, i) => existing.dependencies[i] !== value)) {
+        cells[index] = { dependencies };
+        effects.push(run);
+      }
+    },
+  };
+  const modules = {
+    react: hooks, "react/jsx-runtime": require("react/jsx-runtime"),
+    "next/link": { __esModule: true, default: props => React.createElement("a", props) },
+    "next/navigation": { usePathname: () => window.location.pathname, useSearchParams: () => window.location.search, useRouter: () => ({}) },
+    "@/lib/auth-return": { authEntry, authReturnFromLocation, checkedReturnPath, registrationDefaultRole, safeReturnPath },
+    "@/components/AuthProvider": { useAuth: () => ({}) }, "@/lib/api/client": {},
+  };
+  const code = transform(readFileSync(new URL(file, import.meta.url), "utf8"), {
+    transforms: ["typescript", "jsx", "imports"], jsxRuntime: "automatic", production: true,
+  }).code;
+  const loaded = { exports: {} };
+  const walk = node => React.isValidElement(node) ? [node, ...React.Children.toArray(node.props.children).flatMap(walk)] : [];
+  try {
+    new Function("require", "module", "exports", code)(id => modules[id], loaded, loaded.exports);
+    function render(props) {
+      cursor = 0;
+      const tree = loaded.exports.default(props);
+      return tree.type === React.Suspense ? tree.props.children.type(tree.props.children.props) : tree;
+    }
+    verify(props => {
+      render(props);
+      for (const effect of effects.splice(0)) effect();
+      return walk(render(props));
+    }, next => { window.location = new URL(next, window.location); });
+  } finally { globalThis.window = originalWindow; }
+}
+
+test("header login and register render the current query as a real href after same-page search", () => {
+  for (const register of [false, true]) {
+    withAuthPage("../src/components/LoginLink.tsx", "/jobs", (render, navigate) => {
+      const label = register ? "注册" : "登录";
+      const href = () => render({ register, children: label })[0].props.href;
+      assert.equal(href(), authEntry(register ? "/register" : "/login", "/jobs"));
+      navigate("/jobs?q=SQL&direction=data");
+      assert.equal(href(), authEntry(register ? "/register" : "/login", "/jobs?q=SQL&direction=data"));
+      navigate("/demo?group=data");
+      assert.equal(href(), authEntry(register ? "/register" : "/login", "/demo?group=data"));
+      navigate("/demo?group=qa");
+      assert.equal(href(), authEntry(register ? "/register" : "/login", "/demo?group=qa"));
+    });
+  }
+});
+
+test("the enterprise route preselects enterprise, and a manual role change survives editing the form", () => {
+  withAuthPage("../src/app/register/page.tsx", "/register?next=%2Fjobs%2Fmine", render => {
+    let nodes = render();
+    const radio = role => nodes.find(node => node.type === "input" && node.props.name === "role" && node.props.value === role);
+    assert.equal(radio("enterprise").props.checked, true);
+    radio("student").props.onChange();
+    nodes = render();
+    nodes.find(node => node.type === "input" && node.props.type === "email").props.onChange({ target: { value: "demo@example.invalid" } });
+    nodes = render();
+    assert.equal(radio("student").props.checked, true);
+    assert.equal(radio("enterprise").props.checked, false);
+  });
+});
 
 test("return accepts only known internal pages and preserves selected materials and citation", () => {
   const target = "/jobs/owned-job?resumeVersionId=v1&projectVersionId=p1#matching";
@@ -10,7 +95,28 @@ test("return accepts only known internal pages and preserves selected materials 
 });
 
 test("external, encoded path, authentication loops and mutation endpoints cannot be return destinations", () => {
-  for (const raw of ["//evil.test", "https://evil.test", "/\\evil.test", "/%2f%2fevil.test", "/login?next=/reports", "/register", "/backend/api/v1/applications", "/jobs/a\n", "/jobs/%61", "/unknown", "javascript:alert(1)"]) assert.equal(safeReturnPath(raw), null, raw);
+  for (const raw of ["//evil.test", "https://evil.test", "/\\evil.test", "/%2f%2fevil.test", "/login?next=/reports", "/register", "/backend/api/v1/applications", "/jobs/a\n", "/jobs/%61", "/demo-assets/a.zip", "/demo/heatmap", "/unknown", "javascript:alert(1)"]) assert.equal(safeReturnPath(raw), null, raw);
+});
+
+test("auth entry round trips preserve public search and the material-library group", async () => {
+  for (const [pathname, search] of [["/jobs", "?q=SQL&direction=data"], ["/", "?q=FastAPI"], ["/demo", "?group=data"]]) {
+    const target = pathname + search;
+    const login = new URL(authEntry("/login", authReturnFromLocation(pathname, search)), "https://local.invalid");
+    const register = new URL(authEntry("/register", authReturnFromLocation(login.pathname, login.search)), "https://local.invalid");
+    const back = authReturnFromLocation(register.pathname, register.search);
+    assert.equal(back, target);
+    assert.equal(await checkedReturnPath(back, "student", {}), target);
+  }
+});
+
+test("only allowed employer tools make enterprise the initial registration role", () => {
+  for (const target of ["/jobs/manage", "/jobs/mine?view=published", "/jobs/new", "/jobs/abc/applications#application-1", "/jobs/abc/edit"]) {
+    assert.equal(registrationDefaultRole(target), "enterprise", target);
+    assert.equal(roleReturnPath(target, "student"), "/portfolio", target);
+  }
+  for (const target of [undefined, "/jobs", "/jobs/abc", "/demo?group=data", "/jobs?q=/jobs/mine", "//foreign.example/jobs/mine", "/jobs/%61bc/edit"]) {
+    assert.equal(registrationDefaultRole(target), "student", target);
+  }
 });
 
 test("role defaults cannot land a student in enterprise tools or enterprise in private material work", () => {

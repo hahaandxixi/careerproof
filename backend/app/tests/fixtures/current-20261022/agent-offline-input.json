@@ -1,7 +1,7 @@
 {
   "version": "agent-offline-regression-20261022-v1",
   "batchId": "agent-live-20261020-three-cases",
-  "promptVersion": "evidence-trust-v30-budget-deduplication",
+  "promptVersion": "evidence-trust-v31-plan-grounding",
   "model": "deepseek-flash",
   "limits": {
     "perCasePhysicalRequests": 4,
@@ -12,12 +12,12 @@
   },
   "sourceHashes": {
     "backend/evals/bounded_evidence_smoke.py": "606d7e3b9f70539ce04319f0e563b592b55ba0d772307c53486187a78157951e",
-    "backend/app/agents/evidence_workflow.py": "b14b61dc78ef9bb5e09d308fb9c3e31d0fea3dfeb3fabad8152e12e64fc9ab8a",
-    "backend/app/agents/provider.py": "4ac8e0feae27118e4690e990db46037a96ed36081195cc8c43219197529e00bc",
-    "backend/app/agents/contracts.py": "5137cf56f69562c68707daf957ee6c9951cdbb3f93941c8cf5fb152f3ae7fc5f",
-    "backend/app/tools/matcher.py": "1b1d966dd7ad1120ca93bd1daf81bc90b95e05124bd862dab009f2e67f89b38c",
-    "backend/app/tools/code_analyzer.py": "097b22a0d77df30e596c4476d7bbc974eeab40125b9b3c4c7e12dad3f0a9fb48",
-    "backend/app/agents/evidence_policy.md": "7b237acf6084e0ddc5368d56cfddeac16436cc407dee48f87a81bba1a7617d8e",
+    "backend/app/agents/evidence_workflow.py": "58633b825e8e8ac3c41a68becd7cbb295a541773777f01efece4399616c009a6",
+    "backend/app/agents/provider.py": "ffa13105952a058edf2ba808afed8382439d8f577c069aa314d4f7a6b54309b6",
+    "backend/app/agents/contracts.py": "c03e8ae2eeb5caa5f3686c97e8d5c0df13e16ea2df146148d865d637a1110ab3",
+    "backend/app/tools/matcher.py": "1678e9fc095a947a10205c69d3156af4077821874fd76138b5e877fcbd6fffcd",
+    "backend/app/tools/code_analyzer.py": "53e1aa242c23335ba8516248e079ce21a87d3d588efb205d3ff0106a18dc6c05",
+    "backend/app/agents/evidence_policy.md": "01685f70c8c94f8eea95428064971ee686faa3f173ea99e61c6522b5facf8f75",
     "backend/app/agents/input_budget.py": "e2e1650e09bdec07230af652791acfe841e47716f01426d0aea64a7f1f6f2e7d"
   },
   "cases": [

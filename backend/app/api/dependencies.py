@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_session
 from app.core.exceptions import AppError
-from app.core.security import decode_token
+from app.core.security import decode_token, session_version_matches
 from app.models.identity import User
 from app.repositories.users import UserRepository
 
@@ -31,4 +31,6 @@ async def get_current_user(
     user = await UserRepository(session).get(user_id)
     if not user or not user.is_active:
         raise AppError("账号不存在或已停用", code=4017, status_code=401)
+    if not session_version_matches(payload, user.version):
+        raise AppError("登录凭证已失效", code=4010, status_code=401)
     return user

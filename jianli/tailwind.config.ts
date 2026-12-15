@@ -8,6 +8,15 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
+        canvas: "var(--bg-canvas)",
+        surface: "var(--bg-surface)",
+        subtle: "var(--bg-subtle)",
+        codeLight: "var(--bg-code-light)",
+        pulseRow: "var(--bg-pulse-row)",
+        anchorDark: "var(--bg-anchor-dark)",
+        hairline: "var(--border-hairline)",
+        borderStrong: "var(--border-strong)",
+        controlBorder: "var(--border-control)",
         brand: {
           ink: "var(--ink-primary)",
           secondary: "var(--ink-secondary)",

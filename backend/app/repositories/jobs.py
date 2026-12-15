@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.analysis import AnalysisTask, MatchReport
@@ -11,6 +11,15 @@ from app.models.identity import Enterprise, EnterpriseMembership
 from app.models.recruitment import Job, JobRequirement, Skill
 from app.tools.fixture_provenance import fixture_job_ids, retired_demo_job_ids
 from app.tools.technical_careers import discovery_conditions, keyword_condition
+
+
+def _discoverable():
+    return (
+        Job.status == "published",
+        Job.discovery_visible.is_(True),
+        Job.id.not_in(fixture_job_ids()),
+        Job.id.not_in(retired_demo_job_ids()),
+    )
 
 
 class JobRepository:
@@ -31,22 +40,25 @@ class JobRepository:
         language: str | None = None,
         manager_id: UUID | None = None,
         include_all: bool = False,
-    ) -> tuple[list[tuple[Job, int]], int]:
+    ) -> tuple[list[tuple[Job, int]], int, int]:
         conditions = []
         if manager_id is not None:
             conditions.append(Job.enterprise_id.in_(self.managed_enterprise_ids(manager_id)))
             conditions.append(Job.id.not_in(fixture_job_ids()))
+            conditions.append(Job.id.not_in(retired_demo_job_ids()))
         elif not include_all:
             # Discovery (and only discovery): published, and explicitly visible. Count and
             # slice share these conditions, so a hidden posting is neither counted nor
             # paged into a gap.
-            conditions.append(Job.status == "published")
-            conditions.append(Job.discovery_visible.is_(True))
-            conditions.append(Job.id.not_in(fixture_job_ids()))
-        if manager_id is not None or not include_all:
-            conditions.append(Job.id.not_in(retired_demo_job_ids()))
+            conditions.extend(_discoverable())
+        management = manager_id is not None or include_all
+        if q and management:
+            q = q.strip()
         if q:
-            conditions.append(keyword_condition(q))
+            keyword = keyword_condition(q)
+            if management:
+                keyword = or_(keyword, Job.description.icontains(q, autoescape=True))
+            conditions.append(keyword)
         if category:
             conditions.append(Job.category == category)
         if city:
@@ -54,9 +66,12 @@ class JobRepository:
         if employment_type:
             conditions.append(Job.employment_type == employment_type)
         conditions.extend(discovery_conditions(direction, specialty, language))
-        count_result = await self.session.scalar(
+        total = await self.session.scalar(
             select(func.count()).select_from(Job).where(*conditions)
         )
+        page = min(page, max(1, (total + page_size - 1) // page_size))
+        if total == 0:
+            return [], total, page
         query = (
             select(Job, func.count(JobRequirement.id))
             .outerjoin(JobRequirement, JobRequirement.job_id == Job.id)
@@ -67,19 +82,30 @@ class JobRepository:
             .limit(page_size)
         )
         rows = list((await self.session.execute(query)).all())
-        return rows, int(count_result or 0)
+        return rows, total, page
 
     async def recommendation_candidates(self, limit: int) -> list[Job]:
         """Published jobs that may be recommended — the same visibility predicate as discovery."""
         return list(
             await self.session.scalars(
                 select(Job)
-                .where(Job.status == "published", Job.discovery_visible.is_(True),
-                       Job.id.not_in(fixture_job_ids()), Job.id.not_in(retired_demo_job_ids()))
+                .where(*_discoverable())
                 .order_by(Job.created_at.desc(), Job.id.desc())
                 .limit(limit)
             )
         )
+
+    async def current_recommendation_ids(self, jobs: list[Job]) -> set[UUID]:
+        """Recheck the analyzed versions without holding job locks across file analysis."""
+        if not jobs:
+            return set()
+        # Select scalar columns, not the ORM objects cached before the worker ran.
+        rows = await self.session.execute(
+            select(Job.id, Job.version)
+            .where(Job.id.in_([job.id for job in jobs]), *_discoverable())
+        )
+        versions = {job_id: version for job_id, version in rows}
+        return {job.id for job in jobs if versions.get(job.id) == job.version}
 
     async def get(self, job_id: UUID, *, lock: bool = False) -> Job | None:
         query = select(Job).where(Job.id == job_id)

@@ -2,8 +2,6 @@
 
 import asyncio
 import hashlib
-import json
-import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID
@@ -17,143 +15,49 @@ from app.core.config import settings
 from app.core.exceptions import AppError
 from app.models.analysis import MatchReport
 from app.models.audit import AuditLog
-from app.models.enums import UserRole
+from app.models.enums import MembershipRole, UserRole
 from app.models.identity import StudentProfile, User
 from app.models.portfolio import Resume, ResumeVersion
 from app.models.recruitment import Application, ApplicationEvent, Job, JobRequirement
 from app.schemas.applications import ApplicationCreate, ApplicationReply
 from app.schemas.common import PaginatedData
 from app.services.analysis import AnalysisService
+from app.services.application_evidence_counts import application_evidence_counts
+from app.services.application_materials import (
+    PARTIAL_CONSENT,
+    ensure_same_selection,
+    freeze_report,
+    shared_ids,
+    shared_resume,
+    validate_selection,
+)
+from app.services.application_reply import read_reply_references, validate_reply_references
+from app.services.application_report import fixed_requirements, project_application_report
+from app.services.application_scope import (
+    access_role,
+    appointment_map,
+    granted_to_hr,
+    iso_utc,
+    member_role,
+    revoke_handoff,
+    visible_applications,
+)
 from app.services.jobs import JobService
 from app.services.notifications import notify_application_event
+from app.services.recruitment_result import (
+    FINAL_RESULT_EVENT,
+    final_result_view,
+    has_final_result,
+)
 from app.tools.fixture_provenance import fixture_job_ids, is_fixture_job
+from app.tools.requirement_versions import compare_requirements
 from app.tools.storage import LocalStorage
 
 CONSENT_VERSION = "application-report-v1"
 
 
-def _reply_has_citation(text: str, citation_id: str) -> bool:
-    # A saved R1-E1 link must not survive when the text only says R1-E10.
-    return bool(re.search(rf"(?<![A-Za-z0-9_-]){re.escape(citation_id)}(?![A-Za-z0-9_-])", text))
-
-
-_REPLY_MARKER = re.compile(r"(?m)^(【第[1-9]\d*项：[^\r\n]+】)[ \t]*\r?$")
-
-
 def _read_resume_bytes(path: Path) -> bytes:
     return path.read_bytes()
-
-
-def _reply_blocks(text: str, marker: str) -> list[str]:
-    markers = list(_REPLY_MARKER.finditer(text))
-    return [
-        text[match.end() : markers[index + 1].start() if index + 1 < len(markers) else len(text)]
-        for index, match in enumerate(markers)
-        if match.group(1) == marker
-    ]
-
-
-def _reply_references(snapshot: dict, text: str, references: list[dict]) -> list[dict]:
-    """Accept only links named in the human reply and its frozen requirement."""
-    if not isinstance(references, list):
-        raise ValueError("Invalid reply references")
-    rows = snapshot.get("items", [])
-    items = {
-        str(row.get("requirementId")): (index, row)
-        for index, row in enumerate(rows)
-        if isinstance(row, dict) and row.get("requirementId")
-    }
-    safe = []
-    seen = set()
-    for reference in references:
-        if not isinstance(reference, dict):
-            raise ValueError("Invalid reply reference")
-        requirement_id = str(reference.get("requirementId", ""))
-        indexed_row = items.get(requirement_id)
-        if not indexed_row or requirement_id in seen:
-            raise ValueError("Reply requirement is outside the frozen report")
-        seen.add(requirement_id)
-        index, row = indexed_row
-        title = row.get("requirementTitle") or row.get("skill") or "岗位要求"
-        marker = f"【第{index + 1}项：{title}】"
-        blocks = _reply_blocks(text, marker)
-        legacy_unique = (
-            f"【{title}】" in text
-            and sum(
-                (other.get("requirementTitle") or other.get("skill") or "岗位要求") == title
-                for other in rows
-                if isinstance(other, dict)
-            ) == 1
-        )
-        if not blocks and not legacy_unique:
-            raise ValueError("Reply no longer contains the linked requirement")
-        citation_ids = reference.get("citationIds", [])
-        if not isinstance(citation_ids, list) or len(citation_ids) > 6:
-            raise ValueError("Invalid reply citations")
-        evidence = row.get("evidenceList") or ([row["evidence"]] if row.get("evidence") else [])
-        allowed = {
-            entry.get("citationId") for entry in evidence if isinstance(entry, dict)
-        }
-        if (
-            len(citation_ids) != len(set(citation_ids))
-            or any(
-                not isinstance(cid, str)
-                or cid not in allowed
-                or not any(_reply_has_citation(block, cid) for block in blocks or [text])
-                for cid in citation_ids
-            )
-        ):
-            raise ValueError("Reply citation is outside its frozen requirement")
-        safe.append({"requirementId": requirement_id, "citationIds": citation_ids})
-    return safe
-
-
-def _read_reply_references(item: Application) -> list[dict]:
-    try:
-        return _reply_references(
-            item.report_snapshot or {}, item.reply_text or "", item.reply_references or []
-        )
-    except (KeyError, TypeError, ValueError):
-        return []
-
-
-def reply_context_for_requirement(item: Application, requirement_id: UUID) -> dict | None:
-    """Extract only the student's own linked human-reply block from a frozen application."""
-    reference = next(
-        (
-            value
-            for value in _read_reply_references(item)
-            if value["requirementId"] == str(requirement_id)
-        ),
-        None,
-    )
-    if reference is None:
-        return None
-    rows = item.report_snapshot.get("items", [])
-    indexed = next(
-        (
-            (index, row)
-            for index, row in enumerate(rows)
-            if isinstance(row, dict) and row.get("requirementId") == str(requirement_id)
-        ),
-        None,
-    )
-    if indexed is None:
-        return None
-    index, row = indexed
-    title = row.get("requirementTitle") or row.get("skill") or "岗位要求"
-    blocks = _reply_blocks(item.reply_text or "", f"【第{index + 1}项：{title}】")
-    excerpt = "\n\n".join(block.strip() for block in blocks if block.strip())
-    if not excerpt:
-        return None
-    return {
-        "applicationId": str(item.id),
-        "reportId": str(item.report_id),
-        "requirementId": str(requirement_id),
-        "replyKind": item.reply_kind,
-        "text": excerpt,
-        "citationIds": reference["citationIds"],
-    }
 
 
 class ApplicationService:
@@ -185,7 +89,7 @@ class ApplicationService:
                 user.role != UserRole.ENTERPRISE
                 or item.status == "withdrawn"
                 or (job is not None and is_fixture_job(job))
-                or not await JobService(self.session).can_manage(job, user)
+                or not await access_role(self.session, item, job, user)
             ):
                 raise AppError("投递不存在或无权访问", status_code=404, code=4049)
         else:
@@ -233,6 +137,7 @@ class ApplicationService:
         )
         if job.status != "published":
             raise AppError("岗位已关闭，不能投递", status_code=409, code=4098)
+        selected = validate_selection(report_view, request.shared_material_ids)
         existing = await self.session.scalar(
             select(Application).where(
                 Application.job_id == job.id, Application.student_id == student.id,
@@ -241,6 +146,7 @@ class ApplicationService:
         )
         if existing:
             if existing.report_id == report.id:
+                ensure_same_selection(existing.report_snapshot, selected)
                 # Idempotent retry returns the already-consented snapshot, even
                 # after a later review; it never refreshes or replaces consent.
                 return await self.view(existing, job)
@@ -265,10 +171,7 @@ class ApplicationService:
         if count >= 20:
             raise AppError("24小时内最多投递20次（含撤回后重新投递），请稍后再试",
                            status_code=429, code=4298)
-        snapshot = report_view.model_dump(mode="json", by_alias=True)
-        requirement_basis = report.job_snapshot.get("requirements")
-        if requirement_basis:
-            snapshot["requirementBasis"] = [dict(row) for row in requirement_basis]
+        snapshot = freeze_report(report_view, report.job_snapshot.get("requirements"), selected)
         item = Application(
             job_id=job.id,
             student_id=student.id,
@@ -276,7 +179,7 @@ class ApplicationService:
             report_snapshot=snapshot,
             status="submitted",
             consent_at=datetime.now(UTC),
-            consent_version=CONSENT_VERSION,
+            consent_version=PARTIAL_CONSENT if snapshot.get("partialShare") else CONSENT_VERSION,
         )
         self.session.add(item)
         try:
@@ -285,7 +188,12 @@ class ApplicationService:
                 item,
                 user,
                 "submitted",
-                "学生明确授权该岗位企业查看本次固定报告、引用片段并获取本次简历文件",
+                (
+                    "求职者授权该岗位企业查看所选材料及对应片段"
+                    if snapshot.get("partialShare")
+                    else "求职者授权该岗位企业查看本次固定报告及引用片段"
+                )
+                + ("并获取本次简历文件" if shared_resume(snapshot) else ""),
             )
             await self.session.commit()
         except IntegrityError as exc:
@@ -293,116 +201,170 @@ class ApplicationService:
             raise AppError("投递已存在，请刷新查看", status_code=409, code=4098) from exc
         return await self.view(item, job)
 
-    async def view(self, item, job, include_report=False):
-        from app.tools.requirement_versions import compare_requirements
-
+    async def view(self, item, job, include_report=False, *, viewer=None):
         # Compare only this application's frozen facts, never a mutable report
         # projection or the student's latest material/report.
-        saved_requirements = item.report_snapshot.get("requirementBasis")
-        if saved_requirements is None:
-            saved_requirements = item.report_snapshot.get("items")
         current_requirements = list(await self.session.scalars(
             select(JobRequirement).where(JobRequirement.job_id == job.id)
         ))
+        student = await self.session.get(StudentProfile, item.student_id)
+        user = await self.session.get(User, student.user_id)
+        events = list(await self.session.scalars(
+            select(ApplicationEvent)
+            .where(ApplicationEvent.application_id == item.id)
+            .order_by(ApplicationEvent.created_at, ApplicationEvent.id)
+        ))
+        appointments = await appointment_map(self.session, [item.id])
+        role = None
+        if viewer is not None and viewer.role == UserRole.ENTERPRISE:
+            # A member can lose access while the related records are being read.
+            role = await access_role(self.session, item, job, viewer)
+            if role is None:
+                raise AppError("投递不存在或无权访问", status_code=404, code=4049)
+        return self._render(
+            item,
+            job,
+            current_requirements,
+            student,
+            user,
+            events,
+            include_report=include_report,
+            appointments=appointments.get(item.id, []),
+            department=role == MembershipRole.OWNER,
+        )
+
+    def _render(
+        self, item, job, current_requirements, student, user, events, *,
+        include_report: bool = False, appointments=None, department=False,
+    ) -> dict:
+        """Pure projection shared by the single and the paged view.
+
+        Both callers must return byte-identical dictionaries, so requirement
+        comparison and field order live here only.
+        """
+        saved_requirements = fixed_requirements(item.report_snapshot)
         requirement_comparison = compare_requirements(
             saved_requirements,
             [{"id": str(r.id), "title": r.raw_text, "skill": r.skill_name,
               "weight": r.weight, "isRequired": r.is_required} for r in current_requirements],
         )
-        student = await self.session.get(StudentProfile, item.student_id)
-        user = await self.session.get(User, student.user_id)
-        events = await self.session.scalars(
-            select(ApplicationEvent)
-            .where(ApplicationEvent.application_id == item.id)
-            .order_by(ApplicationEvent.created_at, ApplicationEvent.id)
-        )
+        consent_at = item.consent_at
+        # SQLite omits timezone information when it reloads this UTC timestamp.
+        if consent_at is not None and consent_at.tzinfo is None:
+            consent_at = consent_at.replace(tzinfo=UTC)
         result = {
             "id": str(item.id),
             "requirementComparison": requirement_comparison,
             "jobId": str(job.id),
             "jobTitle": job.title,
             "companyName": job.company_name,
+            "jobAcceptingApplications": job.status == "published",
             "candidateId": str(user.id),
             "candidateName": user.display_name,
             "reportId": str(item.report_id),
             "status": item.status,
-            "createdAt": item.created_at.isoformat(),
+            "workflowVersion": item.version,
+            "canTransfer": bool(department and item.status != "withdrawn"),
+            "transferredToHr": bool(
+                item.status != "withdrawn" and item.hr_enterprise_id
+                and item.hr_enterprise_id == job.enterprise_id
+            ),
+            "appointments": appointments or [],
+            "createdAt": iso_utc(item.created_at),
+            "consentAt": consent_at.isoformat() if consent_at else None,
             "consentVersion": item.consent_version,
+            "sharedMaterialIds": shared_ids(item.report_snapshot),
+            "partialShare": bool(item.report_snapshot.get("partialShare")),
+            "canDownloadResume": (
+                item.status != "withdrawn" and shared_resume(item.report_snapshot) is not None
+            ),
+            "finalResult": final_result_view(events),
             "replyKind": item.reply_kind,
             "replyText": item.reply_text,
-            "replyReferences": _read_reply_references(item),
+            "replyReferences": read_reply_references(item),
             "overallScore": item.report_snapshot.get("overallScore"),
             "events": [
-                {"type": e.event_type, "at": e.created_at.isoformat(), "detail": e.detail}
-                for e in events
+                {"type": e.event_type, "at": iso_utc(e.created_at), "detail": e.detail}
+                for e in events if e.event_type != FINAL_RESULT_EVENT
             ],
         }
-        result["dimensions"] = [
-            {
-                "requirementId": i["requirementId"],
-                "title": i.get("requirementTitle") or i.get("skill") or "岗位要求",
-                "skill": i.get("skill", ""),
-                "score": i.get("finalScore"),
-                "verdict": i.get("verdict"),
-                "weight": i.get("weight", 1),
-                "evidenceLevel": i.get("evidenceLevel"),
-                "evidenceLevelSource": i.get("evidenceLevelSource"),
-                "evidenceLevelVersion": i.get("evidenceLevelVersion"),
-                "formulaVersion": i.get("formulaVersion"),
-            }
-            for i in item.report_snapshot.get("items", [])
-        ]
-        result["fixedRequirementBasisComplete"] = (
-            compare_requirements(saved_requirements, saved_requirements or [])["status"] == "same"
-        )
-        # Equal requirement IDs can have edited text/weight or a different scoring version.
-        basis = {
-            "required": sorted(
-                (
-                    str(r.get("id", r.get("requirementId", ""))),
-                    r.get("isRequired", r.get("is_required")),
-                )
-                for r in (saved_requirements or [])
-            ),
-            "context": item.report_snapshot.get("evidenceContextVersion"),
-            "criteria": sorted(
-                [
-                    {
-                        k: d.get(k)
-                        for k in (
-                            "requirementId",
-                            "title",
-                            "skill",
-                            "weight",
-                            "evidenceLevelVersion",
-                            "formulaVersion",
-                        )
-                    }
-                    for d in result["dimensions"]
-                ],
-                key=lambda d: d["requirementId"],
-            ),
-        }
-        result["comparisonBasis"] = hashlib.sha256(
-            json.dumps(basis, sort_keys=True, ensure_ascii=False).encode()
-        ).hexdigest()
+        result.update(project_application_report(item.report_snapshot))
         if include_report:
             result["report"] = item.report_snapshot
         return result
 
-    @staticmethod
-    def _clamp(page: int, page_size: int, total: int) -> int:
-        """Keep callers on the last available page; an empty dataset stays page 1."""
-        return min(page, max(1, (total + page_size - 1) // page_size))
+    async def _list_summaries(
+        self, conditions, page: int, page_size: int, *, job: Job | None = None, department=False,
+    ) -> PaginatedData[dict]:
+        # Count and page use the same caller-scoped filters. Full reports are
+        # available only through the separate audited opening path.
+        total = await self.session.scalar(
+            select(func.count()).select_from(Application).where(*conditions)
+        )
+        page = min(page, max(1, (total + page_size - 1) // page_size))
+        rows = []
+        jobs = {}
+        if total != 0:
+            page_query = (
+                select(Application) if job is not None
+                else select(Application, Job).join(Job, Job.id == Application.job_id)
+            )
+            page_rows = await self.session.execute(
+                page_query
+                .where(*conditions)
+                .order_by(Application.created_at.desc(), Application.id.desc())
+                .offset((page - 1) * page_size)
+                .limit(page_size)
+            )
+            for record in page_rows:
+                rows.append(record[0])
+                jobs[record[0].job_id] = job if job is not None else record[1]
+        if not rows:
+            return PaginatedData(items=[], total=total, page=page, page_size=page_size)
+        # One prefetch per related table: the enterprise candidate list used to
+        # issue four queries per row. Ordering inside each batch matches the
+        # single-application view so rendered dictionaries stay identical.
+        job_ids = {row.job_id for row in rows}
+        requirements_by_job: dict[UUID, list[JobRequirement]] = {}
+        for requirement in await self.session.scalars(
+            select(JobRequirement).where(JobRequirement.job_id.in_(job_ids))
+        ):
+            requirements_by_job.setdefault(requirement.job_id, []).append(requirement)
+        people = {
+            profile.id: (profile, user)
+            for profile, user in await self.session.execute(
+                select(StudentProfile, User)
+                .join(User, User.id == StudentProfile.user_id)
+                .where(StudentProfile.id.in_({row.student_id for row in rows}))
+            )
+        }
+        events_by_application: dict[UUID, list[ApplicationEvent]] = {}
+        for event in await self.session.scalars(
+            select(ApplicationEvent)
+            .where(ApplicationEvent.application_id.in_({row.id for row in rows}))
+            .order_by(ApplicationEvent.created_at, ApplicationEvent.id)
+        ):
+            events_by_application.setdefault(event.application_id, []).append(event)
+        appointments = await appointment_map(self.session, [row.id for row in rows])
+        items = []
+        for row in rows:
+            student, user = people[row.student_id]
+            items.append(self._render(
+                row,
+                jobs[row.job_id],
+                requirements_by_job.get(row.job_id, []),
+                student,
+                user,
+                events_by_application.get(row.id, []),
+                appointments=appointments.get(row.id, []), department=department,
+            ))
+        return PaginatedData(items=items, total=total, page=page, page_size=page_size)
 
     async def mine(
         self, user, page: int = 1, page_size: int = 20, job_id=None,
         *, q: str | None = None, view: str = "all", product: bool = False,
     ):
         student = await self._student(user)
-        # The count and the page slice share one predicate, so a caller can never see a
-        # total or a row it is not entitled to. jobId is applied inside the current
-        # student's query before both steps, never after loading an arbitrary first page.
         conditions = [
             Application.student_id == student.id,
             Application.consent_at.is_not(None),
@@ -411,10 +373,18 @@ class ApplicationService:
             conditions.append(Application.job_id.not_in(fixture_job_ids()))
         if job_id is not None:
             conditions.append(Application.job_id == job_id)
+        final = select(ApplicationEvent.id).where(
+            ApplicationEvent.application_id == Application.id,
+            ApplicationEvent.event_type == FINAL_RESULT_EVENT,
+        ).exists()
         if view == "waiting":
-            conditions.append(Application.status.in_(("submitted", "viewed", "downloaded")))
+            conditions.extend([
+                Application.status.in_(("submitted", "viewed", "downloaded")), ~final,
+            ])
         elif view == "action":
-            conditions.append(Application.status == "replied")
+            conditions.extend([
+                Application.status != "withdrawn", or_(Application.status == "replied", final),
+            ])
         elif view == "withdrawn":
             conditions.append(Application.status == "withdrawn")
         if q and q.strip():
@@ -422,51 +392,76 @@ class ApplicationService:
                 Job.title.icontains(q.strip(), autoescape=True),
                 Job.company_name.icontains(q.strip(), autoescape=True),
             ))))
-        total = int(
-            await self.session.scalar(
-                select(func.count()).select_from(Application).where(*conditions)
-            )
-            or 0
-        )
-        page = self._clamp(page, page_size, total)
-        items = await self.session.scalars(
-            select(Application)
-            .where(*conditions)
-            .order_by(Application.created_at.desc(), Application.id.desc())
-            .offset((page - 1) * page_size)
-            .limit(page_size)
-        )
-        return PaginatedData(
-            items=[
-                await self.view(item, await self.session.get(Job, item.job_id)) for item in items
-            ],
-            total=total,
-            page=page,
-            page_size=page_size,
-        )
+        return await self._list_summaries(conditions, page, page_size)
 
     async def candidates(
         self, job_id, user, page: int = 1, page_size: int = 20,
         *, q: str | None = None, status: str | None = None,
         requirement_id: UUID | None = None, verdict: str | None = None,
     ):
+        job, conditions, role = await self._candidate_scope(
+            job_id, user, q, status, requirement_id, verdict
+        )
+        return await self._list_summaries(
+            conditions, page, page_size, job=job, department=role == MembershipRole.OWNER,
+        )
+
+    async def candidate_access(self, job_id, user):
+        """Recheck a board, including its off-page comparisons, without returning reports."""
+        _, conditions, role = await self._candidate_scope(job_id, user, None, None, None, None)
+        rows = await self.session.execute(
+            select(Application.id, Application.version)
+            .where(*conditions, visible_applications(user.id))
+        )
+        return {
+            "versions": {str(aid): version for aid, version in rows},
+            "canTransfer": role == MembershipRole.OWNER,
+        }
+
+    async def candidate_evidence_counts(self, job_id, user, *, q, status, requirement_id, verdict):
+        job, conditions, _ = await self._candidate_scope(
+            job_id, user, q, status, requirement_id, verdict
+        )
+        requirements = await JobService(self.session).jobs.requirements(job.id)
+        current = [{"id": str(r.id), "title": r.raw_text, "skill": r.skill_name,
+                    "weight": r.weight, "isRequired": r.is_required} for r in requirements]
+        snapshot = Application.report_snapshot
+        result = await self.session.stream(
+            select(
+                Application.id, User.id, User.display_name,
+                Application.report_id, Application.status,
+                snapshot["requirementBasis"], snapshot["items"],
+                snapshot["summary"].as_string().is_not(None),
+            )
+            .join(StudentProfile, StudentProfile.id == Application.student_id)
+            .join(User, User.id == StudentProfile.user_id)
+            .where(*conditions).order_by(Application.created_at.desc(), Application.id.desc())
+            .execution_options(yield_per=100)
+        )
+        try:
+            return await application_evidence_counts(current, result)
+        finally:
+            await result.close()
+
+    async def _candidate_scope(
+        self, job_id, user, q: str | None, status: str | None,
+        requirement_id: UUID | None, verdict: str | None,
+    ):
         job = await self.session.get(Job, job_id)
-        if (
-            not job
-            or user.role != UserRole.ENTERPRISE
-            or is_fixture_job(job)
-            or not await JobService(self.session).can_manage(job, user)
-        ):
+        role = await member_role(self.session, job, user)
+        if not job or is_fixture_job(job) or role not in (MembershipRole.OWNER, MembershipRole.HR):
             raise AppError("岗位不存在或无管理权限", status_code=404, code=4040)
         conditions = [
             Application.job_id == job.id,
             Application.consent_at.is_not(None),
             Application.status != "withdrawn",
         ]
+        if role == MembershipRole.HR:
+            conditions.append(granted_to_hr(job.enterprise_id))
         if status:
             conditions.append(Application.status == status)
         if (q and q.strip()) or requirement_id is not None or verdict:
-            if self.session.bind.dialect.name == "postgresql":
+            if self.session.get_bind().dialect.name == "postgresql":
                 entries = func.json_array_elements(
                     Application.report_snapshot["items"],
                 ).table_valued("value").alias("saved_requirement")
@@ -511,27 +506,7 @@ class ApplicationService:
                         .not_in(("rejected", "corrected"))
                     )
             conditions.append(select(1).select_from(entries).where(*item_conditions).exists())
-        total = int(
-            await self.session.scalar(
-                select(func.count()).select_from(Application).where(*conditions)
-            )
-            or 0
-        )
-        page = self._clamp(page, page_size, total)
-        items = await self.session.scalars(
-            select(Application)
-            .where(*conditions)
-            .order_by(Application.created_at.desc(), Application.id.desc())
-            .offset((page - 1) * page_size)
-            .limit(page_size)
-        )
-        # The report is not exported in list responses: opening it is an explicit audited action.
-        return PaginatedData(
-            items=[await self.view(item, job) for item in items],
-            total=total,
-            page=page,
-            page_size=page_size,
-        )
+        return job, conditions, role
 
     async def detail(self, application_id, user, *, product=False):
         # A notification may reference an application older than the recent list.
@@ -540,23 +515,28 @@ class ApplicationService:
         )
         if product and is_fixture_job(job):
             raise AppError("投递不存在或无权访问", status_code=404, code=4049)
-        return await self.view(item, job)
+        return await self.view(item, job, viewer=user)
 
     async def open(self, application_id, user):
         item, job = await self._access(application_id, user, enterprise=True, lock=True)
         await self._event(item, user, "viewed", "企业请求查看已授权报告；不代表进入面试或录用")
         if item.status == "submitted":
             item.status = "viewed"
+        # Assemble the fixed report while the application lock still serializes
+        # withdrawals and handoff revocations. Never project a post-commit copy.
+        result = await self.view(item, job, include_report=True, viewer=user)
         await self.session.commit()
-        return await self.view(item, job, include_report=True)
+        return result
 
     async def reply(self, application_id, request: ApplicationReply, user):
         item, job = await self._access(application_id, user, enterprise=True, lock=True)
+        if await has_final_result(self.session, item.id):
+            raise AppError("招聘结果已确认，不能追加站内回复", status_code=409, code=4098)
         if item.status not in {"viewed", "downloaded"}:
             raise AppError("请先查看报告；已发送的回复本期不可覆盖", status_code=409, code=4098)
         reply_text = redact_external_text(request.text)
         try:
-            references = _reply_references(
+            references = validate_reply_references(
                 item.report_snapshot,
                 reply_text,
                 [
@@ -575,12 +555,14 @@ class ApplicationService:
         )
         item.status = "replied"
         await self._event(item, user, "replied", f"企业已回复：{request.kind}；以回复正文为准")
+        result = await self.view(item, job, viewer=user)
         await self.session.commit()
-        return await self.view(item, job)
+        return result
 
     async def withdraw(self, application_id, user):
         item, job = await self._access(application_id, user, lock=True)
         if item.status != "withdrawn":
+            await revoke_handoff(self.session, item)
             item.status = "withdrawn"
             await self._event(
                 item, user, "withdrawn", "学生撤回授权；企业后续访问被拒绝，已下载副本无法追回"
@@ -589,10 +571,7 @@ class ApplicationService:
         return await self.view(item, job)
 
     async def _resume_version(self, item: Application) -> ResumeVersion:
-        material = next(
-            (m for m in item.report_snapshot.get("materials", []) if m.get("kind") == "resume"),
-            None,
-        )
+        material = shared_resume(item.report_snapshot)
         if not material:
             raise AppError("本次报告没有简历文件", status_code=404, code=4045)
         version = await self.session.scalar(

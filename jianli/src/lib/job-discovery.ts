@@ -53,23 +53,34 @@ export function normalizeJobsContext(value?: string | string[]): string {
   if (typeof value !== "string") return "";
   const params = new URLSearchParams(value);
   const clean = discoveryParams(readDiscoveryQuery(params));
+  if (params.get("home") === "1") clean.set("home", "1");
   const scroll = discoveryReturnScroll(discoveryScrollPrefix + params.get("y"));
   if (scroll) clean.set("y", String(scroll));
   return clean.toString();
 }
 
-export function discoveryRecommendationHref(query: DiscoveryQuery, scrollY = 0): string {
+function discoveryContextSearch(query: DiscoveryQuery, scrollY: number, compact = false): string {
   const params = discoveryParams(query);
+  if (compact) params.set("home", "1");
   const scroll = discoveryReturnScroll(discoveryScrollPrefix + Math.round(scrollY));
   if (scroll) params.set("y", String(scroll));
-  return params.size ? `/recommendations?${new URLSearchParams({ jobsContext: params.toString() })}` : "/recommendations";
+  return params.size ? `?${new URLSearchParams({ jobsContext: params.toString() })}` : "";
+}
+
+export function discoveryRecommendationHref(query: DiscoveryQuery, scrollY = 0): string {
+  return `/recommendations${discoveryContextSearch(query, scrollY)}`;
+}
+
+export function discoveryDetailHref(jobId: string, query: DiscoveryQuery, scrollY = 0, compact = false): string {
+  return `/jobs/${encodeURIComponent(jobId)}${discoveryContextSearch(query, scrollY, compact)}`;
 }
 
 export function recommendationDiscoveryReturnHref(context: string): string {
   const params = new URLSearchParams(context);
-  const href = discoveryHref(readDiscoveryQuery(params));
+  const home = params.get("home") === "1";
+  const href = discoveryHref(readDiscoveryQuery(params)).replace(/^\/jobs/, home ? "/" : "/jobs");
   const scroll = discoveryReturnScroll(discoveryScrollPrefix + params.get("y"));
-  return scroll ? `${href}${discoveryScrollPrefix}${scroll}` : href;
+  return scroll ? `${href}${discoveryScrollPrefix}${scroll}` : home ? `${href}#technical-jobs` : href;
 }
 
 export function directionLabel(id?: string | null): string | null {

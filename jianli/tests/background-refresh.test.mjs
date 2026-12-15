@@ -36,7 +36,7 @@ test("background auth error preserves the signed-in identity, while switch and c
   const replies = [new Error("network"), { id: "B", role: "enterprise" }, new ApiError(401)];
   let user = { id: "A", role: "enterprise" }, status = "authenticated";
   const reload = compile(section(auth, "  const reload = useCallback", "  useEffect("), {
-    operation: { current: 0 }, useCallback: fn => fn, ApiError, errorMessage: String,
+    operation: { current: 0 }, useCallback: fn => fn, ApiError, errorMessage: String, setApiSessionUser() {},
     setUser: next => { user = next; }, setError: () => {},
     setStatus: next => { status = typeof next === "function" ? next(status) : next; },
     api: { getMe: async () => {

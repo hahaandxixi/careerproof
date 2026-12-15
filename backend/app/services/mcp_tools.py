@@ -22,6 +22,7 @@ from app.schemas.mcp_tools import ComparisonQuery, EvidenceQuery, ReportQuery
 from app.services.analysis import AnalysisService
 from app.services.report_comparison import compare_reports
 from app.tools.credential_redaction import redact_credential_values
+from app.tools.hybrid_retrieval import lexical_terms
 
 TOOLS = {
     "search_evidence": EvidenceQuery,
@@ -267,16 +268,19 @@ async def dispatch(session, user, name, args):
                 for i in report.items[:30]
             ],
         }
-    terms = args.query.lower().split()
+    # The same CJK-bigram and identifier splitter as the retrieval engine, so a
+    # query such as "数据库优化" matches Chinese evidence without spaces.
+    terms = lexical_terms(args.query)
     hits = []
-    for item in report.items:
-        for e in item.evidence_list:
-            text = f"{item.skill} {e.file_path} {e.snippet}".lower()
-            rank = sum(term in text for term in terms)
-            if rank:
-                hits.append(
-                    (rank, {**location(e), "skill": item.skill[:100], "snippet": e.snippet})
-                )
+    if terms:
+        for item in report.items:
+            for e in item.evidence_list:
+                text = f"{item.skill} {e.file_path} {e.snippet}"
+                rank = len(terms & lexical_terms(text))
+                if rank:
+                    hits.append(
+                        (rank, {**location(e), "skill": item.skill[:100], "snippet": e.snippet})
+                    )
     hits.sort(key=lambda hit: hit[0], reverse=True)
     return {
         "reportId": str(report.id),

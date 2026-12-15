@@ -3,10 +3,24 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   APPLICATION_STATUS_TEXT,
+  latestApplicationAction,
+  RESULT_LABELS,
   applicationStatusText,
   applicationReplyText,
   applicationNextAction,
 } from "../src/lib/application-display.ts";
+
+test("工作台按结果和回复时间选取待办，早前回复不会取代招聘结果", () => {
+  const final = {status:"replied", replyText:"继续沟通", finalResult:{kind:"declined", at:"2026-12-14T23:10:00Z"}};
+  const reply = {status:"replied", replyText:"预沟通", events:[{type:"replied", at:"2026-12-14T21:00:00Z"}]};
+  const items = Object.freeze([reply, {...final,status:"withdrawn"}, final]);
+  assert.equal(latestApplicationAction(items), final);
+  assert.equal(RESULT_LABELS[latestApplicationAction(items).finalResult.kind], "面试未通过");
+  assert.equal(latestApplicationAction([{...final, finalResult:{kind:"passed",at:"bad"}}, reply]), reply);
+  assert.equal(latestApplicationAction([{...final, status:"withdrawn"}]), undefined);
+  const noInterview = {status:"viewed", finalResult:{kind:"closed_without_interview", at:"2026-12-15T00:00:00Z"}};
+  assert.equal(latestApplicationAction([...items, noInterview]), noInterview);
+});
 
 test("五种投递状态都有确定的状态文案", () => {
   assert.deepEqual(Object.keys(APPLICATION_STATUS_TEXT).sort(), ["downloaded", "replied", "submitted", "viewed", "withdrawn"]);

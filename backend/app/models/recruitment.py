@@ -118,6 +118,35 @@ class Application(Base, UUIDPrimaryKeyMixin, TimestampMixin, VersionMixin):
     reply_kind: Mapped[str | None] = mapped_column(String(30), nullable=True)
     reply_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     reply_references: Mapped[list] = mapped_column(JSON, default=list)
+    # A department grants access to this application only. Do not infer grants
+    # for old submissions, or carry one to another employer on a job change.
+    hr_enterprise_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("enterprises.id", ondelete="SET NULL"), index=True
+    )
+    hr_archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class HiringRound(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """Formal interviews are separate from the applicant's practice sessions."""
+
+    __tablename__ = "hiring_rounds"
+    __table_args__ = (
+        UniqueConstraint("application_id", "round_number", name="uq_hiring_round"),
+        CheckConstraint("round_number > 0", name="ck_hiring_round_number"),
+        CheckConstraint(
+            "status IN ('pending', 'draft', 'submitted', 'cancelled')",
+            name="ck_hiring_round_status",
+        ),
+        Index("ix_hiring_slot", "enterprise_id", "starts_at"),
+    )
+    application_id: Mapped[UUID] = mapped_column(ForeignKey("applications.id", ondelete="CASCADE"))
+    enterprise_id: Mapped[UUID] = mapped_column(ForeignKey("enterprises.id", ondelete="CASCADE"))
+    round_number: Mapped[int] = mapped_column(Integer)
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    location: Mapped[str] = mapped_column(String(120))
+    status: Mapped[str] = mapped_column(String(16), default="pending")
+    scores: Mapped[list | None] = mapped_column(JSON(none_as_null=True))
+    assessed_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
 
 
 class ApplicationEvent(Base, UUIDPrimaryKeyMixin, TimestampMixin):

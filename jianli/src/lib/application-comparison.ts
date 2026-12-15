@@ -2,8 +2,18 @@ import type { ReportItem } from "./api/domain";
 import type { ApplicationView } from "./api/client";
 import { isMaterialGap } from "./verdict-display.js";
 
+/** Reveal a source line while keeping the preferred or fallback anchor below the sticky header. */
+export function pairSourceScroll(anchorTop: number, lineBottom: number, headerBottom: number, viewportBottom: number, fallbackTop = anchorTop) {
+  const missing = lineBottom - viewportBottom;
+  if (missing <= 0) return 0;
+  const preferredLimit = anchorTop - headerBottom - 8;
+  const limit = preferredLimit >= missing ? preferredLimit : fallbackTop - headerBottom - 8;
+  return Math.max(0, Math.min(missing + 8, limit));
+}
+
 /** Snapshot basis plus actual axes must agree; never align unlike requirements by position. */
 export function comparableRadarAxes(a: ApplicationView, b: ApplicationView): boolean {
+  if (a.partialShare || b.partialShare) return false;
   if (a.fixedRequirementBasisComplete!==true || b.fixedRequirementBasisComplete!==true) return false;
   if (!a.comparisonBasis || a.comparisonBasis !== b.comparisonBasis || a.jobId !== b.jobId ||
       !a.dimensions.length || a.dimensions.length !== b.dimensions.length) return false;
@@ -18,7 +28,7 @@ export function comparableRadarAxes(a: ApplicationView, b: ApplicationView): boo
 
 export function mixedComparisonBasis(items: ApplicationView[]): boolean {
   return items.length > 1 && (
-    items.some(item=>item.fixedRequirementBasisComplete!==true) ||
+    items.some(item=>item.partialShare || item.fixedRequirementBasisComplete!==true) ||
     items.some(item => !item.comparisonBasis) ||
     new Set(items.map(item => item.comparisonBasis)).size > 1
   );

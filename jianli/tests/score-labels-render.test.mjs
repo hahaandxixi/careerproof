@@ -71,9 +71,9 @@ test("判定用语由同一来源提供，历史值和未评估不混为新结�
   assert.equal(APPLICATION_STATUS_LABELS.submitted, "已投递");
   // Wiring check complements actual rendering below. It does not simulate
   // authenticated report/board/planning fetches or replace their page checks.
-  for (const name of ["ApplicationBoard", "ReportDetail", "VerdictBadge"]) {
+  for (const name of ["ApplicationBoard", "ReportRequirementReading", "VerdictBadge"]) {
     const source = readFileSync(path.join(SRC, `components/${name}.tsx`), "utf8");
-    if (name === "ReportDetail") {
+    if (name === "ReportRequirementReading") {
       assert.ok(source.includes('workspaceStatusLabel(item)'), name);
       const helper = readFileSync(path.join(SRC, "lib/report-workspace.ts"), "utf8");
       assert.ok(helper.includes('from "./verdict-display.js"'));
@@ -111,7 +111,8 @@ test("SkillRadar 指数与原始口径可追溯，证据等级不使用 /5 或�
   assert.ok(!html.includes("/ 100"));
   assert.ok(!html.includes("/5"));
   // Index labels and geometry share the authorized conversion; no percentage claim.
-  assert.ok(html.includes(">100<"));
+  assert.match(html, /<circle cx="200" cy="92"[^>]+data-verdict="supported"><title>Python：材料支持度指数 100，有证据支持<\/title>/);
+  assert.doesNotMatch(html, /class="radar-grid-tick"/);
   assert.ok(!html.includes("100%"));
 });
 

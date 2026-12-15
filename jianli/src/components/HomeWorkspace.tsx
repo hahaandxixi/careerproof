@@ -68,14 +68,14 @@ function SavedWorkspace({ user }: { user: CurrentUser }) {
   return <div className="space-y-6 home-dashboard">
     <header className="workspace-toolbar border-b border-slate-200 pb-4">
       <h1 className="page-title">企业工作台</h1>
-      <p className="workspace-meta"><IdentityName name={user.displayName} identityId={user.id}/></p>
+      <p className="workspace-meta">登录账号 · <IdentityName name={user.displayName} identityId={user.id}/></p>
     </header>
     {loading ? <p role="status" className="panel text-sm text-slate-600">正在读取最近保存的工作…</p> : <>
       {errors.length > 0 && <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800"><p>部分内容未能读取，以下列表可能不完整。</p>{errors.map(error => <p key={error} className="mt-1 break-words">{error}</p>)}<button className="btn-secondary mt-3" onClick={() => setReload(value => value + 1)}>重试读取</button></div>}
       <div className="space-y-5">
         {continueWork}
         <WorkSection title="最近岗位" href="/jobs/mine" empty="还没有可显示的岗位。创建岗位后，在岗位管理中核对授权投递。">
-          {work.jobs.map(job => <li key={job.id}><Link className="work-row" href={`/jobs/${job.id}/applications`}><strong className="block break-words text-sm">{displayJobTitle(job.title, job.id)}</strong><span className="mt-1 block text-xs leading-5 text-slate-600">{displayJobCompany(experienceJobCopy(job).companyName, job.id)} · {job.status === "published" ? "已发布" : job.status === "draft" ? "草稿" : "已关闭"} · 核对已授权投递 →</span></Link></li>)}
+          {work.jobs.map(job => <li key={job.id}><Link className="work-row" href={`/jobs/${job.id}/applications`}><strong className="block break-words text-sm">{displayJobTitle(job.title, job.id)}</strong><span className="mt-1 block text-xs leading-5 text-slate-600">岗位所属企业 · {displayJobCompany(experienceJobCopy(job).companyName, job.id)} · {job.status === "published" ? "已发布" : job.status === "draft" ? "草稿" : "已关闭"} · 核对已授权投递 →</span></Link></li>)}
         </WorkSection>
         {unread}
       </div>
