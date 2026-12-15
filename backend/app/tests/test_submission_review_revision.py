@@ -9,7 +9,7 @@ from pydantic import ValidationError
 from sqlalchemy import event, func, select
 from sqlalchemy.dialects import postgresql
 
-from app.models.analysis import EvidenceSource, MatchItem, MatchReport, SkillEvidence
+from app.models.analysis import AgentStep, EvidenceSource, MatchItem, MatchReport, SkillEvidence
 from app.models.enums import ConfirmationStatus, VerificationStatus
 from app.models.identity import User
 from app.models.portfolio import ResumeSection, ResumeVersion
@@ -182,10 +182,13 @@ async def test_reused_session_refreshes_report_and_evidence_under_scoped_lock(co
         owner = await reader.scalar(select(User).where(User.email == "student@example.com"))
         await reader.commit()
         locks = []
+        reads = []
 
         def capture(state):
-            if state.is_select and state.statement._for_update_arg is not None:
-                locks.append(str(state.statement.compile(dialect=postgresql.dialect())))
+            if state.is_select:
+                reads.append(state.bind_mapper.class_)
+                if state.statement._for_update_arg is not None:
+                    locks.append(str(state.statement.compile(dialect=postgresql.dialect())))
 
         async with factory() as writer:
             event.listen(writer.sync_session, "do_orm_execute", capture)
@@ -195,8 +198,10 @@ async def test_reused_session_refreshes_report_and_evidence_under_scoped_lock(co
             )
         assert stale_report.version == 1
         assert stale_evidence.confirmation_status == ConfirmationStatus.PENDING
+        reads.clear()
         event.listen(reader.sync_session, "do_orm_execute", capture)
         view = await AnalysisService(reader).get_report(rid, owner)
+        assert reads.count(MatchReport) == 1 and AgentStep not in reads
         assert view.review_revision == 2
         assert view.items[0].confirmation_status == ConfirmationStatus.CORRECTED
         assert view.items[0].reviewer_note == "New"

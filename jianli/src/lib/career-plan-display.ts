@@ -1,7 +1,11 @@
 import type { CareerPlanResult, JobRecommendation } from "./api/domain.ts";
-import { demoJobAlias, displayJobCompany, displayJobTitle, displayMaterialTitle } from "./demo-display-identity.js";
+import { displayCareerComparisonText as careerComparisonText, displayJobCompany, displayJobTitle, displayMaterialTitle } from "./demo-display-identity.js";
 
-/** Display projection only: preserve saved IDs, versions, evidence and model text. */
+import { skillIdentity } from "./skill-identity.js";
+
+export { careerComparisonText };
+
+/** Project labels and fixture markers in saved prose at render time. */
 export function careerPlanDisplayIdentity(result: CareerPlanResult): CareerPlanResult {
   return {
     ...result,
@@ -14,25 +18,9 @@ export function careerPlanDisplayIdentity(result: CareerPlanResult): CareerPlanR
     })),
     changes: result.changes.map(change => ({
       ...change, jobTitle: displayJobTitle(change.jobTitle, change.jobId),
+      detail: careerComparisonText(change.detail, [change]),
     })),
   };
-}
-
-const comparedFixtureTitles: Record<string, readonly [string, string]> = {
-  "f05872f3-1b5f-4bb3-bfcd-9629d170b471": ["数据工程实习生 · 本地合成验收", "本地合成验收"],
-  "6c8ad563-ebf8-427c-b4a3-82905f37dbd0": ["数据工程实习生 · 合成流程验收", "合成流程验收"],
-  "72e49e95-4f27-4412-ac94-f1675a5f8970": ["Django 后端开发 · 本地验收", "本地验收"],
-};
-
-/** Only the recorded fixture titles and their quoted shorthand are aliases. */
-export function careerComparisonText(text: string, jobs: readonly Pick<JobRecommendation, "jobId">[]): string {
-  for (const { jobId } of jobs) {
-    const names = comparedFixtureTitles[jobId];
-    const alias = demoJobAlias(jobId);
-    if (!names || !alias) continue;
-    text = text.replaceAll(names[0], alias.title).replaceAll(`“${names[1]}”`, `“${alias.title}”`);
-  }
-  return text;
 }
 
 export function careerPlanConfigurationBlocked(status: string): boolean {
@@ -101,8 +89,8 @@ export function careerRequirementRows(jobs: readonly JobRecommendation[]) {
   const rows = new Map<string, { label: string; requirements: Map<string, SavedRequirement[]> }>();
   for (const job of jobs) {
     for (const requirement of job.requirements ?? []) {
-      const skill = requirement.skill.trim();
-      const key = JSON.stringify(skill ? ["skill", skill] : ["text", requirement.text]);
+      const { name: skill, key: identity } = skillIdentity(requirement.skill);
+      const key = JSON.stringify(skill ? ["skill", identity] : ["text", requirement.text]);
       const row = rows.get(key) ?? { label: skill || requirement.text, requirements: new Map<string, SavedRequirement[]>() };
       const items = row.requirements.get(job.jobId) ?? [];
       items.push(requirement);
@@ -113,7 +101,7 @@ export function careerRequirementRows(jobs: readonly JobRecommendation[]) {
   // Only identical saved requirements and judgments count as common. Multiplicity matters.
   const signature = (items: SavedRequirement[], fields: (item: SavedRequirement) => unknown) =>
     JSON.stringify(items.map(item => JSON.stringify(fields(item))).sort());
-  const complete = jobs.every(job => job.requirements?.length === job.requirementCount && job.requirements !== undefined);
+  const complete = jobs.every(job => !job.requirementsTruncated && job.requirements?.length === job.requirementCount && job.requirements !== undefined);
   return Array.from(rows, ([key, row]) => {
     const groups = [...row.requirements.values()];
     const comparable = complete && groups.length === jobs.length;
@@ -128,6 +116,6 @@ export function careerRequirementRows(jobs: readonly JobRecommendation[]) {
 export function careerMissingRequirementLabel(job: JobRecommendation) {
   const saved = job.requirements;
   if (!saved || (!saved.length && job.requirementCount > 0)) return "未保存明细";
-  if (saved.length < job.requirementCount) return "明细不全";
+  if (job.requirementsTruncated || saved.length < job.requirementCount) return "明细不全";
   return "明细未列";
 }

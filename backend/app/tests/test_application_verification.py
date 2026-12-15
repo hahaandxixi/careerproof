@@ -4,6 +4,7 @@ import asyncio
 import json
 from copy import deepcopy
 from dataclasses import dataclass
+from datetime import timedelta
 from uuid import UUID, uuid4
 
 import httpx
@@ -14,10 +15,11 @@ from sqlalchemy import select, text
 from app.agents.provider import DeepSeekProvider
 from app.core.config import settings
 from app.models.analysis import AgentStep, AiUsageLog, AnalysisTask, MatchItem, MatchReport
-from app.models.enums import MembershipRole, TaskStatus
+from app.models.enums import MembershipRole, TaskStatus, UserRole
 from app.models.identity import EnterpriseMembership, StudentProfile, User
-from app.models.recruitment import Application, JobRequirement
+from app.models.recruitment import Application, Job, JobRequirement
 from app.services import application_verification as verification
+from app.services.analysis import AnalysisService
 from app.services.task_runner import FastAPIBackgroundTaskRunner
 from app.tests.submission_helpers import application_payload
 from app.tests.test_applications_api import close, setup
@@ -248,6 +250,73 @@ async def test_consent_enterprise_scope_and_authorized_snapshot_required(case):
         case.path, json={"externalAiConsent": True}
     )).status_code == 404
     assert not case.submitted
+
+
+async def test_report_linked_to_verification_keeps_the_task_access_rules(case):
+    started = await case.start()
+    async with case.factory() as session:
+        report = await session.get(MatchReport, case.report_id)
+        report.analysis_task_id = UUID(started["taskId"])
+        admin = await session.scalar(select(User).where(User.email == "other@example.com"))
+        admin.role = UserRole.ADMIN
+        await session.commit()
+    path = f"/api/v1/match-reports/{case.report_id}"
+    assert (await case.hr.get(path)).status_code == 200
+    denied = await case.outsider.get(path)
+    assert denied.status_code == 404 and denied.json()["code"] == 4041
+    async with case.factory() as session:
+        application = await session.get(Application, UUID(case.application_id))
+        application.report_snapshot = {**application.report_snapshot, "summary": "审阅后更新"}
+        await session.commit()
+    changed = await case.hr.get(path)
+    assert changed.status_code == 409 and changed.json()["code"] == 4096
+    withdrawal = await case.student.post(f"/api/v1/applications/{case.application_id}/withdraw")
+    assert withdrawal.status_code == 200
+    withdrawn = await case.hr.get(path)
+    assert withdrawn.status_code == 404 and withdrawn.json()["code"] == 4049
+
+
+@pytest.mark.parametrize("change,code", [("membership", 4049), ("job", 4096)])
+async def test_previous_comparison_rechecks_verification_after_base(
+    case, monkeypatch, change, code,
+):
+    started = await case.start()
+    async with case.factory() as session:
+        verification_task = await session.get(AnalysisTask, UUID(started["taskId"]))
+        target = await session.get(MatchReport, case.report_id)
+        target.analysis_task_id = verification_task.id
+        earlier_task = AnalysisTask(created_by=verification_task.created_by, task_type="job_match")
+        session.add(earlier_task)
+        await session.flush()
+        base = MatchReport(analysis_task_id=earlier_task.id, job_id=target.job_id,
+                           candidate_ref=target.candidate_ref, summary="上次报告",
+                           created_at=target.created_at - timedelta(days=1))
+        session.add(base)
+        await session.commit()
+        base_id = base.id
+
+    get_report = AnalysisService.get_report
+
+    async def change_after_base(service, report_id, user, **options):
+        result = await get_report(service, report_id, user, **options)
+        if report_id == base_id:
+            # Make a change visible between the two reads without racing test threads.
+            if change == "membership":
+                membership = await service.session.scalar(select(EnterpriseMembership).where(
+                    EnterpriseMembership.enterprise_id == UUID(case.job["enterpriseId"]),
+                    EnterpriseMembership.user_id == user.id,
+                ))
+                membership.is_active = False
+            else:
+                job = await service.session.get(Job, UUID(case.job["id"]))
+                job.title = "已更新的测试岗位"
+            await service.session.flush()
+        return result
+
+    monkeypatch.setattr(AnalysisService, "get_report", change_after_base)
+    response = await case.hr.get(f"/api/v1/match-reports/{case.report_id}/previous-comparison")
+    assert response.status_code == (404 if change == "membership" else 409)
+    assert response.json()["code"] == code
 
 
 async def test_structured_support_gap_contradiction_and_completed_cache(case, monkeypatch):
@@ -530,6 +599,14 @@ async def test_creator_cache_and_task_reads_are_isolated_within_same_enterprise(
                 is_active=True,
             ))
             await session.commit()
+        assert (await coworker.get(case.path)).status_code == 404
+        base = f"/api/v1/applications/{case.application_id}"
+        viewed = await case.hr.post(f"{base}/view")
+        assert viewed.status_code == 200
+        handed = await case.hr.put(f"{base}/handoff", json={
+            "version": viewed.json()["data"]["workflowVersion"], "transferred": True,
+        })
+        assert handed.status_code == 200, handed.text
         first = await case.start()
         assert (await coworker.get(case.path)).json()["data"] is None
         assert (await coworker.get(f"{case.path}/{first['taskId']}")).status_code == 404
@@ -541,6 +618,12 @@ async def test_creator_cache_and_task_reads_are_isolated_within_same_enterprise(
         repeated = await case.start(coworker)
         assert repeated["taskId"] == second["taskId"] and repeated["reused"]
         assert (await case.hr.get(f"{case.path}/{second['taskId']}")).status_code == 404
+        revoked = await case.hr.put(f"{base}/handoff", json={
+            "version": handed.json()["data"]["workflowVersion"], "transferred": False,
+        })
+        assert revoked.status_code == 200
+        assert (await coworker.get(f"{case.path}/{second['taskId']}")).status_code == 404
+        assert (await coworker.get(f"/api/v1/analysis-tasks/{second['taskId']}")).status_code == 404
     finally:
         await coworker.aclose()
 

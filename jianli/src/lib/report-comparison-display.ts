@@ -25,6 +25,8 @@ export function groupComparisonSources(sources: ReportEvidence[]) {
 
 const reviewLabels: Record<string, string> = { pending: "未复核", accepted: "已确认", rejected: "已驳回", corrected: "已修正" };
 
+const comparisonVerdict = (verdict: string) => verdict === "verified" ? "supported" : verdict;
+
 export function comparisonRows(value: ReportComparison, base: MatchReport, current: MatchReport) {
   if (base.id !== value.baseId || current.id !== value.targetId) throw new Error("对比报告身份不一致，请重新读取。");
   const before = new Map(base.items.map(item => [item.requirementId, item]));
@@ -38,7 +40,7 @@ export function comparisonRows(value: ReportComparison, base: MatchReport, curre
     // target report's displayed sources that were not marked as newly displayed.
     const retained = groupComparisonSources((now?.evidenceList ?? []).filter(e => !addedKeys.has(comparisonSourceKey(e))));
     const evidenceChanged = item.changes.includes("evidence") || !!(added.length || removed.length);
-    const statusChanged = !!old && !!now && old.verdict !== now.verdict;
+    const statusChanged = !!old && !!now && comparisonVerdict(old.verdict) !== comparisonVerdict(now.verdict);
     const levelChanged = !!old && !!now && item.baseLevel !== item.targetLevel;
     const deltas: { label: string; before: string | number; after: string | number }[] = [];
     let reviewNoteChanged = false;
@@ -50,6 +52,11 @@ export function comparisonRows(value: ReportComparison, base: MatchReport, curre
       const newWeight = item.targetRequirement?.weight ?? now.weight;
       if (Number.isFinite(oldWeight) && Number.isFinite(newWeight) && oldWeight !== newWeight) {
         deltas.push({ label: "权重", before: oldWeight, after: newWeight });
+      }
+      const oldRule = old.formulaVersion?.trim();
+      const newRule = now.formulaVersion?.trim();
+      if (/^evidence-v\d+$/.test(oldRule) && /^evidence-v\d+$/.test(newRule) && oldRule !== newRule) {
+        deltas.push({ label: "判断规则", before: oldRule, after: newRule });
       }
       const oldReview = reviewLabels[old.confirmationStatus ?? "pending"];
       const newReview = reviewLabels[now.confirmationStatus ?? "pending"];
@@ -68,6 +75,7 @@ export function comparisonRows(value: ReportComparison, base: MatchReport, curre
       : evidenceChanged ? `新增展示 ${added.length} 处、移除展示 ${removed.length} 处引用；${statusChanged ? "判断状态已改变，请核对下方来源。" : "判断状态未改变。"}`
       : statusChanged ? "判断状态已改变，未记录引用集合变化；请核对解释和判定条件。"
       : levelChanged ? "证据等级发生变化，判断状态未改变；请核对判定记录。"
+      : deltas.some(delta => delta.label === "判断规则") ? "判断规则已变化，引用和判断状态未改变。"
       : changed ? "岗位要求或本人复核已变化，判断状态未改变。"
       : retained.length ? `两次报告展示的引用集合未变（保留 ${retained.length} 处），判断状态未变。`
       : "本项没有检测到变化。";

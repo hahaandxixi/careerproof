@@ -72,14 +72,18 @@ def test_empty_evidence_does_not_shift_citation_mapping():
 
 
 def test_large_function_is_bounded_and_explicitly_incomplete():
-    file = ProjectFileSnapshot("app.py", "def large():\n" + "    x = 1\n" * 100)
+    file = ProjectFileSnapshot("app.py", "def large():\n" + "    x = 1\n" * 160)
     result = match_candidate([RequirementInput(uuid4(), "Python", "Python", 5)], [], [file])
     enriched = enrich_evidence(result, [file])
     evidence = enriched.items[0].evidence
     assert not evidence.context_complete
-    assert evidence.line_end - evidence.line_start + 1 <= 40
+    assert not evidence.unit_complete
+    assert evidence.line_end - evidence.line_start + 1 == 120
+    assert evidence.truncated_lines == 41
     assert enriched.retrieval_steps[0]["rounds"] == 1
-    assert evidence.snippet == "\n".join(file.content.splitlines()[:40])
+    assert enriched.retrieval_steps[0]["truncatedLines"] == 41
+    assert evidence.snippet == "\n".join(file.content.splitlines()[:120])
+    assert "连续局部原文" in evidence.context_note
 
 
 def test_changed_source_cannot_become_a_verified_context():
@@ -104,16 +108,51 @@ def anchor(file, start, end=None):
     )
 
 
+def test_enrichment_only_collapses_the_same_source_type_version_and_range():
+    first_version = ProjectFileSnapshot(
+        f"{uuid4()}/app.py", "def first():\n    return 1\n\ndef second():\n    return 2\n",
+    )
+    second_version = replace(first_version, path=f"{uuid4()}/app.py")
+    files = [first_version, second_version]
+    result = match_candidate([RequirementInput(uuid4(), "Python", "Python", 5)], [], files)
+    first = anchor(first_version, 1)
+    original = replace(
+        result.items[0],
+        evidence_list=[
+            first,
+            anchor(first_version, 2),
+            replace(first, evidence_type="retrieved_context"),
+            anchor(second_version, 1),
+            anchor(first_version, 4),
+        ],
+    )
+    enriched = enrich_evidence(replace(result, items=[original]), files)
+    item = enriched.items[0]
+    assert [
+        (source.file_path, source.evidence_type, source.line_start, source.line_end)
+        for source in item.evidence_list
+    ] == [
+        (first_version.path, "python_function", 1, 2),
+        (first_version.path, "retrieved_context", 1, 2),
+        (second_version.path, "python_function", 1, 2),
+        (first_version.path, "python_function", 4, 5),
+    ]
+    assert item.evidence == item.evidence_list[0]
+    assert item.rule_base_score == result.items[0].rule_base_score
+    assert enriched.overall_score == result.overall_score
+
+
 @pytest.mark.parametrize("anchor_line", [41, 80, 101])
 def test_late_function_anchor_keeps_bounded_surrounding_source(anchor_line):
-    file = ProjectFileSnapshot("app.py", "def large():\n" + "    x = 1\n" * 99 + "    return x\n")
+    file = ProjectFileSnapshot("app.py", "def large():\n" + "    x = 1\n" * 199 + "    return x\n")
     evidence = retrieve_context(anchor(file, anchor_line), file, ast.parse(file.content))
     assert evidence.line_start <= anchor_line <= evidence.line_end
-    assert evidence.line_end - evidence.line_start + 1 == 40
+    assert evidence.line_end - evidence.line_start + 1 == 120
     assert evidence.snippet == "\n".join(
         file.content.splitlines()[evidence.line_start - 1 : evidence.line_end]
     )
     assert not evidence.context_complete
+    assert evidence.truncated_lines > 0
     assert "连续局部原文" in evidence.context_note
 
 
@@ -121,24 +160,25 @@ def test_character_clipping_preserves_multiline_anchor_and_nearby_return():
     file = ProjectFileSnapshot(
         "app.py",
         "def large():\n"
-        + ("    value = '" + "x" * 600 + "'\n") * 12
+        + ("    value = '" + "x" * 600 + "'\n") * 24
         + "    if value:\n        return value\n    return None\n",
     )
-    evidence = retrieve_context(anchor(file, 14, 15), file, ast.parse(file.content))
-    assert evidence.line_start <= 14 and evidence.line_end >= 15
+    evidence = retrieve_context(anchor(file, 26, 27), file, ast.parse(file.content))
+    assert evidence.line_start <= 26 and evidence.line_end >= 27
     assert "    return None" in evidence.snippet
-    assert len(evidence.snippet) <= 4000
+    assert len(evidence.snippet) <= 12000
     assert evidence.snippet == "\n".join(
         file.content.splitlines()[evidence.line_start - 1 : evidence.line_end]
     )
     assert not evidence.context_complete
+    assert evidence.truncated_lines > 0
 
 
 @pytest.mark.parametrize(
     "content,start,end",
     [
-        ("def large():\n" + "    x = 1\n" * 42, 2, 42),
-        ("def large():\n    value = '" + "x" * 4000 + "'\n", 2, 2),
+        ("def large():\n" + "    x = 1\n" * 130, 2, 131),
+        ("def large():\n    value = '" + "x" * 13000 + "'\n", 2, 2),
     ],
 )
 def test_oversized_anchor_is_rejected_without_silently_dropping_lines(content, start, end):
@@ -148,15 +188,14 @@ def test_oversized_anchor_is_rejected_without_silently_dropping_lines(content, s
 
 
 def test_indexed_tail_can_be_supplemented_without_claiming_complete_function():
-    from evals.retrieval_context_cases import build_span_cases
+    from app.tests.test_directed_retrieval import long_file
 
-    case = next(case for case in build_span_cases()["cases"] if case["id"] == "long_python")
-    source = case["documents"][0]
-    file = ProjectFileSnapshot(source["path"], source["content"])
+    file = long_file()
     result = match_candidate([RequirementInput(uuid4(), "Python", "Python", 5)], [], [file])
-    item = replace(result.items[0], evidence_list=[anchor(file, 1), anchor(file, 43)])
+    item = replace(result.items[0], evidence_list=[anchor(file, 1), anchor(file, 121)])
     enriched = enrich_evidence(replace(result, items=[item]), [file])
     contexts = build_evidence_contexts(enriched, max_evidence=1)
+    assert len(contexts[0].evidence) == 1
     updated, event = execute_retrieval_tool(
         enriched,
         contexts,
@@ -166,16 +205,13 @@ def test_indexed_tail_can_be_supplemented_without_claiming_complete_function():
     assert event["scope"] == "current-upload-index"
     assert event["citationId"] == "R1-E2"
     assert len(updated[0].evidence) == 2
-    assert "store.rollback()" in updated[0].evidence[-1].snippet
-    assert "return {'order_id'" in updated[0].evidence[-1].snippet
-    covered = set()
     for evidence in updated[0].evidence:
         assert not evidence.context_complete
-        assert len(evidence.snippet) <= 4000
-        assert evidence.line_end - evidence.line_start + 1 <= 40
+        assert not evidence.unit_complete
+        assert evidence.truncated_lines > 0
+        assert len(evidence.snippet) <= 12000
+        assert evidence.line_end - evidence.line_start + 1 <= 120
         assert evidence.snippet == "\n".join(
             file.content.splitlines()[evidence.line_start - 1 : evidence.line_end]
         )
-        covered.update(range(evidence.line_start, evidence.line_end + 1))
-    assert covered == set(range(1, 46))
     assert updated[0].rating_ceiling <= 2

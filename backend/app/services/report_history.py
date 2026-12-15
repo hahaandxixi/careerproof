@@ -8,6 +8,19 @@ from sqlalchemy import select
 from app.models.analysis import AnalysisTask, MatchItem, MatchReport
 
 
+def _materials_changed(previous: list[dict], current: list[dict] | None) -> bool:
+    if current is None or len(previous) != len(current):
+        return True
+    # Match complete frozen rows, including repeated rows, without changing selection order.
+    unmatched = previous.copy()
+    for material in current:
+        try:
+            unmatched.remove(material)
+        except ValueError:
+            return True
+    return False
+
+
 def _historical_value(value):
     """Keep report-local citation labels out of every historical text field."""
     if isinstance(value, str):
@@ -32,12 +45,13 @@ def _owner_history_query(owner_id, job_id):
 
 
 async def select_history_report_id(session, owner_id, job_id):
-    report = await session.scalar(
+    report_id = await session.scalar(
         _owner_history_query(owner_id, job_id)
+        .with_only_columns(MatchReport.id)
         .order_by(MatchReport.created_at.desc(), MatchReport.id.desc())
         .limit(1)
     )
-    return str(report.id) if report else None
+    return str(report_id) if report_id is not None else None
 
 
 async def prepare_history_tool(
@@ -65,9 +79,10 @@ async def prepare_history_tool(
         str(r["id"]): r for r in (report.job_snapshot or {}).get("requirements", [])
     }
     current = {str(r["id"]): r for r in current_requirements}
+    previous_snapshot = report.materials_snapshot or []
     previous_materials = [
         {key: material.get(key) for key in ("kind", "id", "versionNumber", "contentHash")}
-        for material in (report.materials_snapshot or [])[:11]
+        for material in previous_snapshot[:11]
     ]
     # Plain values only: the closure must not depend on the borrowing session
     # or on ORM instances staying alive after the caller's transaction ends.
@@ -130,12 +145,10 @@ async def prepare_history_tool(
         )
 
     read.planning_hint = {
-        "requirementsChanged": any(
-            old_requirements.get(key) != value for key, value in current.items()
-        ),
+        "requirementsChanged": old_requirements != current,
         "historicalOnly": True,
-        "materialsChanged": (
-            (report.materials_snapshot or []) != task.input_snapshot.get("materials", [])
+        "materialsChanged": _materials_changed(
+            previous_snapshot, task.input_snapshot.get("materials", [])
         ),
     }
     return read

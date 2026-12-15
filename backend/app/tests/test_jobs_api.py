@@ -1,6 +1,7 @@
 """HTTP permissions, classification and immutable requirement tests on temporary SQLite."""
 
 import json
+from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import httpx
@@ -13,8 +14,9 @@ from app.agents.provider import DeepSeekProvider
 from app.core.database import Base, get_session
 from app.main import create_app
 from app.models.analysis import AnalysisTask, MatchReport
-from app.models.enums import MembershipRole, TaskStatus
-from app.models.identity import EnterpriseMembership
+from app.models.enums import MembershipRole, TaskStatus, UserRole
+from app.models.identity import EnterpriseMembership, User
+from app.models.recruitment import Job
 from app.services.job_drafting import validate_draft
 
 
@@ -209,6 +211,62 @@ async def test_owner_creation_public_filters_and_private_drafts(jobs_db):
             options = (await visitor.get("/api/v1/jobs/options")).json()["data"]
             assert "operations" in {c["value"] for c in options["categories"]}
             assert "活动策划" in {s["name"] for s in options["skills"]}
+
+
+async def test_managed_job_keywords_include_literal_descriptions(jobs_db):
+    app, factory = jobs_db
+    transport = ASGITransport(app=app)
+
+    async def post(client, org, **values):
+        response = await client.post("/api/v1/jobs", json=job_payload(org, **values))
+        assert response.status_code == 201, response.text
+        return response.json()["data"]["id"]
+
+    async def mine(client, **params):
+        response = await client.get("/api/v1/jobs/mine", params=params)
+        assert response.status_code == 200, response.text
+        return response.json()["data"]
+
+    async with (
+        AsyncClient(transport=transport, base_url="http://test") as owner,
+        AsyncClient(transport=transport, base_url="http://test") as other,
+        AsyncClient(transport=transport, base_url="http://test") as admin,
+    ):
+        await register(owner, "description-owner@example.com")
+        org = await organization(owner, "合成搜索企业")
+        description = "协作编号 R%_/9"
+        published = await post(owner, org, description=description)
+        draft = await post(owner, org, description=description, status="draft", city="北京")
+        await post(owner, org, description="协作编号 RXXY/9")
+
+        await register(other, "description-other@example.com")
+        other_org = await organization(other, "另一家合成企业")
+        foreign = await post(other, other_org, description=description, status="closed")
+        admin_user = await register(admin, "description-admin@example.com")
+        async with factory() as session:
+            user = await session.get(User, UUID(admin_user["id"]))
+            user.role = UserRole.ADMIN
+            for job_id in (published, draft):
+                job = await session.get(Job, UUID(job_id))
+                job.created_at = datetime(2026, 1, 1, tzinfo=UTC)
+            await session.commit()
+
+        keyword = {"q": "  r%_/9  "}
+        page1 = await mine(owner, **keyword, pageSize=1)
+        page2 = await mine(owner, **keyword, pageSize=1, page=99)
+        assert page1["total"] == page2["total"] == page2["page"] == 2
+        assert [page["items"][0]["id"] for page in (page1, page2)] == sorted(
+            [published, draft], reverse=True,
+        )
+        filtered = await mine(owner, **keyword, city="北京")
+        assert filtered["total"] == 1 and filtered["items"][0]["status"] == "draft"
+        assert await mine(owner, q=" \t ") == await mine(owner)
+        for term in ("实习生", "合成搜索", "Excel"):
+            assert (await mine(owner, q=term))["total"] == 3
+
+        managed = await mine(admin, **keyword)
+        assert managed["total"] == 3
+        assert {item["id"] for item in managed["items"]} == {published, draft, foreign}
 
 
 async def test_cross_enterprise_student_reviewer_and_inactive_are_denied(jobs_db):

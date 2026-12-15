@@ -4,12 +4,12 @@ import { displayOrganizationName } from "@/lib/demo-display-identity.js";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { api, errorMessage } from "@/lib/api/client";
+import { api, ApiError, errorMessage } from "@/lib/api/client";
 import { CATEGORY_LABELS, EMPLOYMENT_LABELS, type Enterprise, type JobDraftResult, type JobOptions, type RequirementInput } from "@/lib/api/domain";
 import { ErrorNotice } from "./AccessGate";
 import { combineDraftRequirements, createDraftRequestGuard, currentDraftSource, quoteStillMatches, sourceSelectionRange } from "@/lib/job-draft";
 
-export default function JobForm({ jobId }: { jobId?: string }) {
+export default function JobForm({ jobId, managementHref = "/jobs/mine" }: { jobId?: string; managementHref?: string }) {
   const router = useRouter();
   const [organizations, setOrganizations] = useState<Enterprise[]>([]);
   const [options, setOptions] = useState<JobOptions | null>(null);
@@ -29,14 +29,21 @@ export default function JobForm({ jobId }: { jobId?: string }) {
   const [employmentType, setEmploymentType] = useState("internship");
   const [jobStatus, setJobStatus] = useState("draft");
   const [requirements, setRequirements] = useState<RequirementInput[]>([{ rawText: "", skillName: "", weight: 3, isRequired: true }]);
+  const lastRequirementInput = useRef<HTMLInputElement>(null);
+  const focusAddedRequirement = useRef(false);
   const [organizationName, setOrganizationName] = useState("");
   const [organizationDescription, setOrganizationDescription] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
-  const originalRequirements = useRef("");
+  const originalRequirements = useRef<RequirementInput[]>([]);
+  const [lockedJobId, setLockedJobId] = useState<string>();
+  const requirementsLocked = !!jobId && lockedJobId === jobId;
+  const needsRequirementRestore = requirementsLocked && requirements !== originalRequirements.current;
   const [organizationBusy, setOrganizationBusy] = useState(false);
   const [error, setError] = useState("");
+  const errorSummary = useRef<HTMLDivElement>(null);
+  const saveButton = useRef<HTMLButtonElement>(null);
   const [organizationError, setOrganizationError] = useState("");
   const [revision, setRevision] = useState(0);
   const initializedFor = useRef<string | null>(null);
@@ -50,9 +57,10 @@ export default function JobForm({ jobId }: { jobId?: string }) {
       return;
     }
     const requestGuard = draftRequests.current;
+    setLockedJobId(undefined);
     setDraftBusy(false);
     let current = true;
-    setLoading(true); setError("");
+    setLoading(true); setError(""); setOptions(null);
     Promise.all([api.listEnterprises(), api.jobOptions(), jobId ? api.getJob(jobId) : Promise.resolve(null)])
       .then(([orgs, choices, job]) => {
         if (!current) return;
@@ -60,13 +68,19 @@ export default function JobForm({ jobId }: { jobId?: string }) {
         if (job) {
           setTitle(job.title); setDescription(job.description); setCategory(job.category); setCity(job.city); setEmploymentType(job.employmentType); setJobStatus(job.status);
           const rows = job.requirements.map(({ rawText, skillName, weight, isRequired, sourceQuote, sourceStart, sourceEnd }) => ({ rawText, skillName, weight, isRequired, sourceQuote, sourceStart, sourceEnd }));
-          setRequirements(rows); originalRequirements.current = JSON.stringify(rows);
+          setRequirements(rows); originalRequirements.current = rows;
         }
         initializedFor.current = loadKey;
       }).catch(reason => { if (current) setError(errorMessage(reason)); })
       .finally(() => { if (current) setLoading(false); });
     return () => { current = false; requestGuard.invalidate(); };
   }, [jobId, revision]);
+
+  useEffect(() => {
+    if (!focusAddedRequirement.current) return;
+    focusAddedRequirement.current = false;
+    lastRequirementInput.current?.focus();
+  }, [requirements.length]);
 
   async function createOrganization(event: React.FormEvent) {
     event.preventDefault(); if (organizationBusy) return; setOrganizationBusy(true); setOrganizationError("");
@@ -105,12 +119,30 @@ export default function JobForm({ jobId }: { jobId?: string }) {
     descriptionRef.current?.focus();
     descriptionRef.current?.setSelectionRange(...range);
   }
-  async function submit(event: React.FormEvent) {
-    event.preventDefault(); if (submitting.current) return;
+  function showSaveError(message: string) {
+    setError(message);
+    requestAnimationFrame(() => {
+      errorSummary.current?.focus({ preventScroll: true });
+      errorSummary.current?.scrollIntoView({ block: "nearest" });
+    });
+  }
+  function restoreRequirements() {
+    setRequirements(originalRequirements.current);
     setError("");
-    if (requirements.some(row=>!quoteStillMatches(description,row))) { setError("部分要求的原文关联已失效，请重新核对或取消原文关联。"); return; }
+    requestAnimationFrame(() => saveButton.current?.focus());
+  }
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault(); if (submitting.current || needsRequirementRestore) return;
+    setError("");
+    if (requirements.some(row=>!quoteStillMatches(description,row))) {
+      showSaveError(requirementsLocked
+        ? "岗位描述中的原文与已锁定要求不一致，请核对岗位描述。"
+        : "部分要求的原文关联已失效，请重新核对或取消原文关联。");
+      return;
+    }
     if (!enterpriseId || !title.trim() || !requirements.length || requirements.some(r => !r.rawText.trim() || !r.skillName.trim())) {
-      setError("请选择所属企业，填写岗位名称和至少一项完整的岗位要求。"); return;
+      showSaveError("请选择所属企业，填写岗位名称和至少一项完整的岗位要求。"); return;
     }
     submitting.current = true; setBusy(true);
     // Keep the server's canonical source intact; JS trim has different Unicode rules.
@@ -118,20 +150,30 @@ export default function JobForm({ jobId }: { jobId?: string }) {
     let navigating = false;
     try {
       const { requirements: updatedRequirements, ...metadata } = fields;
-      const update = JSON.stringify(updatedRequirements) === originalRequirements.current ? metadata : fields;
+      const update = requirementsLocked || JSON.stringify(updatedRequirements) === JSON.stringify(originalRequirements.current) ? metadata : fields;
       const job = jobId ? await api.updateJob(jobId, update) : await api.createJob({ ...fields, enterpriseId, companyName: organizations.find(item => item.id === enterpriseId)?.name ?? "" });
       router.push(`/jobs/${job.id}`); router.refresh();
       navigating = true;
-    } catch (reason) { setError(errorMessage(reason)); }
+    } catch (reason) {
+      if (jobId && reason instanceof ApiError && reason.code === 4095) {
+        setLockedJobId(jobId);
+        draftRequests.current.invalidate();
+      }
+      showSaveError(errorMessage(reason));
+    }
     finally { if (!navigating) { submitting.current = false; setBusy(false); } }
   }
   function updateRequirement(index: number, patch: Partial<RequirementInput>) {
     setRequirements(value => value.map((row, i) => i === index ? { ...row, ...patch } : row));
   }
   if (loading) return <p className="py-12 text-center text-slate-500">正在加载企业与岗位配置…</p>;
+  const header = <div><Link className="btn-secondary btn-compact" href={managementHref}>← 我的岗位</Link><h1 className="page-title mt-2">{jobId ? "编辑岗位" : "发布岗位"}</h1></div>;
+  if (!options) return <div className="space-y-6">
+    {header}
+    <ErrorNotice message={error} retry={() => setRevision(value => value + 1)} />
+  </div>;
   return <div className="space-y-6">
-    <div><Link className="btn-secondary btn-compact" href="/jobs/mine">← 我的岗位</Link><h1 className="page-title mt-2">{jobId ? "编辑岗位" : "发布岗位"}</h1></div>
-    {error && <ErrorNotice message={error} retry={() => setRevision(value => value + 1)} />}
+    {header}
     {!jobId && <details className="panel" open={!organizations.length}>
       <summary className="cursor-pointer font-semibold">{organizations.length ? "创建另一个企业组织" : "先创建你的企业组织"}</summary>
       <p className="mt-2 text-sm text-slate-500">创建后你成为该组织的负责人。自建组织尚未经平台认证。</p>
@@ -151,9 +193,9 @@ export default function JobForm({ jobId }: { jobId?: string }) {
           <label className="form-label">工作城市<input className="field mt-1" maxLength={100} value={city} onChange={e => setCity(e.target.value)} placeholder="如：杭州 / 远程" /></label>
           <label className="form-label">工作类型<select className="field mt-1" value={employmentType} onChange={e => setEmploymentType(e.target.value)}>{Object.entries(EMPLOYMENT_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
           <label className="form-label">岗位状态<select className="field mt-1" value={jobStatus} onChange={e => setJobStatus(e.target.value)}><option value="draft">保存草稿</option><option value="published">公开发布</option><option value="closed">关闭</option></select></label>
-          <label className="form-label sm:col-span-2">岗位描述<textarea ref={descriptionRef} className="field mt-1" rows={5} maxLength={20000} value={description} onChange={e => {draftRequests.current.sourceChanged(); setDescription(e.target.value);}} /><span className="mt-1 block text-sm text-slate-600">{description.length} 字 · AI 提取要求支持20–6000字</span></label>
+          <label className="form-label sm:col-span-2">岗位描述<textarea ref={descriptionRef} className="field job-description-field mt-1" rows={5} maxLength={20000} value={description} onChange={e => {draftRequests.current.sourceChanged(); setDescription(e.target.value);}} /><span className="mt-1 block text-sm text-slate-600">{description.length} 字{!requirementsLocked && " · AI 提取要求支持20–6000字"}</span></label>
         </div>
-        <details className="rounded-xl border border-slate-200 bg-white px-4"><summary className="cursor-pointer py-3 text-base font-medium text-brand-hover">从岗位描述提取要求</summary><div className="space-y-4 pb-4">
+        {!requirementsLocked && <details className="rounded-xl border border-slate-200 bg-white px-4"><summary className="cursor-pointer py-3 text-base font-medium text-brand-hover">从岗位描述提取要求</summary><div className="space-y-4 pb-4">
           <label className="flex items-start gap-3 rounded-lg bg-brand-surface p-3 text-xs leading-6 text-brand-ink"><input className="mt-1" type="checkbox" checked={draftConsent} onChange={event => setDraftConsent(event.target.checked)} /><span>同意将当前岗位描述发送给配置的模型进行拆解。生成草稿不会自动保存或发布岗位，模型调用可能产生费用。</span></label>
           <button type="button" className="btn-secondary" disabled={draftBusy || !draftConsent || description.trim().length < 20 || description.length > 6000} onClick={generateDraft}>{draftBusy ? "正在提取…" : aiDraft ? "重新提取要求" : "提取要求草稿"}</button>
           {!draftBusy && (description.trim().length<20 || description.length>6000 || !draftConsent) && <p className="text-sm text-slate-600">{description.trim().length<20 ? "请先填写至少20字的岗位描述。" : description.length>6000 ? "岗位描述超过6000字，请精简后再提取。" : "请先确认上述外发范围。"}</p>}
@@ -168,23 +210,30 @@ export default function JobForm({ jobId }: { jobId?: string }) {
             </div>)}
             <div className="flex flex-wrap gap-3"><button type="button" className="btn-secondary" disabled={description!==draftSource||!selectedDraftRows.length} onClick={()=>acceptDraft("append")}>追加选中要求</button><button type="button" className="btn-secondary" disabled={description!==draftSource||!selectedDraftRows.length} onClick={()=>acceptDraft("replace")}>替换表单要求…</button></div>
           </div>}
-        </div></details>
+        </div></details>}
         <div className="panel space-y-4">
-          <h2 className="section-title">岗位要求</h2><p className="text-sm leading-6 text-slate-500">每条要求单独填写技能名称和重要程度。可使用自定义技能；超出规则支持范围的技能会标注“暂未支持”，不按零分处理。</p>
-          <datalist id="job-skills">{options?.skills.filter(skill => skill.category === category || skill.category === "other").map(skill => <option key={skill.name} value={skill.name} />)}</datalist>
-          {requirements.map((row, index) => <div key={index} className="space-y-3 rounded-lg bg-slate-50 p-3 sm:p-4">
-            <div className="flex items-center justify-between"><span className="text-sm font-medium">要求 {index + 1}</span><button type="button" className="text-sm text-rose-600" onClick={() => setRequirements(value => value.filter((_, i) => i !== index))}>删除</button></div>
-            <label className="form-label block">要求说明<input className="field mt-1" required maxLength={2000} value={row.rawText} onChange={e => updateRequirement(index, { rawText: e.target.value })} placeholder="如：能用 Excel 进行数据整理和分析" /></label>
+          <h2 className="section-title">岗位要求</h2>{!requirementsLocked && <p className="text-sm leading-6 text-slate-500">每条要求单独填写技能名称和重要程度。可使用自定义技能；超出规则支持范围的技能会标注“暂未支持”，不按零分处理。</p>}
+          <div ref={errorSummary} tabIndex={-1} hidden={!error && !requirementsLocked} className="scroll-mt-28">
+            {error ? <ErrorNotice message={error} /> : requirementsLocked && <p className="text-sm text-slate-600">岗位要求已锁定。</p>}
+            {needsRequirementRestore && <button type="button" className="btn-secondary btn-compact mt-2" onClick={restoreRequirements}>还原岗位要求</button>}
+          </div>
+          <datalist id="job-skills">{options.skills.filter(skill => skill.category === category || skill.category === "other").map(skill => <option key={skill.name} value={skill.name} />)}</datalist>
+          {requirements.map((row, index) => <div key={index} role="group" aria-labelledby={`job-requirement-${index}`} className="space-y-3 rounded-lg bg-slate-50 p-3 sm:p-4">
+            <div className="flex items-center justify-between"><span id={`job-requirement-${index}`} className="text-sm font-medium">要求 {index + 1}</span>{!requirementsLocked && <button type="button" aria-label={`删除要求 ${index + 1}${row.skillName ? ` · ${row.skillName}` : ""}`} className="text-sm text-rose-600" onClick={() => setRequirements(value => value.filter((_, i) => i !== index))}>删除</button>}</div>
+            <label className="form-label block">要求说明<input ref={index === requirements.length - 1 ? lastRequirementInput : undefined} className="field mt-1" required readOnly={requirementsLocked} maxLength={2000} value={row.rawText} onChange={e => updateRequirement(index, { rawText: e.target.value })} placeholder="如：能用 Excel 进行数据整理和分析" /></label>
             <div className="grid grid-cols-2 items-end gap-3 sm:grid-cols-[minmax(0,1fr)_8rem_auto]">
-              <label className="form-label">技能名称<input className="field mt-1" list="job-skills" required maxLength={100} value={row.skillName} onChange={e => updateRequirement(index, { skillName: e.target.value })} placeholder="如：Excel" /></label>
-              <label className="form-label">重要程度<select className="field mt-1" value={row.weight} onChange={e => updateRequirement(index, { weight: Number(e.target.value) })}>{[1, 2, 3, 4, 5].map(weight => <option key={weight} value={weight}>{weight} / 5</option>)}</select></label>
-              <label className="flex items-center gap-2 py-3 text-sm"><input type="checkbox" checked={row.isRequired} onChange={e => updateRequirement(index, { isRequired: e.target.checked })} />必要要求</label>
+              <label className="form-label">技能名称<input className="field mt-1" list="job-skills" required readOnly={requirementsLocked} maxLength={100} value={row.skillName} onChange={e => updateRequirement(index, { skillName: e.target.value })} placeholder="如：Excel" /></label>
+              <label className="form-label">重要程度<select className="field mt-1" disabled={requirementsLocked} value={row.weight} onChange={e => updateRequirement(index, { weight: Number(e.target.value) })}>{[1, 2, 3, 4, 5].map(weight => <option key={weight} value={weight}>{weight} / 5</option>)}</select></label>
+              <label className="flex items-center gap-2 py-3 text-sm"><input type="checkbox" disabled={requirementsLocked} checked={row.isRequired} onChange={e => updateRequirement(index, { isRequired: e.target.checked })} />必要要求</label>
             </div>
-            {row.sourceQuote && <div className="rounded-lg bg-brand-surface p-3 text-xs leading-6 text-brand-ink"><p>关联岗位原文：“{row.sourceQuote}”</p><div className="mt-1 flex gap-4"><button type="button" className="btn-secondary btn-compact" onClick={() => locateSource(row.sourceStart ?? 0, row.sourceEnd ?? 0)}>定位原文</button><button type="button" className="btn-quiet btn-compact" onClick={() => updateRequirement(index, { sourceQuote: null, sourceStart: null, sourceEnd: null })}>取消原文关联，改为人工要求</button></div></div>}
+            {row.sourceQuote && <div className="rounded-lg bg-brand-surface p-3 text-xs leading-6 text-brand-ink"><p>关联岗位原文：“{row.sourceQuote}”</p><div className="mt-1 flex gap-4"><button type="button" className="btn-secondary btn-compact" onClick={() => locateSource(row.sourceStart ?? 0, row.sourceEnd ?? 0)}>定位原文</button>{!requirementsLocked && <button type="button" className="btn-quiet btn-compact" onClick={() => updateRequirement(index, { sourceQuote: null, sourceStart: null, sourceEnd: null })}>取消原文关联，改为人工要求</button>}</div></div>}
           </div>)}
-          <button type="button" className="btn-secondary" disabled={requirements.length >= 50} onClick={() => setRequirements(value => [...value, { rawText: "", skillName: "", weight: 3, isRequired: true }])}>添加要求</button>
+          {!requirementsLocked && <button type="button" className="btn-secondary" disabled={requirements.length >= 50} onClick={() => {
+            focusAddedRequirement.current = true;
+            setRequirements(value => [...value, { rawText: "", skillName: "", weight: 3, isRequired: true }]);
+          }}>添加要求</button>}
         </div>
-        <button className="btn" disabled={busy || !organizations.length}>{busy ? "保存中…" : jobId ? "保存修改" : jobStatus === "published" ? "发布岗位" : "保存岗位"}</button>
+        <button ref={saveButton} className="btn" disabled={busy || !organizations.length || needsRequirementRestore}>{busy ? "保存中…" : jobId ? "保存修改" : jobStatus === "published" ? "发布岗位" : "保存岗位"}</button>
       </fieldset>
     </form>
   </div>;

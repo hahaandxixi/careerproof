@@ -1,0 +1,23 @@
+{
+  "requirement": "用 Python 按原顺序筛选库存低于阈值的商品，提供输入输出记录及边界测试结果",
+  "references": [
+    {
+      "citationId": "R1-E1",
+      "file": "inventorylowstock.py",
+      "lineStart": 1,
+      "lineEnd": 14,
+      "snippet": "def inventory_low_stock(items, threshold):\n    if isinstance(threshold, bool) or not isinstance(threshold, int) or threshold <= 0:\n        raise ValueError(\"threshold must be a positive integer\")\n    if not isinstance(items, (list, tuple)):\n        raise TypeError(\"items must be a sequence\")\n    result = []\n    for sku, qty in items:\n        if not isinstance(sku, str) or not sku.strip():\n            raise ValueError(\"sku must be a non-empty string\")\n        if isinstance(qty, bool) or not isinstance(qty, int) or qty < 0:\n            raise ValueError(\"qty must be a non-negative integer\")\n        if qty < threshold:\n            result.append(sku)\n    return result"
+    }
+  ],
+  "draft": {
+    "deliverable": "记录文件.csv，表格格式，样例编号/输入/预期/实测/差异五列，实测与差异留空待核验",
+    "steps": [
+      "核对 inventory_low_stock(items, threshold) 的参数、返回列表与 ValueError/TypeError 异常类型。",
+      "待测假设：inventory_low_stock([('B',3),('A',1),('C',5)],2) 手算预期 ['A']；空列表预期 []。",
+      "待测假设：threshold=0 或 True 预期 ValueError；items='x' 预期 TypeError；qty=-1 预期 ValueError；实测留空待核验。"
+    ],
+    "acceptanceChecks": [
+      "逐行核对样例编号、可直接调用表达式、手算预期、实测、差异及异常类型。"
+    ]
+  }
+}

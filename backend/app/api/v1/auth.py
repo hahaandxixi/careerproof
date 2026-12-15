@@ -1,3 +1,5 @@
+from uuid import UUID
+
 from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -5,7 +7,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.database import get_session
 from app.core.exceptions import AppError
-from app.schemas.auth import AuthData, LoginRequest, RefreshData, RegisterRequest, UserView
+from app.core.security import decode_token, session_version_matches
+from app.core.trace_middleware import apply_logout_clear_site_data
+from app.repositories.users import UserRepository
+from app.schemas.auth import (
+    AuthData,
+    LoginRequest,
+    RefreshData,
+    RegisterRequest,
+    SessionStatusData,
+    UserView,
+)
 from app.schemas.common import ApiResponse, success
 from app.services.auth import (
     AuthService,
@@ -13,7 +25,7 @@ from app.services.auth import (
     access_cookie_max_age,
     refresh_cookie_max_age,
 )
-from app.services.login_limit import LoginLimiter
+from app.services.login_limit import LoginLimiter, canonical_source
 
 router = APIRouter()
 
@@ -49,9 +61,15 @@ def _auth_data(tokens: IssuedTokens) -> AuthData:
 @router.post("/register", response_model=ApiResponse[AuthData], status_code=201)
 async def register(
     payload: RegisterRequest,
+    request: Request,
     response: Response,
     session: AsyncSession = Depends(get_session),
 ) -> ApiResponse[AuthData]:
+    # Bound the expensive password hash per source before touching Argon2. The
+    # guard is optional so an ASGI app built without create_app() still works.
+    limiter = getattr(request.app.state, "registration_limit", None)
+    if limiter is not None:
+        limiter.admit(canonical_source(request.client.host if request.client else None))
     tokens = await AuthService(session).register(payload)
     _set_auth_cookies(response, tokens)
     return success(_auth_data(tokens), message="registered")
@@ -99,4 +117,34 @@ async def logout(
     await AuthService(session).revoke(request.cookies.get("careerproof_refresh"))
     response.delete_cookie("careerproof_access", path="/")
     response.delete_cookie("careerproof_refresh", path="/")
+    apply_logout_clear_site_data(response)
     return success({}, message="logged out")
+
+
+@router.get("/session", response_model=ApiResponse[SessionStatusData])
+async def session_status(
+    request: Request,
+    response: Response,
+    session: AsyncSession = Depends(get_session),
+) -> ApiResponse[SessionStatusData]:
+    """Read-only cookie session probe that avoids 401 console noise on public pages."""
+    response.headers["Cache-Control"] = "private, no-store"
+    has_refresh = bool(request.cookies.get("careerproof_refresh"))
+    token = request.cookies.get("careerproof_access")
+    if not token:
+        return success(SessionStatusData(authenticated=False, has_refresh_session=has_refresh))
+    try:
+        payload = decode_token(token, "access")
+        user_id = UUID(payload["sub"])
+    except (AppError, KeyError, ValueError):
+        return success(SessionStatusData(authenticated=False, has_refresh_session=has_refresh))
+    user = await UserRepository(session).get(user_id)
+    if not user or not user.is_active or not session_version_matches(payload, user.version):
+        return success(SessionStatusData(authenticated=False, has_refresh_session=has_refresh))
+    return success(
+        SessionStatusData(
+            authenticated=True,
+            has_refresh_session=has_refresh,
+            user=UserView.model_validate(user),
+        )
+    )

@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { api, ApiError, errorMessage, type CurrentUser, type UserRole } from "@/lib/api/client";
+import { api, ApiError, errorMessage, setApiSessionUser, type CurrentUser, type UserRole } from "@/lib/api/client";
 
 type AuthStatus = "loading" | "authenticated" | "unauthenticated" | "error";
 
@@ -21,24 +21,53 @@ interface AuthContextValue {
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
+const SESSION_CHANGE_KEY = "careerproof-session";
+
+function publishSessionChange() {
+  try {
+    window.localStorage.setItem(SESSION_CHANGE_KEY, crypto.randomUUID());
+  } catch {
+    // Focus and visibility can still recheck the session if storage is blocked.
+  }
+}
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<CurrentUser | null>(null);
   const [status, setStatus] = useState<AuthStatus>("loading");
   const [error, setError] = useState("");
   const operation = useRef(0);
+  const lastBackgroundSync = useRef(0);
+  const syncInFlight = useRef(false);
 
   const reload = useCallback(async () => {
     const currentOperation = ++operation.current;
     setError("");
     try {
-      const current = await api.getMe();
+      let current: CurrentUser | null = null;
+      if (typeof api.getSession === "function") {
+        const session = await api.getSession();
+        if (currentOperation !== operation.current) return;
+        if (session.authenticated && session.user) {
+          current = session.user;
+        } else if (session.hasRefreshSession) {
+          current = await api.getMe();
+        }
+      } else {
+        current = await api.getMe();
+      }
       if (currentOperation !== operation.current) return;
-      setUser(current);
-      setStatus("authenticated");
+      setApiSessionUser(current?.id ?? null);
+      if (current) {
+        setUser(current);
+        setStatus("authenticated");
+      } else {
+        setUser(null);
+        setStatus("unauthenticated");
+      }
     } catch (reason) {
       if (currentOperation !== operation.current) return;
       if (reason instanceof ApiError && reason.status === 401) {
+        setApiSessionUser(null);
         setUser(null);
         setStatus("unauthenticated");
       } else {
@@ -54,10 +83,32 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [reload]);
 
   useEffect(() => {
+    const sessionChanged = (event: StorageEvent) => {
+      if (event.key !== SESSION_CHANGE_KEY) return;
+      setApiSessionUser(null);
+      setUser(null);
+      setStatus("loading");
+      void reload();
+    };
+    window.addEventListener("storage", sessionChanged);
+    return () => window.removeEventListener("storage", sessionChanged);
+  }, [reload]);
+
+  useEffect(() => {
     // Another tab may have logged in, logged out, or switched accounts while
-    // this tab was hidden. Re-read the current cookie-backed identity on return.
+    // this tab was hidden. Coalesce bursty focus/pageshow/visibility events
+    // (3s cooldown + single-flight) so switching tabs never triggers duplicate
+    // /auth/me bursts.
+    const SYNC_COOLDOWN_MS = 3000;
     const synchronize = () => {
-      if (document.visibilityState !== "hidden") void reload();
+      if (document.visibilityState === "hidden") return;
+      const now = Date.now();
+      if (syncInFlight.current || now - lastBackgroundSync.current < SYNC_COOLDOWN_MS) return;
+      lastBackgroundSync.current = now;
+      syncInFlight.current = true;
+      void reload().finally(() => {
+        syncInFlight.current = false;
+      });
     };
     window.addEventListener("focus", synchronize);
     window.addEventListener("pageshow", synchronize);
@@ -86,6 +137,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         ++operation.current;
         const data = await api.login({ email, password });
         ++operation.current;
+        publishSessionChange();
         setUser(data.user);
         setError("");
         setStatus("authenticated");
@@ -95,6 +147,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         ++operation.current;
         const data = await api.register(payload);
         ++operation.current;
+        publishSessionChange();
         setUser(data.user);
         setError("");
         setStatus("authenticated");
@@ -104,6 +157,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         ++operation.current;
         await api.logout();
         ++operation.current;
+        publishSessionChange();
         setUser(null);
         setError("");
         setStatus("unauthenticated");

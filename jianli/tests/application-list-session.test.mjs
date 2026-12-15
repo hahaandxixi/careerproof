@@ -34,3 +34,54 @@ test("focus refresh during withdrawal waits for committed status",async()=>{
   const withdrawing=h.session.withdraw("a");await h.session.refresh();assert.equal(reads,0);mutation.resolve({});await withdrawing;
   assert.equal(h.state().items[0].status,"withdrawn");assert.equal(h.state().error,"");
 });
+
+test("a newer search wins when the previous list read completes last", async () => {
+  const previous = deferred();
+  let query = "";
+  const h = setup({ list: () => query ? Promise.resolve([{ id: query }]) : previous.promise });
+  const pending = h.session.refresh();
+  query = "SQL";
+  await h.session.refresh();
+  previous.resolve([{ id: "old" }]);
+  await pending;
+  assert.deepEqual(h.state().items, [{ id: "SQL" }]);
+});
+
+test("a clamped page from the previous filter cannot replace the new filter's page", async () => {
+  const previous = deferred();
+  let query = "old";
+  const h = setup({ list: () => query === "old" ? previous.promise : Promise.resolve({
+    items: [{ id: "new" }], total: 21, page: 2, pageSize: 20,
+  }) });
+  const stale = h.session.refresh();
+  query = "new";
+  await h.session.refresh();
+  const latest = h.state();
+  previous.resolve({ items: [{ id: "old" }], total: 20, page: 1, pageSize: 20 });
+  await stale;
+  assert.equal(h.state(), latest);
+  assert.deepEqual(latest.items, [{ id: "new" }]);
+  assert.equal(latest.pagination.page, 2);
+});
+
+test("changed search during withdrawal waits for that one mutation and reads the latest query", async () => {
+  const pending = deferred();
+  let query = "", writes = 0;
+  const reads = [];
+  const h = setup({
+    list: async () => { reads.push(query); return [{ id: query }]; },
+    withdraw: () => { writes++; return pending.promise; },
+  });
+  const withdrawing = h.session.withdraw("existing");
+  for (const next of ["SQL", "Python"]) {
+    query = next;
+    await h.session.refresh();
+  }
+  assert.deepEqual(reads, []);
+  assert.equal(writes, 1);
+  pending.resolve();
+  await withdrawing;
+  assert.ok(reads.length > 0 && reads.every(q => q === "Python"));
+  assert.deepEqual(h.state().items, [{ id: "Python" }]);
+  assert.equal(writes, 1);
+});

@@ -1,0 +1,23 @@
+{
+  "requirement": "用 Python 筛选已支付订单，汇总金额并保存输入输出记录",
+  "references": [
+    {
+      "citationId": "R1-E1",
+      "file": "paid_orders.py",
+      "lineStart": 1,
+      "lineEnd": 10,
+      "snippet": "def total_paid_cents(orders):\n    total = 0\n    for order in orders:\n        if order[\"status\"] != \"paid\":\n            continue\n        cents = order[\"amount_cents\"]\n        if type(cents) is not int or cents < 0:\n            raise ValueError(\"invalid amount\")\n        total += cents\n    return total"
+    }
+  ],
+  "draft": {
+    "deliverable": "记录文件.csv，表格格式，样例编号/输入/预期/实测/差异五列，实测与差异留空待核验",
+    "steps": [
+      "核对 total_paid_cents(orders) 的输入容器、返回值与 ValueError 异常类型，列出可直接调用的待测表达式及手算预期。",
+      "设计正常、临界、两侧越界与异常输入：如 [{\"status\":\"paid\",\"amount_cents\":0}] 预期 0；amount_cents 为 -1 或 1.5 预期 ValueError；乱序命中项核对原顺序。",
+      "记录待测样例与五列格式，实测与差异留空待核验；记录保存环节另补材料。"
+    ],
+    "acceptanceChecks": [
+      "逐行核对样例编号、可直接调用表达式、手算预期、实测、差异及异常类型；实测与差异留空待核验。"
+    ]
+  }
+}

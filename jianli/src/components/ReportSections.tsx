@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { navigateEvidenceFragment, revealEvidenceAnchor } from "@/lib/evidence-anchor";
 
-type Section = { id: string; label: string; content: ReactNode; defer?: boolean };
+type Section = { id: string; label: string; content: ReactNode; defer?: boolean; renderSource?: (anchor: string) => ReactNode };
 
 /** Report-level navigation is independent of requirement selection and source disclosures.
  * Opened panels remain mounted to preserve drafts and file selection.
@@ -13,12 +13,33 @@ export default function ReportSections({ sections, versions, header }: {
   sections: Section[]; versions?: ReactNode; header?: ReactNode;
 }) {
   const [active, setActive] = useState(sections[0].id);
+  const [materialSource, setMaterialSource] = useState("");
   const [visited, setVisited] = useState<ReadonlySet<string>>(() => new Set());
   const root = useRef<HTMLDivElement>(null);
+  const directory = useRef<HTMLElement>(null);
   const sectionsRef = useRef(sections);
   sectionsRef.current = sections;
   const scrollFrame = useRef(0);
   const recoverReadingStart = useRef<() => void>(() => {});
+
+  useLayoutEffect(() => {
+    const track = directory.current;
+    if (!track) return;
+    const syncIndicator = () => {
+      const current = track.querySelector<HTMLAnchorElement>(':scope > a[aria-current="location"]');
+      if (!current) return;
+      track.style.setProperty("--report-section-indicator-width", `${current.offsetWidth}px`);
+      track.style.setProperty("--report-section-indicator-x", `${current.offsetLeft}px`);
+      track.dataset.indicatorReady = "";
+    };
+    syncIndicator();
+
+    // An earlier link can shift the current link when its font or width changes.
+    const observer = new ResizeObserver(syncIndicator);
+    observer.observe(track);
+    track.querySelectorAll(":scope > a").forEach(link => observer.observe(link));
+    return () => observer.disconnect();
+  }, [active, sections.length]);
 
   useEffect(() => {
     if (sectionsRef.current.some(section => section.id === active && section.defer)) {
@@ -29,8 +50,8 @@ export default function ReportSections({ sections, versions, header }: {
   useEffect(() => {
     const rootElement = root.current;
     const siteHeader = document.querySelector<HTMLElement>(".site-header");
+    if (!rootElement || !siteHeader) return;
     const syncOffset = () => {
-      if (!rootElement || !siteHeader) return;
       rootElement.style.setProperty(
         "--report-sticky-offset",
         `${Math.ceil(siteHeader.getBoundingClientRect().height + 16)}px`,
@@ -38,9 +59,9 @@ export default function ReportSections({ sections, versions, header }: {
     };
     syncOffset();
     window.addEventListener("resize", syncOffset);
-    const observer = typeof ResizeObserver === "function" && siteHeader
+    const observer = typeof ResizeObserver === "function"
       ? new ResizeObserver(syncOffset) : null;
-    if (observer && siteHeader) observer.observe(siteHeader);
+    observer?.observe(siteHeader);
     return () => {
       window.removeEventListener("resize", syncOffset);
       observer?.disconnect();
@@ -57,18 +78,17 @@ export default function ReportSections({ sections, versions, header }: {
       return (document.querySelector<HTMLElement>(".site-header")?.getBoundingClientRect().height ?? 0) + 16;
     };
     const paper = () => reportRoot?.querySelector<HTMLElement>("[data-report-paper]");
-    const canScroll = () => typeof window.scrollTo === "function";
-    const scrollY = () => Number(window.scrollY) || 0;
 
     const scrollReadingStart = () => {
-      const element = paper();
-      if (!element || !canScroll()) return;
+      const track = directory.current;
+      // The capsule is the reading start on reports with an inline directory.
+      const element = track && getComputedStyle(track).position !== "sticky" ? track : paper();
+      if (!element) return;
       const offset = stickyOffset();
       const top = element.getBoundingClientRect().top;
-      // Only pull the reading start back under the fixed bar when the user is
-      // already deep in the report. A switch near the top must not move the page.
+      // Keep the existing position if the beginning is already visible.
       if (top >= offset - 1) return;
-      const y = Math.max(0, scrollY() + top - offset);
+      const y = Math.max(0, window.scrollY + top - offset);
       window.scrollTo({ top: y, behavior: "auto" });
     };
     recoverReadingStart.current = scrollReadingStart;
@@ -78,52 +98,109 @@ export default function ReportSections({ sections, versions, header }: {
         ? target.querySelector<HTMLElement>("h3") : null;
       const node = heading ?? target;
       if (!heading) target.tabIndex = -1;
-      node?.focus?.({ preventScroll: true });
+      node.focus({ preventScroll: true });
     };
 
     const scrollDeepTarget = (target: HTMLElement) => {
-      if (!canScroll()) return;
       // A source citation is a deep child of its requirement. Keep the
       // requirement title and judgment in view; scrolling to the code node
       // alone hides the context under the fixed header.
-      const requirement = target.closest<HTMLElement>('[id^="requirement-"]');
-      const context = requirement && target !== requirement && typeof requirement.getBoundingClientRect === "function"
-        ? requirement : target;
+      const context = target.closest<HTMLElement>('[id^="requirement-"]') ?? target;
       const offset = stickyOffset();
-      const y = Math.max(0, scrollY() + context.getBoundingClientRect().top - offset);
+      const contextTop = context.getBoundingClientRect().top;
+      const targetBox = target.getBoundingClientRect();
+      // Keep the requirement heading when the source fits beneath it. A long
+      // heading on a short or narrow viewport can push the source off-screen.
+      const showSource = target !== context && target.classList.contains("report-source-reader") &&
+        targetBox.top - contextTop + Math.min(targetBox.height, 160) > window.innerHeight - offset;
+      const y = Math.max(0, window.scrollY + (showSource ? targetBox.top : contextTop) - offset);
       window.scrollTo({ top: y, behavior: "auto" });
+      if (target !== context && target.classList.contains("report-source-reader")) {
+        target.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
     };
 
     const revealAndPosition = (id: string, attempt = 0) => {
       const target = revealEvidenceAnchor(id);
-      const panel = target?.closest<HTMLElement>("[data-report-section]");
-      if (panel) flushSync(() => setActive(panel.id));
       if (!target) return;
-      const rendered = typeof target.getClientRects !== "function"
-        || target.getClientRects().length > 0;
-      if (!rendered && attempt < 3) {
+      const panel = target.closest<HTMLElement>("[data-report-section]");
+      if (panel) flushSync(() => setActive(panel.id));
+      if (!target.getClientRects().length && attempt < 3) {
         scrollFrame.current = requestAnimationFrame(() => revealAndPosition(id, attempt + 1));
         return;
       }
+      if (id === "report-comparison" && target.contains(document.activeElement)) return;
       scrollDeepTarget(target);
       focusTarget(target);
     };
 
+    let currentHash = window.location.hash;
+    let sourceReturn: { link: HTMLAnchorElement; scrollY: number | null; hash: string } | null = null;
     const restore = () => {
       cancelAnimationFrame(scrollFrame.current);
+      const previousHash = currentHash;
+      currentHash = window.location.hash;
       let id: string;
       try { id = decodeURIComponent(window.location.hash.slice(1)); } catch { return; }
+      const material = id.startsWith("report-materials/") &&
+        sectionsRef.current.find(item => item.id === "report-materials" && item.renderSource);
+      if (material) {
+        const link = Array.from(reportRoot?.querySelectorAll<HTMLAnchorElement>("a.report-source-link") ?? [])
+          .find(node => node.hash === window.location.hash);
+        if (!link) sourceReturn = null;
+        else if (sourceReturn?.link !== link) {
+          const visible = link.getClientRects().length && !link.closest("[inert]");
+          sourceReturn = { link, scrollY: visible ? window.scrollY : null, hash: previousHash };
+        }
+        flushSync(() => { setMaterialSource(id); setActive(material.id); });
+        scrollFrame.current = requestAnimationFrame(() => {
+          scrollReadingStart();
+          if (!document.activeElement?.closest("#report-materials")) {
+            reportRoot?.querySelector<HTMLElement>("#report-materials .fixed-project-return")?.focus({ preventScroll: true });
+          }
+        });
+        return;
+      }
+      if (sourceReturn && (!id || id === "report-matching" || currentHash === sourceReturn.hash)) {
+        const { link, scrollY } = sourceReturn;
+        sourceReturn = null;
+        flushSync(() => setActive("report-matching"));
+        scrollFrame.current = requestAnimationFrame(() => {
+          const details = link.closest("details");
+          if (details) details.open = true;
+          link.focus({ preventScroll: true });
+          if (scrollY === null) link.scrollIntoView({ block: "center" });
+          else window.scrollTo({ top: scrollY, behavior: "instant" });
+        });
+        return;
+      }
+      sourceReturn = null;
       if (!id) {
         flushSync(() => setActive(sectionsRef.current[0].id));
         return;
       }
       const section = sectionsRef.current.find(item => item.id === id);
       if (section) {
-        flushSync(() => setActive(section.id));
+        const priorPanel = document.activeElement?.closest<HTMLElement>("[data-report-section]");
+        flushSync(() => {
+          if (section.id === "report-materials") setMaterialSource("");
+          setActive(section.id);
+        });
+        if (priorPanel && priorPanel.id !== id && reportRoot?.contains(priorPanel)) {
+          directory.current?.querySelector<HTMLElement>(':scope > a[aria-current="location"]')?.focus({ preventScroll: true });
+        }
         scrollFrame.current = requestAnimationFrame(scrollReadingStart);
         return;
       }
-      const target = document.getElementById(id);
+      if (id === "application-submit" && sectionsRef.current.some(item => item.id === "report-sharing")) {
+        flushSync(() => setActive("report-sharing"));
+      }
+      let target = document.getElementById(id);
+      if (!target && id.startsWith("supplement-")) {
+        // A later manual review can leave a saved reply without an active supplement.
+        target = document.getElementById(`requirement-${id.slice("supplement-".length)}`);
+        if (target) id = target.id;
+      }
       const panel = target?.closest<HTMLElement>("[data-report-section]");
       if (panel) flushSync(() => setActive(panel.id));
       // Let the newly active panel render before measuring the deep anchor;
@@ -156,21 +233,28 @@ export default function ReportSections({ sections, versions, header }: {
   }, []);
 
   return <div ref={root} className="report-document-grid" data-report-sections>
-    <aside className="report-section-directory" aria-label="本报告目录">
+    <aside ref={directory} className="report-section-directory" aria-label="本报告目录">
       <p>本报告</p>
+      <span className="report-section-directory-indicator" aria-hidden="true" />
       {sections.map(section => <a key={section.id} href={`#${section.id}`} aria-current={active === section.id ? "location" : undefined} aria-controls={section.id} className={active === section.id ? "report-section-active" : undefined} onClick={event => {
         if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
-        flushSync(() => setActive(section.id));
         const nextHash = `#${section.id}`;
-        if (window.location.hash === nextHash) recoverReadingStart.current();
+        if (window.location.hash === nextHash) {
+          flushSync(() => setActive(section.id));
+          recoverReadingStart.current();
+        }
         else navigateEvidenceFragment(nextHash);
       }}>{section.label}</a>)}
       {versions && <div className="report-directory-versions">{versions}</div>}
     </aside>
     <div className="report-paper min-w-0" data-report-paper>
       {header}
-      {sections.map(section => <section key={section.id} id={section.id} data-report-section="" tabIndex={-1} aria-label={section.label} hidden={active !== section.id} className="report-content-section">{(!section.defer || active === section.id || visited.has(section.id)) && section.content}</section>)}
+      {sections.map(section => <section key={section.id} id={section.id} data-report-section="" tabIndex={-1} aria-label={section.label} hidden={active !== section.id} className="report-content-section">
+        {section.renderSource && materialSource
+          ? active === section.id && section.renderSource(materialSource)
+          : (!section.defer || active === section.id || visited.has(section.id)) && section.content}
+      </section>)}
     </div>
   </div>;
 }

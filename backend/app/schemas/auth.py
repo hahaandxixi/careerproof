@@ -35,3 +35,9 @@ class AuthData(APIModel):
 
 class RefreshData(APIModel):
     access_token_expires_in: int
+
+
+class SessionStatusData(APIModel):
+    authenticated: bool
+    has_refresh_session: bool
+    user: UserView | None = None

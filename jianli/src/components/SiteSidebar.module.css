@@ -1,0 +1,171 @@
+/* Keep public pages and the compact header in the original document flow. */
+.shell, .content { display: contents; }
+.shell[data-sidebar] {
+  --workspace-width: 1520px;
+  --workspace-gutter: clamp(20px, 2.25vw, 40px);
+  --sidebar-width: clamp(176px, 16vw, 232px);
+  display: grid;
+  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+  min-block-size: 100dvh;
+  background: var(--page-canvas);
+}
+
+.shell[data-sidebar] .content { display: block; min-inline-size: 0; }
+.shell[data-sidebar] :global(main#main-content.site-frame) {
+  min-inline-size: 0;
+  max-width: var(--workspace-width);
+  padding-inline: var(--workspace-gutter);
+}
+
+/* Preserve the working space beside the fixed assistant launcher on dense pages. */
+@media (max-width: 1399px) {
+  .shell[data-sidebar] :global(main#main-content:has(.report-workspace, .enterprise-review-page, .student-job-workspace)) { padding-inline-end: 68px; }
+  .shell[data-sidebar] :global(main#main-content:has(.interview-hub, .interview-practice-page)) { padding-inline-end: 48px; }
+}
+
+/* The report detail page also has full-width disclosure controls beside the fixed launcher. */
+@media (min-width: 841px) {
+  .shell :global(main#main-content.site-frame:has(.applicant-report-workspace)) {
+    padding-inline-end: 68px;
+  }
+}
+
+.rail {
+  position: sticky;
+  inset-block-start: 0;
+  align-self: start;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  block-size: 100dvh;
+  min-inline-size: 0;
+  border-inline-end: 1px solid var(--workbench-line);
+  background: var(--bg-surface);
+  color: var(--workbench-ink);
+}
+
+.brand {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 6px;
+  padding-block: 14px;
+  min-block-size: 56px;
+  border-block-end: 1px solid var(--workbench-line);
+  font: 700 clamp(20px, 1.65vw, 23px)/26px var(--font-display);
+  letter-spacing: -.035em;
+}
+.brand span { font-size: .92em; }
+.brand:focus-visible { outline-offset: -4px; }
+
+.navigation {
+  min-block-size: 0;
+  padding: 20px clamp(10px, 1vw, 16px) 24px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.group + .group { margin-block-start: 6px; }
+.trigger {
+  width: 100%;
+  text-align: start;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.chevron { margin-inline-start: auto; color: var(--workbench-muted); transition: transform 160ms ease; }
+.trigger[aria-expanded="true"] .chevron { transform: rotate(90deg); }
+.group[data-active] > .trigger { font-weight: 700; color: var(--workbench-ink); }
+.group[data-active] > .trigger[aria-expanded="false"] {
+  background: color-mix(in srgb, var(--header-bg) 9%, var(--bg-surface));
+  box-shadow: inset 3px 0 var(--header-bg);
+}
+.panel {
+  display: grid;
+  grid-template-rows: 0fr;
+  visibility: hidden;
+  transition: grid-template-rows 180ms ease, visibility 0s linear 180ms;
+}
+.trigger[aria-expanded="true"] + .panel {
+  grid-template-rows: 1fr;
+  visibility: visible;
+  transition-delay: 0s;
+}
+.inner { min-height: 0; overflow: hidden; }
+.shell:not([data-collapsed]) .inner { padding-inline-start: clamp(12px, 1.4vw, 20px); }
+.inner .link { min-block-size: 38px; margin-block-start: 3px; gap: 9px; font-size: 13px; }
+.inner .link svg { width: 16px; height: 16px; }
+.trigger, .link {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-block-size: 42px;
+  padding-inline: 14px;
+  border-radius: 7px;
+  color: var(--ink-secondary);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.4;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+.trigger { font-weight: 600; }
+.trigger svg, .link svg { flex: none; }
+.trigger:hover, .link:hover, .tools button:hover { background: var(--bg-subtle); color: var(--ink-nav); }
+.link[aria-current="page"] {
+  background: color-mix(in srgb, var(--header-bg) 9%, var(--bg-surface));
+  color: var(--workbench-ink);
+  font-weight: 700;
+  box-shadow: inset 3px 0 var(--header-bg);
+}
+
+.tools {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-inline-size: 0;
+  color: var(--workbench-ink);
+  font-weight: 600;
+}
+.tools button {
+  display: inline-grid;
+  place-items: center;
+  min-inline-size: 40px;
+  min-block-size: 40px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  transition: background-color 150ms ease;
+}
+.tools button:first-child { margin-inline-start: -10px; }
+
+.shell[data-collapsed] { --sidebar-width: 72px; }
+.shell[data-collapsed] .navigation { padding-inline: 10px; }
+.shell[data-collapsed] .brand span,
+.shell[data-collapsed] .chevron { display: none; }
+.shell[data-collapsed] .trigger, .shell[data-collapsed] .link { justify-content: center; padding-inline: 0; }
+.shell[data-collapsed] .trigger span, .shell[data-collapsed] .link span {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.shell[data-collapsed] .group + .group {
+  margin-block-start: 10px;
+  padding-block-start: 10px;
+  border-block-start: 1px solid var(--workbench-line);
+}
+@media (max-height: 760px) {
+  .navigation { padding-block: 12px; }
+  .link { min-block-size: 38px; }
+  .group + .group { margin-block-start: 4px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .panel, .trigger, .chevron, .link, .tools button { transition: none; }
+}
+@media (forced-colors: active) {
+  .group[data-active] > .trigger, .link[aria-current="page"] { outline: 2px solid Highlight; outline-offset: -3px; }
+}
+@media print {
+  .shell[data-sidebar], .shell[data-sidebar] .content { display: contents; }
+  .rail, .tools { display: none; }
+}

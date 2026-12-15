@@ -7,13 +7,14 @@ import json
 import logging
 import re
 from collections import Counter
+from contextlib import suppress
 from datetime import UTC, datetime
-from uuid import UUID
+from uuid import UUID, uuid5
 
 import httpx
 from pydantic import ValidationError
-from sqlalchemy import select
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy import select, tuple_
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.contracts import overclaim_flags, runtime_plan_without_implementation_step
@@ -27,6 +28,7 @@ from app.agents.provider import (
     get_ai_provider,
 )
 from app.core.config import settings
+from app.core.database import async_session_factory
 from app.core.exceptions import AppError
 from app.models.analysis import AiUsageLog, AnalysisTask
 from app.models.enums import TaskStatus
@@ -39,17 +41,41 @@ from app.schemas.analysis import (
     CareerValidationIssue,
     JobRecommendationResult,
     JobRecommendationView,
+    RecommendationRequirement,
     ReportMaterial,
 )
-from app.services.analysis import _daily_ai_budget
+from app.services.analysis import _daily_ai_budget, record_interrupted_usage
 from app.services.recommendations import recommend_jobs
+from app.services.task_lifecycle import (
+    claim_task,
+    finish_task,
+    heartbeat_task,
+    update_task_progress,
+)
 from app.tools.visible_checks import (
     VisibleCodeFactConflict,
     conflicts_with_visible_checks,
     visible_code_facts,
 )
 
-PLAN_VERSION = "career-plan-v12-explicit-citation-contract"
+PLAN_VERSION = "career-plan-v13-requirement-citations"
+PLAN_HISTORY_PAGE_SIZE = 32
+
+# Stages an async plan reports on its SSE stream. The labels are the contract the
+# frontend renders; the numbers only order them.
+CAREER_PLAN_STEP_MATERIALS = "准备材料与能力档案"
+CAREER_PLAN_STEP_RULES = "规则候选匹配"
+CAREER_PLAN_STEP_MODEL = "AI 生成职业规划"
+CAREER_PLAN_STEP_SAVE = "校验并保存"
+
+# Deterministic namespace so the same user + idempotency key always maps to the
+# same task id, without a new table or migration for the mapping.
+CAREER_PLAN_TASK_NAMESPACE = UUID("0f4a6d3c-5b7e-4f2a-9c1d-8e6b3a2f5d41")
+
+
+def career_plan_task_id(user_id: UUID, idempotency_key: str) -> UUID:
+    """Stable task id for ``(user, key)``; two retries cannot both buy a plan."""
+    return uuid5(CAREER_PLAN_TASK_NAMESPACE, f"career_plan:{user_id}:{idempotency_key}")
 
 _CHANGE_CAUSALITY = re.compile(
     r"(?:补证|新增证据|新版材料|材料更新)[^。；，,\n]{0,24}"
@@ -287,17 +313,16 @@ def compare_plans(
     changes = []
     for item in diverse_shortlist(current.recommendations):
         old = old_jobs.get(item.job_id)
-        requirements_changed = bool(old and _requirement_counts(old) != _requirement_counts(item))
-        job_details_changed = bool(old and any(
-            getattr(old, field) != getattr(item, field)
-            for field in ("job_title", "company_name", "category", "city", "employment_type")
-        ))
+        comparable = old is not None and (item.partial_count is None) == (old.partial_count is None)
+        job_details_changed = False
         if old is None:
+            requirements_changed = False
             detail = "本轮新进入推荐候选；请查看当前引用及岗位要求。"
             if material_detail:
                 detail += "；" + material_detail
             new_evidence = item.evidence
         else:
+            requirements_changed = _requirement_counts(old) != _requirement_counts(item)
             old_sources = {_source_key(evidence) for evidence in old.evidence}
             current_sources = {_source_key(evidence) for evidence in item.evidence}
             new_evidence = [
@@ -313,15 +338,26 @@ def compare_plans(
             ):
                 before, after = getattr(old, field), getattr(item, field)
                 if before != after:
+                    job_details_changed = True
                     display = _JOB_DETAIL_LABELS.get(field, {})
                     parts.append(
                         f"{label}“{display.get(before, before)}”→“{display.get(after, after)}”"
                     )
-            if item.supported_count != old.supported_count:
+            if not comparable:
+                # The previous version counted partials as full and chose citations differently.
+                parts.append("旧版把部分支持也计入支持数，两次的统计、档位和引用变化不直接比较")
+                new_evidence = []
+            elif item.supported_count != old.supported_count:
                 parts.append(f"有项目证据的要求 {old.supported_count}→{item.supported_count} 项")
-            if item.claimed_count != old.claimed_count:
+            if (
+                old.partial_count is not None
+                and item.partial_count is not None
+                and old.partial_count != item.partial_count
+            ):
+                parts.append(f"部分支持的要求 {old.partial_count}→{item.partial_count} 项")
+            if comparable and item.claimed_count != old.claimed_count:
                 parts.append(f"仅有简历声明的要求 {old.claimed_count}→{item.claimed_count} 项")
-            if item.priority != old.priority:
+            if comparable and item.priority != old.priority:
                 parts.append(
                     "推荐档位 "
                     f"{_PRIORITY_LABELS.get(old.priority, old.priority)}"
@@ -330,7 +366,7 @@ def compare_plans(
             if new_evidence:
                 parts.append(f"新增 {len(new_evidence)} 处可定位证据")
             removed_count = len(old_sources - current_sources)
-            if removed_count:
+            if comparable and removed_count:
                 parts.append(f"上轮 {removed_count} 处引用不再出现")
             if requirements_changed:
                 parts.append("岗位要求或权重已变化，不能把档位变化归因于补证")
@@ -344,9 +380,9 @@ def compare_plans(
             CareerPlanChange(
                 job_id=item.job_id,
                 job_title=item.job_title,
-                previous_supported_count=old.supported_count if old else None,
+                previous_supported_count=old.supported_count if comparable else None,
                 current_supported_count=item.supported_count,
-                previous_priority=old.priority if old else None,
+                previous_priority=old.priority if comparable else None,
                 current_priority=item.priority,
                 detail=detail,
                 materials_changed=materials_changed,
@@ -366,7 +402,9 @@ def compare_plans(
                 job_id=old.job_id,
                 job_title=old.job_title,
                 status="not_in_current",
-                previous_supported_count=old.supported_count,
+                previous_supported_count=(
+                    old.supported_count if old.partial_count is not None else None
+                ),
                 previous_priority=old.priority,
                 detail=(
                     "上轮重点岗位未出现在本轮候选列表；请核对岗位状态、筛选范围和材料版本。"
@@ -376,6 +414,38 @@ def compare_plans(
             )
         )
     return changes
+
+
+def _planning_requirements(job: JobRecommendationView) -> list[RecommendationRequirement]:
+    """Reserve space for every cited requirement within the five-item model input."""
+    by_id = {req.requirement_id: req for req in job.requirements if req.requirement_id}
+    if len(by_id) != sum(req.requirement_id is not None for req in job.requirements):
+        raise CareerPlanContractError("duplicate_requirement")
+    ids = [e.citation_id for e in job.evidence[:3] if e.citation_id]
+    if len(ids) != len(set(ids)):
+        raise CareerPlanContractError("duplicate_source_citation")
+    cited = set()
+    for source in job.evidence[:3]:
+        if source.requirement_id is None and not by_id and job.partial_count is None:
+            # Historical job-level citations have no trustworthy per-requirement link.
+            continue
+        req = by_id.get(source.requirement_id)
+        if (
+            not req
+            or req.skill.casefold() != source.skill.casefold()
+            or req.rule_verdict not in {"supported", "partial"}
+        ):
+            raise CareerPlanContractError("unbound_requirement_citation")
+        cited.add(req.requirement_id)
+    remaining = 5 - len(cited)
+    selected = []
+    for req in job.requirements:
+        if req.requirement_id not in cited:
+            if not remaining:
+                continue
+            remaining -= 1
+        selected.append(req)
+    return selected
 
 
 def validate_plan(
@@ -401,8 +471,10 @@ def validate_plan(
             "comparison", analysis.comparison, visible_code_facts(shortlist[0])
         )
     for item in analysis.advice:
+        job = by_id[item.job_id]
+        _planning_requirements(job)
         allowed_citations = {
-            evidence.citation_id for evidence in by_id[item.job_id].evidence if evidence.citation_id
+            evidence.citation_id for evidence in job.evidence[:3] if evidence.citation_id
         }
         if len(item.citation_ids) != len(set(item.citation_ids)):
             raise CareerPlanContractError("duplicate_citations")
@@ -428,17 +500,12 @@ def validate_plan(
                 if conflicts_with_visible_checks(text, facts):
                     raise VisibleCodeFactConflict("task_plan", text, facts)
             work = " ".join([item.task_plan.deliverable, *item.task_plan.steps])
-            job = by_id[item.job_id]
             uncited_gap_skills = {
                 requirement.skill
                 for requirement in job.requirements
                 if requirement.rule_verdict in {"gap", "claimed_only"}
                 and requirement.skill.strip()
                 and re.search(re.escape(requirement.skill), work, re.I)
-                and not any(
-                    evidence.skill.casefold() == requirement.skill.casefold()
-                    for evidence in job.evidence
-                )
             }
             if any(
                 career_runtime_plan_without_implementation(
@@ -485,6 +552,7 @@ def _planning_input(
                 "rulePriority": job.priority,
                 "visibleCodeFacts": visible_code_facts(job),
                 "supportedCount": job.supported_count,
+                "partialCount": job.partial_count,
                 "claimedCount": job.claimed_count,
                 "gaps": job.gaps,
                 "citationPolicy": {
@@ -494,17 +562,23 @@ def _planning_input(
                 },
                 "requirements": [
                     {
+                        "requirementId": (
+                            str(requirement.requirement_id) if requirement.requirement_id else None
+                        ),
                         "text": requirement.text[:160],
                         "skill": requirement.skill,
                         "weight": requirement.weight,
                         "required": requirement.is_required,
                         "ruleVerdict": requirement.rule_verdict,
                     }
-                    for requirement in job.requirements[:5]
+                    for requirement in _planning_requirements(job)
                 ],
                 "evidence": [
                     {
                         "citationId": evidence.citation_id,
+                        "requirementId": (
+                            str(evidence.requirement_id) if evidence.requirement_id else None
+                        ),
                         "skill": evidence.skill,
                         "file": evidence.file_path,
                         "lines": [evidence.line_start, evidence.line_end],
@@ -532,7 +606,9 @@ PLAN_PROMPT = (
     "不修改规则排序、分数或评级。每个岗位说明当前可见的证据、最大缺口和一项"
     "可提交且可核验的补证任务，任务须写出具体产物与验收方式。"
     "如果gaps为空，不得虚构其他岗位要求；可指出运行记录、本人贡献或更完整实现尚未核验。"
-    "对于ruleVerdict为gap或claimed_only且没有同技能可定位项目证据的要求，"
+    "按相同的requirementId把每条引用与要求对应起来，不按顺序或技能名猜测。"
+    "supportedCount只计算完整支持，partialCount表示部分支持。"
+    "对于ruleVerdict为gap或claimed_only的要求，即使同技能的另一条要求有证据，"
     "任务若包含运行日志或输出，应先要求具名实现或代码材料，再安排运行记录；不能只要结果。"
     "requirements是岗位原文要求；ruleVerdict为unsupported或not_evaluated表示规则暂不能判断，"
     "不能说申请者缺乏能力或没有材料，应说明需要人工核对并提出对应的补证产物。"
@@ -585,21 +661,58 @@ def parse_career_model_output(raw: dict) -> CareerPlanAnalysis:
     return CareerPlanAnalysis.model_validate({**raw, "advice": items})
 
 
+def _is_unsaved_async_plan(snapshot: dict, task_id: UUID) -> bool:
+    wrapper = snapshot.get("careerPlan")
+    # A missing sourcePlanId is ambiguous in old records. Only an explicit
+    # null in a self-linked async wrapper records a skipped save.
+    return (
+        snapshot.get("mode") == "async"
+        and snapshot.get("resultId") == str(task_id)
+        and isinstance(wrapper, dict)
+        and "sourcePlanId" in wrapper
+        and wrapper["sourcePlanId"] is None
+    )
+
+
+async def _read_plan_snapshot(
+    session: AsyncSession, user_id: UUID, plan_id: UUID | None,
+) -> dict | None:
+    # Read JSON as a column. PostgreSQL JSON path operators can reject old
+    # snapshots containing escaped null characters anywhere in the document.
+    query = select(AnalysisTask.input_snapshot).where(
+        AnalysisTask.created_by == user_id,
+        AnalysisTask.task_type == "career_plan",
+        AnalysisTask.status == TaskStatus.COMPLETED,
+    )
+    if plan_id is not None:
+        stored = await session.scalar(query.where(AnalysisTask.id == plan_id)) or {}
+        return stored.get("result")
+
+    history = query.add_columns(AnalysisTask.created_at, AnalysisTask.id).order_by(
+        AnalysisTask.created_at.desc(), AnalysisTask.id.desc(),
+    )
+    # Usually the newest row suffices. Use bounded keyset pages if it does not.
+    page_size = 1
+    page = history.limit(page_size)
+    while True:
+        rows = (await session.execute(page)).all()
+        for stored, _, task_id in rows:
+            snapshot = stored or {}
+            if not _is_unsaved_async_plan(snapshot, task_id):
+                return snapshot.get("result")
+        if len(rows) < page_size:
+            return None
+        _, created_at, task_id = rows[-1]
+        page_size = PLAN_HISTORY_PAGE_SIZE
+        page = history.where(
+            tuple_(AnalysisTask.created_at, AnalysisTask.id) < (created_at, task_id),
+        ).limit(page_size)
+
+
 async def latest_plan(
     session: AsyncSession, user: User, plan_id: UUID | None = None
 ) -> CareerPlanResult | None:
-    task = await session.scalar(
-        select(AnalysisTask)
-        .where(
-            AnalysisTask.created_by == user.id,
-            AnalysisTask.task_type == "career_plan",
-            AnalysisTask.status == TaskStatus.COMPLETED,
-            *((AnalysisTask.id == plan_id,) if plan_id is not None else ()),
-        )
-        .order_by(AnalysisTask.created_at.desc(), AnalysisTask.id.desc())
-        .limit(1)
-    )
-    snapshot = (task.input_snapshot or {}).get("result") if task else None
+    snapshot = await _read_plan_snapshot(session, user.id, plan_id)
     if not snapshot:
         return None
     invalid_saved_ai = False
@@ -707,16 +820,39 @@ async def create_career_plan(
                     failure(reason or "usage_budget")
                     skip_persistence = True
                 else:
+                    # The budget check locks the owner's user row. Release that
+                    # transaction before the network call so a slow model never
+                    # pins a pooled connection or the FOR KEY SHARE row lock.
+                    await session.commit()
                     stage = "model_request"
-                    async with (
-                        _model_semaphore(),
-                        asyncio.timeout(settings.ai_workflow_timeout_seconds),
-                    ):
-                        raw = await provider.generate_bounded_json(
-                            system=PLAN_PROMPT,
-                            data=_planning_input(shortlist, changes),
-                            max_tokens=1500,
-                        )
+                    interrupted: BaseException | None = None
+                    try:
+                        async with (
+                            _model_semaphore(),
+                            asyncio.timeout(settings.ai_workflow_timeout_seconds),
+                        ):
+                            raw = await provider.generate_bounded_json(
+                                system=PLAN_PROMPT,
+                                data=_planning_input(shortlist, changes),
+                                max_tokens=1500,
+                            )
+                    except BaseException as exc:  # CancelledError is not Exception
+                        if not isinstance(exc, Exception):
+                            interrupted = exc
+                        raise
+                    finally:
+                        if interrupted is not None:
+                            # The request was paid for before cancellation;
+                            # there is no later handler on this path.
+                            await record_interrupted_usage(
+                                created_by=user.id,
+                                task_type="career_plan",
+                                provider_name=provider.name,
+                                model=provider.model,
+                                usage=provider.combined_usage(),
+                                snapshot={"version": PLAN_VERSION},
+                                current_step="职业规划请求已取消",
+                            )
                     if provider.json_repair_count:
                         failure(
                             "model_output_truncated" if provider.last_finish_reason == "length"
@@ -855,3 +991,140 @@ async def create_career_plan(
         )
     await session.commit()
     return response
+
+
+async def create_career_plan_task(
+    session: AsyncSession,
+    request: CareerPlanRequest,
+    user: User,
+    *,
+    idempotency_key: str | None = None,
+) -> tuple[AnalysisTask, bool]:
+    """Persist a ``PENDING`` career-plan task and report whether it is new.
+
+    The synchronous ``POST /career-plans`` path is untouched; this producer only
+    queues work so a slow model never holds an HTTP request open. ``(user, key)``
+    maps to a deterministic task id, so replaying a request - even concurrently -
+    returns the row that already exists instead of buying a second model call.
+    """
+    if not request.external_ai_consent:
+        raise AppError("请先确认允许将必要证据片段发送给模型", code=4224, status_code=422)
+    task_id = career_plan_task_id(user.id, idempotency_key) if idempotency_key else None
+    if task_id is not None:
+        existing = await session.get(AnalysisTask, task_id)
+        if existing is not None:
+            if existing.created_by != user.id or existing.task_type != "career_plan":
+                raise AppError("幂等键已被其他任务占用", code=4095, status_code=409)
+            return existing, False
+    snapshot: dict = {
+        "version": PLAN_VERSION,
+        "mode": "async",
+        "externalAiConsent": request.external_ai_consent,
+        "request": request.model_dump(mode="json", by_alias=True),
+    }
+    if idempotency_key:
+        snapshot["idempotencyKey"] = idempotency_key
+    task = AnalysisTask(
+        task_type="career_plan",
+        created_by=user.id,
+        status=TaskStatus.PENDING,
+        progress=0,
+        current_step="等待生成职业规划",
+        input_snapshot=snapshot,
+        **({"id": task_id} if task_id is not None else {}),
+    )
+    session.add(task)
+    try:
+        await session.commit()
+    except IntegrityError:
+        # A concurrent replay with the same key inserted first; hand back its row.
+        await session.rollback()
+        if task_id is None:
+            raise
+        existing = await session.get(AnalysisTask, task_id)
+        if existing is None or existing.created_by != user.id:
+            raise
+        return existing, False
+    return task, True
+
+
+async def execute_career_plan_task(task_id: UUID) -> None:
+    """Claim and run one queued career plan, reporting the four contract stages.
+
+    ``create_career_plan`` performs rule matching and the model call in one pass,
+    so the three pre-call labels are emitted as the pipeline is entered (the
+    model label is deliberately shown *before* the long call so a waiting client
+    sees the stage it is actually waiting on), and "校验并保存" after it returns.
+    """
+    async with async_session_factory() as session:
+        token = await claim_task(session, task_id, step=CAREER_PLAN_STEP_MATERIALS)
+        if not token:
+            return
+        heartbeat = asyncio.create_task(heartbeat_task(task_id, token, async_session_factory))
+        try:
+            task = await session.get(AnalysisTask, task_id)
+            snapshot = dict(task.input_snapshot or {})
+            user = await session.get(User, task.created_by)
+            if not user or not user.is_active:
+                raise AppError("账号不可用", code=4032)
+            request = CareerPlanRequest.model_validate(snapshot.get("request") or {})
+            if not await update_task_progress(
+                session, task_id, token, progress=30, step=CAREER_PLAN_STEP_RULES
+            ):
+                return
+            if not await update_task_progress(
+                session, task_id, token, progress=65, step=CAREER_PLAN_STEP_MODEL
+            ):
+                return
+            result = await create_career_plan(session, request, user)
+            if not await update_task_progress(
+                session, task_id, token, progress=90, step=CAREER_PLAN_STEP_SAVE
+            ):
+                return
+            # create_career_plan commits its own rows; re-read ours before writing.
+            task = await session.get(AnalysisTask, task_id)
+            if task is None:
+                return
+            payload = result.model_dump(mode="json", by_alias=True)
+            # Preserve the saved wrapper's existing ID. For a skipped save,
+            # resultId alone links to the temporary candidate.
+            if result.plan_id is not None:
+                payload["planId"] = str(task_id)
+            task.input_snapshot = {
+                **(task.input_snapshot or {}),
+                "result": payload,
+                "resultId": str(task_id),
+                "careerPlan": {
+                    "aiStatus": result.ai_status,
+                    "recommendationCount": len(result.recommendations),
+                    "sourcePlanId": str(result.plan_id) if result.plan_id else None,
+                },
+            }
+            if await finish_task(session, task_id, token, step="职业规划已生成"):
+                await session.commit()
+            else:
+                await session.rollback()
+        except asyncio.CancelledError:
+            await session.rollback()
+            raise
+        except Exception as exc:
+            await session.rollback()
+            logger.exception("Career plan task failed: %s", task_id)
+            message = (
+                exc.message if isinstance(exc, AppError) else "职业规划生成失败，请稍后重试"
+            )
+            if await finish_task(
+                session,
+                task_id,
+                token,
+                status=TaskStatus.FAILED,
+                step="职业规划生成失败",
+                error_message=message,
+            ):
+                await session.commit()
+            else:
+                await session.rollback()
+        finally:
+            heartbeat.cancel()
+            with suppress(asyncio.CancelledError):
+                await heartbeat

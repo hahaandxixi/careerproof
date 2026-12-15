@@ -37,6 +37,9 @@ registerHooks({
     return nextResolve(specifier, context);
   },
   load(url, context, nextLoad) {
+    if (url.endsWith(".module.css")) {
+      return { format: "module", source: "export default new Proxy({}, { get: (_, name) => name })", shortCircuit: true };
+    }
     // JobDetailView 的材料选择器传递导入 demo/samples.json；Node ESM 需要 import attribute，
     // 这里短路成等价 JS 模块，保持组件源码不动。
     if (url.endsWith(".json")) {
@@ -55,12 +58,27 @@ registerHooks({
 const React = require("react");
 const { renderToStaticMarkup } = require("react-dom/server");
 const view = await import(pathToFileURL(path.join(SRC, "components/JobDetailView.tsx")).href);
-const { JobApplicationStatusNotice } = view;
+const { JobApplicationStatusNotice, JobRequirements } = view;
 assert.ok(typeof JobApplicationStatusNotice === "function", "JobDetailView 必须导出无状态通知组件 JobApplicationStatusNotice");
 
 function render(state, handlers = {}) {
   return renderToStaticMarkup(React.createElement(JobApplicationStatusNotice, { state, onRetry: handlers.onRetry ?? (() => {}), ...handlers }));
 }
+
+test("job requirements keep ordered source text and independently labelled facts", () => {
+  const requirements = [
+    { id: "first", rawText: "Use SQL to check orders", skillName: "SQL", weight: 4, isRequired: true, sourceQuote: "Check the original order extract" },
+    { id: "second", rawText: "Review tests", skillName: "pytest", weight: 2, isRequired: false, sourceQuote: " Review tests " },
+  ];
+  const html = renderToStaticMarkup(React.createElement(JobRequirements, { requirements }));
+  assert.ok(html.indexOf("1. Use SQL") < html.indexOf("2. Review tests"));
+  assert.equal((html.match(/岗位原文/g) ?? []).length, 1);
+  assert.match(html, /Check the original order extract/);
+  assert.match(html, /<table[^>]*aria-labelledby="job-requirements-title"/);
+  assert.match(html, /<th scope="col">技能<\/th><th scope="col">重要程度<\/th><th scope="col">要求类型<\/th>/);
+  assert.match(html, /<th scope="row"><p>1\. Use SQL.*<\/th><td>SQL<\/td><td>4 \/ 5<\/td><td>必要要求<\/td>/);
+  assert.match(html, /<th scope="row"><p>2\. Review tests.*<\/th><td>pytest<\/td><td>2 \/ 5<\/td><td>加分项<\/td>/);
+});
 
 test("loading：显式读取中，不给结论、无链接", () => {
   const html = render({ kind: "loading" });
@@ -89,6 +107,7 @@ test("withdrawn：呈现为撤回史而非进行中投递，可看记录，不�
   assert.ok(html.includes("已撤回授权"), html);
   assert.ok(!html.includes("当前没有进行中的"));
   assert.match(html, /这里只说明该条撤回记录/);
+  assert.match(html, /其他投递可在求职工作台查看/);
   assert.ok(html.includes('href="/applications#application-app-w"'), html);
   assert.ok(!html.includes("进行中的投递："), "不得把撤回史框成进行中的投递");
   assert.ok(!html.includes("<button"), "不得出现自动重投或撤回按钮");

@@ -6,12 +6,14 @@ import { useEffect, useState } from "react";
 import { useAuth } from "@/components/AuthProvider";
 import { api, errorMessage } from "@/lib/api/client";
 
-import { authEntry, checkedReturnPath, safeReturnPath } from "@/lib/auth-return";
+import { authEntry, checkedReturnPath, registrationDefaultRole, roleReturnPath, safeReturnPath } from "@/lib/auth-return";
 
 export default function LoginPage() {
   const router = useRouter();
   const [returnTo, setReturnTo] = useState<string | null>(null);
   useEffect(() => { setReturnTo(safeReturnPath(new URLSearchParams(window.location.search).get("next"))); }, []);
+  const enterpriseEntry = registrationDefaultRole(returnTo) === "enterprise";
+  const applicantEntry = returnTo && roleReturnPath(returnTo, "enterprise") !== returnTo;
   const { login } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -33,19 +35,24 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="mx-auto max-w-md">
-      <div className="workspace-sheet p-5 sm:p-7">
-        <div className="mb-6">
+    <div className="centered-page">
+      <div className="page-card">
+        <div className="page-card-header">
           <h1 className="page-title">登录</h1>
           <div className="mt-2 space-y-1 text-sm leading-6 text-slate-600">
-            <p><strong className="font-medium">求职者端</strong> · 整理材料、分析岗位、练习面试和授权投递</p>
-            <p><strong className="font-medium">企业端</strong> · 发布岗位、核对授权报告、对照候选人和回复</p>
+            {!enterpriseEntry && <p><strong className="font-medium">求职者端</strong> · 整理材料、分析岗位、练习面试和授权投递</p>}
+            {!applicantEntry && <p><strong className="font-medium">企业端</strong> · 发布岗位、核对授权报告、对照候选人和回复</p>}
           </div>
         </div>
 
-        <Link href="/demo" className="mb-5 block rounded-lg border border-brand-line bg-brand-surface p-3 text-sm text-brand-ink">材料库 →</Link>
-        {returnTo && <p className="mb-4 rounded-lg bg-slate-50 p-3 text-sm text-slate-600">登录后返回刚才的页面；仅继续你有权访问的内容。</p>}
-        <form onSubmit={onSubmit} className="space-y-4">
+        {returnTo && <p className="mb-4 rounded-lg bg-slate-50 p-3 text-sm text-slate-600">
+          {enterpriseEntry
+            ? "请登录企业账号，返回刚才的岗位页面。只能查看本企业获授权的投递。"
+            : applicantEntry
+              ? "请登录求职者账号，返回刚才的页面。仅能查看自己有权访问的内容。"
+              : "登录后返回刚才的页面。仅能查看自己有权访问的内容。"}
+        </p>}
+        <form onSubmit={onSubmit} className="centered-form">
           <label className="block">
             <span className="text-sm font-medium text-slate-700">账号（邮箱）</span>
             <input
@@ -54,7 +61,7 @@ export default function LoginPage() {
               required
               value={email}
               onChange={(event) => setEmail(event.target.value)}
-              className="field mt-1"
+              className="field"
               placeholder="请输入邮箱账号"
             />
           </label>
@@ -67,7 +74,7 @@ export default function LoginPage() {
               required
               value={password}
               onChange={(event) => setPassword(event.target.value)}
-              className="field mt-1"
+              className="field"
               placeholder="请输入密码"
             />
           </label>

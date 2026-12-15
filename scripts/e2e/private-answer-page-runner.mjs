@@ -22,7 +22,7 @@ import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { parseCredentialDocument } from "./runner-input.mjs";
+import { parseCredentialDocument, prepareEvidenceRecord, redactSecrets } from "./runner-input.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const CHROME = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
@@ -74,19 +74,13 @@ let stepCounter = 0;
 let exitCode = 0;
 
 const SCRUB = [];
-function scrub(text) {
-  let value = String(text);
-  for (const secret of SCRUB) if (secret) value = value.split(secret).join("<redacted>");
-  return value;
-}
 function record(step) {
   stepCounter += 1;
-  const entry = { n: stepCounter, at: new Date().toISOString(), ...step };
-  if (entry.detail !== undefined) entry.detail = scrub(entry.detail);
+  const { entry, line } = prepareEvidenceRecord(step, stepCounter, SCRUB, new Date().toISOString());
   results.steps.push(entry);
   if (entry.status === "fail") exitCode = exitCode === 0 ? 1 : exitCode;
   if (entry.status === "blocked") exitCode = exitCode === 0 ? 2 : exitCode;
-  console.log(`[${entry.n}] ${step.status ?? "info"} ${step.name}${entry.detail ? " :: " + entry.detail : ""}`);
+  console.log(line);
   persist();
   return entry;
 }
@@ -107,7 +101,7 @@ function saveJson(name, data) {
   return file;
 }
 function scrubDeep(value) {
-  if (typeof value === "string") return scrub(value);
+  if (typeof value === "string") return redactSecrets(value, SCRUB);
   if (Array.isArray(value)) return value.map(scrubDeep);
   if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, scrubDeep(v)]));
   return value;
@@ -168,7 +162,7 @@ async function preflight() {
   const feHealth = await fetch(`${FRONTEND}/login`, { redirect: "manual" }).then(r => r.status).catch(() => null);
   record({ name: "frontend-health", status: feHealth === 200 ? "pass" : "blocked", detail: `GET /login -> ${feHealth}` });
   const beHealth = await fetch(`${API}/health`).then(async r => ({ status: r.status, body: (await r.text()).slice(0, 200) })).catch(e => ({ status: null, body: String(e.message).slice(0, 120) }));
-  record({ name: "backend-health", status: beHealth.status === 200 ? "pass" : "blocked", detail: `GET /api/v1/health -> ${beHealth.status} ${scrub(beHealth.body)}` });
+  record({ name: "backend-health", status: beHealth.status === 200 ? "pass" : "blocked", detail: `GET /api/v1/health -> ${beHealth.status} ${redactSecrets(beHealth.body, SCRUB)}` });
   if (feHealth !== 200 || beHealth.status !== 200) throw new Error("preflight: services not healthy");
 
   const owners = await portOwners([3001, 8001]);
@@ -441,7 +435,7 @@ class Tab {
         const entry = pendingBodies.get(p.requestId);
         if (entry && entry.status !== null && entry.responseBody === null) {
           this.send("Network.getResponseBody", { requestId: p.requestId })
-            .then(body => { entry.responseBody = body ? Buffer.from(body.base64 ? body.body : body.body, body.base64 ? "base64" : "utf8").toString("utf8") : null; })
+            .then(body => { entry.responseBody = body ? Buffer.from(body.body, body.base64 ? "base64" : "utf8").toString("utf8") : null; })
             .catch(() => { entry.responseBody = "(unavailable)"; });
         }
       } else if (msg.method === "Fetch.requestPaused") {

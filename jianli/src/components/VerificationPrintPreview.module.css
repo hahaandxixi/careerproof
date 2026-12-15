@@ -1,0 +1,104 @@
+.preview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(14rem, 27%);
+  gap: clamp(20px, 2.4vw, 36px);
+  align-items: start;
+  padding: clamp(16px, 2vw, 32px);
+  background: var(--bg-paper);
+  color: var(--ink-primary);
+  overflow-wrap: anywhere;
+}
+
+.paper {
+  max-height: min(78vh, 840px);
+  overflow: auto;
+  scrollbar-gutter: stable;
+  background: var(--bg-surface);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--ink-nav) 10%, transparent), 0 8px 22px color-mix(in srgb, var(--ink-nav) 4%, transparent);
+  padding: clamp(20px, 3vw, 48px);
+}
+
+.paper:focus-visible {
+  outline: 2px solid var(--header-bg);
+  outline-offset: 3px;
+}
+
+.paper :global(.verification-print-sheet) {
+  display: block;
+  max-width: 180mm;
+  margin-inline: auto;
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.paper h1,
+.scope h2 {
+  margin: 0;
+  font: 700 28px/1.3 var(--font-display);
+  color: var(--header-bg);
+}
+
+.paper dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 16px;
+  margin-block: 16px 20px;
+}
+
+.paper dt,
+.paper ul,
+.scope dd {
+  color: var(--ink-muted);
+}
+
+.paper ol > li {
+  padding-block: 14px;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.paper h2 {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.paper h2 span {
+  margin-right: 2mm;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.paper ul > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 34%) max-content;
+  align-items: start;
+  gap: 2mm;
+  margin-top: 1mm;
+}
+
+.paper :global(.verification-print-lines) {
+  justify-self: end;
+  border: 1px solid var(--border-hairline);
+  border-radius: 2px;
+  padding-inline: 1mm;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.scope {
+  padding-block: 12px;
+  font-size: 15px;
+  line-height: 1.65;
+}
+
+.scope p { margin-top: 8px; }
+.scope dt { margin-block: 18px 4px; font-weight: 600; }
+.scope dl { margin-bottom: 24px; }
+.scope button { width: 100%; }
+
+@media screen and (max-width: 900px) {
+  .preview { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media print {
+  .preview { display: none; }
+}

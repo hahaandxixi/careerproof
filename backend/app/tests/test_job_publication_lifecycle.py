@@ -1,0 +1,217 @@
+"""Fresh discovery and immutable history across job status changes, via ASGI only."""
+
+import asyncio
+from uuid import UUID
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+
+from app.models.recruitment import Job
+from app.repositories.jobs import JobRepository
+from app.services import project_exploration, recommendations
+from app.tests.test_jobs_api import job_payload, organization, register
+from app.tests.test_real_matching import match_report, upload_materials
+
+JOBS = "/api/v1/jobs"
+RECOMMEND = "/api/v1/job-recommendations"
+PREVIEW = "/api/v1/project-job-previews"
+PYTHON = [{"rawText": "具备Python相关实践材料", "skillName": "Python"}]
+
+
+def _data(response, status=200):
+    assert response.status_code == status, response.text
+    return response.json()["data"]
+
+
+async def _create(owner, org, title, status="published"):
+    payload = job_payload(org, title=title, status=status, requirements=PYTHON)
+    return _data(await owner.post(JOBS, json=payload), 201)
+
+
+async def _status(owner, job_id, status):
+    updated = _data(await owner.patch(f"{JOBS}/{job_id}", json={"status": status}))
+    assert (updated["id"], updated["status"]) == (job_id, status)
+    return updated
+
+
+def _application(report):
+    return {
+        "reportId": report["id"], "shareConsent": True,
+        "expectedReviewRevision": report["reviewRevision"],
+    }
+
+
+async def _visible(client, job, materials, published):
+    expected = [job["id"]] if published else []
+    page = _data(await client.get(JOBS, params={"pageSize": 1, "page": 5}))
+    assert (page["total"], page["page"]) == (len(expected), 1)
+    assert [item["id"] for item in page["items"]] == expected
+    for path, payload in (
+        (RECOMMEND, materials),
+        (PREVIEW, {"projectVersionIds": materials["projectVersionIds"]}),
+    ):
+        data = _data(await client.post(path, json=payload))
+        assert [row["jobId"] for row in data["recommendations"]] == expected
+        if published:
+            evidence = data["recommendations"][0]["evidence"][0]
+            assert evidence["projectVersionId"] == materials["projectVersionIds"][0]
+            assert evidence["requirementId"] == job["requirements"][0]["id"]
+        else:
+            assert data["primaryDirection"] is None
+        if path == PREVIEW:
+            assert data["scannedCount"] == data["candidateCount"] == data["resultCount"]
+            assert data["resultCount"] == len(expected)
+
+
+async def test_two_students_publish_pause_keep_history_and_reopen(matching_db):
+    app, _ = matching_db
+    transport = ASGITransport(app=app)
+    async with (
+        AsyncClient(transport=transport, base_url="http://test") as owner,
+        AsyncClient(transport=transport, base_url="http://test") as first,
+        AsyncClient(transport=transport, base_url="http://test") as second,
+    ):
+        await register(owner, "poster@example.com")
+        await register(first, "first@example.com", "student")
+        await register(second, "second@example.com", "student")
+        job = await _create(owner, await organization(owner), "数据开发实习生", "draft")
+        path = f"{JOBS}/{job['id']}"
+        resume, _, version = await upload_materials(second)
+        materials = {
+            "resumeVersionId": resume["versionId"], "projectVersionIds": [version["versionId"]],
+        }
+        await _visible(second, job, materials, False)
+        assert (await first.get(path)).status_code == 404
+        await _status(owner, job["id"], "published")
+        await _visible(second, job, materials, True)
+        assert _data(await second.get(path))["requirements"] == job["requirements"]
+        first_resume, _, first_version = await upload_materials(first)
+        original = await match_report(first, job, first_resume, first_version)
+        pending = await match_report(second, job, resume, version)
+        applications = "/api/v1/applications"
+        accepted = _data(await first.post(applications, json=_application(original)), 201)
+        receipt = f"{applications}/{accepted['id']}"
+        opened = _data(await owner.post(receipt + "/view"))
+        assert opened["report"]["id"] == original["id"]
+
+        await _status(owner, job["id"], "closed")
+        await _visible(second, job, materials, False)
+        assert _data(await owner.get(path))["status"] == "closed"
+        hidden = await second.get(path)
+        assert (hidden.status_code, hidden.json()["code"]) == (404, 4040)
+        blocked = await second.post("/api/v1/matches", json={**materials, "jobId": job["id"]})
+        assert (blocked.status_code, blocked.json()["code"]) == (404, 4040)
+        scoped = {**_application(pending), "sharedMaterialIds": materials["projectVersionIds"]}
+        attempts = ((applications, _application(pending)), (applications + "/scoped", scoped))
+        for url, payload in attempts:
+            refused = await second.post(url, json=payload)
+            assert (refused.status_code, refused.json()["code"]) == (409, 4098)
+        assert not _data(await second.get(applications + "/mine"))["items"]
+        for student, saved in ((first, original), (second, pending)):
+            private = f"/api/v1/match-reports/{saved['id']}?scope=product"
+            assert _data(await student.get(private)) == saved
+        assert (await second.get(receipt)).status_code == 404
+        assert (await second.get(f"/api/v1/match-reports/{original['id']}")).status_code == 404
+        assert _data(await first.get(receipt))["jobAcceptingApplications"] is False
+        assert _data(await owner.post(receipt + "/view")) == {
+            **opened, "jobAcceptingApplications": False,
+        }
+        existing = _data(await owner.get(path + "/applications"))
+        assert existing["total"] == 1 and existing["items"][0]["id"] == accepted["id"]
+        assert existing["items"][0]["jobAcceptingApplications"] is False
+
+        reopened = await _status(owner, job["id"], "published")
+        assert reopened["requirements"] == job["requirements"]
+        await _visible(second, job, materials, True)
+        assert _data(await first.get(receipt))["jobAcceptingApplications"] is True
+        assert _data(await owner.post(receipt + "/view")) == opened
+        new = _data(await second.post(applications + "/scoped", json=scoped), 201)
+        assert new["id"] != accepted["id"] and new["reportId"] == pending["id"]
+        assert new["jobAcceptingApplications"] and new["partialShare"]
+        candidates = _data(await owner.get(path + "/applications"))
+        assert candidates["total"] == 2
+        assert {row["id"] for row in candidates["items"]} == {accepted["id"], new["id"]}
+
+
+@pytest.mark.parametrize("path", [RECOMMEND, PREVIEW])
+@pytest.mark.parametrize("with_backup", [False, True])
+async def test_pause_during_analysis_filters_before_limiting_and_counting(
+    matching_db, monkeypatch, path, with_backup,
+):
+    app, _ = matching_db
+    transport = ASGITransport(app=app)
+    async with (
+        AsyncClient(transport=transport, base_url="http://test") as owner,
+        AsyncClient(transport=transport, base_url="http://test") as student,
+    ):
+        await register(owner, "owner@example.com")
+        await register(student, "student@example.com", "student")
+        org = await organization(owner)
+        resume, _, version = await upload_materials(student)
+        backup = await _create(owner, org, "业务数据助理") if with_backup else None
+        job = await _create(owner, org, "数据分析实习生")
+        payload = {"projectVersionIds": [version["versionId"]]}
+        if path == RECOMMEND:
+            payload.update(resumeVersionId=resume["versionId"], limit=1)
+        module = recommendations if path == RECOMMEND else project_exploration
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def close_during_scan(function, *args):
+            # Run the actual offline analyzer and commit the pause through a second
+            # HTTP session before delivering its now-stale result to the caller.
+            assert function is module.analyze_recommendation_materials
+            result = function(*args)
+            entered.set()
+            await release.wait()
+            return result
+
+        monkeypatch.setattr(module, "run_isolated", close_during_scan)
+        pending = asyncio.create_task(student.post(path, json=payload))
+        try:
+            await asyncio.wait_for(entered.wait(), 5)
+            await asyncio.wait_for(_status(owner, job["id"], "closed"), 5)
+        finally:
+            release.set()
+        data = _data(await asyncio.wait_for(pending, 10))
+        expected = [backup["id"]] if backup else []
+        assert [entry["jobId"] for entry in data["recommendations"]] == expected
+        assert data["primaryDirection"] == (backup["category"] if backup else None)
+        assert job["title"] not in data["summary"]
+        if not expected:
+            assert "变动" in data["summary"]
+        elif path == RECOMMEND:
+            assert "检索 1 个已发布岗位" in data["summary"]
+        assert data["skippedProjectCount"] == 0
+        assert version["versionId"] in {material["id"] for material in data["materials"]}
+        if path == PREVIEW:
+            for key in ("scannedCount", "candidateCount", "resultCount"):
+                assert data[key] == len(expected)
+        listing = _data(await student.get(JOBS, params={"page": 2, "pageSize": 1}))
+        assert (listing["total"], listing["page"]) == (len(expected), 1)
+        assert [row["id"] for row in listing["items"]] == expected
+
+
+async def test_recommendation_recheck_keeps_only_unchanged_visible_versions(jobs_db):
+    app, factory = jobs_db
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as owner:
+        await register(owner, "editor@example.com")
+        org = await organization(owner)
+        unchanged = await _create(owner, org, "业务统计")
+        edited = await _create(owner, org, "指标分析")
+        hidden = await _create(owner, org, "数据清洗")
+        async with factory() as reader:
+            repository = JobRepository(reader)
+            assert await repository.current_recommendation_ids([]) == set()
+            scanned = await repository.recommendation_candidates(100)
+            assert len(scanned) == 3
+            _data(await owner.patch(f"{JOBS}/{edited['id']}", json={"title": "数据分析"}))
+            async with factory() as writer:
+                job = await writer.get(Job, UUID(hidden["id"]))
+                # Curation may change visibility independently of the job version.
+                job.discovery_visible = False
+                await writer.commit()
+            current = await repository.current_recommendation_ids(scanned)
+            assert current == {UUID(unchanged["id"])}
+        async with factory() as fresh:
+            available = await JobRepository(fresh).recommendation_candidates(100)
+            assert {job.title for job in available} == {"数据分析", "业务统计"}

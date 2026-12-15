@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, String, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Index, String, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -12,6 +12,8 @@ from app.models.enums import MembershipRole, UserRole
 
 
 class User(Base, UUIDPrimaryKeyMixin, TimestampMixin, VersionMixin):
+    """For users, version is the generation shared by all account sessions."""
+
     __tablename__ = "users"
 
     email: Mapped[str] = mapped_column(String(320), unique=True, index=True)
@@ -57,3 +59,25 @@ class EnterpriseMembership(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     role: Mapped[MembershipRole] = mapped_column(Enum(MembershipRole, name="membership_role"))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class HrInvitation(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    __tablename__ = "hr_invitations"
+    __table_args__ = (
+        Index(
+            "uq_hr_invitation_pending",
+            "enterprise_id",
+            "user_id",
+            unique=True,
+            sqlite_where=text("status = 'pending'"),
+            postgresql_where=text("status = 'pending'"),
+        ),
+    )
+
+    enterprise_id: Mapped[UUID] = mapped_column(
+        ForeignKey("enterprises.id", ondelete="CASCADE"), index=True
+    )
+    inviter_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    status: Mapped[str] = mapped_column(String(16), default="pending")
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

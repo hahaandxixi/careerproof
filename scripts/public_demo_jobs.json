@@ -1,0 +1,86 @@
+[
+  {
+    "title": "【体验岗位】Python 后端开发实习生",
+    "companyName": "体验岗位测试组织",
+    "enterpriseId": null,
+    "status": "published",
+    "category": "software",
+    "city": "不限",
+    "employmentType": "internship",
+    "description": "仅供功能测试，不开展真实招聘，请勿提交真实简历。请只使用示例材料库中的虚构简历和项目，不要上传个人信息或非公开代码。\n\n本练习面向初学 Python Web 开发的求职者。请选用示例材料库 CP01「任务管理 API」，从课程列表接口、数据库查询和健康检查用例出发，说明一次请求如何得到响应，并核对哪些功能已有源码支持。\n\n可以进一步设计课程缓存，说明缓存键和过期时间。请区分设计方案、已实现的代码与实际运行结果，不需要连接真实服务。岗位类型仅用于筛选体验。",
+    "requirements": [
+      {
+        "rawText": "用 Python 定义课程数据结构，说明课程编号和标题的类型，以及函数返回的数据格式。",
+        "skillName": "Python",
+        "weight": 5,
+        "isRequired": true
+      },
+      {
+        "rawText": "用 FastAPI 定义课程列表和健康检查接口，说明请求路径、响应模型与返回内容。",
+        "skillName": "FastAPI",
+        "weight": 5,
+        "isRequired": true
+      },
+      {
+        "rawText": "使用 PostgreSQL 按课程编号查询记录，通过参数绑定传入编号，说明查询未命中时如何处理。",
+        "skillName": "PostgreSQL",
+        "weight": 4,
+        "isRequired": true
+      },
+      {
+        "rawText": "编写 pytest 用例检查健康接口的状态码和响应内容，说明断言可以验证哪些行为。",
+        "skillName": "pytest",
+        "weight": 3,
+        "isRequired": true
+      },
+      {
+        "rawText": "使用 Redis 读写课程缓存，为缓存键设置过期时间，并说明缓存未命中时的处理方式。",
+        "skillName": "Redis",
+        "weight": 2,
+        "isRequired": false
+      }
+    ]
+  },
+  {
+    "title": "【体验岗位】数据分析师（活动漏斗分析）",
+    "companyName": "体验岗位测试组织",
+    "enterpriseId": null,
+    "status": "published",
+    "category": "data_analysis",
+    "city": "不限",
+    "employmentType": "campus",
+    "description": "仅供功能测试，不开展真实招聘，请勿提交真实简历。请只使用示例材料库中的虚构简历和项目，不要上传个人信息或真实业务数据。\n\n本练习面向希望从事数据分析的求职者。请选用示例材料库 CP04「活动漏斗分析」，比较不同活动从曝光到点击的表现。先核对重复行和缺失值，再说明如何按活动汇总数据并计算点击率。\n\n请说明哪些活动可以比较，哪些活动因数据不足需要暂缓判断。若提供图表，请标明指标口径和样本范围。仅凭观察数据不能确定活动效果差异的原因。岗位类型仅用于筛选体验。",
+    "requirements": [
+      {
+        "rawText": "识别活动数据中的重复记录和缺失曝光量，说明去重依据并保留异常记录以便复核。",
+        "skillName": "数据清洗",
+        "weight": 5,
+        "isRequired": true
+      },
+      {
+        "rawText": "用 SQL 按活动分组汇总曝光量与点击量，计算点击率并处理分母为零的情况。",
+        "skillName": "SQL",
+        "weight": 5,
+        "isRequired": true
+      },
+      {
+        "rawText": "明确点击率的分子、分母和统计范围，比较各活动的观测值，指出样本不足对结论的影响。",
+        "skillName": "统计分析",
+        "weight": 4,
+        "isRequired": true
+      },
+      {
+        "rawText": "用 Python 读取 CSV，转换数值字段，分别输出活动点击率与缺少曝光量的活动清单。",
+        "skillName": "Python",
+        "weight": 3,
+        "isRequired": false
+      },
+      {
+        "rawText": "用图表对比各活动的点击率，标明曝光量与指标单位，区分缺失数据和真实零值。",
+        "skillName": "数据可视化",
+        "weight": 2,
+        "isRequired": false
+      }
+    ]
+  }
+]

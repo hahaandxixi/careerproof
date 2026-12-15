@@ -5,13 +5,71 @@ param(
     [switch]$SkipBuild,
     [switch]$Rebuild,
     [switch]$BuildOnly,
-    [switch]$CheckOnly
+    [switch]$CheckOnly,
+    [switch]$DatabaseOnly,
+    [switch]$WithDemo,
+    [switch]$NoDemo,
+    [switch]$Reseed
 )
 $ErrorActionPreference = 'Stop'
 $projectRoot = $PSScriptRoot
 $backendRoot = Join-Path $projectRoot 'backend'
 . (Join-Path $projectRoot 'scripts\local-runtime.ps1')
+if ($DatabaseOnly) {
+    if ($CheckOnly -or $BuildOnly -or $Rebuild -or $SkipBuild -or $WithDemo -or $NoDemo -or $Reseed) {
+        throw 'Use -DatabaseOnly by itself. It does not run builds, migrations or seed data.'
+    }
+    $stateRoot = Join-Path $backendRoot '.tmp\local-run'
+    New-Item -ItemType Directory -Path $stateRoot -Force | Out-Null
+    $lock = [System.IO.File]::Open((Join-Path $stateRoot 'launcher.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+    try {
+        $pipes = @('npipe:////./pipe/docker_engine', 'npipe:////./pipe/dockerDesktopLinuxEngine')
+        if ($env:DOCKER_HOST -and $env:DOCKER_HOST -notin $pipes) { throw 'Expected a local Docker pipe.' }
+        $pipe = & docker context inspect --format '{{.Endpoints.docker.Host}}'
+        if ($LASTEXITCODE -ne 0 -or $pipe -notin $pipes) { throw 'Expected a local Docker context.' }
+        $ids = @(& docker --host $pipe compose --project-directory $backendRoot ps -a -q postgres)
+        if ($LASTEXITCODE -ne 0 -or $ids.Count -ne 1 -or $ids[0] -notmatch '^[0-9a-f]{64}$') {
+            throw 'Expected one existing PostgreSQL container. No container was created.'
+        }
+        $id = $ids[0]
+        $state = & docker --host $pipe inspect --format '{{.Name}}|{{.State.Status}}' $id
+        if ($LASTEXITCODE -ne 0 -or $state -notmatch '^/backend-postgres-1\|(running|created|exited)$') {
+            throw 'Unexpected PostgreSQL container name or state.'
+        }
+        if ($state -ne '/backend-postgres-1|running') {
+            & docker --host $pipe start $id | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'Could not start the existing PostgreSQL container.' }
+        }
+        $deadline = (Get-Date).AddSeconds(30)
+        do {
+            & docker --host $pipe exec $id pg_isready -q -U careerproof -d careerproof
+            if ($LASTEXITCODE -eq 0) {
+                Write-Output 'Existing PostgreSQL ready. No application startup, migrations or seeding.'
+                return
+            }
+            Start-Sleep -Milliseconds 500
+        } while ((Get-Date) -lt $deadline)
+        throw 'Timed out waiting for PostgreSQL.'
+    } finally { $lock.Dispose() }
+}
 if ($SkipBuild -and $Rebuild) { throw 'Choose -SkipBuild or -Rebuild, not both.' }
+if ($Reseed) { $WithDemo = $true }
+if ($WithDemo -and $NoDemo) { throw 'Choose -WithDemo or -NoDemo, not both.' }
+if ($WithDemo -and $BuildOnly) { throw '-WithDemo requires running services.' }
+$envPath = Join-Path $backendRoot '.env'
+foreach ($target in @($envPath, (Join-Path $projectRoot 'jianli\.env.local'))) {
+    if (!(Test-Path -LiteralPath $target -PathType Leaf)) {
+        $template = [System.IO.Path]::Combine((Split-Path -Parent $target), '.env.example')
+        try { [System.IO.File]::Copy($template, $target, $false) }
+        catch [System.IO.IOException] {
+            if (!(Test-Path -LiteralPath $target -PathType Leaf)) { throw }
+        }
+    }
+}
+$appEnv = Get-EffectiveLocalEnvValue $envPath 'APP_ENV'
+if ($WithDemo -and $appEnv -cne 'development') {
+    throw 'Demo accounts may only be seeded with effective APP_ENV=development.'
+}
 $nodeCommand = Get-Command $NodePath -ErrorAction Stop
 $nodeExecutable = $nodeCommand.Source
 if (!$nodeExecutable) { throw 'NodePath must resolve to a Node executable.' }
@@ -88,24 +146,22 @@ if ($CheckOnly) {
     Write-Output 'Runtime/source preflight passed; no services, migrations, builds or model calls started.'
     return
 }
+if (!$BuildOnly -and !$WithDemo -and !$NoDemo -and $appEnv -ceq 'development' -and ![Console]::IsInputRedirected) {
+    $WithDemo = (Read-Host 'Load saved demo data and sample materials? [y/N]') -match '^(y|yes)$'
+}
 $cacheScript = Join-Path $projectRoot 'scripts\local-build-cache.mjs'
 $buildStamp = Join-Path $stateRoot 'frontend-build.json'
 $buildState = & $nodeExecutable $cacheScript inspect $frontendRoot $buildStamp | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0) { throw 'Could not fingerprint the production build.' }
 if ($SkipBuild -and !$buildState.reusable) { throw 'No verified current production build. Run without -SkipBuild.' }
-$envPath = Join-Path $backendRoot '.env'
-if (!$BuildOnly -and !(Test-Path -LiteralPath $envPath)) { throw 'Create backend/.env from .env.example first.' }
-$externalEnabled = Get-LocalEnvValue $envPath 'AI_EXTERNAL_ENABLED'
-$provider = Get-LocalEnvValue $envPath 'AI_PROVIDER'
-$apiKey = Get-LocalEnvValue $envPath 'DEEPSEEK_API_KEY'
-if (!$BuildOnly -and ($externalEnabled -ne 'true' -or $provider -ne 'deepseek' -or [string]::IsNullOrWhiteSpace($apiKey))) {
-    throw 'Local product startup requires DeepSeek in backend/.env. Rules are automatic fallback, not a selectable mode.'
-}
-function Show-LocalReady {
+function Show-LocalReady($manifest) {
+    if ($WithDemo) {
+        & (Join-Path $projectRoot 'Start-Demo.ps1') -PythonPath $pythonPath -RunCreatedAt $manifest.createdAt -Reseed:$Reseed
+    } else {
+        Write-Output 'Saved reports and local rules work without an API key. Preview reports at http://127.0.0.1:3000/demo/enterprise-scenario.'
+        Write-Output 'For new AI reports, configure DEEPSEEK_API_KEY and AI_EXTERNAL_ENABLED=true in backend/.env.'
+    }
     Write-Output 'CareerProof is ready at http://127.0.0.1:3000'
-    $appEnv = Get-LocalEnvValue $envPath 'APP_ENV'
-    if ([string]::IsNullOrWhiteSpace($appEnv)) { $appEnv = 'not declared' }
-    Write-Output "Mode: normal local (APP_ENV=$appEnv). This entry creates or resets no accounts."
     Write-Output 'Data environment: PostgreSQL selected by backend/.env; 3001 isolated test accounts and data are separate.'
     Write-Output 'Accounts: use your registered account, or register at http://127.0.0.1:3000/register.'
     $credentialsPath = Join-Path $backendRoot '.tmp\demo-credentials.json'
@@ -135,7 +191,7 @@ try {
             Wait-LocalService 'http://127.0.0.1:8000/api/v1/health' 8000 $existing.processes[0]
             Wait-LocalService 'http://127.0.0.1:3000' 3000 $existing.processes[1]
             Write-Output 'Existing owned CareerProof services are healthy; reused without migration or rebuild.'
-            Show-LocalReady
+            Show-LocalReady $existing
             return
         }
         Remove-Item -LiteralPath $statePath -Force
@@ -176,7 +232,7 @@ try {
     $owned += @{ Id = $frontendProcess.Id; Started = $frontendProcess.StartTime.ToUniversalTime().ToString('o'); Needle = $nextPath; Invocation = $nextPath }
     $manifest.processes = @($owned); Save-LocalRunManifest $statePath $manifest
     Wait-LocalService 'http://127.0.0.1:3000' 3000 $owned[1]
-    Show-LocalReady
+    Show-LocalReady $manifest
 } catch {
     $originalError = $_
     if ($launchLock) { $launchLock.Dispose(); $launchLock = $null }

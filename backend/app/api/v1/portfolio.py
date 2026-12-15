@@ -36,7 +36,7 @@ from app.services.portfolio import (
     execute_resume_parse_task,
 )
 from app.services.retrieval import search_owned_chunks
-from app.services.task_runner import FastAPIBackgroundTaskRunner
+from app.services.task_runner import FastAPIBackgroundTaskRunner, TaskSubmissionService
 
 router = APIRouter()
 resume_upload_form = authenticated_upload(ResumeUploadForm, lambda: RESUME_MAX_BYTES)
@@ -155,7 +155,7 @@ async def upload_resume(
         current_user=current_user,
         request_id=form.request_id,
     )
-    FastAPIBackgroundTaskRunner().submit(
+    TaskSubmissionService(FastAPIBackgroundTaskRunner()).submit(
         background_tasks,
         execute_resume_parse_task,
         accepted.task_id,
@@ -200,7 +200,7 @@ async def upload_project_version(
         material_role=form.material_role,
     )
     if created:
-        FastAPIBackgroundTaskRunner().submit(
+        TaskSubmissionService(FastAPIBackgroundTaskRunner()).submit(
             background_tasks,
             execute_project_scan_task,
             accepted.task_id,

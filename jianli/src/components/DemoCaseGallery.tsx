@@ -1,7 +1,8 @@
 ﻿"use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { discoveryHref, EMPTY_DISCOVERY } from "@/lib/job-discovery";
 import DemoCaseImport from "./DemoCaseImport";
 
 type Sample = {
@@ -18,16 +19,36 @@ const groups = [
 ] as const;
 const groupOf = (slug: string) => slug === "qa" ? "qa" : ["analytics", "data-engineering"].includes(slug) ? "data" : ["product", "operations"].includes(slug) ? "product" : "engineering";
 
+const jobFilters: Record<string, { direction: string; specialty?: string }> = {
+  backend: { direction: "backend", specialty: "python" },
+  frontend: { direction: "frontend" },
+  qa: { direction: "testing" },
+  analytics: { direction: "data", specialty: "analysis" },
+  "data-engineering": { direction: "data" },
+  product: { direction: "product" },
+  operations: { direction: "product" },
+  devops: { direction: "cloud", specialty: "devops" },
+  dba: { direction: "cloud", specialty: "dba" },
+};
+
 export default function DemoCaseGallery({ samples }: { samples: Sample[] }) {
-  const [group, setGroup] = useState<string>("all");
-  const visible = useMemo(() => samples.filter(sample => group === "all" || groupOf(sample.slug) === group), [samples, group]);
-  return <section className="case-gallery" aria-label="材料库">
-    <div className="case-gallery-tabs" role="tablist" aria-label="按方向筛选材料">
-      {groups.map(item => <button key={item.key} type="button" role="tab" aria-selected={group === item.key} className={group === item.key ? "is-active" : ""} onClick={() => setGroup(item.key)}>{item.label}<span>{item.key === "all" ? samples.length : samples.filter(sample => groupOf(sample.slug) === item.key).length}</span></button>)}
+  const search = useSearchParams();
+  const group = groups.find(item => item.key === search.get("group"))?.key ?? "all";
+  const visible = samples.filter(sample => group === "all" || groupOf(sample.slug) === group);
+  function selectGroup(next: typeof group) {
+    if (next === group) return;
+    const url = new URL(window.location.href);
+    if (next === "all") url.searchParams.delete("group");
+    else url.searchParams.set("group", next);
+    window.history.pushState(null, "", url);
+  }
+  return <section className="case-gallery" aria-label="示例材料库">
+    <div className="case-gallery-tabs" role="group" aria-label="按方向筛选材料">
+      {groups.map(item => <button key={item.key} type="button" aria-pressed={group === item.key} className={group === item.key ? "is-active" : ""} onClick={() => selectGroup(item.key)}>{item.label}<span>{item.key === "all" ? samples.length : samples.filter(sample => groupOf(sample.slug) === item.key).length}</span></button>)}
     </div>
     <div className="case-gallery-grid">
       {visible.map(sample => {
-        const jobTitle = sample.jobTitle.replace(/（合成演示）/g, "").trim();
+        const jobTitle = sample.jobTitle;
         return <article className="case-card" key={sample.caseId}>
         <div className="case-card-top"><span className="case-id">{sample.version}</span></div>
         <h3>{sample.projectTitle}</h3>
@@ -39,7 +60,7 @@ export default function DemoCaseGallery({ samples }: { samples: Sample[] }) {
           <a href={asset(sample.scriptFilename)} download={sample.scriptFilename}>核对步骤</a>
         </div>
         <DemoCaseImport sample={sample} />
-        <Link className="case-find-job" href={`/jobs?q=${encodeURIComponent(jobTitle)}`}>查找对应岗位 →</Link>
+        <Link className="case-find-job" href={discoveryHref({ ...EMPTY_DISCOVERY, ...(jobFilters[sample.slug] ?? { q: jobTitle }) })}>查看相关岗位 →</Link>
       </article>;})}
     </div>
     {!visible.length && <div className="case-gallery-empty" role="status">当前方向暂无材料。</div>}

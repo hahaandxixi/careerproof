@@ -14,7 +14,8 @@ from uuid import UUID
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select, update
+from pydantic import SecretStr
+from sqlalchemy import event, select, update
 
 from app.knowledge.technical_seed import TECHNICAL_KNOWLEDGE, content_digest
 from app.models.analysis import AiUsageLog, AnalysisTask, MatchItem, MatchReport
@@ -29,8 +30,6 @@ from app.services.task_dispatcher import dispatch_pending_tasks, wait_for_dispat
 from app.services.task_lifecycle import recover_interrupted_tasks
 from app.services.technical_knowledge import rank_entries, seed_technical_knowledge
 from app.tests.test_jobs_api import register
-
-pytest_plugins = ["app.tests.test_jobs_api", "app.tests.test_real_matching"]
 
 
 @pytest.fixture
@@ -376,8 +375,10 @@ async def test_sql_claim_only_cannot_borrow_code_or_citations(practice_db, monke
         f"/api/v1/interview-sessions/{opened['id']}/start", json={"externalAiConsent": True}
     )
     assert rejected.status_code == 200
-    assert rejected.json()["data"]["questionTask"]["status"] == "failed"
-    assert rejected.json()["data"]["turns"] == []
+    failed_question = rejected.json()["data"]
+    assert failed_question["questionTask"]["status"] == "failed"
+    assert failed_question["failureReason"] == "模型输出未通过校验，可重试"
+    assert failed_question["turns"] == []
     async with factory() as session:
         assert list(await session.scalars(select(InterviewAnswer))) == []
         failed = await session.scalar(
@@ -410,6 +411,49 @@ async def test_sql_claim_only_cannot_borrow_code_or_citations(practice_db, monke
     assert recovered["state"] == "feedback"
     assert recovered["feedback"]["citations"] == []
     assert recovered["feedback"]["covered"]
+
+
+@pytest.mark.parametrize(
+    ("enabled", "reason"),
+    [
+        (True, "模型服务配置有误，请联系管理员"),
+        (False, "模型服务未启用，请联系管理员"),
+    ],
+)
+async def test_first_question_reports_provider_setup_failure(
+    practice_db, monkeypatch, caplog, enabled, reason
+):
+    app, factory = practice_db
+    monkeypatch.setattr(practice.settings, "ai_external_enabled", enabled)
+    monkeypatch.setattr(practice.settings, "ai_provider", "deepseek")
+    monkeypatch.setattr(practice.settings, "deepseek_api_key", SecretStr(""))
+    monkeypatch.setattr(practice.settings, "deepseek_base_url", "https://api.deepseek.com")
+    monkeypatch.setattr(practice.settings, "deepseek_model", "deepseek-flash")
+
+    async def unexpected_completion(*_args, **_kwargs):
+        pytest.fail("Provider setup failures must not call the model")
+
+    monkeypatch.setattr(practice.OpenAICompatibleProvider, "_completion", unexpected_completion)
+    student = await client_for(app, factory)
+    user = await register(student, "practice-provider-setup@example.com", "student")
+    report_id, requirement_id, _ = await seed(
+        factory, user["id"], item_snapshot=PYTEST_ITEM, skill="pytest", verdict="supported"
+    )
+    opened = await open_session(student, report_id, requirement_id)
+    started = await student.post(
+        f"/api/v1/interview-sessions/{opened['id']}/start", json={"externalAiConsent": True}
+    )
+    assert started.status_code == 200
+    saved = started.json()["data"]
+    assert saved["consentAt"]
+    assert saved["turns"] == []
+    assert saved["failureReason"] == reason
+    assert saved["questionTask"]["status"] == "failed"
+    assert saved["questionTask"]["errorMessage"] == reason
+    assert "operation=question stage=provider_setup" in caplog.text
+    assert "Provider API key is required" not in caplog.text
+    async with factory() as session:
+        assert list(await session.scalars(select(AiUsageLog))) == []
 
 
 async def test_duplicate_submit_and_retry_never_double_call(practice_db, monkeypatch):
@@ -1230,13 +1274,36 @@ async def test_interview_index_is_paginated_private_and_read_only(practice_db, m
             "id", "reportId", "requirementId", "jobId", "jobTitle", "requirementTitle", "skill",
             "status", "needsAttention", "updatedAt",
         }
-    response = await owner.get(endpoint, params={"status": "pending", "skill": "SQL"})
-    pending = response.json()["data"]
-    assert pending["total"] == 2
-    assert [row["id"] for row in pending["items"]] == [second_id, first["id"]]
-    response = await owner.get(endpoint, params={"status": "pending", "skill": "Python"})
-    excluded = response.json()["data"]
-    assert excluded["total"] == 0 and excluded["skills"] == ["SQL"]
+    engine = factory.kw["bind"].sync_engine
+    list_queries = []
+
+    def record_list_query(_conn, _cursor, statement, _parameters, _context, _many):
+        sql = " ".join(statement.lower().split())
+        if sql.startswith("select ") and " from interview_sessions " in sql:
+            if sql.startswith("select distinct "):
+                return
+            list_queries.append("count" if sql.startswith("select count(") else "page")
+
+    event.listen(engine, "before_cursor_execute", record_list_query)
+    try:
+        for requested, size, skill, effective, total, ids in (
+            (3, 12, "SQL", 1, 2, [second_id, first["id"]]),
+            (3, 1, "SQL", 2, 2, [first["id"]]),
+            (2, 1, "SQL", 2, 2, [first["id"]]),
+            (3, 12, "Rust", 1, 0, []),
+        ):
+            list_queries.clear()
+            response = await owner.get(endpoint, params={
+                "page": requested, "pageSize": size, "status": "pending", "skill": skill,
+            })
+            assert response.status_code == 200, response.text
+            data = response.json()["data"]
+            assert (data["page"], data["pageSize"], data["total"]) == (effective, size, total)
+            assert [row["id"] for row in data["items"]] == ids
+            assert data["skills"] == ["SQL"]
+            assert list_queries == (["count", "page"] if total else ["count"])
+    finally:
+        event.remove(engine, "before_cursor_execute", record_list_query)
     completed = (await owner.get(endpoint, params={"status": "completed"})).json()["data"]
     assert completed["total"] == 0 and completed["skills"] == []
     assert (await owner.get(endpoint, params={"pageSize": 51})).status_code == 422

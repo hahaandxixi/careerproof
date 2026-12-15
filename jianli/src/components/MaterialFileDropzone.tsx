@@ -1,26 +1,153 @@
 "use client";
 
-import { useState } from "react";
-import { MATERIAL_ACCEPT, MATERIAL_CONSTRAINTS, materialFileSize, materialFileType, pickMaterialFile, type MaterialKind } from "@/lib/material-upload";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { displayOriginalFilename } from "@/lib/demo-display-identity.js";
+import {
+  MATERIAL_ACCEPT,
+  MATERIAL_CONSTRAINTS,
+  type MaterialKind,
+  materialFileSize,
+  materialFileType,
+  pickMaterialFile,
+} from "@/lib/material-upload";
 
-export default function MaterialFileDropzone({ id, kind, file, target, disabled = false, error = "", onChange, onError }: {
-  id: string; kind: MaterialKind; file: File | null; target: string; disabled?: boolean; error?: string;
-  onChange: (file: File | null) => void; onError: (message: string) => void;
+function SelectedMaterialPreflight({ file }: { file: File }) {
+  const [LocalSecurityPreflight] = useState(() =>
+    lazy(() => import("./LocalSecurityPreflight")),
+  );
+
+  return (
+    <Suspense fallback={<p role="status">正在加载本地安全预检</p>}>
+      <LocalSecurityPreflight selectedFile={file} />
+    </Suspense>
+  );
+}
+
+export default function MaterialFileDropzone({
+  id,
+  kind,
+  file,
+  target,
+  disabled = false,
+  error = "",
+  onChange,
+  onError,
+}: {
+  id: string;
+  kind: MaterialKind;
+  file: File | null;
+  target: string;
+  disabled?: boolean;
+  error?: string;
+  onChange: (file: File | null) => void;
+  onError: (message: string) => void;
 }) {
   const [dragging, setDragging] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const field = input.current;
+    if (!field || (field.files?.[0] ?? null) === file) return;
+    if (!file) {
+      field.value = "";
+      return;
+    }
+    const selection = new DataTransfer();
+    selection.items.add(file);
+    field.files = selection.files;
+  }, [file]);
   function choose(files: readonly File[]) {
     if (disabled) return;
     const result = pickMaterialFile(kind, files);
-    onChange(result.file); onError(result.error);
+    onChange(result.file);
+    onError(result.error);
   }
-  return <div className={`material-file-dropzone rounded-xl border-2 border-dashed p-4 ${dragging ? "border-brand-primary bg-brand-surface" : "border-brand-border bg-white"}`} onDragOver={event => { event.preventDefault(); if (!disabled) setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={event => { event.preventDefault(); setDragging(false); choose(Array.from(event.dataTransfer.files)); }}>
-    <label htmlFor={id} className="block text-sm font-medium text-slate-800">{kind === "resume" ? "简历文件" : "项目压缩包或作品文件"}</label>
-    <p className="mt-1 text-sm leading-6 text-slate-600" id={`${id}-help`}>支持拖放。{MATERIAL_CONSTRAINTS[kind]}</p>
-    <input id={id} type="file" accept={MATERIAL_ACCEPT[kind]} disabled={disabled} aria-required="true" aria-invalid={error ? true : undefined} aria-describedby={`${id}-help ${id}-selected${error ? ` ${id}-error` : ""}`} className="mt-3 block w-full min-w-0 text-sm text-slate-700 file:mr-3 file:rounded-lg file:border-0 file:bg-brand-surface file:px-3 file:py-2 file:font-medium file:text-brand-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand-primary" onChange={event => choose(Array.from(event.target.files ?? []))} />
-    {error && <p id={`${id}-error`} role="alert" className="mt-2 text-sm text-rose-600">{error}</p>}
-    <div id={`${id}-selected`} className="mt-3 space-y-1 break-words text-sm leading-6 text-slate-600" aria-live="polite">
-      <p>上传目标：<span className="font-medium text-slate-800">{target}</span></p>
-      {file && <><p className="font-medium text-slate-900">{file.name}</p><p>{materialFileSize(file.size)} · {materialFileType(file)}</p>{/\.(pdf|png|jpe?g|webp|bmp)$/i.test(file.name)&&<p>图片及扫描件的文字识别结果需对照原图核对。</p>}</>}
+  return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: The native input provides keyboard-equivalent file selection.
+    <div
+      className={`material-file-dropzone rounded-xl border-2 border-dashed p-4 ${dragging ? "border-brand-primary bg-brand-surface" : "border-brand-border bg-white"}`}
+      onDragOver={(event) => {
+        event.preventDefault();
+        if (!disabled) setDragging(true);
+      }}
+      onDragLeave={() => setDragging(false)}
+      onDrop={(event) => {
+        event.preventDefault();
+        setDragging(false);
+        choose(Array.from(event.dataTransfer.files));
+      }}
+    >
+      <label
+        id={`${id}-label`}
+        htmlFor={id}
+        className="block text-sm font-medium text-slate-800"
+      >
+        {kind === "resume" ? "简历文件" : "项目压缩包或作品文件"}
+      </label>
+      <p className="mt-1 text-sm leading-6 text-slate-600" id={`${id}-help`}>
+        支持拖放。{MATERIAL_CONSTRAINTS[kind]}
+      </p>
+      {/* biome-ignore lint/a11y/useAriaPropsSupportedByRole: Preserve the required hint while the existing form validates the selected or dropped file. */}
+      <input
+        ref={input}
+        id={id}
+        type="file"
+        accept={MATERIAL_ACCEPT[kind]}
+        disabled={disabled}
+        aria-labelledby={`${id}-label`}
+        aria-required="true"
+        aria-invalid={error ? true : undefined}
+        aria-describedby={`${id}-help ${id}-filename ${id}-selected${file ? ` ${id}-preflight` : ""}${error ? ` ${id}-error` : ""}`}
+        className="peer sr-only"
+        onChange={(event) => choose(Array.from(event.target.files ?? []))}
+      />
+      <label
+        htmlFor={id}
+        className={`mt-3 flex w-fit max-w-full flex-wrap items-center gap-x-3 gap-y-1 rounded-lg text-sm text-brand-secondary peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-4 peer-focus-visible:outline-brand-primary ${disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`}
+      >
+        <span className="rounded-lg bg-brand-surface px-3 py-2 font-medium text-brand-ink">
+          {file ? "重新选择文件" : "选择文件"}
+        </span>
+        <span
+          id={`${id}-filename`}
+          aria-live="polite"
+          className="min-w-0 break-all"
+        >
+          {file ? displayOriginalFilename(file.name) : "未选择任何文件"}
+        </span>
+      </label>
+      {error && (
+        <p
+          id={`${id}-error`}
+          role="alert"
+          className="mt-2 text-sm text-rose-600"
+        >
+          {error}
+        </p>
+      )}
+      <div
+        id={`${id}-selected`}
+        className="mt-3 space-y-1 break-words text-sm leading-6 text-slate-600"
+        aria-live="polite"
+      >
+        <p>
+          上传目标：<span className="font-medium text-slate-800">{target}</span>
+        </p>
+        {file && (
+          <>
+            <p>
+              {materialFileSize(file.size)} · {materialFileType(file)}
+            </p>
+            {/\.(pdf|png|jpe?g|webp|bmp)$/i.test(file.name) && (
+              <p>图片及扫描件的文字识别结果需对照原图核对。</p>
+            )}
+          </>
+        )}
+      </div>
+      {file && (
+        <div id={`${id}-preflight`} className="mt-3">
+          <SelectedMaterialPreflight file={file} />
+        </div>
+      )}
     </div>
-  </div>;
+  );
 }

@@ -23,3 +23,13 @@ def test_generic_sql_and_postgresql_do_not_become_mysql_claims() -> None:
     assert {"SQL", "PostgreSQL"} <= claims
     assert "MySQL" not in claims
     assert "MySQL" in {claim.skill for claim in parse_resume("学习过 MySQL 查询。")}
+
+
+def test_fullwidth_alias_keeps_original_text_and_negation() -> None:
+    sentence = "用ＰｏｓｔｇｒｅＳ处理统计，也用过Ｎｏｄｅ．ｊｓ。"
+    parsed = parse_resume("简历。" + sentence + "未使用ＭｙＳＱＬ。")
+    claims = {c.skill: c.claim_text for c in parsed}
+    assert claims["PostgreSQL"] == claims["Node.js"] == sentence
+    assert "MySQL" not in claims and "SQL" not in claims
+    assert not parse_resume("未使用ＰｏｓｔｇｒｅＳ。")
+    assert not parse_resume("使用ＭｙＰｏｓｔｇｒｅＳｘ。")

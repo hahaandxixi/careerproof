@@ -1,0 +1,23 @@
+{
+  "requirement": "用 Python 找出温度超出上下限的设备，保留边界值测试和异常处理记录",
+  "references": [
+    {
+      "citationId": "R1-E1",
+      "file": "temperatureanomaly.py",
+      "lineStart": 2,
+      "lineEnd": 14,
+      "snippet": "def temperature_anomalies(samples, low, high):\n    if (not isinstance(samples, (list, tuple)) or type(low) not in (int, float)\n            or type(high) not in (int, float) or not (math.isfinite(low) and math.isfinite(high) and low < high)):\n        raise ValueError(\"invalid samples or bounds\")\n    result = []\n    for sensor_id, reading in samples:\n        if not isinstance(sensor_id, str) or not sensor_id.strip():\n            raise ValueError(\"sensor_id must be a non-empty string\")\n        if type(reading) not in (int, float) or not math.isfinite(reading):\n            raise ValueError(\"reading must be a finite number\")\n        if reading < low or reading > high:\n            result.append(sensor_id)\n    return result"
+    }
+  ],
+  "draft": {
+    "deliverable": "temperature_anomalies_记录.csv，表格格式，样例编号/输入/预期/实测/差异五列，实测与差异留空待核验",
+    "steps": [
+      "核对 temperature_anomalies(samples, low, high) 的参数、返回列表及 ValueError 异常类型。",
+      "待测假设：temperature_anomalies([('A',10),('B',20),('C',30)],10,30) → 手算预期 []；恰好边界 ('A',10)、('B',30) 均不越界。",
+      "待测假设：两侧越界 ('A',9)、('B',31) → ['A','B']；乱序 [('C',31),('A',10),('B',9)] → ['C','B'] 非升序且保留原顺序；异常 samples='x'、low=30/high=10、('',10)、('A',float('nan')) → ValueError；实测留空待核验。"
+    ],
+    "acceptanceChecks": [
+      "逐行核对样例编号、可直接调用表达式、手算预期、实测、差异及异常类型。"
+    ]
+  }
+}

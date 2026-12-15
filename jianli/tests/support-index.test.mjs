@@ -13,7 +13,9 @@ test("confirmed rules map raw/cap to the same unrounded geometry; no raw mutatio
  assert.equal(JSON.stringify(axes),before);assert.equal(formatSupportNumber(100),"100");
 });
 test("whole chart resolves known mixed versions with shared cap, never from selected or maximum",()=>{
- const axes=[axis(10,"evidence-v3"),axis(40,"evidence-v4")];
+ const axes=[axis(10,"evidence-v3"),axis(40,"evidence-v4"),axis(65,"evidence-v5"),axis(65,"evidence-v6")];
+ assert.equal(supportMeasure(axes[3],resolveSupportScale(axes)).text,"100");
+ assert.equal(supportMeasure(axes[2],resolveSupportScale(axes)).text,"100");
  assert.equal(resolveSupportScale(axes).denominator,65);
  assert.equal(resolveSupportScale([axis(10)]).denominator,65);
  for(const version of ["evidence-v2","v3","synthetic-only","synthetic-ui",null,"future"]){

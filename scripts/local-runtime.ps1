@@ -9,6 +9,21 @@ function Invoke-LocalNative([string]$Executable, [string[]]$Arguments) {
     if ($code -ne 0) { throw "Local command failed (exit $code). Inspect the output above." }
 }
 
+function Read-V1RuntimeProfile([string]$Path) {
+    try { $raw = Get-Content -LiteralPath $Path -Raw -Encoding UTF8 }
+    catch { throw "Local unified configuration at $Path could not be read. Confirm no services are live, then move the file aside manually; it was not removed automatically." }
+    try { $config = $raw | ConvertFrom-Json }
+    catch { throw "Local unified configuration at $Path is unreadable JSON. Confirm no services are live, then move the file aside manually; it was not removed automatically." }
+
+    $shapeError = "Local unified configuration at $Path is structurally invalid: the runtime profile must be an object with python, node and container. Confirm no services are live, then move the file aside manually; it was not removed automatically."
+    if ($config -isnot [System.Management.Automation.PSCustomObject]) { throw $shapeError }
+    foreach ($name in @('python', 'node', 'container')) {
+        $property = $config.PSObject.Properties[$name]
+        if (!$property -or $property.Value -isnot [string] -or [string]::IsNullOrWhiteSpace($property.Value)) { throw $shapeError }
+    }
+    return $config
+}
+
 function Get-LocalConfigDigest([string]$Path) {
     $parts = @('missing-env-file')
     if (Test-Path -LiteralPath $Path) { $parts = @((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash) }
@@ -44,6 +59,12 @@ function Get-LocalEnvValue([string]$Path, [string]$Name) {
         if ($line -match "^\s*$escaped\s*=\s*(.*)\s*$") { return $Matches[1].Trim().Trim('"').Trim("'") }
     }
     return $null
+}
+
+function Get-EffectiveLocalEnvValue([string]$Path, [string]$Name) {
+    $value = [Environment]::GetEnvironmentVariable($Name)
+    if ($null -ne $value) { return $value }
+    return Get-LocalEnvValue $Path $Name
 }
 
 function Assert-LocalStatePath([string]$Path) {

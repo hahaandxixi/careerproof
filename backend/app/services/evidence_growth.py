@@ -17,7 +17,7 @@ from app.schemas.analysis import MatchCreate, MatchReportView, ReportMaterial
 from app.schemas.pagination import GrowthTaskPage
 from app.services.action_plan import build_action_plan
 from app.services.analysis import AnalysisService
-from app.services.applications import reply_context_for_requirement
+from app.services.application_reply import reply_context_for_requirement
 from app.services.matching_materials import resolve_materials
 from app.services.report_comparison import compare_views, task_plan_warning
 from app.tools.function_coverage import redundant_source_request
@@ -107,15 +107,21 @@ class EvidenceGrowthService:
     async def get(self, task_id, user):
         return await self.view(await self._owned(task_id, user), user)
 
-    async def enterprise_reply(self, report_id, requirement_id, user):
+    async def enterprise_reply(
+        self, report_id, requirement_id, user, *, application_id: UUID | None = None,
+    ):
         await self._student(user)
         report = await AnalysisService(self.session).get_report(report_id, user)
         if not any(item.requirement_id == requirement_id for item in report.items):
             raise AppError("原报告中不存在该要求", code=4047, status_code=404)
-        return await self._enterprise_reply(report_id, requirement_id, user)
+        return await self._enterprise_reply(
+            report_id, requirement_id, user, application_id=application_id
+        )
 
-    async def _enterprise_reply(self, report_id, requirement_id, user):
-        application = await self.session.scalar(
+    async def _enterprise_reply(
+        self, report_id, requirement_id, user, *, application_id: UUID | None = None,
+    ):
+        statement = (
             select(Application)
             .join(StudentProfile, Application.student_id == StudentProfile.id)
             .where(
@@ -125,18 +131,26 @@ class EvidenceGrowthService:
                 Application.reply_text.is_not(None),
             )
         )
-        return reply_context_for_requirement(application, requirement_id) if application else None
+        if application_id is not None:
+            statement = statement.where(Application.id == application_id)
+        context = None
+        for application in await self.session.scalars(statement):
+            candidate = reply_context_for_requirement(application, requirement_id)
+            if candidate is None:
+                continue
+            if context is not None:
+                # A report-only link cannot identify one of two valid replies.
+                return None
+            context = candidate
+        return context
 
     async def list(self, user, page: int = 1, page_size: int = 20):
         await self._student(user)
         # Bounded DB pagination over the student's owned saved rows: total counts every
         # owned record, the page slice is one query, and history is never fully scanned.
         conditions = [EvidenceGrowthTask.created_by == user.id]
-        total = int(
-            await self.session.scalar(
-                select(func.count()).select_from(EvidenceGrowthTask).where(*conditions)
-            )
-            or 0
+        total = await self.session.scalar(
+            select(func.count()).select_from(EvidenceGrowthTask).where(*conditions)
         )
         page = min(page, max(1, (total + page_size - 1) // page_size))
         rows = (

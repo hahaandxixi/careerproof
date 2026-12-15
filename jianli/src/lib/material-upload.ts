@@ -56,6 +56,17 @@ export function latestMaterialVersions<T extends { kind: MaterialKind; resourceI
   return [...latest.values()];
 }
 
+/** Stable selection key for one owned material, whichever version is newest. */
+export function materialResourceKey(kind: MaterialKind, resourceId: string) {
+  return `${kind}:${resourceId}`;
+}
+
+/** The owned material of a saved version, so a return can select its row. */
+export function ownedMaterialKey<T extends { kind: MaterialKind; resourceId: string; id: string }>(versions: readonly T[], versionId: string) {
+  const owned = versions.find(version => version.id === versionId);
+  return owned ? materialResourceKey(owned.kind, owned.resourceId) : null;
+}
+
 export function materialSelectionChanged(saved: readonly { kind: string; id: string }[], resumeId: string, projectIds: readonly string[]): boolean {
   const prior = new Set(saved.map(value => `${value.kind}:${value.id}`));
   const proposed = new Set([...(resumeId ? [`resume:${resumeId}`] : []), ...projectIds.map(id => `project:${id}`)]);

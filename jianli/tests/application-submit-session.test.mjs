@@ -23,7 +23,7 @@ test("提交成功：先进入忙碌，结束后 busy 归零并保存真实投�
   assert.equal(h.state().busy, false);
   assert.equal(h.state().done, true);
   assert.equal(h.state().applicationId, "created-application");
-  assert.match(h.state().notice, /已投递/);
+  assert.match(h.state().notice, /投递已确认/);
 });
 
 test("忙碌防重：进行中的提交期间重复触发只发一次请求", async () => {

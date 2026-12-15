@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
+from contextvars import ContextVar
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from app.tools.cited_facts import check_cited_facts
 from app.tools.evidence_levels import CANDIDATE_TYPES
 from app.tools.function_coverage import (
     all_cited_functions_covered,
@@ -12,6 +15,7 @@ from app.tools.function_coverage import (
     missing_function_context_claim,
     redundant_source_request,
 )
+from app.tools.grounded_claims import attributed_statement, check_grounded_claims
 from app.tools.task_boundaries import task_boundary_error
 
 
@@ -27,10 +31,13 @@ class EvidenceCandidate(StrictModel):
     evidence_type: str = Field(min_length=1, max_length=100)
     strength: str = Field(min_length=1, max_length=20)
     snippet: Annotated[str, StringConstraints(strip_whitespace=False)] = Field(
-        min_length=1, max_length=4000
+        min_length=1, max_length=12000
     )
     context_complete: bool = False
     context_note: str = "局部证据；运行结果和本人贡献仍需核验"
+    # Additive display facts; `context_complete` stays the derived legacy flag.
+    unit_complete: bool = False
+    truncated_lines: int = Field(default=0, ge=0)
     provenance: Literal["portfolio", "reference"] = "portfolio"
     function_line_start: int | None = Field(default=None, ge=1)
     function_line_end: int | None = Field(default=None, ge=1)
@@ -83,6 +90,145 @@ def allowed_personal_citation_ids(context: RequirementEvidenceContext) -> set[st
             )
         )
     }
+
+
+class BoundedEvidenceContext(RequirementEvidenceContext):
+    """Only the external prompt sees the allowed source positions, never stored reports."""
+
+    bounded_facts: dict[str, tuple[int, int]]
+    plan_checks: str
+    response_shape: dict
+
+
+def _response_shape(requirement_id: str, citation_id: str | None = None) -> dict:
+    """Compact native JSON shape; demo values are fictional format-only samples."""
+    citations = [citation_id] if citation_id else []
+    return {
+        "summary": "结论（仅引用可见操作与待核验项）",
+        "items": [
+            {
+                "requirement_id": requirement_id,
+                "explanation": "仅写引用可见操作，缺少记录处写待核验",
+                "citation_ids": citations,
+                "information_gap": "缺少记录：尚未核验项",
+                "suggestion": "待补材料或核验点",
+                "confidence": 0.5,
+                "rating": {
+                    "level": 1 if citation_id else None,
+                    "reason": "引用可见线索与未知任务，待测假设不参与评级",
+                    "criteria": [
+                        {
+                            "criterion": "relevance",
+                            "supported": bool(citation_id),
+                            "citation_ids": citations,
+                            "reason": "引用可见相关线索" if citation_id else "缺少相关线索",
+                        },
+                        {
+                            "criterion": "operation",
+                            "supported": False,
+                            "citation_ids": [],
+                            "reason": "缺少记录，实质操作待核验",
+                        },
+                        {
+                            "criterion": "task",
+                            "supported": False,
+                            "citation_ids": [],
+                            "reason": "缺少记录，完整任务待核验",
+                        },
+                    ],
+                },
+                "task_plan": {
+                    "steps": [
+                        "待测假设：take_first(['b', 'a', 'c'], 2) → ['b', 'a']",
+                        "待测假设：take_first(['x'], 1) → ['x']",
+                        "待测假设：take_first([], 1) → []；"
+                        "take_first(['a'], 0) → ValueError",
+                    ],
+                    "acceptance_checks": [
+                        "逐行核对样例编号、可直接调用表达式、手算预期、实测、差异及异常类型；"
+                        "按任务分别检查：正常、临界（恰好边界）、两侧越界、乱序样例保留原顺序且非升序，实测留空待核验"
+                    ],
+                    "deliverable": "记录文件.csv，表格格式，"
+                    "样例编号/输入/预期/实测/差异五列，实测与差异留空待核验",
+                },
+            }
+        ],
+    }
+
+
+def attach_bounded_facts(
+    contexts: list[RequirementEvidenceContext],
+) -> list[RequirementEvidenceContext]:
+    """Bind the model to actual source lines without repeating any source text."""
+    result = []
+    for context in contexts:
+        allowed = allowed_personal_citation_ids(context)
+        refs = {
+            item.citation_id: (item.line_start, item.line_end)
+            for item in context.evidence
+            if item.citation_id in allowed or item.provenance == "reference"
+        }
+        citation_id = sorted(refs)[0] if refs and context.rating_ceiling is not None else None
+        guide = (
+            "只用 bounded_facts 给出的引用编号和位置，不得推断实测或作者。"
+            "保留所有原定输出字段，information_gap 和 suggestion 均非空。"
+            "建议只写需要补交的材料及核对方法，个人贡献一律待核验，不预设谁负责。"
+            "顶层只输出 summary 和 items；confidence、rating、task_plan 同属 items[i]，"
+            "按 response_shape 的字段顺序先写 confidence、rating，最后写 task_plan，"
+            "不得把 confidence 或 rating 放进 task_plan，字段层级与结构以 response_shape 为准。"
+            "response_shape 的演示函数和数据均为虚构格式示例，仅示格式勿照抄，"
+            "须按引用真实签名、容器与返回类型替换。"
+            "requirement_id 用请求中每项真实值，citation_ids 只用该项 bounded_facts 允许的编号，"
+            "无允许编号就留空数组，不得套用写死编号或给无证据项填编号；"
+            "每项评级 level 不得超该项 rating_ceiling 真实上限，criteria 与 item 引用一致，"
+            "绝不凭待测假设支持任何判据。"
+            "task_plan 骨架键序为 steps、acceptance_checks、deliverable："
+            "steps 和 acceptance_checks 为1至3条短字符串数组"
+            "（steps 每条不超过180字，acceptance_checks 精炼1条且每条不超过100字）；"
+            "deliverable 最后写简单字符串（文件名、记录格式、样例编号/输入/预期/实测/差异五列）。"
+            "acceptance_checks 以 ] 闭合后写 deliverable；"
+            "deliverable 后依次关闭 task_plan 与 items[i] "
+            "两个对象（} }）、items 数组（]）和根对象（}）。"
+            "steps 先从引用沿输入到 return 及 raise 核对完整参数、容器、返回值及确切异常类型，"
+            "不要只列中间变量。"
+            "有明确函数与待核验运行要求时，steps 只写1至3个短字符串，每条以“待测假设：”开头，"
+            "严格格式“函数名(完整Python字面量位置参数) → 返回字面量或异常类名”，"
+            "同行多例用中文分号隔开，禁用变量、缺省参数、解释和多余文字，每条不超过180字；"
+            "只调用当前引用中的真实函数名，无前缀，字符串用英文单引号，逐条完整可调用且类型准确，禁止复用虚构示例；"
+            "操作和手算提示、验收判据、记录格式放 acceptance_checks 或 deliverable 等其他字段，"
+            "steps 只写假设样例。仅用字面量，禁止嵌套函数、float(...)和变量。"
+            "按对应策略精简为三个短步骤。参数内不要空格，标识用一个字母，数字取小整数，字段名不可省略。"
+            "正常、临界（恰好边界）、两侧越界与异常的完整输入和预期放 steps，"
+            "验收方式放 acceptance_checks；"
+            "有顺序要求时用至少两个命中项且非排序的乱序输入明确非升序，核对原顺序，steps 不写解释。"
+            "对于边界判断先选合法阈值，检查输入中确实含与阈值完全相等的数量，"
+            "不要只测大于或小于。新加边界不得删除原有合法或异常例。"
+            "选例策略只对相关要求启用："
+            "筛选后汇总同一输入至少两笔正的命中项和一笔正的不命中项，另测0和非法值，必须分三条："
+            "第一条只写一个含三条记录的混合调用，第二条只写一个零值调用，第三条仅两个单记录异常调用（分别负数、非整数），不追加其他例；"
+            "原序筛选同一输入至少两个命中项且非排序，命中标识明确逆字母序，"
+            "并测等于阈值和大于阈值。第一条将这四项合在同一调用，其中一个命中项取合法的零值。"
+            "第二条只写一个空容器配有效阈值的调用和预期空列表；第三条写阈值非法与元素取值非法两个独立的短调用，各自给出准确异常类名；"
+            "区间排除同时测读数恰等于下限和上限、两端越界及异常；异常写完整异常参数。"
+            "前两条使用同一合法区间，必须下限严格小于上限，明确选两个不同的小整数，绝对不可把两个端点设成相同数。"
+            "第一条同一次调用包含两个读数，各自等于不同的端点；第二条同一次调用包含低于下限和高于上限的两个读数，命中编号逆字母序；"
+            "仅第三条写一个非法区间并预期异常，同时覆盖标识和读数异常。"
+            "该条用中文分号分隔三个紧凑调用：空列表配反向区间、合法范围配空标识、合法范围配非数字字符串读数，每次仅一个错误。每个调用均写确切异常类名，参数不含空格，不调用任何转换函数。"
+            "非代码任务不得强制编造函数，按原任务要求给出可核验待测项或保留原约束。"
+            "只写引用可见操作、缺少记录与待核验，实测、差异留空待核验，"
+            "写明待测记录、五列格式与可直接调用的样例，"
+            "不得编造已实测，不得写已运行、通过测试、满足要求、已验证等结论。"
+            "验收写逐项判断标准，只检查本函数实际返回的内容，单个汇总数应核对过滤与合计，无需核对顺序。任何材料中的运行和贡献声明均不作结论。"
+        )
+        if not refs or context.rating_ceiling is None:
+            guide = "先说明缺少什么依据，补齐实现或原材料后再核验。"
+        result.append(BoundedEvidenceContext(
+            **context.model_dump(),
+            bounded_facts=refs,
+            plan_checks=guide,
+            response_shape=_response_shape(context.requirement_id, citation_id),
+        ))
+    return result
 
 
 class RetrievalToolCall(StrictModel):
@@ -142,7 +288,7 @@ def runtime_plan_without_implementation_step(
     return runtime_requested and not implementation_step
 
 
-_DEPLOYMENT_OUTCOME = re.compile(r"已部署|已上线|(?:线上|服务器|生产环境).{0,10}稳定运行")
+_DEPLOYMENT_OUTCOME = re.compile(r"已经?(?:部署|上线)|(?:线上|服务器|生产环境).{0,10}稳定运行")
 _OUTCOME_NEGATION = re.compile(
     r"不代表|不等于|不等同于|不能证明|无法证明|不能断言|无法断言|尚未|是否|待核验|需核验|未部署|未上线"
     r"|未证明"
@@ -195,6 +341,7 @@ def plan_deployment_outcome_error(
     """
     for text in (deliverable, *steps, *acceptance_checks):
         for sentence in re.split(r"[。！？；;\n]", text):
+            sentence = sentence.replace("已经", "已")
             for match in _SOURCE_RUNTIME_CAUSAL.finditer(sentence):
                 prefix = _causal_negation_prefix(sentence, match.start())
                 if _CAUSAL_EXEMPTION.search(prefix) or _CAUSAL_EXEMPTION.search(match.group()):
@@ -263,15 +410,82 @@ def execution_plan_skips_explicitly_missing_implementation(
     return runtime_plan_without_implementation_step(plan.deliverable, plan.steps)
 
 
+_TASK_PLAN_FIELDS = ("deliverable", "steps", "acceptance_checks")
+_MISPLACED_ITEM_FIELDS = ("confidence", "rating")
+
+
+def _unwrap_misplaced_plan_fields(data: object) -> object:
+    """Only unwrap confidence/rating nested in task_plan when the move is unambiguous.
+
+    Both keys must be absent from the item, the plan must contain exactly its
+    three own keys plus both misplaced keys, and every value is then validated
+    by the original strict fields without defaults or coercion.
+    """
+    if not isinstance(data, dict):
+        return data
+    if any(field in data for field in _MISPLACED_ITEM_FIELDS):
+        return data
+    plan = data.get("task_plan")
+    if not isinstance(plan, dict):
+        return data
+    if set(plan) != set(_TASK_PLAN_FIELDS) | set(_MISPLACED_ITEM_FIELDS):
+        return data
+    normalized = dict(data)
+    normalized["confidence"] = plan["confidence"]
+    normalized["rating"] = plan["rating"]
+    normalized["task_plan"] = {
+        field: plan[field] for field in _TASK_PLAN_FIELDS
+    }
+    return normalized
+
+
 class AIRequirementAnalysis(StrictModel):
     requirement_id: str = Field(min_length=1, max_length=100)
     explanation: str = Field(min_length=1, max_length=1000)
     citation_ids: list[str] = Field(default_factory=list, max_length=3)
     information_gap: str | None = Field(default=None, max_length=500)
     suggestion: str | None = Field(default=None, max_length=500)
-    task_plan: EvidenceTaskPlan | None = None
     confidence: float = Field(ge=0, le=1)
     rating: AIRating | None = None
+    task_plan: EvidenceTaskPlan | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_exact_plan_misplacement(cls, value: object) -> object:
+        return _unwrap_misplaced_plan_fields(value)
+
+
+DRAFT_EXAMPLE_INVALID_PREFIX = "draft_example_invalid: "
+_DRAFT_EXAMPLE_INVALID_REASON = "task plan draft examples failed local verification"
+_DRAFT_EXAMPLE_INVALID_MAX_LENGTH = 180
+_DRAFT_EXAMPLE_INVALID_MAX_BODY_LENGTH = (
+    _DRAFT_EXAMPLE_INVALID_MAX_LENGTH - len(DRAFT_EXAMPLE_INVALID_PREFIX)
+)
+
+
+class DraftExampleMismatch(ValueError):
+    """Trusted, already-redacted draft-example feedback from the local checker."""
+
+    def __init__(self, body: str) -> None:
+        if not isinstance(body, str):
+            raise TypeError("draft example mismatch body must be a string")
+        body = body.replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
+        if not body.strip():
+            raise ValueError("draft example mismatch body must not be empty")
+        if body.lstrip().startswith(DRAFT_EXAMPLE_INVALID_PREFIX):
+            raise ValueError(
+                "draft example mismatch body must not include the error prefix"
+            )
+        if len(body) > _DRAFT_EXAMPLE_INVALID_MAX_BODY_LENGTH:
+            body = body[: _DRAFT_EXAMPLE_INVALID_MAX_BODY_LENGTH - 1] + "…"
+        super().__init__(DRAFT_EXAMPLE_INVALID_PREFIX + body)
+
+
+# Local callers may opt into draft-example verification for one task context;
+# it is never registered automatically and is not reachable from requests.
+plan_verifier: ContextVar[
+    Callable[[RequirementEvidenceContext, AIRequirementAnalysis], None] | None
+] = ContextVar("plan_verifier", default=None)
 
 
 class ModelUsage(StrictModel):
@@ -312,25 +526,111 @@ def overclaim_flags(text: str, *, planned_execution: bool = False) -> list[str]:
         "ability_claim": r"(?:证明|表明|确认|可见).{0,12}(?:具备|拥有|掌握).{0,30}(?:能力|技能)|"
         r"(?:具备|拥有).{0,24}能力|熟练掌握|精通|胜任|满足.{0,25}(?:岗位|要求)",
         "negative_ability": r"不具备.{0,20}能力|没有.{0,20}能力|能力不足",
-        "authorship_claim": r"(?:候选人|本人|作者).{0,6}(?:编写了|完成了|实现了|开发了)",
-        "execution_claim": r"(?:测试|用例|代码|服务).{0,12}(?:全部通过|已通过|运行成功)|"
-        r"(?:已验证|已经验证).{0,16}(?:可用|性能|正确)|"
-        r"(?:proves?|demonstrates?).{0,30}(?:ability|competenc)|tests? passed",
+        "authorship_claim": (
+            r"(?:候选人|本人|作者|求职者).{0,8}?"
+            r"(?:编写了|完成了|实现了|开发了|负责|参与|主导|贡献了|独立完成)|"
+            r"(?:实现者|编写者|开发者)(?:确)?(?:为|是)(?:候选人|本人|作者|求职者)(?:本人)?|"
+            r"(?:候选人|本人|作者|求职者)(?:确实|亲自|已经|已)?(?:独立)?"
+            r"(?:实现|编写|开发|完成)"
+            r"(?=$|[。！？；，,\s]|了|过|该|这|此|核心模块|模块|功能|代码|接口|项目|系统|服务|文件|脚本|程序|算法|部分)|"
+            r"(?<!未)(?<!不)(?<!没)独立(?:编写|实现|开发)(?:完成|了)"
+        ),
+        "execution_claim": (
+            r"(?:测试|用例|样例|代码|服务|函数|程序).{0,12}"
+            r"(?:全部通过|均已通过|已通过|运行成功|执行成功|实测通过|验证通过|运行通过|通过验证)|"
+            r"(?:已验证|已经验证|已核验|已经核验).{0,16}"
+            r"(?:可用|性能|正确|通过|成功|无误|有效|成立)|"
+            r"(?:测试|用例|实测|运行|执行)(?:结果|输出)\s*(?:为|是|显示|表明|证明|证实)|"
+            r"(?:实测|实际输出|运行结果|测试结果)(?:为|是|等于|显示|表明|[:：])|"
+            r"(?:已经|已)(?:运行|执行|测试|实测|验证|核验)(?:了|过|完|完成|成功|通过)?|"
+            r"(?:已|已经)(?:补充|补齐|提交|上传|保存|生成|提供)"
+            r"[^。！？；，,\n]{0,12}(?:运行|测试|实测|验证|日志|记录|结果)|"
+            r"(?:已有|存在|具备|提供了|已提供).{0,12}"
+            r"(?:运行|测试|实测|验证|输入输出|边界|异常).{0,8}(?:记录|日志|结果|证据|报告)|"
+            r"(?:测试|补证|核验|验证)计划.{0,12}(?:已证明|证明|证实|表明|作为.{0,4}证据)|"
+            r"(?<!是否)(?:已经|已)(?:在(?:生产环境|线上环境|线上|服务器|正式环境)"
+            r"(?:部署|上线|运行)|部署|上线)(?:运行|成功|完成)?|"
+            r"(?:proves?|demonstrates?).{0,30}(?:ability|competenc)|tests? passed"
+        ),
     }
     flags = set()
-    for sentence in re.split(r"[。！？；，,\n]", text):
+    status_execution = re.compile(r"(?:已|已经)(?:执行|运行|测试|实测|验证|核验)")
+    status_pending = r"(?:待|未|尚未)(?:执行|运行|测试|实测|验证|核验)"
+    status_separator = r"(?:和|与|及|以及|/|、|或)"
+    status_quote = r"[“”\"'‘’\s]*"
+    status_cue = re.compile(r"区分|区别|分别|分类|分开|标注|标明|标记|写明|列明|分为")
+    no_evidence_code_authorship = re.compile(
+        r"\s*(?:目前|当前|现有材料)?\s*"
+        r"(?:尚无|没有|缺乏|缺少|未见|未发现|无)(?:任何|直接|可靠|充分|足够)?"
+        r"(?:证据|依据|记录|日志)(?:可以|可|能|足以)?(?:证明|表明|显示|说明|证实|支持)?\s*"
+        r"(?:这|该|此|上述|所给|所提供|所示)?(?:段|份|个)?"
+        r"(?:源代码|代码|程序|函数|实现|源码|片段)(?:均|都|系|是)?由\s*"
+    )
+
+    def is_status_classification(sentence: str, match: re.Match[str]) -> bool:
+        """Only a distinction between executed and pending statuses, not a run claim."""
+        if not status_execution.fullmatch(match.group()):
+            return False
+        before = sentence[: match.start()]
+        after = sentence[match.end() :]
+        paired = bool(
+            re.match(rf"{status_quote}{status_separator}{status_quote}{status_pending}", after)
+            or re.search(
+                rf"{status_pending}{status_quote}{status_separator}{status_quote}$", before
+            )
+        )
+        if not paired:
+            return False
+        return any(
+            not re.search(
+                r"(?:未|不|没有|无法|未能|并非|无)[^，,。]{0,3}$",
+                sentence[: cue.start()],
+            )
+            for cue in status_cue.finditer(sentence)
+        )
+
+    def is_own_scope_request(sentence: str, match: re.Match[str]) -> bool:
+        """Exempt only imperative requests about the candidate's own scope."""
+        if match.group() not in {"本人负责", "本人参与"}:
+            return False
+        before = sentence[: match.start()]
+        after = sentence[match.end() :]
+        if not re.search(r"(?:请|并)?(?:补充|说明|写明|列出|标注)$", before):
+            return False
+        if match.group() == "本人负责":
+            return bool(re.match(r"的?部分(?:$|[、。；\s]|并|且)", after))
+        return bool(re.match(r"的?记录(?:$|[、。；\s]|并|且)", after))
+
+    def is_deployment_evidence_target(sentence: str, match: re.Match[str]) -> bool:
+        """A planned evidence label like '已部署接口证明' names the target, not a run claim."""
+        return bool(
+            planned_execution
+            and match.start() == 0
+            and re.fullmatch(
+                r"已(?:经)?(?:部署|上线)(?:接口|服务|版本|应用|系统)(?:证明|证据|记录|材料)",
+                sentence,
+            )
+        )
+
+    for sentence in re.split(r"[。！？；，,\n]|但是?|然而|不过|却", text):
         for label, pattern in patterns.items():
             for match in re.finditer(pattern, sentence, re.I):
                 prefix = sentence[max(0, match.start() - 16) : match.start()]
                 uncertain = re.search(r"是否", match.group()) or re.search(
-                    r"不能|无法|不代表|不等于|不足以|未能|尚不能|未验证|尚未核实|待核验|需核验",
+                    r"不能|无法|不代表|不等于|不等同于|不足以|未能|未证明|尚不能|未验证|尚未核实|待核验|需核验",
                     prefix,
                 )
-                # A scoped attribution reports the claim; it does not endorse it.
-                attributed = (
-                    re.fullmatch(r"材料中仅包含对.+的声明", sentence.strip())
-                    or re.fullmatch(r"声明中提到.+", sentence.strip())
-                ) and not re.search(r"证实|确认|验证|确实|事实|证明", sentence)
+                if re.search(
+                    r"(?:没有|无|缺少|未见|未发现)(?:直接|可靠|任何|充分|运行)?"
+                    r"(?:证据|依据|记录|日志)(?:可|能|足以)?(?:证明|表明|显示|说明|支持|证实)?$",
+                    prefix.strip(),
+                ):
+                    continue
+                if re.search(r"未发现|未见|没有|无证据", prefix) and re.search(
+                    r"的(?:证据|记录|证明)", sentence[match.end():]
+                ):
+                    continue
+                attributed = attributed_statement(sentence)
                 explicitly_rejected_claim = bool(
                     re.search(r"声称|声明|自述", prefix)
                     and re.search(
@@ -352,13 +652,51 @@ def overclaim_flags(text: str, *, planned_execution: bool = False) -> list[str]:
                         sentence[match.end():].strip(),
                     )
                 )
-                if not (uncertain or attributed or explicitly_rejected_claim or future_condition):
+                no_evidence_authorship = bool(
+                    label == "authorship_claim"
+                    and no_evidence_code_authorship.fullmatch(sentence[: match.start()])
+                )
+                status_classification = bool(
+                    planned_execution
+                    and label == "execution_claim"
+                    and is_status_classification(sentence, match)
+                )
+                own_scope_request = bool(
+                    label == "authorship_claim"
+                    and is_own_scope_request(sentence, match)
+                )
+                deployment_evidence_target = bool(
+                    label == "execution_claim"
+                    and is_deployment_evidence_target(sentence, match)
+                )
+                if not (
+                    uncertain or attributed or explicitly_rejected_claim
+                    or future_condition or no_evidence_authorship
+                    or status_classification or own_scope_request
+                    or deployment_evidence_target
+                ):
                     flags.add(label)
     return sorted(flags)
 
 
+def _check_report_claim(text: str, citations: list[EvidenceCandidate]) -> None:
+    check_grounded_claims(text, citations)
+    # Use the existing numeric proof check for aggregate-result declarations too.
+    # Never rewrite the stored narrative or the proposed inputs of a future test.
+    numeric = re.sub(
+        r"(?:汇总金额|汇总值|汇总结果|计算结果|合计金额)(?:为|是|等于|[:：])(?=\s*[+-]?\d)",
+        "输出为",
+        text,
+    )
+    if numeric != text:
+        check_grounded_claims(numeric, citations)
+
+
 def validate_grounded_analysis(
-    contexts: list[RequirementEvidenceContext], analysis: EvidenceAnalysis
+    contexts: list[RequirementEvidenceContext],
+    analysis: EvidenceAnalysis,
+    *,
+    enforce_plan_completeness: bool = False,
 ) -> None:
     if internal_rating_reason(analysis.summary):
         raise ValueError("AI summary exposes implementation-only rating terminology")
@@ -375,6 +713,8 @@ def validate_grounded_analysis(
         raise ValueError("AI analysis requirement IDs do not match the request")
 
     context_by_id = {context.requirement_id: context for context in contexts}
+    verifier = plan_verifier.get() if enforce_plan_completeness else None
+    summary_citations = []
     for item in analysis.items:
         context = context_by_id[item.requirement_id]
         allowed = {evidence.citation_id for evidence in context.evidence}
@@ -423,6 +763,7 @@ def validate_grounded_analysis(
                     for source in context.evidence
                     if source.provenance == "portfolio"
                 ],
+                requirement_title=context.requirement_title,
             )
             if boundary_error:
                 raise ValueError(boundary_error)
@@ -441,12 +782,25 @@ def validate_grounded_analysis(
             item.explanation, item.information_gap, item.suggestion,
         ) if value)
         if overclaim_flags(narrative) or any(
-            overclaim_flags(value, planned_execution=True) for value in plan_texts
+            overclaim_flags(value, planned_execution=True)
+            for value in (
+                [item.task_plan.deliverable, *item.task_plan.steps] if item.task_plan else ()
+            )
         ):
             raise ValueError("AI analysis contains an unsupported ability or execution claim")
         cited_evidence = [
             evidence for evidence in context.evidence if evidence.citation_id in item.citation_ids
         ]
+        summary_citations.extend(cited_evidence)
+        for text in (item.explanation, item.information_gap):
+            if text:
+                _check_report_claim(text, cited_evidence)
+        if item.suggestion:
+            check_grounded_claims(item.suggestion, cited_evidence, suggestion=True)
+        check_cited_facts(item.explanation, cited_evidence)
+        for text in (item.information_gap, item.suggestion, *plan_texts):
+            if text:
+                check_cited_facts(text, cited_evidence, prospective=True)
         coverage_text = combined
         if item.rating:
             coverage_text += " " + item.rating.reason + " " + " ".join(
@@ -471,6 +825,29 @@ def validate_grounded_analysis(
             )
             if deployment_error:
                 raise ValueError(deployment_error)
+            # Give the more specific deployment error priority for acceptance criteria.
+            if any(
+                overclaim_flags(value, planned_execution=True)
+                for value in item.task_plan.acceptance_checks
+            ):
+                raise ValueError("AI analysis contains an unsupported ability or execution claim")
+            for text in plan_texts:
+                check_grounded_claims(text, cited_evidence, planned=True)
+            if enforce_plan_completeness:
+                completeness_error = task_boundary_error(
+                    deliverable=item.task_plan.deliverable,
+                    steps=item.task_plan.steps,
+                    acceptance_checks=item.task_plan.acceptance_checks,
+                    personal_source_texts=[
+                        source.snippet
+                        for source in context.evidence
+                        if source.provenance == "portfolio"
+                    ],
+                    requirement_title=context.requirement_title,
+                    enforce_completeness=True,
+                )
+                if completeness_error:
+                    raise ValueError(completeness_error)
         if (all_cited_functions_covered(cited_evidence)
                 and missing_function_context_claim(coverage_text)):
             raise ValueError("AI explanation contradicts jointly covered function source")
@@ -480,16 +857,23 @@ def validate_grounded_analysis(
             and missing_cited_function_body_claim(item.information_gap)
         ):
             raise ValueError("AI information gap contradicts the complete function context")
-        if context.verdict == "unsupported":
-            boundary_markers = ("规则", "暂不支持", "无法评估", "不能判断", "无法判断")
-            if not any(marker in combined for marker in boundary_markers):
-                raise ValueError("AI analysis obscured the unsupported-evaluator boundary")
-            if any(phrase in combined for phrase in ("无关", "移除", "删除")):
-                raise ValueError("AI analysis contradicted an explicit job requirement")
+        # The report renders the manual-review notice from the saved rule verdict.
+        if context.verdict == "unsupported" and any(
+            phrase in combined for phrase in ("无关", "移除", "删除")
+        ):
+            raise ValueError("AI analysis contradicted an explicit job requirement")
+        if item.rating:
+            _check_report_claim(item.rating.reason, cited_evidence)
+            for decision in item.rating.criteria:
+                _check_report_claim(
+                    decision.reason,
+                    [e for e in cited_evidence if e.citation_id in decision.citation_ids],
+                )
         if context.rating_rubric:
             if item.rating is None:
                 raise ValueError("AI omitted the rubric rating")
             rating = item.rating
+            check_cited_facts(rating.reason, cited_evidence)
             decisions = {d.criterion: d for d in rating.criteria}
             if set(decisions) != {"relevance", "operation", "task"}:
                 raise ValueError("AI rating criteria must be complete and unique")
@@ -533,6 +917,10 @@ def validate_grounded_analysis(
                         raise ValueError("AI criterion citations cannot support this evidence tier")
                 if overclaim_flags(decision.reason):
                     raise ValueError("AI rating criterion overclaims")
+                check_cited_facts(
+                    decision.reason,
+                    [e for e in cited_evidence if e.citation_id in decision.citation_ids],
+                )
             flags = [decisions[key].supported for key in ("relevance", "operation", "task")]
             if (flags[1] and not flags[0]) or (flags[2] and not flags[1]):
                 raise ValueError("AI rating prerequisites are inconsistent")
@@ -545,3 +933,17 @@ def validate_grounded_analysis(
                 raise ValueError("AI rating exceeds evidence ceiling")
             if overclaim_flags(rating.reason):
                 raise ValueError("AI rating reason overclaims")
+        if verifier is not None:
+            try:
+                verifier(context, item)
+            except DraftExampleMismatch as exc:
+                if type(exc) is DraftExampleMismatch:
+                    raise
+                raise ValueError(
+                    DRAFT_EXAMPLE_INVALID_PREFIX + _DRAFT_EXAMPLE_INVALID_REASON
+                ) from exc
+            except ValueError as exc:
+                raise ValueError(
+                    DRAFT_EXAMPLE_INVALID_PREFIX + _DRAFT_EXAMPLE_INVALID_REASON
+                ) from exc
+    _check_report_claim(analysis.summary, summary_citations)

@@ -37,9 +37,24 @@ directed_db = matching_fixture_module.matching_db
 
 
 def long_file():
+    """A function larger than one display window (120 lines).
+
+    The frozen eval case is 45 lines, which now fits a whole-unit budget. The
+    fixture pads the function body so this regression still exercises an
+    unshown tail that only query-directed retrieval can reach.
+    """
     case = next(case for case in build_span_cases()["cases"] if case["id"] == "long_python")
     source = case["documents"][0]
-    return ProjectFileSnapshot(source["path"], source["content"])
+    head, tail = source["content"].split("    try:\n", 1)
+    padding = "".join(
+        f"    if not payload.get('pad_{index}'):\n        raise ValueError('pad {index}')\n"
+        for index in range(80)
+    )
+    return ProjectFileSnapshot(source["path"], f"{head}{padding}    try:\n{tail}")
+
+
+def total_lines(file) -> int:
+    return len(file.content.splitlines())
 
 
 def frozen(file):
@@ -54,17 +69,22 @@ def initial_result(file):
 
 def test_query_finds_previously_unindexed_tail_and_preserves_bounds():
     file = long_file()
+    total = total_lines(file)
     result = initial_result(file)
     shown = build_evidence_contexts(result)[0].evidence
-    assert all(entry.line_end <= 40 for entry in shown)
+    assert all(entry.line_end <= 120 for entry in shown)
+    assert all(not entry.context_complete and entry.truncated_lines > 0 for entry in shown)
     assert can_search_frozen_sources(result.retrieval_sources, shown)
     candidates, audit = search_frozen_sources(result.retrieval_sources, "rollback", "Python", shown)
     assert candidates and "store.rollback()" in candidates[0].snippet
-    assert candidates[0].line_start == 6 and candidates[0].line_end == 45
+    assert candidates[0].line_end == total
+    assert candidates[0].line_end - candidates[0].line_start + 1 <= 120
     assert not candidates[0].context_complete
     assert candidates[0].content_hash == frozen(file).content_hash
-    assert candidates[0].snippet == "\n".join(file.content.splitlines()[5:45])
-    assert audit["scannedLines"] == 45 and audit["sourceExact"]
+    assert candidates[0].snippet == "\n".join(
+        file.content.splitlines()[candidates[0].line_start - 1 : candidates[0].line_end]
+    )
+    assert audit["scannedLines"] == total and audit["sourceExact"]
 
 
 def test_changed_hash_refused_and_scan_budget_counts_nonmatching_lines():
@@ -86,14 +106,17 @@ def test_sensitive_query_is_rejected(query):
 
 
 def test_no_match_full_context_and_ignored_file_do_not_produce_evidence():
-    result = initial_result(long_file())
+    file = long_file()
+    result = initial_result(file)
     candidates, _ = search_frozen_sources(result.retrieval_sources, "unrelatedword", "Python", [])
     assert candidates == []
     source = frozen(ProjectFileSnapshot(".env", "rollback=secret"))
     assert not can_search_frozen_sources([source], [])
     assert search_frozen_sources([source], "rollback", "Python", [])[0] == []
     context = build_evidence_contexts(result)[0]
-    context.evidence[0] = context.evidence[0].model_copy(update={"line_end": 45})
+    context.evidence[0] = context.evidence[0].model_copy(
+        update={"line_start": 1, "line_end": total_lines(file)}
+    )
     assert not can_search_frozen_sources(result.retrieval_sources, context.evidence)
 
 
@@ -195,7 +218,9 @@ def enable_offline_planner(monkeypatch, provider):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("fault", [None, "hash", "sensitive"])
 async def test_planner_directed_lookup_and_failures_preserve_rule_result(monkeypatch, fault):
-    result = initial_result(long_file())
+    file = long_file()
+    total = total_lines(file)
+    result = initial_result(file)
     if fault == "hash":
         result = replace(
             result, retrieval_sources=(replace(result.retrieval_sources[0], content_hash="0" * 64),)
@@ -211,7 +236,7 @@ async def test_planner_directed_lookup_and_failures_preserve_rule_result(monkeyp
     assert not outcome.fallback_used
     assert outcome.analysis.items[0].citation_ids
     assert outcome.tool_calls[0]["scope"] == "current-frozen-materials"
-    assert outcome.tool_calls[0]["scannedLines"] == 45
+    assert outcome.tool_calls[0]["scannedLines"] == total
     item = outcome.retrieval_result.items[0]
     cited = outcome.analysis.items[0].citation_ids[0]
     context = outcome.contexts[0]
@@ -225,6 +250,7 @@ async def test_planner_directed_lookup_and_failures_preserve_rule_result(monkeyp
 async def test_directed_source_persists_and_other_owner_cannot_read(directed_db, monkeypatch):
     app, _ = directed_db
     file = long_file()
+    total = total_lines(file)
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
         archive.writestr("src/order.py", file.content)
@@ -246,10 +272,10 @@ async def test_directed_source_persists_and_other_owner_cannot_read(directed_db,
         assert report["aiToolCalls"][0]["scope"] == "current-frozen-materials"
         item = report["items"][0]
         file_coverage = item["fileSourceCoverage"][0]
-        assert file_coverage["fully_covered"] and file_coverage["source_line_count"] == 45
+        assert file_coverage["fully_covered"] and file_coverage["source_line_count"] == total
         coverage = item["functionSourceCoverage"][0]
-        assert coverage["fully_covered"] and coverage["covered_line_count"] == 45
-        assert coverage["function_line_start"] == 1 and coverage["function_line_end"] == 45
+        assert coverage["fully_covered"] and coverage["covered_line_count"] == total
+        assert coverage["function_line_start"] == 1 and coverage["function_line_end"] == total
         assert len(coverage["citation_ids"]) == 2
         cited = item["aiCitationIds"][0]
         evidence = next(entry for entry in item["evidenceList"] if entry["citationId"] == cited)

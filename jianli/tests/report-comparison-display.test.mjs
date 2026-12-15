@@ -8,7 +8,13 @@ import { comparisonRows, comparisonCounts, filterComparisonRows, groupComparison
 import * as logic from "../src/lib/report-comparison-display.ts";
 import * as evidenceDisplay from "../src/lib/evidence-display.ts";
 import * as sourceLabels from "../src/lib/source-label.ts";
+import * as analysisStatus from "../src/lib/analysis-status.ts";
+import * as materialLink from "../src/lib/material-report-link.ts";
 import * as pairs from "../src/lib/report-pair.ts";
+import * as applicationComparison from "../src/lib/application-comparison.ts";
+import * as evidenceWorkspace from "../src/lib/evidence-workspace.ts";
+import * as skillRadar from "../src/lib/skill-radar.ts";
+import * as supportIndex from "../src/lib/support-index.js";
 
 function source(overrides = {}) {
   return { citationId: "R1-E1", sourceId: "source-1", projectVersionId: "version-1", projectFileId: "file-1", filePath: "version-1/src/service.py", lineStart: 10, lineEnd: 20, snippet: "def register():\n    return save()", contentHash: "hash", provenance: "portfolio", contextComplete: true, contextNote: "", evidenceType: "implementation", ...overrides };
@@ -63,18 +69,31 @@ test("different report identities are rejected rather than mixing snapshots", ()
 
 const require=createRequire(import.meta.url), React=require("react");
 const {renderToStaticMarkup}=require("react-dom/server"), {transform}=require("sucrase");
-function load(path, modules) {
+function load(path, modules, name = "default") {
   const mod={exports:{}};
   const code=transform(readFileSync(new URL(path,import.meta.url),"utf8"),{transforms:["typescript","jsx","imports"],jsxRuntime:"automatic",production:true}).code;
   new Function("require","module","exports",code)(id=>{assert.ok(id in modules,id);return modules[id];},mod,mod.exports);
-  return mod.exports.default;
+  return mod.exports[name];
 }
-function render(f, filter="changed", citationGroup) {
+const sourceLimit = load("../src/lib/source-limits.ts", {"./analysis-status":analysisStatus}, "sourceLimit");
+function render(f, filter, citationGroup, interactions = {}) {
   let stateCall=0;
   const runtime=require("react/jsx-runtime");
   const View=load("../src/components/ReportComparisonView.tsx",{
-    react:{useState:initial=>{const call=stateCall++;return[call===0?filter:call===2&&citationGroup?citationGroup:initial,()=>{}];}},"react/jsx-runtime":runtime,
-    "next/link":{__esModule:true,default:props=>React.createElement("a",props)},
+    "./ReportComparisonView.module.css":{__esModule:true, default:{comparison:"comparison",summary:"summary"}},
+    "@/lib/source-limits":{sourceLimit},
+    "@/lib/material-report-link":materialLink,
+    react:{
+      useState:initial=>{const call=stateCall++;return[call===0&&filter?filter:call===2&&citationGroup?citationGroup:initial,()=>{}];},
+      useRef:current=>({current}),
+      useEffect:run=>interactions.effects?.push(run),
+    },"react/jsx-runtime":runtime,
+    "next/link":{__esModule:true,default:({onNavigate,ref,...props})=>{
+      if (onNavigate) interactions.onLink?.(props.href,onNavigate);
+      if (ref) ref.current = { focus: () => interactions.onFocus?.(props.href) };
+      return React.createElement("a",props);
+    }},
+    "@/lib/evidence-anchor":{navigateEvidenceFragment: hash=>interactions.onFragment?.(hash)},
     "@/lib/report-navigation":navigation,"@/lib/report-comparison-display":logic,"@/lib/source-label":sourceLabels,
     "@/lib/evidence-display":evidenceDisplay,
   });
@@ -96,22 +115,79 @@ test("comparison leaves material identity on source links without a separate ver
 
 test("real comparison view opens changed sources and keeps removed citations on the base report", () => {
   const evidence=Array.from({length:25},(_,i)=>source({citationId:`R1-E${i+1}`,lineStart:i+1,lineEnd:i+1,snippet:`original ${i}`}));
-  const f=fixture({added:[evidence[0]],removed:evidence.slice(1),changes:["evidence"],sources:[evidence[0]]});
+  const f=fixture({added:[evidence[0]],removed:evidence.slice(1),changes:["evidence"],sources:[evidence[0]],oldSources:evidence.slice(1)});
   const html=render(f);
   assert.match(html,/引用数量变化/);
-  assert.match(html,/data-kind="added" data-reading-tone="green" aria-pressed="true"/);
+  assert.match(html,/data-kind="added" aria-pressed="true"/);
   assert.match(html,/新增<\/span>.*1 处/);
   assert.match(html,/未再引用<\/span>.*24 处/);
   assert.match(html,/沿用<\/span>.*0 处/);
   assert.match(html,/href="\/reports\/current-report#citation-R1-E1" target="_blank"/);
   assert.doesNotMatch(html,/href="\/reports\/base-report#citation-R1-E2"/);
   const removed=render(f,"changed","removed");
-  assert.match(removed,/data-kind="removed" data-reading-tone="red" aria-pressed="true"/);
+  assert.match(removed,/data-kind="removed" aria-pressed="true"/);
   assert.match(removed,/href="\/reports\/base-report#citation-R1-E2" target="_blank"/);
-  assert.match(removed,/original 24/);
-  assert.match(removed,/文件路径：src\/service.py/);
-  assert.doesNotMatch(removed,/version-1\/src\/service.py|材料版本 ID|内容摘要/);
-  assert.match(removed,/max-w-full overflow-auto/);
+  assert.match(removed,/href="\/reports\/base-report#citation-R1-E25" target="_blank"/);
+  assert.match(removed,/src\/service.py · 第 25–25 行/);
+  assert.doesNotMatch(removed,/original 24|<pre|version-1\/src\/service.py|材料版本 ID|内容摘要/);
+});
+
+test("legacy verified and supported stay equivalent in both directions without changing snapshots", () => {
+  for (const [oldVerdict, verdict] of [["verified", "supported"], ["supported", "verified"]]) {
+    const f = fixture({oldVerdict, verdict, changes:["verdict"]});
+    const saved = structuredClone(f), result = rows(f);
+    assert.equal(comparisonCounts(result).status, 0);
+    assert.equal(comparisonCounts(result).changed, 0);
+    assert.equal(filterComparisonRows(result, "status").length, 0);
+    assert.equal(filterComparisonRows(result, "unchanged").length, 1);
+    assert.match(render(f), /本次没有检测到变化/);
+    assert.deepEqual(f, saved);
+    f.value.items[0].targetLevel = 3;
+    assert.match(render(f), /共同要求的判断未变，证据等级有变化/);
+    assert.doesNotMatch(render(f), /从「有证据支持」变为「有证据支持」|>判断变化</);
+  }
+});
+
+test("duplicate citations use an exact saved alias or indexed rule anchor, not the shared number", () => {
+  const first = source(), second = source({sourceId:"s2", lineStart:21, lineEnd:22});
+  const sources = [first, second, {...first, citationId:"R1-E8"}, {...second, citationId:null}];
+  const html = render(fixture({ added:[first,second], sources }));
+  assert.match(html, /current-report#citation-R1-E8/);
+  assert.match(html, /current-report#rule-source-req-4/);
+  assert.doesNotMatch(html, /#citation-R1-E1|\/materials\/project\//);
+});
+
+test("a shared citation across changed and retained excerpts opens only the pinned file and exact range", () => {
+  const first = source(), second = source({sourceId:"s2", lineStart:21, lineEnd:22});
+  const f = fixture({added:[second], sources:[first,second]});
+  for (const [side, range] of [["added", "21-22"],["retained", "10-20"]]) {
+    const html = render(f, "changed", side);
+    assert.doesNotMatch(html, /#citation-R1-E1/);
+    const url = new URL(html.match(/href="([^"]+)"/)[1].replaceAll("&amp;", "&"), "https://example.invalid");
+    assert.equal(url.pathname, "/materials/project/version-1");
+    assert.equal(url.searchParams.get("reportId"), f.current.id);
+    assert.equal(url.searchParams.get("requirementId"), "req");
+    assert.equal(url.searchParams.get("fileId"), "file-1");
+    assert.equal([url.searchParams.get("lineStart"),url.searchParams.get("lineEnd")].join("-"), range);
+    assert.equal(url.searchParams.has("sourceId"), false);
+  }
+  second.projectFileId = null;
+  assert.match(render(f), /无法准确定位/);
+  assert.doesNotMatch(render(f), /#citation-R1-E1|\/materials\/project\//);
+  second.projectVersionId = "unlisted";
+  assert.match(render(f), /不在本报告材料范围/);
+  assert.doesNotMatch(render(f), /href=/);
+});
+
+test("a removed source keeps the base version and same-file conflicting excerpts have no ambiguous link", () => {
+  const a = source(), b = source({sourceId:"s2",lineStart:26,lineEnd:34});
+  const f = fixture({removed:[a,b], oldSources:[a,b], sources:[]});
+  const html = render(f);
+  assert.equal((html.match(/\/materials\/project\/version-1\?reportId=base-report/g) ?? []).length, 2);
+  assert.doesNotMatch(html, /#citation-R1-E1/);
+  Object.assign(b, {lineStart:a.lineStart, lineEnd:a.lineEnd, snippet:"different"});
+  assert.equal((render(f).match(/无法准确定位/g) ?? []).length, 2);
+  assert.doesNotMatch(render(f), /href=/);
 });
 
 test("status changes without sources still render both judgments and a single zero-reference line", () => {
@@ -131,29 +207,285 @@ test("no-change message and filters remain, with original explanations in the sa
   assert.deepEqual(f,original);
 });
 
+test("comparison controls disappear only after the same-job list is fully read with fewer than two reports", () => {
+  const { base, current } = fixture();
+  const ready = { reports: [current], page: 1, hasMore: false, listing: false, baseId: "", targetId: current.id, busy: false, error: "", value: null };
+  const { renderToStaticMarkup } = require("react-dom/server");
+  const renderState = overrides => {
+    const state = { ...ready, ...overrides };
+    const Panel = load("../src/components/ReportComparisonPanel.tsx", {
+      react: { useEffect() {}, useMemo: () => ({}), useRef: current => ({ current }), useState: () => [state, () => {}] },
+      "react/jsx-runtime": require("react/jsx-runtime"), "./ReportComparisonView": { __esModule: true, default: () => null },
+      "@/lib/report-pair": pairs,
+      "@/lib/report-navigation": navigation,
+      "@/lib/api/client": { api: {}, errorMessage: String },
+    });
+    const panel = Panel({ report: current, initialBaseId: state.baseId, revision: "" });
+    return renderToStaticMarkup(panel.type(panel.props));
+  };
+
+  const single = renderState({});
+  assert.match(single, /该岗位暂无其他可比较报告/);
+  assert.doesNotMatch(single, /A 基准报告|B 对照报告|对比所选报告/);
+
+  for (const [state, message] of [
+    [{ page: 0, hasMore: true, listing: true }, /读取同岗位报告/],
+    [{ hasMore: true }, /加载更多报告/],
+    [{ page: 0, hasMore: true, error: "列表读取失败" }, /加载更多报告[\s\S]*列表读取失败/],
+    [{ error: "无法读取链接指定的基准报告" }, /无法读取链接指定的基准报告/],
+    [{ reports: [current, base], baseId: base.id }, /<option[^>]*value="base-report"[^>]*selected=""/],
+  ]) {
+    const html = renderState(state);
+    assert.match(html, /A 基准报告[\s\S]*B 对照报告[\s\S]*对比所选报告/);
+    assert.match(html, message);
+    assert.doesNotMatch(html, /该岗位暂无其他可比较报告/);
+  }
+});
+
+function find(node, predicate) {
+  if (!node || typeof node !== "object") return undefined;
+  if (Array.isArray(node)) return node.map(child => find(child, predicate)).find(Boolean);
+  return predicate(node) ? node : find(node.props?.children, predicate);
+}
+
+test("selecting a screening status opens technical verification for its requirement and candidate", () => {
+  const { base, current } = fixture({ verdict: "gap", sources: [] });
+  const dimensions = [
+    { requirementId: "first", title: "校验输入", skill: "validation", weight: 2 },
+    { requirementId: "req", title: "实现报名接口", skill: "FastAPI", weight: 3 },
+  ];
+  const candidates = [base, current].map((report, index) => ({
+    id: `application-${index}`,
+    jobId: "job",
+    candidateName: index ? "候选人乙" : "候选人甲",
+    comparisonBasis: "same-requirements",
+    fixedRequirementBasisComplete: true,
+    dimensions,
+    reportId: report.id,
+    report,
+  }));
+
+  const cells = [];
+  let cursor = 0;
+  const Pair = load("../src/components/CandidatePairComparison.tsx", {
+    react: {
+      useState(initial) {
+        const index = cursor++;
+        if (!(index in cells)) cells[index] = initial;
+        return [cells[index], value => { cells[index] = value; }];
+      },
+      useRef: current => ({ current }),
+      useLayoutEffect() {},
+    },
+    "react/jsx-runtime": require("react/jsx-runtime"),
+    "@/lib/demo-display-identity.js": demoPresentation,
+    "@/lib/evidence-workspace": evidenceWorkspace,
+    "@/lib/application-comparison": applicationComparison,
+    "@/lib/skill-radar": skillRadar,
+    "@/lib/support-index.js": supportIndex,
+    "@/lib/report-display": {},
+    "@/lib/report-workspace": {},
+    "@/lib/heatmap-cell.js": {},
+    "@/lib/report-citations": {},
+    "@/lib/source-label": sourceLabels,
+    "@/lib/source-limits": {},
+    "./IdentityName": { __esModule: true, default: ({ name }) => name },
+    "./SupportMeasureDetails": {},
+    "./SourceIdentity": {},
+    "./ReportNarrative": {},
+    "./EvidenceSnippet": {},
+  });
+  const draw = () => {
+    cursor = 0;
+    return Pair({ candidates, workbench: true, busy: false, onOpen: assert.fail });
+  };
+  const screening = draw();
+  assert.equal(screening.props["data-pair-view"], "screening");
+  const table = find(screening, node => node.type?.name === "ScreeningTable");
+  const status = find(table.type(table.props), node =>
+    node.type === "button" && node.props["aria-label"] === "B · 候选人乙 · 实现报名接口 · 未找到支持依据 · 判读依据（技术核验）");
+  assert.ok(status);
+  assert.equal(status.props.disabled, false);
+  status.props.onClick();
+
+  const verification = draw();
+  assert.equal(verification.props["data-pair-view"], "verification");
+  const requirements = find(verification, node => node.props?.["aria-label"] === "双人共同岗位要求");
+  const selected = find(requirements, node => node.type === "button" && node.props["aria-pressed"] === true);
+  assert.equal(selected.props.children, "FastAPI");
+  const source = find(verification, node => node.props?.className === "pair-source-column" && node.props["data-selected"] === true);
+  assert.equal(source.props.children.props.candidate, candidates[1]);
+  assert.equal(source.props.children.props.requirementId, "req");
+});
+
+function mountPanel(f, report, { fail = false, listed = [f.base, f.current], secondPage, ownerId = "owner" } = {}) {
+  const cells = [], reads = [], comparisons = [], pages = [];
+  let cursor = 0, effect;
+  const View = () => null;
+  const Panel = load("../src/components/ReportComparisonPanel.tsx", {
+    react: {
+      useEffect(run) { effect ??= run; },
+      useMemo(build) { const index = cursor++; return cells[index] ??= build(); },
+      useRef(current) { const index = cursor++; return cells[index] ??= { current }; },
+      useState(initial) {
+        const index = cursor++;
+        if (!(index in cells)) cells[index] = initial;
+        return [cells[index], value => { cells[index] = value; }];
+      },
+    },
+    "react/jsx-runtime": require("react/jsx-runtime"),
+    "./ReportComparisonView": { __esModule: true, default: View },
+    "@/lib/report-pair": pairs,
+    "@/lib/report-navigation": navigation,
+    "@/lib/demo-display-identity.js": demoPresentation,
+    "@/lib/api/client": {
+      errorMessage: error => error.message,
+      api: {
+        listReports: async page => {
+          pages.push(page);
+          return { items: page === 1 ? listed : secondPage, page, pageSize: 50, total: secondPage || !listed.length ? 75 : listed.length };
+        },
+        compareReports: async (a, b) => {
+          comparisons.push([a, b]);
+          return f.value;
+        },
+        getReport: async id => {
+          reads.push(id);
+          if (fail && id === f.base.id) throw new Error("原报告暂时无法读取");
+          return id === f.base.id ? f.base : f.current;
+        },
+      },
+    },
+  });
+  function draw() {
+    cursor = 0;
+    const outer = Panel({ report, ownerId, revision: "" });
+    return outer.type(outer.props);
+  }
+  draw();
+  const dispose = effect();
+  return {
+    reads, comparisons, pages, dispose, draw,
+    result: () => find(draw(), node => node.type === View)?.props,
+    alert: () => find(draw(), node => node.props?.role === "alert")?.props.children,
+  };
+}
+
+function fakeHistory(reportId) {
+  const location = { pathname: `/reports/${reportId}`, hash: "#report-comparison", search: "?from=history%3D1" };
+  const history = { state: { __NA: true, opaque: { route: reportId } }, replaceState(state) { this.state = structuredClone(state); } };
+  return { history, location };
+}
+
+const settlePanel = () => new Promise(resolve => setImmediate(resolve));
+
 test("panel only displays complete authorized report data and preserves actual read failures", async () => {
   for (const fail of [false,true]) {
-    const f=fixture(), cells=[]; let cursor=0, effect, started=false, session, comparisons=0;
-    for (const report of [f.base,f.current]) Object.assign(report,{jobId:"job",candidateId:"owner",analysisMode:"rules"});
-    const reads=[]; const View=()=>null;
-    const Panel=load("../src/components/ReportComparisonPanel.tsx",{
-      react:{useEffect(fn){if(!started){started=true;effect=fn;}},useMemo(fn){return session??=fn();},useState(initial){const i=cursor++;if(!(i in cells))cells[i]=initial;return[cells[i],v=>{cells[i]=v;}];}},
-      "react/jsx-runtime":require("react/jsx-runtime"),"./ReportComparisonView":{__esModule:true,default:View},
-      "@/lib/report-pair":pairs,
-      "@/lib/demo-display-identity.js":demoPresentation,
-      "@/lib/api/client":{errorMessage:e=>e.message,api:{listReports:async()=>({items:[f.base,f.current],page:1,pageSize:50,total:2}),compareReports:async(a,b)=>{comparisons++;assert.equal(a,f.base.id);assert.equal(b,f.current.id);return f.value;},getReport:async id=>{reads.push(id);if(fail&&id===f.base.id)throw new Error("原报告暂时无法读取");return id===f.base.id?f.base:f.current;}}},
-    });
-    const renderPanel=()=>{cursor=0;const outer=Panel({report:f.current,revision:""});return outer.type(outer.props);};
-    function find(node,p){if(!node||typeof node!=="object")return null;if(Array.isArray(node))return node.map(n=>find(n,p)).find(Boolean);return p(node)?node:find(node.props?.children,p);}
-    renderPanel();const dispose=effect();
-    for(let i=0;i<8;i++)await Promise.resolve();
-    const button=find(renderPanel(),n=>n.type==="button");assert.equal(button.props.disabled,false);button.props.onClick();
-    for(let i=0;i<8;i++)await Promise.resolve();
-    const tree=renderPanel();assert.deepEqual(reads,[f.base.id,f.current.id]);assert.equal(comparisons,1);
-    if(fail){assert.equal(find(tree,n=>n.type===View),undefined);assert.equal(find(tree,n=>n.props?.role==="alert").props.children,"原报告暂时无法读取");}
-    else {const view=find(tree,n=>n.type===View);assert.equal(view.props.base,f.base);assert.equal(view.props.current,f.current);}
-    dispose();
+    const f = fixture();
+    for (const report of [f.base, f.current]) Object.assign(report, { jobId: "job", candidateId: "owner" });
+    const original = globalThis.window;
+    globalThis.window = fakeHistory(f.current.id);
+    try {
+      const panel = mountPanel(f, f.current, { fail });
+      await settlePanel();
+      assert.deepEqual(panel.comparisons, []);
+      const button = find(panel.draw(), node => node.type === "button");
+      assert.equal(button.props.disabled, false);
+      button.props.onClick();
+      await settlePanel();
+      assert.deepEqual(panel.reads, [f.base.id, f.current.id]);
+      assert.deepEqual(panel.comparisons, [[f.base.id, f.current.id]]);
+      if (fail) {
+        assert.equal(panel.result(), undefined);
+        assert.equal(panel.alert(), "原报告暂时无法读取");
+      } else {
+        assert.equal(panel.result().base, f.base);
+        assert.equal(panel.result().current, f.current);
+      }
+      panel.dispose();
+    } finally { globalThis.window = original; }
   }
+});
+
+test("return entry restores the ordered pair beyond the first page, scoped to the original owner and report", async () => {
+  const f = fixture();
+  const scope = { ownerId: "owner", candidateId: "candidate", jobId: "job", reportId: "entry-report" };
+  for (const report of [f.base, f.current]) Object.assign(report, { jobId: scope.jobId, candidateId: scope.candidateId });
+  const entryReport = { ...f.current, id: scope.reportId };
+  const selection = { baseId: f.base.id, targetId: f.current.id, filter: "all", requirementId: "req", side: "A" };
+  const original = globalThis.window;
+  const view = globalThis.window = fakeHistory(entryReport.id);
+  try {
+    // Open reports from page two manually before leaving the comparison.
+    const first = mountPanel(f, entryReport, { listed: [], secondPage: [f.base, f.current] });
+    await settlePanel();
+    find(first.draw(), node => node.type === "button" && node.props.children === "加载更多报告").props.onClick();
+    await settlePanel();
+    assert.deepEqual(first.pages, [1, 2]);
+    const selectors = side => find(first.draw(), node => node.type === "select" && node.props.value === side);
+    selectors(entryReport.id).props.onChange({ target: { value: f.current.id } });
+    find(first.draw(), node => node.type === "button").props.onClick();
+    await settlePanel();
+    first.result().onLeave({ filter: "all", requirementId: "req", side: "A", body: f.base });
+    first.dispose();
+    const saved = structuredClone(view.history.state);
+    assert.deepEqual(saved, {
+      __NA: true, opaque: { route: entryReport.id },
+      reportComparisonReturn: { ...scope, ...selection, hash: "#report-comparison" },
+    });
+    assert.equal(view.location.search, "?from=history%3D1");
+
+    for (const [name, report, ownerId, hash, history, fail] of [
+      ["original entry", entryReport, scope.ownerId, "#report-comparison", saved, false],
+      ["revoked or removed", entryReport, scope.ownerId, "#report-comparison", saved, true],
+      ["ordinary entry with the same URL", entryReport, scope.ownerId, "#report-comparison", { __NA: true }, false],
+      ["other owner", entryReport, "other-owner", "#report-comparison", saved, false],
+      ["other candidate", { ...entryReport, candidateId: "other-candidate" }, scope.ownerId, "#report-comparison", saved, false],
+      ["other job", { ...entryReport, jobId: "other-job" }, scope.ownerId, "#report-comparison", saved, false],
+      ["other report", { ...entryReport, id: "other-report" }, scope.ownerId, "#report-comparison", saved, false],
+      ["local anchor", entryReport, scope.ownerId, "#requirement-req", saved, false],
+    ]) {
+      view.history.state = structuredClone(history);
+      Object.assign(view.location, { pathname: `/reports/${report.id}`, hash });
+      const panel = mountPanel(f, report, { listed: [], ownerId, fail });
+      await settlePanel();
+      assert.deepEqual(panel.pages, [1], name);
+      if (name === "original entry" || fail) {
+        assert.deepEqual(panel.reads, [f.base.id, f.current.id], name);
+        assert.deepEqual(panel.comparisons, [[f.base.id, f.current.id]], name);
+      } else {
+        assert.deepEqual(panel.reads, [], name);
+        assert.deepEqual(panel.comparisons, [], name);
+      }
+      if (name === "original entry") {
+        assert.deepEqual(panel.result().returnTo, { ...selection, hash });
+        for (const id of [f.base.id, f.current.id]) {
+          assert.ok(find(panel.draw(), node => node.type === "select" && node.props.value === id));
+        }
+        panel.result().onChangeSelection();
+        assert.equal(view.history.state.reportComparisonReturn, null);
+      } else {
+        assert.equal(panel.result(), undefined, name);
+        if (fail) assert.equal(panel.alert(), "原报告暂时无法读取");
+      }
+      panel.dispose();
+    }
+  } finally { globalThis.window = original; }
+});
+
+test("known rule revisions are distinct from changes to judgment, evidence and review", () => {
+  const f = fixture({ changes:["rule_version"] });
+  f.base.items[0].formulaVersion = "evidence-v4";
+  f.current.items[0].formulaVersion = "evidence-v6";
+  const counts = comparisonCounts(rows(f));
+  assert.equal(counts.changed, 1);
+  assert.equal(counts.evidence, 0);
+  assert.equal(counts.status, 0);
+  assert.match(render(f), /规则变化.*判断规则：evidence-v4 → evidence-v6/s);
+  delete f.current.items[0].formulaVersion;
+  assert.equal(comparisonCounts(rows(f)).changed, 0);
+  assert.match(render(f), /部分要求未记录判断规则/);
+  assert.doesNotMatch(render(f), /判断规则：evidence-v4 →/);
 });
 
 test("technical-only changes are excluded from visible changes and raw comparison metadata is not rendered", () => {
@@ -213,10 +545,93 @@ test("an evidence-level-only change shows both saved level names without a chang
   assert.doesNotMatch(render(f), /证据等级变化|证据等级：/);
 });
 
-test("inline complete snippet without extra source details has no redundant disclosure", () => {
+test("one closed disclosure keeps file links and limitations, never inline snippets", () => {
   const inline = source({ filePath: "service.py" });
   const first = fixture({ added: [inline], sources: [inline] });
-  assert.doesNotMatch(render(first), /完整来源与源码/);
+  const html = render(first);
+  assert.equal((html.match(/<details\b/g) ?? []).length, 1);
+  assert.match(html, /<details><summary>查看引用明细<\/summary>.*service\.py · 第 10–20 行/);
+  assert.doesNotMatch(html.split("<details>")[0], /service\.py|第 10–20 行/);
+  assert.doesNotMatch(html, /<pre|<code|def register|return save/);
   const withNote = { ...inline, contextComplete: false, contextNote: "只保存首段" };
-  assert.match(render(fixture({ added: [withNote], sources: [withNote] })), /完整来源与源码[\s\S]*只保存首段/);
+  assert.match(render(fixture({ added: [withNote], sources: [withNote] })), /查看引用明细[\s\S]*只保存首段/);
+});
+
+test("the summary follows the chosen A to B order and describes replacements even when counts tie", () => {
+  const next = source({ filePath: "version-1/replacement.py" });
+  const f = fixture({ oldVerdict: "partial", verdict: "gap", added: [next], removed: [source()], sources: [next] });
+  f.base.createdAt = "2026-12-10T00:00:00Z";
+  f.current.items[0].skill = "SQL";
+  const html = render(f);
+  assert.match(html.split("<table")[0], /1 项要求有变化.*SQL 的判断从「部分支持」变为「材料待补充」，1 项要求的引用有变化/);
+  assert.match(html, /A 的判断为「部分支持」，B 为「材料待补充」。/);
+  assert.match(html, /引用：A 1 处 → B 1 处.*B 新增 1 处，未再引用 1 处。/);
+  assert.doesNotMatch(html, /进步|退步|提升|倒退|上一份|新版/);
+  f.current.items[0].verdict = "partial";
+  assert.match(render(f), /共同要求的判断未变，1 项要求的引用有变化/);
+});
+
+test("comparison disclosure does not expose links or filenames from unreadable sources", () => {
+  const blocked = source({ projectVersionId: "unlisted", filePath: "hidden.py" });
+  const html = render(fixture({ added: [blocked], sources: [blocked] }));
+  assert.match(html, /不在本报告材料范围/);
+  assert.doesNotMatch(html, /hidden\.py|citation-R1-E1|def register/);
+});
+
+
+test("original requirement uses the local report anchor only for the current report", () => {
+  const f = fixture();
+  f.current.items[0].reviewerNote = "已记录不同理由";
+  const links = new Map(), fragments = [], departures = [];
+  const html = render({ ...f, onLeave: selection => departures.push(selection) }, "all", undefined, {
+    onLink: (href, navigate) => links.set(href, navigate), onFragment: hash => fragments.push(hash),
+  });
+  assert.match(html, /target="_blank"/);
+  assert.deepEqual([...links.keys()], ["/reports/base-report#requirement-req", "/reports/current-report#requirement-req"]);
+  assert.deepEqual(departures, []);
+  const anchor = `#requirement-${f.current.items[0].requirementId}`;
+  const previous = globalThis.window;
+  globalThis.window = { location: { pathname: `/reports/${f.current.id}`, hash: "" } };
+  try {
+    let prevented = 0;
+    const event = { preventDefault() { prevented++; } };
+    links.get(`/reports/${f.base.id}${anchor}`)(event);
+    assert.equal(prevented, 0);
+    assert.deepEqual(departures, [{ filter: "all", requirementId: "req", side: "A" }]);
+    links.get(`/reports/${f.current.id}${anchor}`)(event);
+    assert.equal(prevented, 1);
+    assert.deepEqual(fragments, [anchor]);
+    assert.equal(departures.length, 1);
+  } finally { globalThis.window = previous; }
+});
+
+test("restored view selects the saved requirement and focuses only its surviving trigger", () => {
+  const f = fixture();
+  for (const report of [f.base, f.current]) {
+    report.items.unshift({ ...report.items[0], requirementId: "first" });
+    report.items[1].skill = "pytest";
+  }
+  f.value.items.unshift({ ...f.value.items[0], requirementId: "first", title: "首项" });
+  f.current.items[1].reviewerNote = "本次核对";
+  const hash = "#report-comparison", effects = [], focused = [];
+  const returnTo = {
+    baseId: f.base.id, targetId: f.current.id, requirementId: "req", filter: "all", side: "A", hash,
+  };
+  const interactions = { effects, onFocus: href => focused.push(href) };
+  const previous = globalThis.window;
+  globalThis.window = { location: { hash } };
+  try {
+    const html = render({ ...f, returnTo }, undefined, undefined, interactions);
+    assert.match(html, /aria-pressed="true" class="comparison-filter">全部要求/);
+    assert.match(html, /data-selected="true"><th scope="row"><button[^>]+aria-pressed="true"[^>]*>.*?pytest/);
+    effects.splice(0).forEach(run => run());
+    assert.deepEqual(focused, ["/reports/base-report#requirement-req"]);
+
+    render({ ...f, returnTo: { ...returnTo, requirementId: "removed" } }, undefined, undefined, interactions);
+    effects.splice(0).forEach(run => run());
+    globalThis.window.location.hash = "#requirement-first";
+    render({ ...f, returnTo }, undefined, undefined, interactions);
+    effects.splice(0).forEach(run => run());
+    assert.equal(focused.length, 1);
+  } finally { globalThis.window = previous; }
 });

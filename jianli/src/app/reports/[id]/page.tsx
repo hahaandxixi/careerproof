@@ -1,6 +1,6 @@
 import AccessGate from "@/components/AccessGate";
-import ReportDetail from "@/components/ReportDetail";
+import SkillPracticeReport from "@/components/SkillPracticeReport";
 export default async function ReportPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  return <AccessGate roles={["student", "admin"]}><ReportDetail id={id} /></AccessGate>;
+  return <AccessGate roles={["student", "admin"]}><SkillPracticeReport id={id} /></AccessGate>;
 }

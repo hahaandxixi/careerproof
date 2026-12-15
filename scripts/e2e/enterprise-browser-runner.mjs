@@ -18,7 +18,7 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { parseRunnerArgs, parseCredentialDocument, withdrawnNotificationStatus,
-  prepareEvidenceRecord, withdrawnOpenCardsStatus, withdrawalTimeline } from "./runner-input.mjs";
+  prepareEvidenceRecord, redactSecrets, withdrawnOpenCardsStatus, withdrawalTimeline } from "./runner-input.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const CHROME = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
@@ -47,11 +47,6 @@ let stepCounter = 0;
 // Exact secret strings (synthetic passwords) that must never reach console,
 // results.json or any evidence file, even inside unexpected exception text.
 const SCRUB = [];
-function scrub(text) {
-  let value = String(text);
-  for (const secret of SCRUB) if (secret) value = value.split(secret).join("<redacted>");
-  return value;
-}
 
 function record(step) {
   stepCounter += 1;
@@ -585,7 +580,7 @@ class Injector {
         // A navigation that destroyed the issuing page also aborts a paused
         // request; the dead interception itself proves the response died with
         // the old page and can never reach the new one.
-        outcomes.push({ url: shortUrl, result: "already-cancelled", error: scrub(error?.message ?? String(error)).slice(0, 140) });
+        outcomes.push({ url: shortUrl, result: "already-cancelled", error: redactSecrets(error?.message ?? String(error), SCRUB).slice(0, 140) });
       }
       this.log.push({ at: new Date().toISOString(), url: shortUrl, method: params.request.method, stage: "released" });
     }

@@ -1,32 +1,78 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { api, errorMessage } from "@/lib/api/client";
+import { useSearchParams } from "next/navigation";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { api, clearReadCache, errorMessage } from "@/lib/api/client";
 import { displayJobTitle, displayMaterialTitle } from "@/lib/demo-display-identity.js";
 import {
-  buildSkillPanorama, createSkillPanoramaSession, filterSkillContexts, groupContextsByJob, initialPanoramaState,
+  buildSkillPanorama, compareJobSkills, createSkillPanoramaSession, filterSkillContexts, groupContextsByJob, initialPanoramaState,
   PANORAMA_CATEGORIES, PANORAMA_FILTERS, PANORAMA_FILTER_LABELS, PANORAMA_PAGE_SIZE, PANORAMA_STATUSES,
-  PANORAMA_STATUS_LABELS, panoramaStatus, selectionForFilter, skillJobCount, skillRecordMeasure,
-  type PanoramaFilter, type PanoramaState, type SkillContext, type StatusCounts,
+  PANORAMA_STATUS_LABELS, panoramaStatus, selectionForFilter, skillDisplayName, skillIdentity, skillJobCount, skillRecordMeasure,
+  type PanoramaFilter, type PanoramaSkill, type PanoramaState, type SkillContext,
 } from "@/lib/skill-panorama";
+import { skillEvidence, skillExcerptLinks, type SkillExcerpt } from "@/lib/skill-evidence";
+import { compactSourceLabel, sourceRelativePath } from "@/lib/source-label";
+import { reportVersionHref, skillEvidenceReturnHref } from "@/lib/report-navigation";
 import AccessGate from "./AccessGate";
 import EvidenceSnippet from "./EvidenceSnippet";
 import SourceIdentity from "./SourceIdentity";
-import SkillOverviewRadar from "./SkillOverviewRadar";
+import SkillOverviewRadar, { SkillRecordScope } from "./SkillOverviewRadar";
 import { useAuth } from "./AuthProvider";
 import styles from "./SkillPanorama.module.css";
 
+const shortStatusLabels = {
+  supported: "证据",
+  claimed_only: "声明",
+  gap: "待补",
+  unsupported: "未支持",
+  unknown: "未知",
+};
+
+// The report's back link opens a new skills page. Keep only the last position
+// in this tab and consume it once for the exact report, skill and filter.
+let skillReturnPosition: { ownerId: string; href: string; y: number } | undefined;
+
 export default function SkillPanorama() {
   const { user, status } = useAuth();
+  // Back can restore a cached route with a different skills query.
+  const origin = skillEvidenceReturnHref(useSearchParams());
   return <AccessGate roles={["student"]}>{status === "authenticated" && user?.role === "student" &&
-    <SkillPanoramaWorkspace key={`${user.id}:${user.role}`} ownerId={user.id} />}</AccessGate>;
+    <SkillPanoramaWorkspace key={`${user.id}:${user.role}:${origin ?? ""}`} ownerId={user.id} restore={origin} />}</AccessGate>;
 }
 
-export function SkillPanoramaWorkspace({ ownerId }: { ownerId: string }) {
+export function SkillPanoramaWorkspace({ ownerId, restore }: { ownerId: string; restore?: string | null }) {
+  const search = new URLSearchParams(restore?.split("?")[1]);
   const [state, setState] = useState<PanoramaState>(initialPanoramaState);
-  const [selected, setSelected] = useState<string | null>(null);
-  const [filter, setFilter] = useState<PanoramaFilter>("all");
+  const reportId = restore && search.get("report");
+  const restoredKey = reportId ? JSON.stringify([reportId, search.get("requirement")]) : undefined;
+  const restorePages = restore ? Math.max(1, Math.min(Number(search.get("pages")) || 1, 25)) : 1;
+  const restoredFilter = PANORAMA_FILTERS.find(filter => filter === search.get("filter")) ?? "all";
+  const [selected, setSelected] = useState<string | null>(() => restore ? skillIdentity(search.get("skill") ?? "").key : null);
+  const [filter, setFilter] = useState<PanoramaFilter>(() => restore ? restoredFilter : "all");
+  const [singleColumn, setSingleColumn] = useState(false);
+  const focusedAction = useRef("");
+  useEffect(() => {
+    const layout = window.matchMedia("(max-width: 1050px)");
+    const sync = () => {
+      const active = document.activeElement;
+      if (active instanceof HTMLButtonElement && active.id.startsWith("skill-evidence-")) focusedAction.current = active.id;
+      setSingleColumn(layout.matches);
+    };
+    setSingleColumn(layout.matches);
+    layout.addEventListener("change", sync);
+    return () => layout.removeEventListener("change", sync);
+  }, []);
+  useLayoutEffect(() => {
+    if (!focusedAction.current) return;
+    const action = document.getElementById(focusedAction.current);
+    if (action) focusEvidenceAction(action);
+    focusedAction.current = "";
+  }, [singleColumn]);
+  const [restoredPages, setRestoredPages] = useState(1);
+  const [resumePages] = useState(() => skillReturnPosition?.ownerId === ownerId && skillReturnPosition.href === restore);
+  const restoringPages = Boolean(reportId && state.hasMore && !state.listError && restoredPages < restorePages
+    && (resumePages || !state.summaries.some(report => report.id === reportId)));
   const selectedByUser = useRef(false);
   const session = useMemo(() => createSkillPanoramaSession(ownerId, { listReports: api.listReports, getReport: api.getReport, errorMessage }, setState), [ownerId]);
   useEffect(() => {
@@ -34,11 +80,17 @@ export function SkillPanoramaWorkspace({ ownerId }: { ownerId: string }) {
     return () => session.dispose();
   }, [session]);
   useEffect(() => {
+    if (!restoringPages || state.busy || state.total === null) return;
+    setRestoredPages(count => count + 1);
+    void session.loadMore();
+  }, [restoringPages, session, state]);
+  useEffect(() => {
     if (selected !== null) { selectedByUser.current = true; return; }
     if (selectedByUser.current || !state.reports.length) return;
-    const first = buildSkillPanorama(state.reports).skills.find(skill => skillRecordMeasure(skill).ratio !== null);
+    const first = buildSkillPanorama(state.reports).skills.find(skill =>
+      skillRecordMeasure(skill).ratio !== null && filterSkillContexts(skill.contexts, filter).length > 0);
     if (first) { selectedByUser.current = true; setSelected(first.key); }
-  }, [state.reports, selected]);
+  }, [state.reports, selected, filter]);
   // Switching the status filter must not leave a hidden skill selected with an
   // empty rail. Keep the current skill when it still matches, otherwise move to
   // the first skill that has a matching saved record.
@@ -47,72 +99,233 @@ export function SkillPanoramaWorkspace({ ownerId }: { ownerId: string }) {
     if (selected === null) return;
     setSelected(selectionForFilter(buildSkillPanorama(state.reports), selected, next));
   };
-  return <SkillPanoramaView state={state} selected={selected} filter={filter} onFilterChange={chooseFilter}
+  const refresh = () => {
+    clearReadCache("/match-reports");
+    setSelected(null);
+    selectedByUser.current = false;
+    void session.refresh();
+  };
+  return <SkillPanoramaView state={state} selected={selected} filter={filter} restoredKey={restoredKey} restoredInOverview={search.get("action") === "overview"}
+    restoredSource={Number(search.get("source"))} restoringPages={restoringPages} singleColumn={singleColumn} onFilterChange={chooseFilter}
     onSelect={value => { selectedByUser.current = true; setSelected(value); }}
-    loadMore={() => void session.loadMore()} refresh={() => { setSelected(null); selectedByUser.current = false; void session.refresh(); }} retryFailed={() => void session.retryFailed()} />;
+    loadMore={() => void session.loadMore()} refresh={refresh} retryFailed={() => void session.retryFailed()} />;
 }
 
-function CountBand({ counts, label }: { counts: StatusCounts; label: string }) {
-  return <span className={styles.band} role="img" aria-label={`${label}：${PANORAMA_STATUSES.filter(status => counts[status]).map(status => `${PANORAMA_STATUS_LABELS[status]} ${counts[status]} 条`).join("，")}`}>
-    {PANORAMA_STATUSES.filter(status => counts[status] > 0).map(status => <span key={status} data-status={status}
-      style={{ flexGrow: counts[status] }} title={`${PANORAMA_STATUS_LABELS[status]} · ${counts[status]} 条`} />)}
-  </span>;
+function sourceRange({ source }: SkillExcerpt) {
+  return source.lineStart === source.lineEnd ? `第 ${source.lineStart} 行` : `第 ${source.lineStart}–${source.lineEnd} 行`;
 }
 
-function SelectedContext({ context }: { context: SkillContext }) {
+function SelectedContext({ context, origin, report, restoredSource }: { context: SkillContext; origin: string | null; report: PanoramaState["reports"][number]; restoredSource?: number }) {
   const { item } = context;
-  const evidenceList = item.evidenceList ?? [];
+  const { first, rows, material, sourceCount, notices, unavailable } = skillEvidence(context);
+  const referenceOnly = rows.length > 0 && rows.every(row => row.reference);
+  const rememberPosition = (href: string | null) => {
+    if (!href) return;
+    skillReturnPosition = { ownerId: report.candidateId, href, y: window.scrollY };
+    // Give browser Back the same target as the report's return link. Preserve Next's route tree.
+    window.history.replaceState(window.history.state, "", href);
+  };
+  const reportLink = (anchor: string, ordinal?: number) => {
+    const from = origin && ordinal ? `${origin}&source=${ordinal}` : origin;
+    return { href: reportVersionHref(encodeURIComponent(context.reportId), from, "#" + encodeURIComponent(anchor)),
+      onNavigate: () => rememberPosition(from) };
+  };
   return <section className={styles.contextSource} aria-label="当前记录的引用与材料">
     <p className={styles.sourceScope}>{displayJobTitle(context.jobTitle, context.jobId)} · {new Date(context.createdAt).toLocaleString("zh-CN")}{context.isLatestForJob === true && " · 该岗位最新报告"}</p>
-    <h3 className={styles.selectedRequirement}>{item.requirementTitle}</h3>
-    <p className={styles.contextMeta}><span data-status={panoramaStatus(item.verdict)}>原报告 · {PANORAMA_STATUS_LABELS[panoramaStatus(item.verdict)]}</span>
-      {item.confirmationStatus && item.confirmationStatus !== "pending" && <strong className={styles.reviewMark}>本人核对：{{ accepted: "已采纳", rejected: "已驳回，需复核", corrected: "已标记修正，需复核" }[item.confirmationStatus]}</strong>}</p>
+    {item.skill && skillIdentity(item.skill).name !== skillDisplayName(item.skill) &&
+      <p className={styles.originalSkill}>原报告技能名 · {item.skill}</p>}
+    <div className={styles.contextMeta}>
+      <h3 className={styles.selectedRequirement}>{item.requirementTitle}</h3>
+      <span data-status={panoramaStatus(item.verdict)}>原报告 · {PANORAMA_STATUS_LABELS[panoramaStatus(item.verdict)]}</span>
+      {item.confirmationStatus && item.confirmationStatus !== "pending" && <strong className={styles.reviewMark}>本人核对：{{ accepted: "已采纳", rejected: "已驳回，需复核", corrected: "已标记修正，需复核" }[item.confirmationStatus]}</strong>}
+    </div>
     {panoramaStatus(item.verdict) === "unknown" && <p className={styles.date}>原始状态：{item.verdict || "未提供"}</p>}
-    {context.materials.length > 0 && <details className={styles.materials}><summary>固定材料</summary><p>{context.materials.map(material => `${displayMaterialTitle(material.title, material.id)} v${material.versionNumber}${material.materialRole === "reference" ? "（参考）" : ""}`).join(" · ")}</p></details>}
-    {evidenceList.length ? evidenceList.map((evidence, index) => <div key={`${evidence.citationId}:${index}`} className={styles.contextEvidence}>
-      <p><SourceIdentity source={evidence} materials={context.materials} compact/> · 第 {evidence.lineStart}–{evidence.lineEnd} 行</p>
-      <EvidenceSnippet evidence={evidence} materials={context.materials} showContextNote={false} theme="dark"/>
-      {evidence.contextComplete === false && <p className={styles.contextNoSource}>{evidence.contextNote || "来源上下文不完整，请核对原报告。"}</p>}
-    </div>) : <p className={styles.contextNoSource}>{item.verdict === "unsupported" ? "此项暂未评估，请核对岗位要求与材料。" : item.verdict === "claimed_only" ? "暂无此项要求的可定位引用；目前仅见简历声明。" : item.verdict === "gap" ? "暂无此项要求的可定位引用；这是材料缺口。" : "暂无此项要求的可定位引用。"}</p>}
-    <Link className={styles.reportLink} href={`/reports/${encodeURIComponent(context.reportId)}#requirement-${encodeURIComponent(item.requirementId)}`}>核对原报告这项要求 <span aria-hidden="true">↗</span></Link>
+    {context.materials.length > 0 && <details className={styles.materials}>
+      <summary>{material ? compactSourceLabel(first.source, context.materials).material : "固定材料"}</summary>
+      <p>{context.materials.map(material => `${displayMaterialTitle(material.title, material.id)} v${material.versionNumber}${material.materialRole === "reference" ? "（参考）" : ""}`).join(" · ")}</p>
+    </details>}
+    {sourceCount ? <div className={styles.contextEvidence}>
+      <div className={styles.sourceCount}><h4>引用原文</h4><span>{sourceCount} 条记录 · {rows.length} 段{unavailable.size > 0 && "可读"}原文</span></div>
+      {referenceOnly && <p className={styles.contextNoSource}>以下原文均为第三方参考，不计评级。</p>}
+      {[...unavailable].map(([label, count]) => <p key={label} className={styles.contextNoSource}>{count} 条{label}，请核对原报告。</p>)}
+      {rows.map(row => {
+        const { source, citations } = row;
+        const expanded = restoredSource ? citations.some(entry => entry.index + 1 === restoredSource) : row === first;
+        return <details key={citations[0].index} className={styles.excerpt} open={expanded}>
+          <summary aria-describedby={row.partial ? "skill-evidence-limits" : undefined}>
+            <span className={styles.sourceLabel}>
+              <strong>{material ? sourceRelativePath(source) : <SourceIdentity source={source} materials={context.materials} />}</strong>
+              <span>{sourceRange(row)}</span>
+              {row.partial && <span>局部</span>}
+              {row.reference && !referenceOnly && <span className={styles.contextNoSource}>第三方参考，不计评级</span>}
+              {citations.length > 1 && <span className={styles.citationCount}>{citations.length} 次引用</span>}
+            </span>
+          </summary>
+          {(source.truncatedLines ?? 0) > 0 && <p className={styles.contextNoSource}>已省略 {source.truncatedLines} 行。</p>}
+          <EvidenceSnippet evidence={source} materials={context.materials} showContextNote={false} theme="dark" />
+          <div className={styles.sourceLinks}>
+            {skillExcerptLinks(row, item, report.items).map(({ anchor, ambiguous, entries }) => {
+              const { source: saved, index } = entries[0];
+              return <div key={index} className={styles.linkGroup}>
+                <Link className={styles.sourceLink} data-skill-sources={entries.map(entry => entry.index + 1).join(" ")}
+                  data-source-id={entries.length === 1 ? saved.sourceId : undefined} {...reportLink(anchor, index + 1)}>
+                  {ambiguous ? "引用编号重复，查看原报告要求" : `原报告引用 ${entries.map(entry => entry.index + 1).join("、")}`}
+                  {saved.citationId && ` · ${saved.citationId}`} <span aria-hidden="true">↗</span>
+                </Link>
+                {entries.length > 1 && entries.map(entry => entry.source.sourceId &&
+                  <span key={entry.index} data-source-id={entry.source.sourceId}>来源尾号 {entry.source.sourceId.slice(-6)}</span>)}
+              </div>;
+            })}
+          </div>
+        </details>;
+      })}
+      {notices.size > 0 && <div id="skill-evidence-limits" className={styles.sourceNotices}>
+        {[...notices].map(note => <p key={note}>{note}</p>)}
+      </div>}
+    </div> : <p className={styles.contextNoSource}>{item.verdict === "unsupported" ? "此项暂未评估，请核对岗位要求与材料。" : item.verdict === "claimed_only" ? "暂无此项要求的可定位引用，目前仅见简历声明。" : item.verdict === "gap" ? "暂无此项要求的可定位引用，材料待补充。" : "暂无此项要求的可定位引用。"}</p>}
+    <Link className={styles.reportLink} {...reportLink(`requirement-${item.requirementId}`)}>核对原报告这项要求 <span aria-hidden="true">↗</span></Link>
   </section>;
 }
 
-function SkillContextRecords({ contexts, skillKey }: { contexts: SkillContext[]; skillKey: string }) {
+type JobLabel = Pick<SkillContext, "jobId" | "jobTitle">;
+function jobLabels(jobs: JobLabel[]) {
+  const names = new Map<string, string[]>();
+  for (const job of jobs) {
+    const name = displayJobTitle(job.jobTitle, job.jobId);
+    const ids = names.get(name) ?? [];
+    ids.push(job.jobId);
+    names.set(name, ids);
+  }
+  const labels = new Map<string, string>();
+  for (const [name, ids] of names) {
+    ids.sort().forEach((id, i) => labels.set(id, ids.length > 1 ? name + " · " + (i + 1) : name));
+  }
+  return labels;
+}
+
+function JobSkillComparison({ jobs, skills, unclassified }: {
+  jobs: JobLabel[]; skills: PanoramaSkill[]; unclassified: SkillContext[];
+}) {
+  const [pair, setPair] = useState<string[]>([]);
+  const [expanded, setExpanded] = useState(false);
+  if (jobs.length < 2) return null;
+  const labels = jobLabels(jobs);
+  const left = labels.has(pair[0]) ? pair[0] : jobs[0].jobId;
+  const right = labels.has(pair[1]) && pair[1] !== left ? pair[1] : jobs.find(job => job.jobId !== left)!.jobId;
+  const { shared, onlyA, onlyB } = compareJobSkills(skills, left, right);
+  const missing = unclassified.filter(context => context.currentForOverview && [left, right].includes(context.jobId)).length;
+  const selectJob = (side: "A" | "B", value: string) => (
+    <label>岗位 {side}
+      <select value={value} onChange={event => {
+        const next = event.target.value;
+        setPair(side === "A" ? [next, next === right ? left : right] : [next === left ? right : left, next]);
+      }}>
+        {Array.from(labels, ([id, label]) => <option value={id} key={id}>{label}</option>)}
+      </select>
+    </label>
+  );
+  const cell = (side: string, contexts: SkillContext[], name: string) => (
+    <div className={styles.compareCell}>
+      <strong>{side}</strong>
+      <div>{contexts.length ? contexts.map(({ key, item }) =>
+        <div key={key} className={styles.compareRequirement}>
+          <span>{item.requirementTitle}</span>
+          <small data-verdict={panoramaStatus(item.verdict)}>{PANORAMA_STATUS_LABELS[panoramaStatus(item.verdict)]}
+            {item.skill !== name && " · 原名 " + item.skill}
+          </small>
+        </div>) : <span className={styles.notListed}>本份报告未列出</span>}</div>
+    </div>
+  );
+  const section = (title: string, rows: typeof shared) => rows.length > 0 &&
+    <section className={styles.compareSection}>
+      <h3>{title} · {rows.length} 项</h3>
+      {rows.map(({ skill, a, b }) => <div key={skill.key} className={styles.compareRow}>
+        <h4>{skill.name}</h4>
+        {cell("A", a, skill.name)}
+        {cell("B", b, skill.name)}
+      </div>)}
+    </section>;
+  return <details className={styles.comparison} onToggle={event => setExpanded(event.currentTarget.open)}>
+    <summary>岗位技能对照<span>{expanded
+      ? "共同 " + shared.length + " 项 · 仅 A " + onlyA.length + " 项 · 仅 B " + onlyB.length + " 项"
+      : "从 " + jobs.length + " 个岗位中任选两个，查看共同与不同的要求"}</span></summary>
+    {expanded && <>
+      <div className={styles.jobPickers}>{selectJob("A", left)}{selectJob("B", right)}</div>
+      <p>每个岗位取一份当前报告。同一技能的不同名称合并展示，各岗位的要求和证据分别判断。</p>
+      <div aria-live="polite">
+        {!shared.length && <p>两份报告未发现共同标注的技能。</p>}
+        {missing > 0 && <p>{missing} 条要求未标注技能，未参与对照。</p>}
+        {section("共同技能", shared)}
+        {section("仅岗位 A 列出", onlyA)}
+        {section("仅岗位 B 列出", onlyB)}
+      </div>
+    </>}
+  </details>;
+}
+
+function SkillContextRecords({ reports, contexts, skillKey, filter, restoredKey, restoredSource, pages, fromOverview }: { reports: PanoramaState["reports"]; contexts: SkillContext[]; skillKey: string; filter: PanoramaFilter; restoredKey?: string; restoredSource?: number; pages: number; fromOverview: boolean }) {
   const [choices, setChoices] = useState<Record<string, string>>({});
   const groups = groupContextsByJob(contexts);
-  const picked = contexts.find(context => context.key === choices[skillKey]);
+  const picked = contexts.find(context => context.key === (choices[skillKey] ?? restoredKey));
   const active = picked ?? groups[0]?.contexts[0];
   if (!active) return <p className={styles.contextNoSource}>当前筛选下没有可查看的记录。</p>;
+  const history = groups.find(group => group.jobId === active.jobId)!.contexts.filter(context => context.key !== active.key);
+  const labels = jobLabels([...new Map(reports.map(report => [report.jobId, report])).values()]);
   const choose = (key: string) => setChoices(previous => ({ ...previous, [skillKey]: key }));
+  const origin = skillEvidenceReturnHref(new URLSearchParams({ report: active.reportId, requirement: active.item.requirementId,
+    // Return links identify the original report spelling. Old bookmarks stay valid.
+    skill: skillDisplayName(active.item.skill || "").toLowerCase(), filter, pages: String(pages), action: fromOverview ? "overview" : "" }));
   return <>
     <div className={styles.drawerJobs} aria-label="按岗位查看记录">
-      {groups.map(group => {
-        const [first, ...history] = group.contexts;
-        const jobSelected = active.jobId === group.jobId;
-        const title = displayJobTitle(group.jobTitle, group.jobId);
-        return <div key={group.jobId}>
-          <button type="button" className="btn-secondary btn-compact" aria-pressed={jobSelected}
-            onClick={() => choose(first.key)}>{title}</button>
-          {jobSelected && history.length > 0 && <details className={styles.history}>
-            <summary>同岗位其他记录（{history.length}）</summary>
-            <ul>{history.map(context => <li key={context.key}>
-              <button type="button" className={styles.recordButton} aria-pressed={active.key === context.key}
-                onClick={() => choose(context.key)}>
-                {new Date(context.createdAt).toLocaleString("zh-CN")} · {context.item.requirementTitle}
-                {context.isLatestForJob === true && " · 该岗位最新报告"}
-              </button>
-            </li>)}</ul>
-          </details>}
-        </div>;
-      })}
+      {groups.map(group => <button key={group.jobId} type="button" className="btn-secondary btn-compact"
+        aria-pressed={active.jobId === group.jobId} onClick={() => choose(group.contexts[0].key)}>
+        {labels.get(group.jobId)}
+      </button>)}
     </div>
-    <SelectedContext context={active} />
+    {history.length > 0 && <details key={active.jobId} className={styles.history}>
+      <summary>同岗位其他记录（{history.length}）</summary>
+      <ul>{history.map(context => <li key={context.key}>
+        <button type="button" className={styles.recordButton} aria-pressed={active.key === context.key}
+          onClick={() => choose(context.key)}>
+          {context.reportId === active.reportId ? "同份报告" : new Date(context.createdAt).toLocaleString("zh-CN")} · {context.item.requirementTitle}
+          {context.isLatestForJob === true && " · 该岗位最新报告"}
+        </button>
+      </li>)}</ul>
+    </details>}
+    <SelectedContext key={active.key} context={active} origin={origin} report={reports.find(report => report.id === active.reportId)!}
+      restoredSource={active.key === restoredKey && !choices[skillKey] ? restoredSource : undefined} />
   </>;
 }
 
-export function SkillPanoramaView({ state, selected, filter = "all", onSelect, onFilterChange, loadMore, refresh, retryFailed }: {
-  state: PanoramaState; selected: string | null; filter?: PanoramaFilter;
+function revealEvidenceAction(action: HTMLElement) {
+  const bounds = action.getBoundingClientRect();
+  const headerBottom = document.querySelector(".site-header")?.getBoundingClientRect().bottom ?? 0;
+  if (bounds.top < headerBottom) window.scrollBy(0, bounds.top - headerBottom - 4);
+  else if (bounds.bottom > window.innerHeight) window.scrollBy(0, bounds.bottom - window.innerHeight + 4);
+}
+
+function focusEvidenceAction(action: HTMLElement) {
+  // The card hides its secondary button until :focus-within or :hover.
+  // A report deep link has no hovered card or previously focused element.
+  if (getComputedStyle(action).visibility === "hidden") {
+    action.closest(`.${styles.skillCard}`)?.querySelector<HTMLButtonElement>(`.${styles.skillCardSelect}`)?.focus({ preventScroll: true });
+  }
+  action.focus({ preventScroll: true });
+  revealEvidenceAction(action);
+}
+
+function reportLoadStatus({ total, busy, listError }: PanoramaState, loaded: number, listChanged: boolean) {
+  if (total === null) return listError ? null : "正在读取报告…";
+  if (listChanged) return `已统计 ${loaded} 份报告`;
+  if (total === 0) return null;
+  return <details className={styles.loadDetails}>
+    <summary>已统计 {loaded} / {total} 份报告{busy && " · 正在读取…"}</summary>
+    <p>{loaded < total && `还有 ${total - loaded} 份未计入。`}只统计已读取详情的报告。加载更多报告后，要求记录数和占比都可能变化。</p>
+  </details>;
+}
+
+export function SkillPanoramaView({ state, selected, filter = "all", restoredKey, restoredSource, restoringPages = false, restoredInOverview = false, singleColumn = false, onSelect, onFilterChange, loadMore, refresh, retryFailed }: {
+  state: PanoramaState; selected: string | null; filter?: PanoramaFilter; restoredKey?: string; restoredSource?: number; restoringPages?: boolean; restoredInOverview?: boolean; singleColumn?: boolean;
   onSelect(key: string | null): void; onFilterChange?(filter: PanoramaFilter): void; loadMore(): void; refresh?(): void; retryFailed(): void;
 }) {
   const reports = state.summaries.flatMap(summary => state.reports.filter(report => report.id === summary.id));
@@ -120,25 +333,74 @@ export function SkillPanoramaView({ state, selected, filter = "all", onSelect, o
   const skill = landscape.skills.find(value => value.key === selected);
   const contexts = filterSkillContexts(selected === "" ? landscape.unclassified : skill?.contexts ?? [], filter);
   const dialog = useRef<HTMLDialogElement>(null);
-  const opener = useRef<HTMLButtonElement | null>(null);
-  const openEvidence = (key: string, trigger: HTMLButtonElement) => {
+  const [returnSource, setReturnSource] = useState(restoredSource);
+  const [selectionInOverview, setSelectionInOverview] = useState(!restoredKey || restoredInOverview);
+  const overviewAction = useRef<HTMLButtonElement>(null);
+  const reopened = useRef(false);
+  const returnY = useRef<number | undefined>(undefined);
+  const restoredContext = contexts.find(context => context.key === restoredKey);
+  const restoredOwner = reports.find(report => report.id === restoredContext?.reportId)?.candidateId;
+  useEffect(() => {
+    if (!restoredOwner || restoringPages || state.busy || reopened.current || !dialog.current || dialog.current.open) return;
+    reopened.current = true;
+    if (skillReturnPosition?.ownerId === restoredOwner && skillReturnPosition.href === skillEvidenceReturnHref(new URLSearchParams(location.search))) {
+      returnY.current = skillReturnPosition.y;
+    }
+    skillReturnPosition = undefined;
+    dialog.current.showModal();
+    if (returnSource) {
+      const link = dialog.current.querySelector<HTMLAnchorElement>(`[data-skill-sources~="${returnSource}"]`);
+      link?.focus({ preventScroll: true });
+      link?.scrollIntoView({ block: "center", behavior: "instant" });
+    }
+  }, [restoredOwner, restoringPages, state.busy, returnSource]);
+  const openEvidence = (key: string) => {
+    reopened.current = true;
+    setReturnSource(undefined);
     onSelect(key);
-    if (!dialog.current?.open && dialog.current) {
-      opener.current = trigger;
+    if (dialog.current && !dialog.current.open) {
       dialog.current.showModal();
     }
   };
   const restoreFocus = () => {
-    if (opener.current?.isConnected) {
-      opener.current.focus({ preventScroll: true });
+    setReturnSource(undefined);
+    const href = skillEvidenceReturnHref(new URLSearchParams(location.search));
+    if (href) window.history.replaceState(window.history.state, "", "/skills");
+    const action = document.getElementById(`skill-evidence-${encodeURIComponent(selected ?? "")}`);
+    if (!action) return;
+    if (returnY.current !== undefined) {
+      window.scrollTo({ top: returnY.current, behavior: "instant" });
+      returnY.current = undefined;
     }
+    focusEvidenceAction(action);
+  };
+  const selectInOverview = (key: string) => {
+    setSelectionInOverview(true);
+    onSelect(key);
+    if (singleColumn) requestAnimationFrame(() => {
+      if (overviewAction.current) revealEvidenceAction(overviewAction.current);
+    });
   };
   const failed = Object.keys(state.failures).length;
-  const empty = !state.busy && state.total === 0;
+  const listChanged = !state.hasMore && state.total !== null && state.summaries.length !== state.total && !state.blocked;
+  const empty = !state.busy && !state.listError && state.total === 0 && !listChanged;
+  const loadStatus = reportLoadStatus(state, reports.length, listChanged);
+  const canLoadMore = state.hasMore && state.total !== null && !state.listError && !state.blocked;
   // A skill stays visible when any saved record matches; its own card keeps every
   // original status, so the same skill can match more than one filter.
   const assessed = landscape.skills.filter(value => skillRecordMeasure(value).ratio !== null);
+  const useGroupedOverview = assessed.filter(value => value.jobMeasure?.ratio != null).length <= 2;
   const visibleSkills = assessed.filter(value => filterSkillContexts(value.contexts, filter).length > 0);
+  const selectedSkill = visibleSkills.find(value => value.key === selected);
+  const overviewSkill = singleColumn && selectionInOverview && (!useGroupedOverview || restoredInOverview)
+    ? selectedSkill : undefined;
+  const evidenceButton = (key: string, name: string) => (
+    <button type="button" ref={overviewSkill?.key === key ? overviewAction : undefined} className={styles.cardEvidence} aria-haspopup="dialog" aria-controls="skill-evidence-drawer"
+      id={`skill-evidence-${encodeURIComponent(key)}`} aria-label={`查看依据：${name}`} onClick={() => {
+        if (overviewSkill?.key !== key) setSelectionInOverview(false);
+        openEvidence(key);
+      }}>查看依据 <span aria-hidden="true">→</span></button>
+  );
   const unclassifiedMatched = filterSkillContexts(landscape.unclassified, filter).length;
   const groups = PANORAMA_CATEGORIES
     .map(category => ({ category, skills: visibleSkills.filter(value => value.category === category) }))
@@ -147,14 +409,13 @@ export function SkillPanoramaView({ state, selected, filter = "all", onSelect, o
     [...assessed.flatMap(entry => entry.contexts), ...landscape.unclassified], value).length;
   const otherStatuses = PANORAMA_STATUSES.filter(status => !PANORAMA_FILTERS.some(value => value === status)
     && landscape.counts[status] > 0);
-  const listChanged = !state.hasMore && state.total !== null && state.summaries.length !== state.total && !state.blocked;
   return <div className={styles.panorama}>
     <header className={styles.heading}>
       <h1>技能全景</h1>
     </header>
-    {(state.busy || state.hasMore || listChanged) && <div className={styles.loadbar} role="status" aria-live="polite">
-      {state.busy ? <p>正在读取报告…</p> : state.hasMore && state.total !== null && <p>已读取 {state.reports.length} / {state.total} 份报告</p>}
-      {state.hasMore && !state.busy && <button className="btn-secondary btn-compact" disabled={state.busy} onClick={loadMore}>再加载最多 {PANORAMA_PAGE_SIZE} 份报告</button>}
+    {loadStatus && <div className={styles.loadbar} role="status" aria-live="polite">
+      {loadStatus}
+      {canLoadMore && <button type="button" className="btn-secondary btn-compact" disabled={state.busy} onClick={loadMore}>再加载最多 {PANORAMA_PAGE_SIZE} 份报告</button>}
       {listChanged && <div>
         <p>列表有更新。已读记录与当前总数不同，可从第一页重新读取。</p>
         {refresh && <button className="btn-secondary btn-compact" disabled={state.busy} onClick={refresh}>重新读取报告列表</button>}
@@ -163,7 +424,8 @@ export function SkillPanoramaView({ state, selected, filter = "all", onSelect, o
     {state.listError && <div role="alert" className={styles.error}><p>报告列表读取失败：{state.listError}</p>{!state.blocked && <button className="btn-secondary" disabled={state.busy} onClick={loadMore}>重试列表读取</button>}</div>}
     {failed > 0 && <details className={styles.failures}><summary>{failed} 份报告详情暂不可用，已读取内容仍保留</summary><ul>{state.summaries.filter(report => state.failures[report.id]).map(report => <li key={report.id}>{displayJobTitle(report.jobTitle, report.jobId)} · {new Date(report.createdAt).toLocaleString("zh-CN")}：{state.failures[report.id]}</li>)}</ul>
       <button className="btn-secondary" disabled={state.busy} onClick={retryFailed}>仅重试失败详情</button></details>}
-    {empty ? <section className={styles.empty}><p className={styles.eyebrow}>从第一份报告开始</p><h2>还没有已保存报告</h2><p>选择岗位，用已有材料生成报告后，这里会整理报告中明确记录的技能。</p><Link href="/jobs" className="btn">选择岗位</Link></section> : <div className={styles.layout}>
+    <JobSkillComparison jobs={landscape.currentReports} skills={landscape.skills} unclassified={landscape.unclassified} />
+    {empty ? <section className={styles.empty}><p className={styles.eyebrow}>从第一份报告开始</p><h2>还没有已保存报告</h2><p>选择岗位，用已有材料生成报告后，这里会整理报告中明确记录的技能。</p><Link href="/jobs" className="btn">选择岗位</Link></section> : !!reports.length && <div className={styles.layout} data-grouped-overview={useGroupedOverview || undefined}>
       <section className={styles.canvas} aria-label="技能记录统计" aria-busy={state.busy}>
         <div className={styles.statusToolbar}>
           <div className={styles.filters} role="group" aria-label="按原报告状态筛选">
@@ -177,37 +439,55 @@ export function SkillPanoramaView({ state, selected, filter = "all", onSelect, o
             {otherStatuses.map(status => <li key={status}><i className={styles.statusDot} data-status={status} aria-hidden="true" />{PANORAMA_STATUS_LABELS[status]}</li>)}
           </ul>}
         </div>
-        <SkillOverviewRadar skills={visibleSkills} selected={selected} onSelect={onSelect} />
+        {useGroupedOverview ? <SkillRecordScope skill={selectedSkill} /> : <SkillOverviewRadar skills={visibleSkills} selected={selected}
+          onBrowseGroup={() => setSelectionInOverview(false)} onSelect={selectInOverview} />}
+        {overviewSkill && <div className={styles.overviewEvidence}>
+          {evidenceButton(overviewSkill.key, overviewSkill.name)}
+        </div>}
       </section>
       <section className={styles.cards} aria-label="技能分组全景">
         {groups.map(group => {
           return <section className={styles.group} key={group.category} aria-label={group.category} data-multiple={group.skills.length > 1 || undefined}>
             <div className={styles.groupHeading}><h3>{group.category}</h3></div>
             <div className={styles.skills}>{group.skills.map(value => {
-              const reviewCount = value.contexts.filter(({ item }) => item.confirmationStatus === "rejected" || item.confirmationStatus === "corrected").length;
+              const measure = skillRecordMeasure(value);
               const selectedCard = selected === value.key;
+              const aliases = [...new Set(value.contexts.map(({ item }) => skillDisplayName(item.skill))
+                .filter(name => name.toLowerCase() !== value.name.toLowerCase()))];
+              const jobs = value.jobMeasure.jobs;
+              const presentStatuses = PANORAMA_STATUSES.filter(status => value.counts[status] > 0);
               return <div key={value.key} className={styles.skillCard} data-selected={selectedCard || undefined}>
-                <button type="button" className={styles.skillCardSelect} aria-pressed={selectedCard} onClick={() => onSelect(value.key)}>
+                <button type="button" className={styles.skillCardSelect} aria-pressed={selectedCard} onClick={() => { setSelectionInOverview(false); onSelect(value.key); }}>
                   <span className={styles.skillCardBody}>
                     <span className={styles.skillName}>{value.name}</span>
-                    <CountBand counts={value.counts} label={value.name}/>
-                    <span className={styles.skillFooter}>
-                      <span>{value.contexts.length} 条要求记录</span>
-                      <span>{skillJobCount(value.contexts)} 个岗位</span>
-                      {reviewCount > 0 && <span className={styles.reviewMark}>需复核 {reviewCount} 条</span>}
+                    {aliases.length > 0 && <span className={styles.originalSkill}>也称 {aliases.join("、")}</span>}
+                    {jobs > 1 && <span className={styles.skillScope}>当前涉及 {jobs} 个岗位</span>}
+                    {!jobs && <span className={styles.skillScope}>仅历史报告</span>}
+                    {useGroupedOverview && value.jobMeasure?.ratio != null && (
+                      <span className={styles.currentBar}>
+                        <span aria-hidden="true"><i style={{ width: `${value.jobMeasure.ratio * 100}%` }} /></span>
+                        当前有证据支持 {value.jobMeasure.supported}/{value.jobMeasure.total} 条
+                      </span>
+                    )}
+                    <span className={styles.statusCounts} role="img" aria-label={presentStatuses.map(status => `${PANORAMA_STATUS_LABELS[status]} ${value.counts[status]}/${measure.total} 条`).join(" · ")}>
+                      {presentStatuses.map(status => <span key={status} aria-hidden="true">
+                        <i className={styles.metricDot} data-status={status} /><strong>{value.counts[status]}</strong> {shortStatusLabels[status]}
+                      </span>)}
                     </span>
                   </span>
+                  <span className={styles.skillFooter}>
+                    <span>{value.jobMeasure?.omitted ? "含历史 · " : ""}{measure.total} 条要求记录 · {skillJobCount(value.contexts)} 个岗位</span>
+                    {measure.review > 0 && <span className={styles.reviewMark}>需复核 {measure.review} 条</span>}
+                  </span>
                 </button>
-                <button type="button" className={styles.cardEvidence} aria-haspopup="dialog" aria-controls="skill-evidence-drawer"
-                  aria-label={"查看依据：" + value.name} onClick={event => openEvidence(value.key, event.currentTarget)}>查看依据 <span aria-hidden="true">→</span></button>
+                {overviewSkill?.key !== value.key && evidenceButton(value.key, value.name)}
               </div>;
             })}</div>
           </section>;
         })}
         {!!unclassifiedMatched && <div className={styles.unclassified}>
           <button type="button" aria-pressed={selected === ""} onClick={() => onSelect("")}>未标注技能的要求 <strong>{unclassifiedMatched}</strong></button>
-          <button type="button" className={styles.cardEvidence} aria-haspopup="dialog" aria-controls="skill-evidence-drawer"
-            aria-label="查看依据：未标注技能的要求" onClick={event => openEvidence("", event.currentTarget)}>查看依据 <span aria-hidden="true">→</span></button>
+          {evidenceButton("", "未标注技能的要求")}
         </div>}
         {!landscape.contextCount && !state.busy && <p className={styles.noRecords}>已读取报告中暂无技能或要求记录。</p>}
         {!!landscape.contextCount && !visibleSkills.length && !unclassifiedMatched && <p className={styles.noRecords}>
@@ -223,7 +503,8 @@ export function SkillPanoramaView({ state, selected, filter = "all", onSelect, o
             <h2 id="skill-evidence-title" className="section-title">{selected === "" ? "未标注技能的要求" : skill?.name} · 材料依据</h2>
             <button type="button" className="btn-secondary" onClick={() => dialog.current?.close()}>关闭</button>
           </header>
-          <SkillContextRecords contexts={contexts} skillKey={selected ?? ""} />
+          <SkillContextRecords reports={reports} contexts={contexts} skillKey={selected ?? ""} filter={filter} restoredKey={restoredKey} restoredSource={returnSource}
+            fromOverview={Boolean(overviewSkill)} pages={Math.ceil(state.summaries.length / PANORAMA_PAGE_SIZE)} />
         </div>
       </dialog>
     </div>}

@@ -7,14 +7,45 @@ hits are source-exact, low-strength candidates; they cannot change rule scores.
 from __future__ import annotations
 
 import hashlib
+import logging
 import math
 from collections.abc import Iterable
+from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from typing import Protocol
 from uuid import UUID
 
 from app.tools.code_analyzer import CodeEvidence, ProjectFileSnapshot
-from app.tools.matcher import RequirementInput
+from app.tools.hybrid_retrieval import lexical_terms, retrieval_caveat
+from app.tools.matcher import RequirementInput, RuleEvidence, check_requirement
+
+logger = logging.getLogger(__name__)
+
+_MODEL_STATS = {"hits": 0, "misses": 0}
+
+
+def local_model_stats() -> dict:
+    """Read-only hit/miss counters for the verified local model session.
+
+    The ONNX session still lives only inside the isolated analysis worker; this
+    is observability for the existing process-wide cache, not a resident
+    process or a new lifetime.
+    """
+    info = _verified_local_model.cache_info()
+    return {
+        "hits": _MODEL_STATS["hits"],
+        "misses": _MODEL_STATS["misses"],
+        "cacheHits": info.hits,
+        "cacheMisses": info.misses,
+        "cacheSize": info.currsize,
+        "cacheLimit": info.maxsize,
+    }
+
+
+def reset_local_model_stats() -> None:
+    """Clear the observability counters without dropping the cached session."""
+    for key in _MODEL_STATS:
+        _MODEL_STATS[key] = 0
 
 MODEL_NAME = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 MODEL_REPOSITORY = "qdrant/paraphrase-multilingual-MiniLM-L12-v2-onnx-Q"
@@ -47,18 +78,39 @@ def model_available(cache_dir: Path) -> bool:
     return (model_directory(cache_dir) / "model_optimized.onnx").is_file()
 
 
-def load_local_model(cache_dir: Path) -> Embedder:
-    """Load a pinned, checksum-verified model without any runtime download."""
-    location = model_directory(cache_dir)
-    required = (
-        "model_optimized.onnx",
-        "tokenizer.json",
-        "tokenizer_config.json",
-        "config.json",
-        "special_tokens_map.json",
-    )
-    if any(not (location / name).is_file() for name in required):
-        raise FileNotFoundError("Local semantic model is not installed")
+REQUIRED_MODEL_FILES = (
+    "model_optimized.onnx",
+    "tokenizer.json",
+    "tokenizer_config.json",
+    "config.json",
+    "special_tokens_map.json",
+)
+
+
+def _model_fingerprint(location: Path) -> tuple[tuple[str, int, int], ...]:
+    """Identity of the pinned files: a re-written or replaced file changes it."""
+    fingerprint = []
+    for name in REQUIRED_MODEL_FILES:
+        path = location / name
+        try:
+            stat = path.stat()
+        except OSError as exc:
+            raise FileNotFoundError("Local semantic model is not installed") from exc
+        if not path.is_file():
+            raise FileNotFoundError("Local semantic model is not installed")
+        fingerprint.append((name, stat.st_size, stat.st_mtime_ns))
+    return tuple(fingerprint)
+
+
+@lru_cache(maxsize=4)
+def _verified_local_model(
+    location_key: str, fingerprint: tuple[tuple[str, int, int], ...]
+) -> Embedder:
+    # Called only after the caller stat-ed the pinned files. The fingerprint is
+    # part of the key, so a replaced or rewritten model is hashed again before
+    # it is ever loaded; a cached session is only reused for identical bytes.
+    del fingerprint
+    location = Path(location_key)
     digest = hashlib.sha256()
     with (location / "model_optimized.onnx").open("rb") as model_file:
         for block in iter(lambda: model_file.read(1024 * 1024), b""):
@@ -73,6 +125,37 @@ def load_local_model(cache_dir: Path) -> Embedder:
         local_files_only=True,
         threads=2,
     )
+
+
+def load_local_model(cache_dir: Path) -> Embedder:
+    """Load a pinned, checksum-verified model without any runtime download.
+
+    The verified ONNX session is reused process-wide for the same resolved
+    cache directory and model file fingerprint, so repeated reports no longer
+    re-hash hundreds of MB. Any missing, truncated or re-written file changes
+    the fingerprint and is validated again before use.
+    """
+    location = model_directory(cache_dir)
+    fingerprint = _model_fingerprint(location)
+    try:
+        location_key = str(location.resolve(strict=False))
+    except OSError:
+        location_key = str(location)
+    before = _verified_local_model.cache_info()
+    model = _verified_local_model(location_key, fingerprint)
+    after = _verified_local_model.cache_info()
+    if after.hits > before.hits:
+        _MODEL_STATS["hits"] += 1
+        logger.debug("semantic model cache hit: %s", location.name)
+    else:
+        _MODEL_STATS["misses"] += 1
+        logger.debug("semantic model cache miss (verified load): %s", location.name)
+    return model
+
+
+def clear_local_model_cache() -> None:
+    """Drop cached sessions; tests use this to force a fresh verification."""
+    _verified_local_model.cache_clear()
 
 
 def _windows(files: list[ProjectFileSnapshot]) -> list[tuple[ProjectFileSnapshot, int, str]]:
@@ -107,8 +190,15 @@ def _windows(files: list[ProjectFileSnapshot]) -> list[tuple[ProjectFileSnapshot
     return windows
 
 
+def document_windows(
+    files: list[ProjectFileSnapshot],
+) -> list[tuple[ProjectFileSnapshot, int, str]]:
+    """Bounded documentation windows; computed once and shared with retrieval."""
+    return _windows(files)
+
+
 def has_document_windows(files: list[ProjectFileSnapshot]) -> bool:
-    return bool(_windows(files))
+    return bool(document_windows(files))
 
 
 def _cosine(left, right) -> float:
@@ -118,15 +208,57 @@ def _cosine(left, right) -> float:
     return dot / (left_norm * right_norm) if left_norm and right_norm else 0.0
 
 
+def semantic_requirements(
+    requirements: list[RequirementInput],
+    files: list[ProjectFileSnapshot],
+    checked: dict[UUID, RuleEvidence] | None = None,
+) -> list[RequirementInput]:
+    """Search gaps first, then partial findings. Keep the input order on ties."""
+    if len(requirements) <= MAX_REQUIREMENTS:
+        return requirements
+
+    def priority(req):
+        facts = checked[req.id] if checked is not None else check_requirement(req, files)
+        if not facts.direct:
+            return 0
+        return 2 if facts.direct[0].strength == "high" else 1
+
+    return sorted(requirements, key=priority)[:MAX_REQUIREMENTS]
+
+
+def _line_offset(content: str, query: set[str]) -> int:
+    """Locate a sentence inside the matched three-line window, skipping short headings."""
+    lines = content.splitlines()
+    if len(lines) < 2:
+        return 0
+
+    def rank(index):
+        line = lines[index].strip()
+        return (
+            bool(retrieval_caveat(line)), len(line) >= 12 and not line.startswith("#"),
+            len(query & lexical_terms(line)), len(line),
+        )
+
+    return max(range(len(lines)), key=rank)
+
+
 def retrieve_semantic_candidates(
     requirements: list[RequirementInput],
     files: list[ProjectFileSnapshot],
     model: Embedder,
+    *,
+    windows: list[tuple[ProjectFileSnapshot, int, str]] | None = None,
 ) -> tuple[dict[UUID, list[CodeEvidence]], int]:
-    """Find paraphrased documentation candidates; never infer implementation."""
-    windows = _windows(files)
-    selected_requirements = requirements[:MAX_REQUIREMENTS]
-    if not windows or not selected_requirements:
+    """Find paraphrased documentation candidates; never infer implementation.
+
+    ``windows`` lets a caller reuse the already-sliced list so one report does
+    not split the same bounded documents twice.
+    """
+    windows = _windows(files) if windows is None else windows
+    if not windows:
+        return {}, 0
+    selected_requirements = semantic_requirements(requirements, files)
+    if not selected_requirements:
         return {}, len(windows)
     queries = [f"{item.skill}：{item.title}" for item in selected_requirements]
     texts = [*queries, *(content for _, _, content in windows)]
@@ -144,6 +276,8 @@ def retrieve_semantic_candidates(
         raise ValueError("Semantic model returned invalid vectors")
     found: dict[UUID, list[CodeEvidence]] = {}
     document_vectors = vectors[len(queries) :]
+    lines_by_path: dict[str, list[str]] = {}
+    warnings = [retrieval_caveat(content) for _, _, content in windows]
     for requirement, query_vector in zip(selected_requirements, vectors, strict=False):
         ranked = sorted(
             (
@@ -152,17 +286,28 @@ def retrieve_semantic_candidates(
             ),
             reverse=True,
         )
+        # Promote the best non-caveated match, retaining the highest-similarity
+        # counterexample in the other slot when it originally ranked first.
+        eligible = [i for similarity, i in ranked if similarity >= MIN_SIMILARITY]
+        first = next((i for i in eligible if not warnings[i]), None)
+        if first is not None:
+            eligible.remove(first)
+            eligible.insert(0, first)
+        query_terms = lexical_terms(requirement.title)
         hits: list[CodeEvidence] = []
         seen_anchors: set[tuple[str, int]] = set()
-        for similarity, index in ranked:
-            if similarity < MIN_SIMILARITY:
-                break
-            file, anchor, _ = windows[index]
+        for index in eligible:
+            file, anchor, content = windows[index]
+            anchor += _line_offset(content, query_terms)
             path = file.path.replace("\\", "/")
             if (path, anchor) in seen_anchors:
                 continue
             seen_anchors.add((path, anchor))
-            line = file.content.splitlines()[anchor - 1]
+            file_lines = lines_by_path.get(path)
+            if file_lines is None:
+                file_lines = file.content.splitlines()
+                lines_by_path[path] = file_lines
+            line = file_lines[anchor - 1]
             hits.append(
                 CodeEvidence(
                     skill=requirement.skill,
@@ -172,9 +317,8 @@ def retrieve_semantic_candidates(
                     line_end=anchor,
                     snippet=line.strip()[:240],
                     strength="low",
-                    explanation=(
-                        "本地语义模型找到了与岗位要求相近的项目文档原文；"
-                        "只是待核对线索，不能证明代码实现、运行结果或本人贡献。"
+                    explanation=warnings[index] or (
+                        "本地语义检索找到相关文档，仍需核实功能实现、运行结果和本人贡献。"
                     ),
                     content_hash=hashlib.sha256(file.content.encode("utf-8")).hexdigest(),
                 )

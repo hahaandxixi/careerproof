@@ -5,10 +5,20 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useAuth } from "@/components/AuthProvider";
 import { api, errorMessage, type UserRole } from "@/lib/api/client";
+import { authEntry, checkedReturnPath, registrationDefaultRole, safeReturnPath } from "@/lib/auth-return";
 
 type PublicRole = Exclude<UserRole, "admin">;
 
-import { authEntry, checkedReturnPath, safeReturnPath } from "@/lib/auth-return";
+function registrationHint(initialRole: PublicRole, role: PublicRole) {
+  if (initialRole === "enterprise") {
+    return role === "enterprise"
+      ? "注册后返回企业端的岗位页面。只能查看本企业获授权的投递。"
+      : "你选择了求职者账号，注册后将进入「我的材料」。管理岗位请选择企业账号。";
+  }
+  return role === "enterprise"
+    ? "你选择了企业账号。如果原页面仅限求职者，注册后将进入岗位管理。"
+    : "注册后返回刚才的页面。仅能查看自己有权访问的内容。";
+}
 
 export default function RegisterPage() {
   const router = useRouter();
@@ -19,7 +29,9 @@ export default function RegisterPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [role, setRole] = useState<PublicRole>("student");
+  const [selectedRole, setRole] = useState<PublicRole | null>(null);
+  const initialRole = registrationDefaultRole(returnTo);
+  const role = selectedRole ?? initialRole;
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
@@ -51,14 +63,16 @@ export default function RegisterPage() {
   }
 
   return (
-    <div className="mx-auto max-w-lg">
-      <div className="workspace-sheet p-5 sm:p-7">
-        <div className="mb-6">
+    <div className="centered-page">
+      <div className="page-card">
+        <div className="page-card-header">
           <h1 className="page-title">注册</h1>
         </div>
 
-        {returnTo && <p className="mb-4 rounded-lg bg-slate-50 p-3 text-sm text-slate-600">登录后返回刚才的页面；仅继续你有权访问的内容。</p>}
-        <form onSubmit={onSubmit} className="space-y-4">
+        {returnTo && <p className="mb-4 rounded-lg bg-slate-50 p-3 text-sm text-slate-600" aria-live="polite">
+          {registrationHint(initialRole, role)}
+        </p>}
+        <form onSubmit={onSubmit} className="centered-form">
           <fieldset>
             <legend className="text-sm font-medium text-slate-700">账号类型</legend>
             <div className="mt-2 grid grid-cols-2 gap-3">
@@ -96,7 +110,7 @@ export default function RegisterPage() {
               maxLength={100}
               value={displayName}
               onChange={(event) => setDisplayName(event.target.value)}
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm outline-none focus:border-brand-primary focus:ring-2 focus:ring-brand-halo"
+              className="field"
               placeholder={role === "student" ? "如：小李" : "如：校园招聘负责人"}
             />
           </label>
@@ -109,7 +123,7 @@ export default function RegisterPage() {
               required
               value={email}
               onChange={(event) => setEmail(event.target.value)}
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm outline-none focus:border-brand-primary focus:ring-2 focus:ring-brand-halo"
+              className="field"
               placeholder="name@example.com"
             />
           </label>
@@ -124,7 +138,7 @@ export default function RegisterPage() {
                 minLength={8}
                 value={password}
                 onChange={(event) => setPassword(event.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm outline-none focus:border-brand-primary focus:ring-2 focus:ring-brand-halo"
+                className="field"
                 placeholder="至少8个字符"
               />
             </label>
@@ -136,7 +150,7 @@ export default function RegisterPage() {
                 required
                 value={confirmPassword}
                 onChange={(event) => setConfirmPassword(event.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm outline-none focus:border-brand-primary focus:ring-2 focus:ring-brand-halo"
+                className="field"
                 placeholder="再次输入密码"
               />
             </label>

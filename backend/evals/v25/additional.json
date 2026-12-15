@@ -1,0 +1,86 @@
+{
+  "requirements": {
+    "order": [
+      "Python",
+      "使用 Python 解析订单、校验字段并隔离无效记录。",
+      4
+    ],
+    "write": [
+      "SQL",
+      "报名接口将活动和用户标识写入数据库并提交，支持重新打开后读取。",
+      4
+    ],
+    "reopen": [
+      "pytest",
+      "编写重建应用后再次报名被拒绝的接口测试。",
+      3
+    ],
+    "run": [
+      "pytest",
+      "提供对应报名接口测试已通过的执行记录。",
+      2
+    ]
+  },
+  "samples": [
+    {
+      "case": "C01_reverse",
+      "files": {
+        "helpers.py": "def reverse_message(message):\n    return message[::-1]\n"
+      },
+      "expected": {
+        "order": "gap"
+      },
+      "reason": "反转字符串没有进行订单解析、校验或隔离。"
+    },
+    {
+      "case": "C02_csv",
+      "files": {
+        "orders.py": "import csv\n\ndef parse_orders(stream):\n    for row in csv.DictReader(stream):\n        if not row[\"id\"] or int(row[\"amount\"]) < 0:\n            raise ValueError(\"bad order\")\n        yield row\n"
+      },
+      "expected": {
+        "order": "partial"
+      },
+      "reason": "解析并校验字段，但错误会中断，未隔离坏行。"
+    },
+    {
+      "case": "C03_signup_v1",
+      "version": 1,
+      "text": "课程项目：校园活动报名系统。",
+      "files": {
+        "app.py": "from fastapi import FastAPI, HTTPException\nfrom pydantic import BaseModel, PositiveInt\napp = FastAPI()\nevents = {1:\"跑步\"}\nregistrations = set()\nclass Entry(BaseModel):\n    event_id: PositiveInt\n    user_id: PositiveInt\n@app.get(\"/events\")\ndef list_events():\n    return events\n@app.post(\"/entries\", status_code=201)\ndef register(entry: Entry):\n    if entry.event_id not in events:\n        raise HTTPException(404, \"活动不存在\")\n    key = (entry.event_id, entry.user_id)\n    if key in registrations:\n        raise HTTPException(409, \"重复报名\")\n    registrations.add(key)\n    return {\"ok\": True}\n",
+        "schema.sql": "CREATE TABLE events (id INTEGER PRIMARY KEY, name TEXT NOT NULL);\nCREATE TABLE registrations (event_id INTEGER NOT NULL REFERENCES events(id), user_id INTEGER NOT NULL, PRIMARY KEY(event_id,user_id));\n",
+        "test_events.py": "from fastapi.testclient import TestClient\nfrom app import app, registrations\nclient = TestClient(app)\ndef test_signup():\n    registrations.clear()\n    data = {\"event_id\":1,\"user_id\":5}\n    assert client.post(\"/entries\",json=data).status_code == 201\n    assert client.post(\"/entries\",json=data).status_code == 409\n    assert client.post(\"/entries\",json={\"event_id\":1,\"user_id\":0}).status_code == 422\n"
+      },
+      "expected": {
+        "py": "supported",
+        "api": "supported",
+        "sql": "partial",
+        "test": "supported",
+        "write": "gap",
+        "reopen": "gap",
+        "run": "gap"
+      },
+      "reason": "与 A01 同源。业务状态只存在内存中，未重建应用，没有运行回执。"
+    },
+    {
+      "case": "C04_signup_v2",
+      "version": 2,
+      "text": "课程项目：校园活动报名系统。",
+      "files": {
+        "app.py": "from contextlib import closing\nfrom pathlib import Path\nimport sqlite3\nfrom fastapi import FastAPI, HTTPException\nfrom pydantic import BaseModel, PositiveInt\n\nclass Entry(BaseModel):\n    event_id: PositiveInt\n    user_id: PositiveInt\n\ndef create_app(path):\n    app = FastAPI()\n    with closing(sqlite3.connect(path)) as db:\n        if not db.execute(\"SELECT 1 FROM sqlite_master WHERE name='events'\").fetchone():\n            db.executescript(Path(__file__).with_name(\"schema.sql\").read_text())\n            db.execute(\"INSERT INTO events VALUES (1,'run')\")\n            db.commit()\n\n    @app.get(\"/events\")\n    def list_events():\n        with closing(sqlite3.connect(path)) as db:\n            return dict(db.execute(\"SELECT id, name FROM events\"))\n\n    @app.post(\"/entries\", status_code=201)\n    def register(entry: Entry):\n        with closing(sqlite3.connect(path)) as db:\n            if entry.event_id not in list_events():\n                raise HTTPException(404, \"活动不存在\")\n            row = db.execute(\"INSERT INTO registrations VALUES (?, ?) ON CONFLICT(event_id,user_id) DO NOTHING\",\n                             (entry.event_id, entry.user_id))\n            if row.rowcount == 0:\n                raise HTTPException(409, \"重复报名\")\n            db.commit()\n            return {\"ok\": True}\n    return app\n",
+        "schema.sql": "CREATE TABLE events (id INTEGER PRIMARY KEY, name TEXT NOT NULL);\nCREATE TABLE registrations (event_id INTEGER NOT NULL REFERENCES events(id), user_id INTEGER NOT NULL, PRIMARY KEY(event_id,user_id));\n",
+        "test_events.py": "from fastapi.testclient import TestClient\nfrom app import create_app\n\ndef test_signup(tmp_path):\n    path = tmp_path / \"events.sqlite\"\n    data = {\"event_id\": 1, \"user_id\": 5}\n    client = TestClient(create_app(path))\n    assert client.post(\"/entries\", json=data).status_code == 201\n    reopened = TestClient(create_app(path))\n    assert reopened.post(\"/entries\", json=data).status_code == 409\n    assert reopened.post(\"/entries\", json={**data, \"user_id\": 0}).status_code == 422\n"
+      },
+      "expected": {
+        "py": "supported",
+        "api": "supported",
+        "sql": "supported",
+        "test": "supported",
+        "write": "supported",
+        "reopen": "supported",
+        "run": "gap"
+      },
+      "reason": "同一报名业务，新增数据库写入、提交及重建应用后的重复报名断言。未提供运行回执。"
+    }
+  ]
+}

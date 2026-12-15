@@ -1,27 +1,16 @@
 param(
-    [string]$NodePath = 'node',
-    [ValidatePattern('^auto$|^\.venv(?:-[a-z0-9-]+)?$')][string]$BackendVenv = 'auto',
-    [ValidatePattern('^$|^[a-z0-9][a-z0-9-]{0,63}$')][string]$FrontendStage = 'auto',
-    [switch]$SkipBuild,
-    [switch]$Rebuild,
-    [switch]$SkipSeed,
-    [switch]$Reseed,
-    [switch]$NoBrowser,
-    [switch]$CheckOnly
+    [Parameter(Mandatory)][string]$PythonPath,
+    [Parameter(Mandatory)][string]$RunCreatedAt,
+    [switch]$Reseed
 )
 
 $ErrorActionPreference = 'Stop'
-if ($SkipSeed -and $Reseed) { throw 'Choose -SkipSeed or -Reseed, not both.' }
-if ($SkipBuild -and $Rebuild) { throw 'Choose -SkipBuild or -Rebuild, not both.' }
 $projectRoot = $PSScriptRoot
 $backendRoot = Join-Path $projectRoot 'backend'
 . (Join-Path $projectRoot 'scripts\local-runtime.ps1')
-$startScript = Join-Path $projectRoot 'Start-Local.ps1'
 $envPath = Join-Path $backendRoot '.env'
-$statePath = Join-Path $backendRoot '.tmp\local-run\processes.json'
-$demoUrl = 'http://127.0.0.1:3000/demo'
+$seedMarker = Join-Path $backendRoot '.tmp\local-run\demo-ready.json'
 $credentialsPath = Join-Path $backendRoot '.tmp\demo-credentials.json'
-
 function New-RandomHex([int]$ByteCount) {
     $bytes = New-Object byte[] $ByteCount
     $generator = [System.Security.Cryptography.RandomNumberGenerator]::Create()
@@ -51,80 +40,45 @@ function Ensure-DemoCredentials {
     Write-Output "Local demo credentials created at $credentialsPath (not committed)."
 }
 
-function Get-DemoSeedDigest {
-    $digest = (Get-FileHash -LiteralPath (Join-Path $backendRoot 'evals\seed_demo.py')).Hash + (Get-FileHash -LiteralPath (Join-Path $backendRoot 'evals\seed_role_materials.py')).Hash
-    $digest += (Get-FileHash -LiteralPath (Join-Path $backendRoot 'scripts\import_market_scenarios.py')).Hash
-    $digest += (Get-FileHash -LiteralPath (Join-Path $projectRoot 'demo\market-scenarios.json')).Hash
-    $digest += (Get-FileHash -LiteralPath (Join-Path $projectRoot 'demo\jobs.json')).Hash
-    if (Test-Path -LiteralPath $credentialsPath) { $digest += (Get-FileHash -LiteralPath $credentialsPath).Hash }
-    return $digest
+function Get-DemoSeedKey {
+    $database = Get-EffectiveLocalEnvValue $envPath 'DATABASE_URL'
+    $accounts = if ($env:DEMO_STUDENT_EMAIL) {
+        @($env:DEMO_STUDENT_EMAIL, $env:DEMO_ENTERPRISE_EMAIL, $env:DEMO_PASSWORD)
+    } else { (Get-FileHash -LiteralPath $credentialsPath).Hash }
+    $identity = ConvertTo-Json -InputObject (@($database) + @($accounts)) -Compress
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try { return [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($identity))).Replace('-', '') }
+    finally { $sha.Dispose() }
 }
 
-if (!(Test-Path -LiteralPath $startScript)) {
-    throw 'Start-Local.ps1 is missing.'
-}
 
-$externalEnabled = Get-LocalEnvValue $envPath 'AI_EXTERNAL_ENABLED'
-$provider = Get-LocalEnvValue $envPath 'AI_PROVIDER'
-$apiKey = Get-LocalEnvValue $envPath 'DEEPSEEK_API_KEY'
-if ((Get-LocalEnvValue $envPath 'APP_ENV') -ne 'development') {
-    throw 'Demo accounts may only be seeded with APP_ENV=development in backend/.env.'
+if ((Get-EffectiveLocalEnvValue $envPath 'APP_ENV') -cne 'development') {
+    throw 'Demo accounts may only be seeded with effective APP_ENV=development.'
 }
-if ($externalEnabled -ne 'true' -or $provider -ne 'deepseek' -or [string]::IsNullOrWhiteSpace($apiKey)) {
-    throw 'CareerProof requires AI_EXTERNAL_ENABLED=true, AI_PROVIDER=deepseek and a local DEEPSEEK_API_KEY in backend/.env. Rules are runtime fallback only.'
+Write-Output 'Saved reports and local rules work without an API key. Preview reports at http://127.0.0.1:3000/demo/enterprise-scenario.'
+if ((Get-LocalEnvValue $envPath 'AI_EXTERNAL_ENABLED') -ne 'true' -or
+    (Get-LocalEnvValue $envPath 'AI_PROVIDER') -ne 'deepseek' -or
+    [string]::IsNullOrWhiteSpace((Get-LocalEnvValue $envPath 'DEEPSEEK_API_KEY'))) {
+    Write-Output 'For new AI reports on your own materials, set DEEPSEEK_API_KEY, AI_PROVIDER=deepseek and AI_EXTERNAL_ENABLED=true in backend/.env.'
 }
-
-if ($CheckOnly) {
-    & $startScript -NodePath $NodePath -BackendVenv $BackendVenv -FrontendStage $FrontendStage -CheckOnly
-    if ($LASTEXITCODE -ne 0) { throw 'Preflight failed.' }
-    Write-Output 'DeepSeek configuration is present; the key was not printed.'
-    Write-Output 'AI-first demo preflight passed; no services started.'
-    return
-}
-$demoLock = $null
-try {
-New-Item -ItemType Directory -Path (Split-Path $statePath -Parent) -Force | Out-Null
-try { $demoLock = [System.IO.File]::Open((Join-Path (Split-Path $statePath -Parent) 'demo-launcher.lock'), 'OpenOrCreate', 'ReadWrite', 'None') }
-catch { throw 'Another demonstration is initializing. Wait for its launcher to finish.' }
-$startParameters = @{ NodePath = $NodePath; BackendVenv = $BackendVenv; FrontendStage = $FrontendStage }
-if ($SkipBuild) { $startParameters.SkipBuild = $true }
-if ($Rebuild) { $startParameters.Rebuild = $true }
-& $startScript @startParameters
-if ($LASTEXITCODE -ne 0) { throw 'Local services did not start successfully.' }
-$manifest = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
-$pythonPath = Join-Path $backendRoot "$($manifest.backendVenv)\Scripts\python.exe"
-$seedMarker = Join-Path (Split-Path $statePath -Parent) 'demo-ready.json'
-$seedDigest = Get-DemoSeedDigest
+Ensure-DemoCredentials
+$seedKey = Get-DemoSeedKey
 $seedReady = $false
 if (!$Reseed -and (Test-Path -LiteralPath $seedMarker)) {
-    try {
-        $savedSeed = Get-Content -LiteralPath $seedMarker -Raw | ConvertFrom-Json
-        $seedReady = $savedSeed.runCreatedAt -eq $manifest.createdAt -and $savedSeed.seedDigest -eq $seedDigest -and (Test-Path -LiteralPath $credentialsPath) -and !($env:DEMO_STUDENT_EMAIL -or $env:DEMO_ENTERPRISE_EMAIL -or $env:DEMO_PASSWORD)
-    } catch { $seedReady = $false }
+    $savedSeed = Read-LocalRunManifest $seedMarker
+    $seedReady = $savedSeed.seedKey -eq $seedKey
 }
-
-if (!$SkipSeed -and !$seedReady) {
-    if (!(Test-Path -LiteralPath $pythonPath)) { throw 'Backend virtual environment is missing.' }
-    Ensure-DemoCredentials
+if ($seedReady) {
+    Write-Output 'Existing demo initialization reused.'
+} else {
     Push-Location $backendRoot
     try {
-        Invoke-LocalNative $pythonPath @('-m', 'evals.seed_demo')
-        Invoke-LocalNative $pythonPath @('-m', 'evals.seed_role_materials', '--apply')
+        Invoke-LocalNative $PythonPath @('-m', 'evals.seed_demo')
+        Invoke-LocalNative $PythonPath @('-m', 'evals.seed_role_materials', '--apply')
     } finally {
         Pop-Location
     }
-    @{ runCreatedAt = $manifest.createdAt; seedDigest = (Get-DemoSeedDigest) } | ConvertTo-Json | Set-Content -LiteralPath $seedMarker -Encoding utf8
-} elseif ($seedReady) {
-    Write-Output 'Existing demonstration initialization reused; add -Reseed to rerun its idempotent seeders.'
+    [void][System.IO.Directory]::CreateDirectory((Split-Path -Parent $seedMarker))
+    Save-LocalRunManifest $seedMarker @{ runCreatedAt = $RunCreatedAt; seedKey = $seedKey }
 }
-
-Write-Output "CareerProof AI demo is ready: $demoUrl"
-if ($SkipSeed) { Write-Output 'Demonstration initialization was skipped; existing data was not verified.' }
-else { Write-Output "Demo accounts and synthetic jobs are ready. Read credentials from $credentialsPath or the configured DEMO_* environment variables. No API key was printed or changed." }
-Write-Output 'Local rules run automatically only when AI cannot produce an accepted result.'
-Write-Output 'Stop website with Stop-Demo.cmd; add -Database only when PostgreSQL is no longer needed.'
-
-if (!$NoBrowser) {
-    Start-Process $demoUrl
-}
-} finally { if ($demoLock) { $demoLock.Dispose() } }
+Write-Output "Demo accounts and sample materials are ready. Credentials are in $credentialsPath or the configured DEMO_* variables."

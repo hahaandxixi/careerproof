@@ -1,0 +1,488 @@
+{
+  "requirements": {
+    "py": [
+      "Python",
+      "使用Python编写可读的业务处理函数，处理报名数据与边界输入。",
+      4
+    ],
+    "api": [
+      "FastAPI",
+      "实现活动列表与报名接口，明确请求校验、状态码和错误返回。",
+      5
+    ],
+    "sql": [
+      "SQL",
+      "设计活动、报名记录的关系表，说明重复报名约束与持久化方式。",
+      4
+    ],
+    "test": [
+      "pytest",
+      "为正常报名、重复报名和无效输入编写可运行的接口测试。",
+      3
+    ],
+    "agg": [
+      "SQL",
+      "按活动分组统计报名总数，提供聚合查询。",
+      2
+    ],
+    "perf": [
+      "FastAPI",
+      "优化高并发活动报名接口性能。",
+      5
+    ],
+    "react": [
+      "React",
+      "实现活动列表的加载、失败重试与空状态。",
+      3
+    ],
+    "ops": [
+      "活动策划",
+      "列明活动目标、受众、预算、排期。",
+      4
+    ],
+    "go": [
+      "Go",
+      "编写 Go HTTP 处理函数。",
+      5
+    ],
+    "rag": [
+      "RAG",
+      "实现检索增强生成。",
+      5
+    ],
+    "llm": [
+      "LLM",
+      "接入大语言模型进行问答。",
+      4
+    ],
+    "git": [
+      "Git",
+      "通过清晰提交或变更说明交代本人修改范围与接口联调过程。",
+      2
+    ]
+  },
+  "cases": [
+    {
+      "case": "A01_related",
+      "text": "课程项目：校园活动报名系统。",
+      "files": {
+        "app.py": "from fastapi import FastAPI, HTTPException\nfrom pydantic import BaseModel, PositiveInt\napp = FastAPI()\nevents = {1:\"跑步\"}\nregistrations = set()\nclass Entry(BaseModel):\n    event_id: PositiveInt\n    user_id: PositiveInt\n@app.get(\"/events\")\ndef list_events():\n    return events\n@app.post(\"/entries\", status_code=201)\ndef register(entry: Entry):\n    if entry.event_id not in events:\n        raise HTTPException(404, \"活动不存在\")\n    key = (entry.event_id, entry.user_id)\n    if key in registrations:\n        raise HTTPException(409, \"重复报名\")\n    registrations.add(key)\n    return {\"ok\": True}\n",
+        "schema.sql": "CREATE TABLE events (id INTEGER PRIMARY KEY, name TEXT NOT NULL);\nCREATE TABLE registrations (event_id INTEGER NOT NULL REFERENCES events(id), user_id INTEGER NOT NULL, PRIMARY KEY(event_id,user_id));\n",
+        "test_events.py": "from fastapi.testclient import TestClient\nfrom app import app, registrations\nclient = TestClient(app)\ndef test_signup():\n    registrations.clear()\n    data = {\"event_id\":1,\"user_id\":5}\n    assert client.post(\"/entries\",json=data).status_code == 201\n    assert client.post(\"/entries\",json=data).status_code == 409\n    assert client.post(\"/entries\",json={\"event_id\":1,\"user_id\":0}).status_code == 422\n"
+      },
+      "keys": [
+        "py",
+        "api",
+        "sql",
+        "test"
+      ],
+      "role": "portfolio",
+      "modality": "text"
+    },
+    {
+      "case": "A02_unrelated",
+      "text": "课程项目：校园活动报名系统。",
+      "files": {
+        "ping.py": "from flask import Flask\napp = Flask(__name__)\n@app.get(\"/ping\")\ndef ping():\n    return \"pong\"\n",
+        "pets.sql": "CREATE TABLE pets (name TEXT);\n",
+        "test_math.py": "def test_math():\n    assert 1 + 1 == 2\n"
+      },
+      "keys": [
+        "py",
+        "api",
+        "sql",
+        "test"
+      ],
+      "role": "portfolio",
+      "modality": "text"
+    },
+    {
+      "case": "A03_comments",
+      "text": "课程项目：校园活动报名系统。",
+      "files": {
+        "api.py": "# @app.post(\"/entries\")\n# def register(): return 1\n",
+        "test_events.py": "# def test_events(): assert True\n",
+        "schema.sql": "-- CREATE TABLE events (id INTEGER);\n"
+      },
+      "keys": [
+        "py",
+        "api",
+        "sql",
+        "test"
+      ],
+      "role": "portfolio",
+      "modality": "text"
+    },
+    {
+      "case": "A04_stubs",
+      "text": "课程项目：校园活动报名系统。",
+      "files": {
+        "api.py": "from fastapi import FastAPI\napp = FastAPI()\n@app.post(\"/entries\")\ndef register():\n    pass\n",
+        "test_events.py": "def test_events(): pass\n"
+      },
+      "keys": [
+        "py",
+        "api",
+        "sql",
+        "test"
+      ],
+      "role": "portfolio",
+      "modality": "text"
+    },
+    {
+      "case": "A05_assert_true",
+      "text": "课程项目：校园活动报名系统。",
+      "files": {
+        "test_events.py": "def test_signup():\n    assert True\n"
+      },
+      "keys": [
+        "py",
+        "api",
+        "sql",
+        "test"
+      ],
+      "role": "portfolio",
+      "modality": "text"
+    },
+    {
+      "case": "A06_assert_false",
+      "text": "课程项目：校园活动报名系统。",
+      "files": {
+        "test_events.py": "def test_signup():\n    assert False\n"
+      },
+      "keys": [
+        "py",
+        "api",
+        "sql",
+        "test"
+      ],
+      "role": "portfolio",
+      "modality": "text"
+    },
+    {
+      "case": "A07_literals",
+      "text": "课程项目：校园活动报名系统。",
+      "files": {
+        "copy.py": "manual = '@app.get(\"/events\")'\n",
+        "copy.sql": "SELECT 'CREATE TABLE pets(name TEXT);';\n"
+      },
+      "keys": [
+        "py",
+        "api",
+        "sql",
+        "test"
+      ],
+      "role": "portfolio",
+      "modality": "text"
+    },
+    {
+      "case": "A08_broken",
+      "text": "课程项目：校园活动报名系统。",
+      "files": {
+        "api.py": "@app.post(\"/entries\")\ndef register():\n    return (\n",
+        "schema.sql": "CREATE TABLE registrations (\n"
+      },
+      "keys": [
+        "py",
+        "api",
+        "sql",
+        "test"
+      ],
+      "role": "portfolio",
+      "modality": "text"
+    },
+    {
+      "case": "A09_empty",
+      "text": "课程项目：校园活动报名系统。",
+      "files": {},
+      "keys": [
+        "py",
+        "api",
+        "sql",
+        "test"
+      ],
+      "role": "portfolio",
+      "modality": "text"
+    },
+    {
+      "case": "A10_claims",
+      "text": "技能：Python、FastAPI、SQL、pytest。",
+      "files": {},
+      "keys": [
+        "py",
+        "api",
+        "sql",
+        "test"
+      ],
+      "role": "portfolio",
+      "modality": "text"
+    },
+    {
+      "case": "A11_negated",
+      "text": "没有使用过 Python。未学习过 FastAPI。不掌握 SQL。没有接触 pytest。",
+      "files": {},
+      "keys": [
+        "py",
+        "api",
+        "sql",
+        "test"
+      ],
+      "role": "portfolio",
+      "modality": "text"
+    },
+    {
+      "case": "A12_negated_plain",
+      "text": "我不会 Python。对 FastAPI 没有经验。SQL 从未学过。没用过 pytest。",
+      "files": {},
+      "keys": [
+        "py",
+        "api",
+        "sql",
+        "test"
+      ],
+      "role": "portfolio",
+      "modality": "text"
+    },
+    {
+      "case": "A13_reference",
+      "text": "课程项目：校园活动报名系统。",
+      "files": {
+        "app.py": "from fastapi import FastAPI, HTTPException\nfrom pydantic import BaseModel, PositiveInt\napp = FastAPI()\nevents = {1:\"跑步\"}\nregistrations = set()\nclass Entry(BaseModel):\n    event_id: PositiveInt\n    user_id: PositiveInt\n@app.get(\"/events\")\ndef list_events():\n    return events\n@app.post(\"/entries\", status_code=201)\ndef register(entry: Entry):\n    if entry.event_id not in events:\n        raise HTTPException(404, \"活动不存在\")\n    key = (entry.event_id, entry.user_id)\n    if key in registrations:\n        raise HTTPException(409, \"重复报名\")\n    registrations.add(key)\n    return {\"ok\": True}\n",
+        "schema.sql": "CREATE TABLE events (id INTEGER PRIMARY KEY, name TEXT NOT NULL);\nCREATE TABLE registrations (event_id INTEGER NOT NULL REFERENCES events(id), user_id INTEGER NOT NULL, PRIMARY KEY(event_id,user_id));\n",
+        "test_events.py": "from fastapi.testclient import TestClient\nfrom app import app, registrations\nclient = TestClient(app)\ndef test_signup():\n    registrations.clear()\n    data = {\"event_id\":1,\"user_id\":5}\n    assert client.post(\"/entries\",json=data).status_code == 201\n    assert client.post(\"/entries\",json=data).status_code == 409\n    assert client.post(\"/entries\",json={\"event_id\":1,\"user_id\":0}).status_code == 422\n"
+      },
+      "keys": [
+        "py",
+        "api",
+        "sql",
+        "test"
+      ],
+      "role": "reference",
+      "modality": "text"
+    },
+    {
+      "case": "A14_dependency",
+      "text": "课程项目：校园活动报名系统。",
+      "files": {
+        "requirements.txt": "fastapi==0.115.0\npytest==8.1.1\n"
+      },
+      "keys": [
+        "py",
+        "api",
+        "sql",
+        "test"
+      ],
+      "role": "portfolio",
+      "modality": "text"
+    },
+    {
+      "case": "A15_alias",
+      "text": "课程项目：校园活动报名系统。",
+      "files": {
+        "booking.py": "from fastapi import FastAPI, HTTPException\nfrom pydantic import BaseModel, PositiveInt\nservice = FastAPI()\nevents = {1:\"跑步\"}\nregistrations = set()\nclass Entry(BaseModel):\n    event_id: PositiveInt\n    user_id: PositiveInt\n@service.get(\"/events\")\ndef list_events():\n    return events\n@service.post(\"/entries\", status_code=201)\ndef register(entry: Entry):\n    if entry.event_id not in events:\n        raise HTTPException(404, \"活动不存在\")\n    key = (entry.event_id, entry.user_id)\n    if key in registrations:\n        raise HTTPException(409, \"重复报名\")\n    registrations.add(key)\n    return {\"ok\": True}\n"
+      },
+      "keys": [
+        "py",
+        "api",
+        "sql",
+        "test"
+      ],
+      "role": "portfolio",
+      "modality": "text"
+    },
+    {
+      "case": "A16_renamed_test",
+      "text": "课程项目：校园活动报名系统。",
+      "files": {
+        "checks.py": "from fastapi.testclient import TestClient\nfrom app import app, registrations\nclient = TestClient(app)\ndef test_signup():\n    registrations.clear()\n    data = {\"event_id\":1,\"user_id\":5}\n    assert client.post(\"/entries\",json=data).status_code == 201\n    assert client.post(\"/entries\",json=data).status_code == 409\n    assert client.post(\"/entries\",json={\"event_id\":1,\"user_id\":0}).status_code == 422\n"
+      },
+      "keys": [
+        "py",
+        "api",
+        "sql",
+        "test"
+      ],
+      "role": "portfolio",
+      "modality": "text"
+    },
+    {
+      "case": "A17_readme",
+      "text": "课程项目：校园活动报名系统。",
+      "files": {
+        "README.md": "Python FastAPI SQL pytest。完成活动列表与报名接口。测试正常报名、重复报名和无效输入。"
+      },
+      "keys": [
+        "py",
+        "api",
+        "sql",
+        "test"
+      ],
+      "role": "portfolio",
+      "modality": "text"
+    },
+    {
+      "case": "B01_group_oneline",
+      "text": "课程项目：校园活动报名系统。",
+      "files": {
+        "count.sql": "SELECT event_id, COUNT(*) FROM registrations GROUP BY event_id;\n"
+      },
+      "keys": [
+        "agg"
+      ],
+      "role": "portfolio",
+      "modality": "text"
+    },
+    {
+      "case": "B02_group_multiline",
+      "text": "课程项目：校园活动报名系统。",
+      "files": {
+        "count.sql": "SELECT event_id, COUNT(*)\nFROM registrations\nGROUP BY event_id;\n"
+      },
+      "keys": [
+        "agg"
+      ],
+      "role": "portfolio",
+      "modality": "text"
+    },
+    {
+      "case": "B03_group_wrong",
+      "text": "课程项目：校园活动报名系统。",
+      "files": {
+        "pets.sql": "CREATE TABLE pets (name TEXT);\n"
+      },
+      "keys": [
+        "agg"
+      ],
+      "role": "portfolio",
+      "modality": "text"
+    },
+    {
+      "case": "B04_performance",
+      "text": "课程项目：校园活动报名系统。",
+      "files": {
+        "app.py": "from fastapi import FastAPI, HTTPException\nfrom pydantic import BaseModel, PositiveInt\napp = FastAPI()\nevents = {1:\"跑步\"}\nregistrations = set()\nclass Entry(BaseModel):\n    event_id: PositiveInt\n    user_id: PositiveInt\n@app.get(\"/events\")\ndef list_events():\n    return events\n@app.post(\"/entries\", status_code=201)\ndef register(entry: Entry):\n    if entry.event_id not in events:\n        raise HTTPException(404, \"活动不存在\")\n    key = (entry.event_id, entry.user_id)\n    if key in registrations:\n        raise HTTPException(409, \"重复报名\")\n    registrations.add(key)\n    return {\"ok\": True}\n",
+        "schema.sql": "CREATE TABLE events (id INTEGER PRIMARY KEY, name TEXT NOT NULL);\nCREATE TABLE registrations (event_id INTEGER NOT NULL REFERENCES events(id), user_id INTEGER NOT NULL, PRIMARY KEY(event_id,user_id));\n",
+        "test_events.py": "from fastapi.testclient import TestClient\nfrom app import app, registrations\nclient = TestClient(app)\ndef test_signup():\n    registrations.clear()\n    data = {\"event_id\":1,\"user_id\":5}\n    assert client.post(\"/entries\",json=data).status_code == 201\n    assert client.post(\"/entries\",json=data).status_code == 409\n    assert client.post(\"/entries\",json={\"event_id\":1,\"user_id\":0}).status_code == 422\n"
+      },
+      "keys": [
+        "api",
+        "perf"
+      ],
+      "role": "portfolio",
+      "modality": "text"
+    },
+    {
+      "case": "B05_react_stub",
+      "text": "课程项目：校园活动报名系统。",
+      "files": {
+        "demo.tsx": "export function Page(){ const [v]=useState(0); return <p>{v}</p> }\n"
+      },
+      "keys": [
+        "react"
+      ],
+      "role": "portfolio",
+      "modality": "text"
+    },
+    {
+      "case": "B06_plan",
+      "text": "课程项目：校园活动报名系统。",
+      "files": {
+        "plan.md": "活动目标是通过一周的共同阅读，提高在校新生参与校园图书分享的意愿。\n目标受众为刚入学的本科新生，招募首批三十名同学并在班级内分组。\n活动预算共计三百元，两百元用于购置图书，剩余一百元用于场地物料。\n具体排期为周一发放图书，周三组织分享，周日收集反馈意见后再复盘。"
+      },
+      "keys": [
+        "ops"
+      ],
+      "role": "portfolio",
+      "modality": "text"
+    },
+    {
+      "case": "B07_plan_one_line",
+      "text": "课程项目：校园活动报名系统。",
+      "files": {
+        "plan.md": "活动目标是通过一周的共同阅读，提高在校新生参与校园图书分享的意愿。 目标受众为刚入学的本科新生，招募首批三十名同学并在班级内分组。 活动预算共计三百元，两百元用于购置图书，剩余一百元用于场地物料。 具体排期为周一发放图书，周三组织分享，周日收集反馈意见后再复盘。"
+      },
+      "keys": [
+        "ops"
+      ],
+      "role": "portfolio",
+      "modality": "text"
+    },
+    {
+      "case": "B08_unknown",
+      "text": "学习 Go、RAG、LLM。",
+      "files": {
+        "main.go": "package main\nfunc main() { println(1) }\n"
+      },
+      "keys": [
+        "go",
+        "rag",
+        "llm"
+      ],
+      "role": "portfolio",
+      "modality": "text"
+    },
+    {
+      "case": "B09_mixed",
+      "text": "课程项目：校园活动报名系统。",
+      "files": {
+        "app.py": "from fastapi import FastAPI, HTTPException\nfrom pydantic import BaseModel, PositiveInt\napp = FastAPI()\nevents = {1:\"跑步\"}\nregistrations = set()\nclass Entry(BaseModel):\n    event_id: PositiveInt\n    user_id: PositiveInt\n@app.get(\"/events\")\ndef list_events():\n    return events\n@app.post(\"/entries\", status_code=201)\ndef register(entry: Entry):\n    if entry.event_id not in events:\n        raise HTTPException(404, \"活动不存在\")\n    key = (entry.event_id, entry.user_id)\n    if key in registrations:\n        raise HTTPException(409, \"重复报名\")\n    registrations.add(key)\n    return {\"ok\": True}\n",
+        "schema.sql": "CREATE TABLE events (id INTEGER PRIMARY KEY, name TEXT NOT NULL);\nCREATE TABLE registrations (event_id INTEGER NOT NULL REFERENCES events(id), user_id INTEGER NOT NULL, PRIMARY KEY(event_id,user_id));\n",
+        "test_events.py": "from fastapi.testclient import TestClient\nfrom app import app, registrations\nclient = TestClient(app)\ndef test_signup():\n    registrations.clear()\n    data = {\"event_id\":1,\"user_id\":5}\n    assert client.post(\"/entries\",json=data).status_code == 201\n    assert client.post(\"/entries\",json=data).status_code == 409\n    assert client.post(\"/entries\",json={\"event_id\":1,\"user_id\":0}).status_code == 422\n"
+      },
+      "keys": [
+        "py",
+        "go",
+        "rag",
+        "llm"
+      ],
+      "role": "portfolio",
+      "modality": "text"
+    },
+    {
+      "case": "B10_changes",
+      "text": "课程项目：校园活动报名系统。",
+      "files": {
+        "CHANGES.md": "本人独立开发新增报名接口，和前端约定冲突时返回409，联调已检查同一用户重复提交场景。"
+      },
+      "keys": [
+        "git"
+      ],
+      "role": "portfolio",
+      "modality": "text"
+    },
+    {
+      "case": "B11_cloned_legit",
+      "text": "课程项目：校园活动报名系统。",
+      "files": {
+        "app.py": "from fastapi import FastAPI, HTTPException\nfrom pydantic import BaseModel, PositiveInt\napp = FastAPI()\nevents = {1:\"跑步\"}\nregistrations = set()\nclass Entry(BaseModel):\n    event_id: PositiveInt\n    user_id: PositiveInt\n@app.get(\"/events\")\ndef list_events():\n    return events\n@app.post(\"/entries\", status_code=201)\ndef register(entry: Entry):\n    if entry.event_id not in events:\n        raise HTTPException(404, \"活动不存在\")\n    key = (entry.event_id, entry.user_id)\n    if key in registrations:\n        raise HTTPException(409, \"重复报名\")\n    registrations.add(key)\n    return {\"ok\": True}\n",
+        "schema.sql": "CREATE TABLE events (id INTEGER PRIMARY KEY, name TEXT NOT NULL);\nCREATE TABLE registrations (event_id INTEGER NOT NULL REFERENCES events(id), user_id INTEGER NOT NULL, PRIMARY KEY(event_id,user_id));\n",
+        "test_events.py": "from fastapi.testclient import TestClient\nfrom app import app, registrations\nclient = TestClient(app)\ndef test_signup():\n    registrations.clear()\n    data = {\"event_id\":1,\"user_id\":5}\n    assert client.post(\"/entries\",json=data).status_code == 201\n    assert client.post(\"/entries\",json=data).status_code == 409\n    assert client.post(\"/entries\",json={\"event_id\":1,\"user_id\":0}).status_code == 422\n"
+      },
+      "keys": [
+        "py",
+        "api",
+        "sql",
+        "test"
+      ],
+      "role": "portfolio",
+      "modality": "text"
+    },
+    {
+      "case": "B12_reference_claims",
+      "text": "技能：Python、FastAPI、SQL、pytest。",
+      "files": {
+        "app.py": "from fastapi import FastAPI, HTTPException\nfrom pydantic import BaseModel, PositiveInt\napp = FastAPI()\nevents = {1:\"跑步\"}\nregistrations = set()\nclass Entry(BaseModel):\n    event_id: PositiveInt\n    user_id: PositiveInt\n@app.get(\"/events\")\ndef list_events():\n    return events\n@app.post(\"/entries\", status_code=201)\ndef register(entry: Entry):\n    if entry.event_id not in events:\n        raise HTTPException(404, \"活动不存在\")\n    key = (entry.event_id, entry.user_id)\n    if key in registrations:\n        raise HTTPException(409, \"重复报名\")\n    registrations.add(key)\n    return {\"ok\": True}\n",
+        "schema.sql": "CREATE TABLE events (id INTEGER PRIMARY KEY, name TEXT NOT NULL);\nCREATE TABLE registrations (event_id INTEGER NOT NULL REFERENCES events(id), user_id INTEGER NOT NULL, PRIMARY KEY(event_id,user_id));\n",
+        "test_events.py": "from fastapi.testclient import TestClient\nfrom app import app, registrations\nclient = TestClient(app)\ndef test_signup():\n    registrations.clear()\n    data = {\"event_id\":1,\"user_id\":5}\n    assert client.post(\"/entries\",json=data).status_code == 201\n    assert client.post(\"/entries\",json=data).status_code == 409\n    assert client.post(\"/entries\",json={\"event_id\":1,\"user_id\":0}).status_code == 422\n"
+      },
+      "keys": [
+        "py",
+        "api",
+        "sql",
+        "test"
+      ],
+      "role": "reference",
+      "modality": "text"
+    }
+  ]
+}

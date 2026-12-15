@@ -54,7 +54,7 @@ from app.services.ai_request_attempts import (
     DurableRequestObserver,
 )
 from app.services.analysis import _shared_budget_display
-from app.services.jobs import JobService
+from app.services.application_scope import access_role
 from app.services.task_lifecycle import claim_task, finish_task, heartbeat_task
 from app.tools.fixture_provenance import is_fixture_job
 from app.tools.function_coverage import redundant_source_request
@@ -130,7 +130,9 @@ def _source_entries(item):
             file_path=e.get("filePath", ""),
             line_start=e.get("lineStart", 1),
             line_end=e.get("lineEnd", 1),
-            context_complete=e.get("contextComplete", False),
+            context_complete=e.get("contextComplete", e.get("context_complete", False)),
+            unit_complete=e.get("unitComplete", e.get("unit_complete", False)),
+            truncated_lines=e.get("truncatedLines", e.get("truncated_lines", 0)),
             function_line_start=e.get("functionLineStart"),
             function_line_end=e.get("functionLineEnd"),
             source_line_count=e.get("sourceLineCount"),
@@ -201,6 +203,8 @@ def _verification_input(report_snapshot: dict, job_context: dict) -> dict:
                     "snippet",
                     "contextComplete",
                     "contextNote",
+                    "unitComplete",
+                    "truncatedLines",
                     "functionLineStart",
                         "functionLineEnd",
                         "sourceLineCount",
@@ -256,9 +260,11 @@ async def _authorized(session, application_id, user_id, *, lock=False):
         or item.status == "withdrawn"
         or not job
         or (job is not None and is_fixture_job(job))
-        or not await JobService(session).can_manage(job, user)
+        or not await access_role(session, item, job, user)
     ):
         raise AppError("投递不存在或无权访问", code=4049, status_code=404)
+    if item.report_snapshot.get("partialShare"):
+        raise AppError("部分材料授权不提供完整报告的 AI 核验", code=4096, status_code=409)
     requirements = list(
         await session.scalars(
             select(JobRequirement)
@@ -534,7 +540,7 @@ async def persist_verification_usage(session_factory, task_id: UUID, run_token: 
     async with session_factory() as session:
         statement = (
             pg_insert(AiUsageLog)
-            if session.bind.dialect.name == "postgresql"
+            if session.get_bind().dialect.name == "postgresql"
             else sqlite_insert(AiUsageLog)
         )
         for record in pending:

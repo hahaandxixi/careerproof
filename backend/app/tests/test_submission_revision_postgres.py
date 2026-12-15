@@ -10,7 +10,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.recruitment import Application, ApplicationEvent
 from app.tests.test_submission_review_revision import consent_case as consent_case
 
-pytest_plugins = ["app.tests.test_real_matching"]
 pytestmark = pytest.mark.skipif(
     not os.environ.get("CAREERPROOF_TEST_DATABASE_URL", "").startswith("postgresql+asyncpg://"),
     reason="Requires an explicitly selected synthetic PostgreSQL database",

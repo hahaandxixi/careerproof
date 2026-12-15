@@ -261,6 +261,15 @@ class AgentRequestGuard(RequestGuard):
         return len(self.attempts) - 1
 
 
+def _offline_agent_input(packet: dict) -> bool:
+    # A missing or malformed flag must not turn a versioned CI fixture into a live batch.
+    return (
+        "offlineOnly" in packet
+        or str(packet.get("version", "")).startswith("agent-offline-")
+        or "historicalPacket" in packet
+    )
+
+
 def check_agent_packet(packet: dict) -> None:
     if tuple(row["id"] for row in packet["cases"]) != AGENT_CASE_IDS:
         raise SmokeStopped("Only AG-01/AG-02/AG-03 are permitted")
@@ -371,6 +380,13 @@ def _agent_analysis(row: dict, citation: str) -> dict:
 
 async def execute_agent(packet: dict, output: Path, prices: tuple[Decimal, Decimal]) -> dict:
     check_agent_packet(packet)
+    offline_provider = None
+    if _offline_agent_input(packet):
+        offline_provider = get_ai_provider()
+        if not isinstance(offline_provider, DeepSeekProvider) or not isinstance(
+            offline_provider._transport, httpx.MockTransport
+        ):
+            raise SmokeStopped("Offline agent input requires MockTransport")
     report = {
         "batch": AGENT_BATCH_ID,
         "status": "started",
@@ -416,7 +432,7 @@ async def execute_agent(packet: dict, output: Path, prices: tuple[Decimal, Decim
     try:
         batch_path = claim_batch(STATE_ROOT, AGENT_BATCH_ID)
         save()
-        provider = get_ai_provider()
+        provider = offline_provider if offline_provider is not None else get_ai_provider()
         if not isinstance(provider, DeepSeekProvider):
             raise SmokeStopped("Current enabled provider must be official DeepSeek Flash")
         provider._max_attempts = 1
@@ -655,6 +671,8 @@ def main():
     parser.add_argument("--agent", action="store_true")
     args = parser.parse_args()
     packet = json.loads(args.packet.read_text(encoding="utf-8"))
+    if args.live and _offline_agent_input(packet):
+        parser.error("Offline agent input cannot be used with --live")
     if args.agent:
         check_agent_packet(packet)
         if not args.live:

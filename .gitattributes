@@ -31,3 +31,19 @@ docs/evidence/20261020-agent-smoke-closeout/historical-package/* -text
 # Reviewed policy/budget bytes must match Git blobs on every platform.
 backend/app/agents/evidence_policy.md text eol=lf
 backend/app/agents/input_budget.py text eol=lf
+contracts/openapi-3.1.json text eol=lf
+
+# Additional sources for the December offline evidence regression.
+backend/app/tools/cited_facts.py text eol=lf
+backend/app/tools/grounded_claims.py text eol=lf
+backend/app/tools/requirement_conditions.py text eol=lf
+backend/app/tools/hybrid_retrieval.py text eol=lf
+backend/app/tools/condition_evidence.py text eol=lf
+backend/app/tools/frontend_conditions.py text eol=lf
+backend/app/tools/python_conditions.py text eol=lf
+backend/app/tools/python_numeric.py text eol=lf
+backend/app/tools/python_sequence_conditions.py text eol=lf
+backend/app/tools/sql_conditions.py text eol=lf
+backend/app/tools/sql_signup.py text eol=lf
+backend/app/tools/test_evidence_conditions.py text eol=lf
+backend/app/tools/validation_conditions.py text eol=lf

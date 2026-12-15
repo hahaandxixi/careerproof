@@ -21,6 +21,7 @@ const modules = {
   "./AuthProvider": { useAuth: () => ({ user, status: "authenticated", logout() {}, reload() {} }) },
   "./NotificationLink": { __esModule: true, default: ({ render }) => user && ["student", "enterprise"].includes(user.role) ? render(count) : null },
   "./LoginLink": { __esModule: true, default: ({ register, children, ...props }) => React.createElement("a", { ...props, href: register ? "/register" : "/login" }, children) },
+  "./SiteHeader.module.css": { __esModule: true, default: {} },
   "@/lib/api/client": { errorMessage: String },
 };
 function load(name) {
@@ -67,14 +68,14 @@ test("header keeps each role's original navigation, including admin logout witho
     const html = render(Header);
     if (role === "enterprise") {
       assert.match(html, /企业账户/); assert.match(html, /通知（7 未读）/);
-      assert.match(html, /aria-current="page"[^>]*>岗位管理/);
-      assert.doesNotMatch(html, /我的材料|我的报告|工作台/);
+      assert.match(html, /aria-current="page"[^>]*>企业对照/);
+      assert.doesNotMatch(html, /我的材料|岗位报告|工作台/);
     } else if (role === "student") {
-      assert.match(html, /求职者账户/); assert.match(html, /href="\/applications"[^>]*>求职工作台/); assert.match(html, /href="\/applications\?messages=1"[^>]*>消息/); assert.doesNotMatch(html, /求职概览/);
+      assert.match(html, /求职者账户/); assert.match(html, /href="\/applications"[^>]*>工作台/); assert.match(html, /href="\/applications\?messages=1"[^>]*>消息/); assert.doesNotMatch(html, /求职概览/);
       assert.doesNotMatch(html, /岗位管理|发布岗位/);
     } else if (role === "admin") {
       assert.match(html, /admin-identity/); assert.match(html, />退出<\/button>/);
-      assert.match(html, /岗位管理|匹配报告/);
+      assert.match(html, /企业对照/); assert.match(html, /岗位报告/);
     } else {
       assert.match(html, /href="\/login"/); assert.match(html, /href="\/register"/);
       assert.doesNotMatch(html, /退出|我的材料|岗位管理/);
@@ -82,16 +83,29 @@ test("header keeps each role's original navigation, including admin logout witho
   }
 });
 
-test("student retains six primary entries including skills without a legacy growth task menu entry",()=>{
+test("the applicant header shows workbench, discovery, skills and interview with one identity capsule",()=>{
  user={id:"student",role:"student",displayName:"合成学生"};
  const html=render(Header), primary=html.match(/<nav aria-label="主导航"[^>]*>([\s\S]*?)<\/nav>/)?.[1];
  assert.ok(primary);
- assert.deepEqual([...primary.matchAll(/href="([^"]+)"/g)].map(value=>value[1]),["/portfolio","/jobs","/reports","/skills","/interview","/applications"]);
- assert.ok(!primary.includes("补证任务"));
+ // Round 9: the secondary pages are handed to the single capsule, not a second menu.
+ assert.doesNotMatch(html,/site-nav-toggle|id="site-more-navigation"/);
+ assert.deepEqual([...primary.matchAll(/href="([^"]+)"/g)].map(value=>value[1]),["/applications","/jobs","/skills","/interview"]);
+ assert.ok(!html.includes("补证任务"));
+ const more=render(Menu,{role:"student",name:"学生",unreadCount:0,busy:false,onLogout(){},moreLinks:[
+   {href:"/skills",label:"技能全景"},{href:"/demo/enterprise-scenario",label:"企业对照示例"},
+ ]}).match(/<nav aria-label="更多页面"[^>]*>([\s\S]*?)<\/nav>/)?.[1];
+ assert.ok(more);
+ assert.deepEqual([...more.matchAll(/href="([^"]+)"/g)].map(value=>value[1]),["/skills","/demo/enterprise-scenario"]);
  const menu=render(Menu,{role:"student",name:"学生",unreadCount:0,busy:false,onLogout(){}});
  assert.doesNotMatch(menu,/href="\/growth"|历史补证记录/);
+ assert.doesNotMatch(menu,/aria-label="更多页面"/,"没有次级页面时不渲染空分组");
 });
 
+test("the applicant capsule renders the real zero and omits an unavailable count", () => {
+  const props = { role: "student", name: "林晓", busy: false, onLogout() {} };
+  assert.match(render(Menu, { ...props, unreadCount: 0 }), /求职者端 · <\/span>林晓.*0<span> 未读/);
+  assert.doesNotMatch(render(Menu, { ...props, unreadCount: null }), /account-unread/);
+});
 
 test("registered identity keeps a natural name and usable account actions",()=>{
  const saved={id:"3e1e80a0-c7e0-4203-9aa9-f770b7ba3fe3",role:"student",displayName:"首页验收学生（合成）"};

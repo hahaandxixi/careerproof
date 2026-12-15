@@ -1,11 +1,6 @@
-interface ResumeVersion {
-  id: string;
-  versionNumber: number;
-  originalFilename: string | null;
-  status: string;
-}
+import { filterCompletedMaterialVersions, type PickerVersion } from "./material-version-filter.js";
 
-interface Resume<V extends ResumeVersion> {
+interface Resume<V extends PickerVersion> {
   id: string;
   title: string;
   versions: V[];
@@ -20,7 +15,7 @@ export function resumeDisplayCategory(title: string, demoTitles: readonly string
   return LEGACY_FIXTURE.test(title) ? "history" as const : "personal" as const;
 }
 
-export function filterResumeMaterials<V extends ResumeVersion>(
+export function filterResumeMaterials<V extends PickerVersion>(
   resumes: Resume<V>[], query: string, includeHistory: boolean, demoTitles: readonly string[],
 ) {
   const search = query.trim().toLocaleLowerCase();
@@ -28,11 +23,7 @@ export function filterResumeMaterials<V extends ResumeVersion>(
     const category = resumeDisplayCategory(resume.title, demoTitles);
     // Searching includes archived display groups, so hidden items remain discoverable.
     if (category === "history" && !includeHistory && !search) return [];
-    const titleMatches = resume.title.toLocaleLowerCase().includes(search);
-    const versions = resume.versions.filter(version => version.status === "completed" && (
-      !search || titleMatches || `${version.originalFilename ?? ""} 第 ${version.versionNumber} 版`
-        .toLocaleLowerCase().includes(search)
-    )).sort((left, right) => right.versionNumber - left.versionNumber);
+    const versions = filterCompletedMaterialVersions(resume.versions, resume.title, search);
     return versions.length ? [{ ...resume, category, versions }] : [];
   });
 }

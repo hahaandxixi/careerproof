@@ -3,6 +3,7 @@ from uuid import uuid4
 
 import pytest
 
+from app.core.config import settings
 from app.services.matching_materials import MatchMaterials, analyze_materials
 from app.tools.code_analyzer import ProjectFileSnapshot
 from app.tools.evidence_context import enrich_evidence
@@ -67,6 +68,7 @@ def test_absent_local_model_does_not_attempt_runtime_download(tmp_path):
 
 
 def test_worker_uses_semantic_documents_and_preserves_rule_score(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "semantic_retrieval_enabled", True)
     content = "订单写入失败时撤销库存扣减，两个变更要么一起成功，要么都不生效。\n".encode()
     (tmp_path / "source.md").write_bytes(content)
     materials = MatchMaterials(
@@ -95,6 +97,7 @@ def test_worker_uses_semantic_documents_and_preserves_rule_score(tmp_path, monke
 
 
 def test_worker_falls_back_to_lexical_when_model_unavailable(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "semantic_retrieval_enabled", True)
     content = "订单写入失败时撤销库存扣减，两个变更要么一起成功，要么都不生效。\n".encode()
     (tmp_path / "source.md").write_bytes(content)
     materials = MatchMaterials(

@@ -16,7 +16,10 @@ from evals import bounded_evidence_smoke as smoke
 
 def packet_path() -> Path:
     # Current-source offline regression input is separate from immutable live preflights.
-    return Path(__file__).parent / "fixtures/current-20261022/agent-offline-input.json"
+    return (
+        Path(__file__).parent
+        / "fixtures/current-20261216-verified-plans/agent-offline-input.json"
+    )
 
 
 def packet() -> dict:
@@ -36,11 +39,140 @@ def test_current_offline_packet_keeps_historical_cases_without_reauthorizing_the
         *original["sourceHashes"],
         "backend/app/agents/evidence_policy.md",
         "backend/app/agents/input_budget.py",
+        "backend/app/tools/cited_facts.py",
+        "backend/app/tools/grounded_claims.py",
+        "backend/app/tools/requirement_conditions.py",
+        "backend/app/tools/hybrid_retrieval.py",
+        "backend/app/tools/condition_evidence.py",
+        "backend/app/tools/frontend_conditions.py",
+        "backend/app/tools/python_conditions.py",
+        "backend/app/tools/python_numeric.py",
+        "backend/app/tools/python_sequence_conditions.py",
+        "backend/app/tools/sql_conditions.py",
+        "backend/app/tools/sql_signup.py",
+        "backend/app/tools/test_evidence_conditions.py",
+        "backend/app/tools/validation_conditions.py",
     }
     smoke.check_agent_packet(data)
 
 
+
+def test_p3_packet_is_immutable_and_only_the_reviewed_analyzer_changed():
+    previous_path = packet_path().parents[1] / "current-20261215" / packet_path().name
+    previous = previous_path.read_bytes().replace(b"\r\n", b"\n")
+    assert hashlib.sha256(previous).hexdigest() == (
+        "d1e1fc9c8ce7937c3a0975c940e7b64a16a5b1d6d5daca5da519dee0b7fef13a"
+    )
+    original = json.loads(previous)
+    with pytest.raises(smoke.SmokeStopped, match="source changed"):
+        smoke.check_agent_packet(original)
+    source = "backend/app/tools/code_analyzer.py"
+    p5 = packet_path().parents[1] / "current-20261215-p5" / packet_path().name
+    previous_bytes = p5.read_bytes().replace(b"\r\n", b"\n")
+    assert hashlib.sha256(previous_bytes).hexdigest() == (
+        "6704478cb23b81974df7023884b00fd55b06a1e1e1ee36a8ed6e434c407f365b"
+    )
+    original["sourceHashes"][source] = json.loads(previous_bytes)["sourceHashes"][source]
+    assert json.loads(previous_bytes) == original
+
+
+def test_skills_packet_updates_only_the_two_reviewed_offline_sources():
+    p5 = packet_path().parents[1] / "current-20261215-p5" / packet_path().name
+    old = json.loads(p5.read_text(encoding="utf-8"))
+    with pytest.raises(smoke.SmokeStopped, match="source changed"):
+        smoke.check_agent_packet(old)
+    old["version"] = "agent-offline-regression-20261215-skills-v1"
+    for source in (
+        "backend/app/tools/code_analyzer.py",
+        "backend/app/tools/requirement_conditions.py",
+    ):
+        digest = _skills_packet()["sourceHashes"][source]
+        assert old["sourceHashes"][source] != digest
+        old["sourceHashes"][source] = digest
+    assert _skills_packet() == old
+
+
+def _skills_packet() -> dict:
+    path = packet_path().parents[1] / "current-20261215-skills" / packet_path().name
+    assert hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest() == (
+        "39d81cea7c997c891d77c303243954a5a4cf587aeceb838d2b68271b06b7b532"
+    )
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_verified_plan_packet_only_refreshes_reviewed_sources():
+    previous = _skills_packet()
+    with pytest.raises(smoke.SmokeStopped, match="source changed"):
+        smoke.check_agent_packet(previous)
+    previous["version"] = "agent-offline-regression-20261216-verified-plans-v1"
+    for source in (
+        "backend/app/agents/contracts.py",
+        "backend/app/agents/evidence_workflow.py",
+        "backend/app/tools/code_analyzer.py",
+    ):
+        digest = hashlib.sha256((smoke.ROOT / source).read_bytes()).hexdigest()
+        assert previous["sourceHashes"][source] != digest
+        previous["sourceHashes"][source] = digest
+    assert packet() == previous
+
+
+def test_prior_offline_packet_keeps_its_inputs_but_no_longer_matches_source():
+    old_path = packet_path().parents[1] / "current-20261022" / packet_path().name
+    # Old fixture had no eol attribute. Pin its LF Git blob on Windows as well.
+    old = old_path.read_bytes().replace(b"\r\n", b"\n")
+    assert hashlib.sha256(old).hexdigest() == (
+        "a07109f653de77d6e7e0fdd3be500b632169a68a67e8bd66960eb4bba7ffb8b6"
+    )
+    previous = json.loads(old)
+    current = packet()
+    for key in ("model", "batchId", "promptVersion", "cases", "limits", "historicalPacket"):
+        assert previous[key] == current[key]
+    with pytest.raises(smoke.SmokeStopped, match="source changed"):
+        smoke.check_agent_packet(previous)
+
+
+@pytest.mark.parametrize("marker", [True, False, None])
+def test_offline_agent_rejects_default_transport_before_side_effects(monkeypatch, tmp_path, marker):
+    data = packet()
+    if marker is None:
+        data.pop("offlineOnly")
+    else:
+        data["offlineOnly"] = marker
+    monkeypatch.setattr(smoke, "get_ai_provider", lambda: object())
+    monkeypatch.setattr(smoke, "STATE_ROOT", tmp_path / "state")
+    with pytest.raises(smoke.SmokeStopped, match="requires MockTransport"):
+        asyncio.run(smoke.execute_agent(data, tmp_path / "out.json", (Decimal(2), Decimal(8))))
+    assert not list(tmp_path.iterdir())
+
+
+def test_offline_packet_cannot_enable_live_cli(monkeypatch, tmp_path):
+    monkeypatch.setattr(smoke, "get_ai_provider", lambda: pytest.fail("provider constructed"))
+    monkeypatch.setattr(smoke, "checked_prices", lambda *_: pytest.fail("prices read"))
+    monkeypatch.setattr("sys.argv", [
+        "smoke", "--agent", "--live", "--packet", str(packet_path()),
+        "--prices", str(tmp_path / "prices.json"), "--output", str(tmp_path / "out.json"),
+    ])
+    with pytest.raises(SystemExit) as error:
+        smoke.main()
+    assert error.value.code == 2
+    assert not list(tmp_path.iterdir())
+
+
 @pytest.mark.parametrize("relative", [
+    "backend/app/tools/cited_facts.py",
+    "backend/app/tools/grounded_claims.py",
+    "backend/app/tools/requirement_conditions.py",
+    "backend/app/tools/hybrid_retrieval.py",
+    "backend/app/tools/condition_evidence.py",
+    "backend/app/tools/frontend_conditions.py",
+    "backend/app/tools/python_conditions.py",
+    "backend/app/tools/python_numeric.py",
+    "backend/app/tools/python_sequence_conditions.py",
+    "backend/app/tools/sql_conditions.py",
+    "backend/app/tools/sql_signup.py",
+    "backend/app/tools/test_evidence_conditions.py",
+    "backend/app/tools/validation_conditions.py",
+
     "backend/app/agents/evidence_policy.md",
     "backend/app/agents/input_budget.py",
     "backend/app/agents/evidence_workflow.py",

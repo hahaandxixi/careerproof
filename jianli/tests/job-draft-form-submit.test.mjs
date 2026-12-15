@@ -26,7 +26,8 @@ for (const prefix of ["", "\uFEFF", "🚀"]) {
       const context = { submitting: {current:false}, setError: e=>errors.push(e), setBusy: ()=>{},
         requirements:[row], description, enterpriseId:"synthetic-org", title:"synthetic-job",
         category:"software", city:"不限", employmentType:"internship", jobStatus:"draft",
-        originalRequirements:{current:JSON.stringify([row])}, jobId:edit ? "synthetic-job" : undefined,
+        originalRequirements:{current:[row]}, requirementsLocked:false, needsRequirementRestore:false,
+        jobId:edit ? "synthetic-job" : undefined,
         organizations:[{id:"synthetic-org",name:"synthetic-company"}], quoteStillMatches,
         api:{createJob:async payload=>{sent=payload;return{id:"synthetic-job"};},
           updateJob:async (_id,payload)=>{sent=payload;return{id:"synthetic-job"};}},
@@ -48,7 +49,7 @@ test("successful create keeps the submit lock until navigation unmounts the form
   const context = { submitting: { current: false }, setError: () => {}, setBusy: () => {},
     requirements: [row], description: "", enterpriseId: "org", title: "岗位", category: "software",
     city: "不限", employmentType: "internship", jobStatus: "draft",
-    originalRequirements: { current: "" }, jobId: undefined,
+    originalRequirements: { current: [] }, requirementsLocked: false, needsRequirementRestore: false, jobId: undefined,
     organizations: [{ id: "org", name: "企业" }], quoteStillMatches: () => true,
     api: { createJob: async () => { calls += 1; await gate; return { id: "job" }; } },
     router: { push: () => {}, refresh: () => {} }, errorMessage: String };

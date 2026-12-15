@@ -8,6 +8,7 @@ from httpx import ASGITransport, AsyncClient
 from app.core.exceptions import AppError
 from app.models.analysis import AnalysisTask, MatchReport
 from app.schemas.analysis import CareerTaskPlan, CodeEvidenceView, ReportMaterial
+from app.services.analysis import AnalysisService
 from app.services.report_comparison import compare_views, evidence_key
 from app.tests.test_jobs_api import job_payload, jobs_db, organization, register  # noqa: F401
 
@@ -210,7 +211,9 @@ def test_legacy_snapshot_without_warning_rechecks_task_plan_in_comparison():
     )
 
 
-async def test_comparison_http_permissions_and_previous_selection(jobs_db):  # noqa: F811
+async def test_comparison_http_permissions_and_previous_selection(
+    jobs_db, monkeypatch,  # noqa: F811
+):
     app, factory = jobs_db
     transport = ASGITransport(app=app)
     async with (AsyncClient(transport=transport, base_url="http://test") as owner,
@@ -254,9 +257,18 @@ async def test_comparison_http_permissions_and_previous_selection(jobs_db):  # n
         assert (await student.get(
             f"/api/v1/match-reports/{ids[0]}/previous-comparison"
         )).json()["data"] is None
+        reads = []
+        get_report = AnalysisService.get_report
+
+        async def record_read(service, report_id, user, **options):
+            reads.append(report_id)
+            return await get_report(service, report_id, user, **options)
+
+        monkeypatch.setattr(AnalysisService, "get_report", record_read)
         previous = await student.get(f"/api/v1/match-reports/{ids[1]}/previous-comparison")
         assert previous.status_code == 200, previous.text
-        assert previous.json()["data"]["baseId"] == str(ids[0])
+        assert previous.json()["data"] == response.json()["data"]
+        assert reads == [ids[0], ids[1]]
         assert (await student.get(
             f"/api/v1/match-reports/{ids[0]}/comparison/{ids[0]}"
         )).status_code == 409

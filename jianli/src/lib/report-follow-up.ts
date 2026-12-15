@@ -1,7 +1,6 @@
 import type { GrowthPlan, MatchReport, ReportItem } from "./api/domain";
-import { validatedGrowthAdvice } from "./analysis-status";
 import { ACTION_SOURCE_LABELS, distinctActionText } from "./evidence-workspace";
-import { requirementConclusion, savedRequirementAction, workspaceStatusLabel } from "./report-workspace";
+import { requirementConclusion, savedRequirementGuidance, workspaceStatusLabel } from "./report-workspace";
 import { displayJobTitle } from "./demo-display-identity.js";
 
 type FollowUpPlan = Pick<GrowthPlan, "deliverable" | "steps" | "acceptanceChecks">;
@@ -17,8 +16,7 @@ export function supplementPlanLines(plan: FollowUpPlan) {
 }
 
 export function followUpGuidance(report: MatchReport, item: ReportItem) {
-  const advice = validatedGrowthAdvice(report, item);
-  const action = savedRequirementAction(report, item);
+  const { action, advice } = savedRequirementGuidance(report, item);
   const gap = advice?.gap || item.evidenceLevelGap?.trim() || action?.evidenceGap?.trim() || requirementConclusion(item);
   const plan = advice?.taskPlan;
   const text = action ? distinctActionText(action, gap) : null;

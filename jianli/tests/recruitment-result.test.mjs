@@ -1,0 +1,205 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import test from "node:test";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { transform } from "sucrase";
+import * as identity from "../src/lib/demo-display-identity.js";
+
+const require = createRequire(import.meta.url);
+function load(file, deps = {}) {
+  const src = readFileSync(new URL("../src/" + file, import.meta.url), "utf8");
+  const { code } = transform(src, {
+    transforms: ["typescript", "jsx", "imports"], jsxRuntime: "automatic", production: true,
+  });
+  const mod = { exports: {} };
+  new Function("require", "module", "exports", code)(key => {
+    if (Object.hasOwn(deps, key)) return deps[key];
+    if (key === "react" || key === "react/jsx-runtime") return require(key);
+    if (key.endsWith(".module.css")) return {};
+    throw new Error("Unexpected dependency: " + key);
+  }, mod, mod.exports);
+  return mod.exports;
+}
+const desk = load("lib/recruitment.ts", { "./demo-display-identity.js": identity });
+const labels = load("lib/application-display.ts");
+const resultEditor = load("components/RecruitmentDeskFinalResult.tsx", { "@/lib/recruitment": desk });
+const Panels = load("components/RecruitmentDeskPanels.tsx", {
+  "@/lib/recruitment": desk,
+  "@/lib/recruitment-review": load("lib/recruitment-review.ts", { "./recruitment": desk }),
+  "@/lib/application-display": labels,
+  "./ApplicationFixedReport": {},
+  "./ApplicationReply": load("components/ApplicationReply.tsx", { "@/lib/application-display": labels }),
+  "./RecruitmentDeskFinalResult": resultEditor,
+}).default;
+
+const entry = {
+  applicationId: "private-application", candidateId: "private-user", jobId: "private-job",
+  version: 27, name: "江辰", jobTitle: "开发工程师", reviewed: true, replyKind: null,
+  replyText: null, finalResult: null, archived: false, rounds: [],
+};
+const at = "2026-12-15T01:00:00+00:00";
+const submitted = { roundNumber: 1, status: "submitted", scores: [0, 89, 90, 100], startsAt: at, location: "会议室" };
+const cancelled = { roundNumber: 2, status: "cancelled", scores: null, startsAt: "", location: "" };
+const closed = { kind: "closed_without_interview", at };
+const passed = { kind: "passed", at };
+const render = (step, item, busy = false) =>
+  renderToStaticMarkup(React.createElement(Panels, { entry: item, step, application: null, busy, act() {} }));
+
+test("已提前评分时说明归档后果，避免引导到暂不可用的结果操作", () => {
+  const item = { ...entry, rounds: [submitted], replyKind: "continue", replyText: "已收到" };
+  const early = render("archive", { ...item, awaitingInterviewStart: true });
+  assert.match(early, /有已评分的面试尚未开始.*归档将无法补发结果/s);
+  assert.doesNotMatch(early, /先确认最终结果/);
+  assert.match(early, /确认归档/);
+  assert.match(render("archive", { ...item, awaitingInterviewStart: false }), /先确认最终结果/);
+  const pending = { ...submitted, status: "pending", scores: null };
+  assert.match(render("score", { ...entry, rounds: [pending] }), /建议先保存草稿.*不能改分或改约/s);
+});
+
+test("服务端标记预约尚未开始时，已有分数也不能确认结果", () => {
+  const future = { ...entry, rounds: [submitted], awaitingInterviewStart: true };
+  assert.deepEqual(desk.finalResultOptions(future), []);
+  assert.match(render("feedback", future), /未到开始时间/);
+  assert.doesNotMatch(render("feedback", future), /type="radio"|确认并发送站内结果/);
+});
+
+test("没有轮次和全部取消仅能明确选择未面试结束，不能从早期回复推断", () => {
+  for (const rounds of [[], [cancelled]]) {
+    const item = { ...entry, rounds, replyKind: "declined", replyText: "请关注后续岗位" };
+    assert.deepEqual(desk.finalResultOptions(item), ["closed_without_interview"]);
+    assert.equal(desk.readyToArchive(item), false);
+    const html = render("feedback", item);
+    assert.match(html, /未面试结束/);
+    assert.match(html, /暂不推进/);
+    assert.match(html, /请关注后续岗位/);
+    assert.doesNotMatch(html, /面试通过|面试未通过|checked=""|private-|确认并发送站内结果/);
+    assert.match(render("archive", item), /确认未面试结束/);
+    assert.match(render("feedback", item, true), /<fieldset disabled=""/);
+  }
+});
+
+test("有完整正式评分才展示通过和未通过，待办、草稿和坏数据全部拦截", () => {
+  const item = { ...entry, rounds: [submitted, cancelled] };
+  assert.deepEqual(desk.finalResultOptions(item), ["passed", "declined"]);
+  assert.match(render("feedback", item), /面试通过.*面试未通过/s);
+  assert.doesNotMatch(render("feedback", item), /未面试结束|checked=""/);
+  for (const status of ["pending", "draft", "unknown", "submitted"]) {
+    const blocked = { ...item, rounds: [submitted, { ...submitted, roundNumber: 2, status, scores: null }] };
+    assert.deepEqual(desk.finalResultOptions(blocked), []);
+    assert.doesNotMatch(render("feedback", blocked), /type="radio"|确认并发送站内结果/);
+  }
+  assert.deepEqual(desk.finalResultOptions({ ...entry, rounds: [{ ...cancelled, scores: [8] }] }), []);
+  assert.deepEqual(desk.finalResultOptions({ ...entry, rounds: [null] }), []);
+});
+
+test("确认后只读显示真实时间，不能继续预约和回复，未面试不生成评分导出", () => {
+  const item = { ...entry, finalResult: closed };
+  assert.deepEqual(desk.finalResultOptions(item), []);
+  assert.equal(desk.editableRound(item), null);
+  assert.equal(desk.readyToArchive(item), true);
+  assert.match(render("feedback", item), /最终结果 · 未面试结束/);
+  assert.ok(render("feedback", item).includes(at));
+  for (const step of ["feedback", "score", "schedule"]) {
+    assert.doesNotMatch(render(step, item), /type="radio"|预约第一轮|保存预约|预览回复|提交评分|textarea/);
+  }
+  assert.match(render("archive", item), /确认归档/);
+  assert.doesNotMatch(render("archive", { ...item, archived: true }), /导出本次评分 CSV/);
+  const completed = { ...entry, rounds: [submitted], finalResult: passed };
+  assert.equal(desk.readyToArchive(completed), true);
+  assert.equal(desk.readyToArchive({ ...completed, finalResult: closed }), false);
+  assert.doesNotMatch(render("score", completed), /href="#schedule"/);
+  assert.match(render("archive", { ...completed, archived: true }), /导出本次评分 CSV/);
+  const legacy = { ...entry, replyKind: "continue", rounds: [submitted] };
+  assert.equal(desk.readyToArchive(legacy), true);
+  assert.match(render("archive", legacy), /归档后无法再确认最终结果/);
+  assert.match(render("feedback", { ...legacy, archived: true }), /未单独确认最终结果/);
+});
+
+test("结果更换后必须重新确认，切换岗位、投递版本后不沿用先前选择", () => {
+  const actions = [];
+  const cells = [];
+  let cursor = 0, lastKey;
+  const editor = load("components/RecruitmentDeskFinalResult.tsx", {
+    "@/lib/recruitment": desk,
+    react: {
+      useId: () => "radio-group",
+      useState(initial) {
+        const index = cursor++;
+        if (!(index in cells)) cells[index] = initial;
+        return [cells[index], value => { cells[index] = value; }];
+      },
+    },
+  }).default;
+  function draw(changes = {}, busy = false) {
+    cursor = 0;
+    const item = { ...entry, rounds: [submitted], ...changes };
+    const view = editor({ entry: item, busy, act: async action => { actions.push(action); } });
+    const choice = React.Children.toArray(view.props.children).find(el => typeof el.type === "function");
+    if (lastKey !== choice.key) cells.length = 0;
+    lastKey = choice.key;
+    const controls = {};
+    function visit(tree) {
+      React.Children.forEach(tree, node => {
+        if (!React.isValidElement(node)) return;
+        if (node.type === "input") controls[node.props.value || node.props.type] = node.props;
+        if (node.type === "button") controls.send = node.props;
+        visit(node.props.children);
+      });
+    }
+    visit(choice.type(choice.props));
+    return controls;
+  }
+  const check = () => draw().checkbox.onChange({ target: { checked: true } });
+  draw().passed.onChange();
+  draw().send.onClick();
+  assert.equal(actions.length, 0);
+  check();
+  assert.equal(draw().send.disabled, false);
+  draw().declined.onChange();
+  assert.equal(draw().checkbox.checked, false);
+  check();
+  draw({}, true).send.onClick();
+  assert.equal(actions.length, 0);
+  draw().send.onClick();
+  assert.deepEqual(actions, [{ kind: "result", resultKind: "declined", confirmed: true }]);
+  assert.equal(draw().send.disabled, true);
+  check();
+  assert.equal(draw({ version: 28 }).send, undefined);
+  draw().passed.onChange();
+  check();
+  assert.equal(draw({ applicationId: "second-application", jobId: "second-job" }).send, undefined);
+  assert.equal(draw().send, undefined);
+});
+
+test("确认仅发送本次投递版本、结果和明确确认，拒绝跨投递、错版或无时间回执", async () => {
+  let response = { ...entry, version: 28, finalResult: closed };
+  const requests = [];
+  const session = { assertCurrent() {} };
+  const client = {
+    bindApiSession: () => session, ApiError: Error,
+    request: async (...args) => { requests.push(args); return response; },
+  };
+  const api = load("lib/recruitment-api.ts", { "./api/client": client, "./recruitment": desk });
+  const action = { kind: "result", resultKind: closed.kind, confirmed: true };
+  const send = (item = entry, cmd = action) => api.updateRecruitment("actor", item, cmd);
+  for (const invalid of [{ ...action, confirmed: 1 }, { ...action, confirmed: false }, { ...action, resultKind: "passed" }]) {
+    await assert.rejects(send(entry, invalid), /重新核对/);
+  }
+  await assert.rejects(send({ ...response, archived: true }, { kind: "export" }), /授权已变更/);
+  await assert.rejects(send(response), /已结束/);
+  assert.equal(requests.length, 0);
+  assert.deepEqual((await send()).entry.finalResult, closed);
+  const [path, init, , mode, binding] = requests[0];
+  assert.equal(path, "/applications/private-application/result");
+  assert.equal(init.method, "POST");
+  assert.equal(mode, "json");
+  assert.equal(binding, session);
+  assert.deepEqual(JSON.parse(init.body), { version: 27, kind: "closed_without_interview", confirmed: true });
+  for (const bad of [{ applicationId: "other" }, { jobId: "other" }, { candidateId: "other" },
+    { version: 27 }, { finalResult: passed }, { finalResult: null }, { finalResult: { ...closed, at: "bad" } }]) {
+    response = { ...entry, version: 28, finalResult: closed, ...bad };
+    await assert.rejects(send(), api.RecruitmentRefreshError);
+  }
+});

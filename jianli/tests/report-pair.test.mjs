@@ -52,3 +52,55 @@ test('disposal rejects old failures and pagination merges authorized rows withou
   const pages = fixture({ listReports: async p => ({ items: p === 1 ? [report('a'), report('b')] : [report('a'), report('c')], page: p, pageSize: 2, total: 4 }) });
   await pages.session.loadMore(); await pages.session.loadMore(); assert.deepEqual(pages.state.reports.map(r => r.id), ['b', 'a', 'c']); assert.equal(pages.state.hasMore, false);
 });
+
+test('a same-owner, same-job baseline beyond the loaded list can be selected and compared', async () => {
+  const h = fixture({ listReports: async () => page([report('b')]), getReport: async id => report(id) }, 'older');
+  await h.session.loadMore();
+  assert.deepEqual(h.state.reports.map(value => value.id), ['b', 'older']);
+  assert.equal(h.state.baseId, 'older');
+  await h.session.compare();
+  assert.equal(h.state.value.base.id, 'older');
+  assert.equal(h.compareCalls, 1);
+});
+
+test('an unavailable baseline remains unselected without comparing a different report', async () => {
+  const h = fixture({ listReports: async () => page([report('a'), report('b')]), getReport: async id => report(id, { candidateId: 'other' }) }, 'older');
+  await h.session.loadMore();
+  assert.equal(h.state.baseId, '');
+  assert.match(h.state.error, /无法读取链接指定的基准报告/);
+  assert.deepEqual(h.state.reports.map(value => value.id), ['b', 'a']);
+  assert.equal(h.compareCalls, 0);
+});
+
+test('a manual selector change cancels return recovery before or during its reads', async () => {
+  const saved = { baseId: 'c', targetId: 'a', filter: 'all', requirementId: 'pytest', side: 'A', hash: '#report-comparison' };
+  const listed = deferred();
+  const before = fixture({ listReports: () => listed.promise });
+  const pendingList = before.session.loadMore(saved);
+  before.session.select('targetId', 'c');
+  listed.resolve(page([report('a'), report('b'), report('c')]));
+  await pendingList;
+  assert.equal(before.compareCalls, 0);
+  assert.equal(before.state.targetId, 'c');
+
+  const compared = deferred();
+  const during = fixture({ compareReports: () => compared.promise });
+  const pendingPair = during.session.loadMore(saved);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(during.state.busy, true);
+  during.session.select('targetId', 'c');
+  compared.resolve({ baseId: 'c', targetId: 'a' });
+  await pendingPair;
+  assert.equal(during.state.value, null);
+  assert.equal(during.state.targetId, 'c');
+  assert.equal(during.state.busy, false);
+});
+
+test('return recovery rejects a scoped-looking pair whose fresh report belongs to another candidate', async () => {
+  const saved = { baseId: 'c', targetId: 'a', filter: 'all', requirementId: 'pytest', side: 'B', hash: '#report-comparison' };
+  const h = fixture({ getReport: async id => report(id, id === 'c' ? { candidateId: 'other' } : {}) });
+  await h.session.loadMore(saved);
+  assert.equal(h.state.value, null);
+  assert.match(h.state.error, /不一致/);
+  assert.equal(h.state.targetId, 'b');
+});

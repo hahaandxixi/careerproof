@@ -1,2 +1,7 @@
 import ApplicationBoard from "@/components/ApplicationBoard";
-export default async function Page({params}:{params:Promise<{id:string}>}){const {id}=await params;return <ApplicationBoard jobId={id}/>;}
+import layout from "@/components/ApplicationBoard.module.css";
+
+export default async function Page({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  return <div className={layout.board}><ApplicationBoard jobId={id}/></div>;
+}

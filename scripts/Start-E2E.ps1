@@ -18,9 +18,6 @@ $ErrorActionPreference = 'Stop'
 if (!$SyntheticVerification) {
     throw 'E2E fixture startup requires -SyntheticVerification; no database or service was touched.'
 }
-if ($ActivateSyntheticBudget -and !$SyntheticVerification) {
-    throw 'Synthetic budget activation requires the synthetic verification entry point.'
-}
 $repoRoot = Split-Path $PSScriptRoot -Parent
 $backendRoot = Join-Path $repoRoot 'backend'
 $frontendRoot = Join-Path $repoRoot 'jianli'
@@ -40,7 +37,7 @@ $stateRoot = Join-Path $backendRoot '.tmp\e2e-run'
 $statePath = Join-Path $stateRoot "processes-$RunId.json"
 $backendPort = 8001
 $frontendPort = 3001
-$backendTarget = if ($SyntheticVerification) { 'evals.e2e_verification:create_app --factory' } else { 'app.main:app' }
+$backendTarget = 'evals.e2e_verification:create_app --factory'
 $backendArguments = "-m uvicorn $backendTarget --no-proxy-headers --host 127.0.0.1 --port $backendPort"
 
 if (!(Test-Path -LiteralPath $pythonPath)) { throw 'Backend dependencies missing. Follow backend/README.md first.' }
@@ -170,7 +167,7 @@ try {
     $env:STORAGE_BASE_DIR = $storageDir
     $env:AI_EXTERNAL_ENABLED = 'false'
     $env:AI_PROVIDER = 'mock'
-    $env:E2E_SYNTHETIC_VERIFICATION_RUN = if ($SyntheticVerification) { $RunId } else { $null }
+    $env:E2E_SYNTHETIC_VERIFICATION_RUN = $RunId
     $env:NEXT_TELEMETRY_DISABLED = '1'
     $env:FRONTEND_ORIGINS = "[`"http://127.0.0.1:$frontendPort`"]"
     $env:E2E_STORAGE_DIR = $storageDir

@@ -63,14 +63,14 @@ async def list_interview_sessions(
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ) -> ApiResponse[InterviewSessionPage]:
-    items, total, skills = await InterviewPracticeService(session).list_sessions(
+    items, total, skills, effective_page = await InterviewPracticeService(session).list_sessions(
         current_user, page, page_size, status=status, skill=skill
     )
     return success(InterviewSessionPage(
         skills=skills,
         items=[InterviewSessionSummary.model_validate(item) for item in items],
         total=total,
-        page=page,
+        page=effective_page,
         page_size=page_size,
     ))
 

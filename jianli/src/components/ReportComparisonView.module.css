@@ -1,0 +1,118 @@
+.comparison {
+  --ink-line: color-mix(in srgb, var(--ink-primary) 14%, transparent);
+  --diff-canvas: var(--paper-bg);
+  --diff-body-ink: var(--ink-secondary);
+  --diff-mod-line: var(--bg-paper);
+  --diff-mod-ink: var(--ink-muted);
+  --diff-mod-border: var(--ink-muted);
+  --diff-add-line: var(--bg-paper);
+  --diff-add-ink: var(--ink-secondary);
+  --diff-add-border: var(--ink-secondary);
+  --diff-del-line: var(--bg-paper);
+  --diff-del-ink: var(--comparison-partial-ink);
+  --diff-del-border: var(--comparison-partial-ink);
+  color: var(--ink-secondary);
+  overflow-wrap: anywhere;
+}
+
+.comparison :global(.comparison-filter-bar) {
+  background: var(--matrix-neutral-bg);
+}
+
+.comparison :global(.comparison-filter:hover),
+.comparison :global(.comparison-filter[aria-pressed="true"]),
+.sources :global(.comparison-source-chart button[aria-pressed="true"]) {
+  border-color: var(--ink-muted);
+  background: var(--paper-bg);
+  color: var(--ink-secondary);
+}
+
+.summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .25rem 1rem;
+  line-height: 1.7;
+}
+
+.summary strong {
+  font-size: 1.0625rem;
+}
+
+.comparison :global(.report-comparison-matrix tr[data-selected="true"]) {
+  background: var(--bg-paper);
+  box-shadow: inset 3px 0 var(--ink-muted);
+}
+
+.comparison :global(.comparison-state[data-verdict]) {
+  background: var(--workbench-neutral);
+  color: var(--ink-secondary);
+}
+
+.comparison :global(.comparison-state[data-verdict="supported"]),
+.comparison :global(.comparison-state[data-verdict="verified"]) {
+  background: var(--sem-verified-bg);
+  color: var(--sem-verified-fg);
+}
+
+.comparison :global(.report-comparison-reader) {
+  padding: 1rem 0 0;
+  border: 0;
+  border-block-start: 1px solid var(--ink-line);
+}
+
+@media (min-width: 1280px) {
+  .comparison :global(.report-comparison-reader) {
+    padding: .375rem 1.25rem;
+    border-block-start: 0;
+    border-inline-start: 1px solid var(--ink-line);
+  }
+}
+
+.comparison :global(.cvd-diff-link) {
+  color: var(--ink-secondary);
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}
+
+.sources {
+  font-size: .9375rem;
+  line-height: 1.75;
+}
+
+.sources summary {
+  width: fit-content;
+  margin-block: .375rem;
+  padding-block: .25rem;
+  color: var(--ink-secondary);
+  cursor: pointer;
+}
+
+.comparison :is(summary, a, button):focus-visible {
+  outline: 2px solid var(--ink-secondary);
+  outline-offset: 2px;
+}
+
+.sources :global(.comparison-source-chart) {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.sources :global(.comparison-source-chart button) {
+  display: inline-flex;
+  gap: .375rem;
+}
+
+.side {
+  margin-top: .875rem;
+  font-weight: 600;
+}
+
+.files li {
+  padding-block: .625rem;
+  border-block-start: 1px solid var(--ink-line);
+}
+
+.files p {
+  color: var(--ink-muted);
+  font-size: .875rem;
+}

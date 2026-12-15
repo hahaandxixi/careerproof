@@ -1,10 +1,9 @@
 """Deterministic resource-release assertions for the production PDF parser.
 
 The previous attempt counted ``Document.close`` calls, which cannot distinguish an
-explicit ``with``-driven exit from a garbage-collection finaliser: PyMuPDF also closes on
-finalisation, so a leaked document still produced a ``close`` call. This module removes
-that ambiguity by substituting the object ``parse_document`` obtains from ``fitz.open``
-with a fake that:
+explicit ``with``-driven exit from a garbage-collection finaliser. This module removes
+that ambiguity by substituting the object ``parse_document`` obtains from
+``_open_pdf_document`` with a fake that:
 
   * defines ``__enter__`` / ``__exit__`` / ``close`` and records their order;
   * defines **no** ``__del__``, so nothing depends on the interpreter finalising it;
@@ -29,31 +28,24 @@ class _Bounds:
     height = 10
 
 
-class _FakeRect:
-    def __mul__(self, _other):
-        return self
-
-    @property
-    def irect(self):
-        return _Bounds()
-
-
 class FakePage:
     """Minimal page object carrying deterministic text."""
 
+    rotation = 0
+
     def __init__(self, text: str | None):
         self._text = text
-        self.rect = _FakeRect()
+        self.mediabox = _Bounds()
+        self.cropbox = _Bounds()
 
-    def get_text(self, _kind: str) -> str:
+    def extract_text(self) -> str:
         return self._text or ""
 
 
 class RecordingDocument:
     """Context-manager double with no __del__: release can only happen explicitly."""
 
-    # Mirrors the real PyMuPDF attribute the parser consults for password protection.
-    needs_pass = 0
+    is_encrypted = False
 
     def __init__(self, pages, *, fail_on_iteration: bool = False):
         self._pages = pages
@@ -80,11 +72,11 @@ class RecordingDocument:
 
 @pytest.fixture
 def install_document(monkeypatch):
-    """Hand the parser a recording double instead of a real PyMuPDF document."""
+    """Hand the parser a recording double instead of a real PDF reader document."""
     created: list[RecordingDocument] = []
 
     def install(document: RecordingDocument) -> RecordingDocument:
-        monkeypatch.setattr(parser_module.fitz, "open", lambda *a, **k: document)
+        monkeypatch.setattr(parser_module, "_open_pdf_document", lambda *a, **k: document)
         created.append(document)
         return document
 

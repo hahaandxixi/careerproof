@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import path from "node:path";
 import { createRequire } from "node:module";
+import { parse } from "postcss";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SRC = path.resolve(here, "../src");
@@ -33,6 +34,7 @@ registerHooks({
     return nextResolve(specifier, context);
   },
   load(url, context, nextLoad) {
+    if (["/ReportList.module.css", "/CandidateOverview.module.css", "/VerificationPrintPreview.module.css", "/ApplicantWorkbench.module.css"].some(file => url.endsWith(file))) return { format: "module", source: "export default {}", shortCircuit: true };
     if (url.endsWith(".json")) return { format: "module", source: `export default ${readFileSync(fileURLToPath(url), "utf8")}`, shortCircuit: true };
     if (url.endsWith(".ts") || url.endsWith(".tsx")) {
       const out = transform(readFileSync(fileURLToPath(url), "utf8"), {
@@ -55,7 +57,7 @@ const text=n=>typeof n==="string"||typeof n==="number"?String(n):React.Children.
 const job={id:"job-a",title:"Python 后端",companyName:"公司",city:"杭州",employmentType:"internship",status:"published",description:"原岗位描述",category:"software",requirementCount:5,applicationCount:3,pendingApplicationCount:2};
 
 test("managed job actions retain destinations, true counts and state outside the action group",()=>{
- const tree=ManagedJobCard({job,changing:"",onStatusChange(){}});
+ const tree=ManagedJobCard({job,changing:"",canViewApplications:true,onStatusChange(){}});
  const html=render(tree);
  assert.match(html,/投递 3 · 待回复 2/);assert.match(html,/已发布/);
  for(const href of ["/jobs/job-a","/jobs/job-a/edit","/jobs/job-a/applications"])assert.ok(html.includes(`href="${href}"`));
@@ -65,12 +67,28 @@ test("managed job actions retain destinations, true counts and state outside the
  assert.match(html,/关闭岗位/);assert.match(html,/card-actions\b/);
  const groups=nodes(tree).filter(n=>n.props?.className?.split(" ").includes("card-actions"));
  assert.equal(groups.length,1);
- assert.deepEqual(nodes(groups[0]).filter(n=>n.type==="button"||n.props?.href).map(text),["编辑岗位","查看投递","关闭岗位"]);
+ assert.deepEqual(nodes(groups[0]).filter(n=>n.type==="button"||n.props?.href).map(text),["查看投递","编辑岗位","关闭岗位"]);
  assert.equal(nodes(groups[0]).find(n=>n.props?.className==="btn")?.props.href,"/jobs/job-a/applications");
+ const menu=nodes(groups[0]).find(n=>n.props?.name==="managed-job-actions");
+ assert.ok(menu);
+ assert.equal(menu.props.open,undefined);
+ assert.match(html, /<details[^>]*class="row-action-more"[^>]*><summary[^>]*aria-label="更多操作：Python 后端"/);
+ assert.equal(text(nodes(menu).find(n=>n.type==="button")),"关闭岗位");
  assert.doesNotMatch(text(groups[0]),/已发布|投递 3 · 待回复 2/);
- const draft=render(React.createElement(ManagedJobCard,{job:{...job,status:"draft"},changing:"job-a",onStatusChange(){}}));
+ const draft=render(React.createElement(ManagedJobCard,{job:{...job,status:"draft"},changing:"job-a",canViewApplications:true,onStatusChange(){}}));
  assert.match(draft,/草稿/);assert.match(draft,/更新中…/);assert.match(draft,/<button[^>]*disabled/);assert.match(draft,/查看投递/);
  assert.match(draft,/<a class="btn" href="\/jobs\/job-a\/edit">编辑岗位<\/a>/);
+ const closed=render(ManagedJobCard({job:{...job,status:"closed"},changing:"",canViewApplications:true,onStatusChange(){}}));
+ assert.match(closed,/<a class="btn" href="\/jobs\/job-a\/applications">查看投递<\/a>/);
+ assert.match(closed,/<button[^>]+class="btn-ghost"[^>]*>发布岗位<\/button>/);
+ assert.doesNotMatch(closed,/关闭岗位/);
+});
+test("the management list offers editing but omits application links for admins in every status", () => {
+  for (const status of ["draft", "published", "closed"]) {
+    const html = render(ManagedJobCard({ job: { ...job, status }, changing: "", canViewApplications: false, onStatusChange() {} }));
+    assert.match(html, /href="\/jobs\/job-a\/edit"/);
+    assert.doesNotMatch(html, /查看投递|\/jobs\/job-a\/applications/);
+  }
 });
 test("closing needs confirmation, cancelling leaves data unchanged; publishing remains explicit",()=>{
  const original=JSON.stringify(job);const old=globalThis.window;const calls=[];
@@ -104,10 +122,73 @@ test("empty candidate list distinguishes an applied filter and offers only real 
  assert.equal(nodes(empty).filter(n=>n.type==="button").length,0);assert.match(text(empty),/暂无投递/);
  assert.match(render(empty),/href="\/demo\/heatmap"/);assert.match(text(empty),/候选人确认授权后/);
 });
-test("history action still filters the actual job and report links keep the fixed report id",()=>{
- let target;
- const report={id:"fixed-report",jobId:"fixed-job",jobTitle:"岗位",candidateName:"小江",createdAt:"2026-10-29T12:00:00Z",summary:"原摘要",jobReportCount:4};
- const tree=ReportHistoryCard({report,onSameJob:id=>target=id});
- nodes(tree).find(n=>n.type==="button"&&text(n)==="同岗位共 4 份报告").props.onClick();
- assert.equal(target,"fixed-job");assert.match(render(tree),/href="\/reports\/fixed-report"/);assert.doesNotMatch(text(tree),/报告详情|原摘要/);
+test("the report title links to the saved report and both secondary actions stay independent", () => {
+  let target;
+  const jobId = "11111111-1111-1111-1111-111111111111";
+  const report = {
+    id: "fixed-report", jobId, jobTitle: "岗位", candidateId: "candidate-a", candidateName: "小江",
+    createdAt: "2026-10-29T12:00:00Z", summary: "原摘要", jobReportCount: 4,
+  };
+  const origin = new URLSearchParams({ q: "岗位", jobId, candidateId: report.candidateId, page: "2", history: "1" }).toString();
+  const tree = ReportHistoryCard({ report, origin, onSameJob: (id, candidateId) => { target = [id, candidateId]; } });
+  const elements = nodes(tree);
+  const historyButton = elements.find(node => node.type === "button" && text(node) === "同岗位共 4 份报告");
+  historyButton.props.onClick();
+  assert.deepEqual(target, [jobId, "candidate-a"]);
+
+  const links = elements.filter(node => node.props?.href);
+  assert.deepEqual(links.map(text), ["岗位", "版本对比"]);
+  assert.match(render(tree), /<h2[^>]*><a\b[^>]*>岗位<\/a><\/h2>/);
+  for (const [index, action] of ["title", "compare"].entries()) {
+    const link = links[index];
+    const { id, href } = link.props;
+    const url = new URL(href, "http://localhost");
+    const from = new URLSearchParams(url.searchParams.get("from"));
+    assert.equal(id, `report-card-${action}-fixed-report`);
+    assert.equal(url.pathname, "/reports/fixed-report");
+    assert.equal(url.hash, action === "compare" ? "#report-comparison" : "");
+    assert.equal(from.get("focus"), id);
+    from.delete("focus");
+    assert.equal(from.toString(), origin);
+    assert.ok(nodes(link).slice(1).every(node => node.type !== "button" && !node.props?.href));
+  }
+  const hint = elements.find(node => node.type === "span" && text(node) === "点击查看详情");
+  assert.equal(hint?.props["aria-hidden"], "true");
+  assert.doesNotMatch(text(tree), /查看报告|报告详情|原摘要/);
+});
+
+test("the report title covers the card and hover and focus reveal the hint beneath the secondary actions", () => {
+  const css = parse(readFileSync(path.join(SRC, "components/ReportList.module.css"), "utf8"));
+  const declarations = (scope, selector) => {
+    const rule = scope.nodes.find(node => node.type === "rule" && node.selectors.includes(selector));
+    assert.ok(rule, `Missing ${selector}`);
+    return new Map(rule.nodes.filter(node => node.type === "decl").map(({ prop, value }) => [prop, value]));
+  };
+  const overlay = declarations(css, ".cardLink::after");
+  assert.equal(declarations(css, ".card").get("position"), "relative");
+  assert.equal(overlay.get("position"), "absolute");
+  assert.equal(overlay.get("inset"), "0");
+  assert.equal(overlay.get("z-index"), "1");
+  for (const selector of [".sameJob", ".actions > a"]) {
+    assert.equal(declarations(css, selector).get("position"), "relative");
+    assert.equal(declarations(css, selector).get("z-index"), "2");
+  }
+
+  assert.equal(declarations(css, ".cardHint").get("visibility"), "hidden");
+  const hover = css.nodes.find(node => node.type === "atrule" && node.params === "(hover: hover)");
+  assert.ok(hover);
+  for (const [scope, pseudoClass] of [[hover, ":hover"], [css, ":focus-within"]]) {
+    const card = declarations(scope, `.card${pseudoClass}`);
+    const hint = declarations(scope, `.card${pseudoClass} .cardHint`);
+    assert.equal(card.get("transform"), "translateY(-2px)");
+    assert.equal(card.get("box-shadow"), "var(--surface-hover-shadow)");
+    assert.equal(hint.get("visibility"), "visible");
+    assert.equal(hint.get("opacity"), "1");
+  }
+
+  const reduced = css.nodes.find(node => node.type === "atrule" && node.params === "(prefers-reduced-motion: reduce)");
+  assert.ok(reduced);
+  assert.equal(declarations(reduced, ".card:is(:hover, :focus-within)").get("transform"), "none");
+  assert.equal(declarations(reduced, ".card").get("transition"), "none");
+  assert.equal(declarations(reduced, ".cardHint").get("transition"), "none");
 });

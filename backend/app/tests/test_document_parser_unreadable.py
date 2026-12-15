@@ -12,8 +12,9 @@ Deliberately not covered here (already asserted elsewhere or out of scope):
 
 from __future__ import annotations
 
-import fitz
 import pytest
+from PIL import Image
+from pypdf import PdfWriter
 
 from app.core.exceptions import AppError
 from app.tools.document_parser import parse_document
@@ -27,7 +28,7 @@ _open_calls: dict[str, int] = {"n": 0}
 
 @pytest.fixture(autouse=True)
 def track_document_close(monkeypatch):
-    """Count explicit ``Document.close`` calls while the test runs.
+    """Count explicit ``_PdfDocument.close`` calls while the test runs.
 
     A ``path.unlink()`` after the failure is not a sufficient check: CPython's
     reference counting closes the handle when the function returns, so a leaked
@@ -38,34 +39,45 @@ def track_document_close(monkeypatch):
     _open_calls["n"] = 0
     import app.tools.document_parser as parser_module
 
-    real_open = parser_module.fitz.open
+    real_open = parser_module._open_pdf_document
 
     def counting_open(*args, **kwargs):
         _open_calls["n"] += 1
         return real_open(*args, **kwargs)
 
-    monkeypatch.setattr(parser_module.fitz, "open", counting_open)
-    real_close = fitz.Document.close
+    monkeypatch.setattr(parser_module, "_open_pdf_document", counting_open)
+    real_close = parser_module._PdfDocument.close
 
     def counting_close(self):
         _close_calls["n"] += 1
         return real_close(self)
 
-    monkeypatch.setattr(fitz.Document, "close", counting_close)
+    monkeypatch.setattr(parser_module._PdfDocument, "close", counting_close)
     yield _close_calls
     _close_calls["n"] = 0
 
 
+def _write_blank_pdf(path, *, width: float = 595, height: float = 842, rotation: int = 0):
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=width, height=height)
+    if rotation:
+        page.rotate(rotation)
+    with path.open("wb") as handle:
+        writer.write(handle)
+    return path
+
+
 def _encrypted_pdf(path):
-    with fitz.open() as document:
-        page = document.new_page()
-        page.insert_text((72, 100), "confidential body")
-        document.save(
-            path,
-            encryption=fitz.PDF_ENCRYPT_AES_256,
-            user_pw="secret",
-            owner_pw="owner",
-        )
+    writer = PdfWriter()
+    writer.add_blank_page(width=595, height=842)
+    writer.encrypt("secret", "owner", algorithm="RC4-128")
+    with path.open("wb") as handle:
+        writer.write(handle)
+    return path
+
+
+def _scanned_pdf(path):
+    Image.new("RGB", (120, 120), "white").save(path, format="PDF")
     return path
 
 
@@ -121,10 +133,7 @@ def test_corrupt_docx_is_rejected_as_a_user_error(tmp_path):
 
 def test_existing_no_text_rejection_keeps_its_own_message(tmp_path):
     """A readable PDF without text must not be relabelled as 'corrupt'."""
-    path = tmp_path / "no-text.pdf"
-    with fitz.open() as document:
-        document.new_page()
-        document.save(path)
+    path = _write_blank_pdf(tmp_path / "no-text.pdf")
     with pytest.raises(AppError) as error:
         parse_document(path, "application/pdf")
     assert error.value.code == 4024
@@ -135,18 +144,14 @@ def test_pixel_budget_rejection_still_reports_its_own_code(tmp_path, monkeypatch
     """The 4026 pixel guard must survive the new conversion instead of becoming 4024."""
     from app.core.config import settings
 
-    path = tmp_path / "huge-page.pdf"
-    with fitz.open() as document:
-        page = document.new_page(width=600, height=600)
-        page.set_rotation(0)
-        document.save(path)
+    path = _write_blank_pdf(tmp_path / "huge-page.pdf", width=600, height=600, rotation=0)
     monkeypatch.setattr(settings, "ocr_enabled", True)
     monkeypatch.setattr(settings, "ocr_max_image_pixels", 1_000_000)
 
     def forbidden(*_args, **_kwargs):
         pytest.fail("over-budget page must be rejected before allocating a bitmap")
 
-    monkeypatch.setattr(fitz.Page, "get_pixmap", forbidden)
+    monkeypatch.setattr("app.tools.document_parser._render_pdf_page_png", forbidden)
     with pytest.raises(AppError) as error:
         parse_document(path, "application/pdf")
     assert error.value.code == 4026
@@ -162,9 +167,6 @@ def test_programming_error_is_not_converted_to_an_input_rejection(tmp_path, monk
 
     monkeypatch.setattr("app.tools.document_parser._docx_text", boom)
     path = tmp_path / "valid.docx"
-    with fitz.open() as document:  # any payload; _docx_text is replaced before it is used
-        document.new_page()
-        document.save(tmp_path / "scratch.pdf")
     # Build a minimal real .docx so Document() succeeds and _docx_text is reached.
     import docx
 
@@ -183,13 +185,7 @@ def test_missing_ocr_dependency_still_propagates(tmp_path, monkeypatch):
         raise ModuleNotFoundError("No module named 'rapidocr'")
 
     monkeypatch.setattr("app.tools.document_parser.recognize_image", missing_engine)
-    path = tmp_path / "scanned.pdf"
-    with fitz.open() as document:
-        page = document.new_page()
-        pix = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 40, 40), 0)
-        pix.clear_with(255)
-        page.insert_image(fitz.Rect(10, 10, 200, 200), pixmap=pix)
-        document.save(path)
+    path = _scanned_pdf(tmp_path / "scanned.pdf")
 
     with pytest.raises(ModuleNotFoundError):
         parse_document(path, "application/pdf")
@@ -199,19 +195,19 @@ def test_memory_exhaustion_is_not_reported_as_a_corrupt_file(tmp_path, monkeypat
     """MemoryError must reach the caller, not be relabelled as an unreadable upload."""
     import app.tools.document_parser as parser_module
 
-    original_open = parser_module.fitz.open
+    original_open = parser_module._open_pdf_document
 
     def exploding_open(*args, **kwargs):
         raise MemoryError("cannot allocate bitmap")
 
-    monkeypatch.setattr(parser_module.fitz, "open", exploding_open)
+    monkeypatch.setattr(parser_module, "_open_pdf_document", exploding_open)
     path = tmp_path / "any.pdf"
     path.write_bytes(b"%PDF-1.7\n%%EOF\n")
     try:
         with pytest.raises(MemoryError):
             parse_document(path, "application/pdf")
     finally:
-        monkeypatch.setattr(parser_module.fitz, "open", original_open)
+        monkeypatch.setattr(parser_module, "_open_pdf_document", original_open)
 
 
 def test_converted_error_keeps_the_original_cause_for_diagnostics(tmp_path):
@@ -258,11 +254,7 @@ def test_document_handle_is_released_after_a_failed_parse(tmp_path, case, opens_
         parse_document(path, mime)
 
     if opens_document:
-        # The parser opened exactly one document; it must have closed it exactly once.
-        # Limitation, stated so this test is not over-read: PyMuPDF also closes on
-        # garbage collection, so an equality check here cannot distinguish an explicit
-        # ``with``-driven close from a finaliser-driven one. It does catch a parser that
-        # opens a document and never releases it in any way.
+        # The parser opened exactly one document; it must have closed it explicitly.
         assert _close_calls["n"] == _open_calls["n"] >= 1, (
             f"opened {_open_calls['n']} document(s) but closed {_close_calls['n']}"
         )
@@ -282,13 +274,7 @@ def test_document_handle_is_released_when_ocr_raises_after_opening(tmp_path, mon
         raise RuntimeError("ocr exploded")
 
     monkeypatch.setattr("app.tools.document_parser.recognize_image", failing_recognizer)
-    path = tmp_path / "scanned.pdf"
-    with fitz.open() as document:
-        page = document.new_page()
-        pix = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 40, 40), 0)
-        pix.clear_with(255)
-        page.insert_image(fitz.Rect(10, 10, 200, 200), pixmap=pix)
-        document.save(path)
+    path = _scanned_pdf(tmp_path / "scanned.pdf")
 
     with pytest.raises(RuntimeError, match="ocr exploded"):
         parse_document(path, "application/pdf")
@@ -307,41 +293,24 @@ class _FakeBounds:
     height = 10
 
 
-class _FakeRect:
-    def __mul__(self, _other):
-        return self
-
-    @property
-    def irect(self):
-        return _FakeBounds()
-
-
-class _FakePixmap:
-    width = 10
-    height = 10
-
-    def tobytes(self, _fmt: str) -> bytes:
-        return b"\x89PNG\r\n\x1a\n fake"
-
-
 class _FakePage:
+    rotation = 0
+
     def __init__(self, *, raises: bool = False):
-        self.rect = _FakeRect()
+        self.mediabox = _FakeBounds()
+        self.cropbox = _FakeBounds()
         self._raises = raises
 
-    def get_text(self, _kind: str) -> str:
+    def extract_text(self) -> str:
         if self._raises:
             raise ValueError("internal read defect")
         return ""
-
-    def get_pixmap(self, **_kwargs):
-        return _FakePixmap()
 
 
 class _FakePdfDocument:
     """Only the attribute/context surface ``parse_document`` actually uses."""
 
-    needs_pass = 0
+    is_encrypted = False
 
     def __init__(self, *, raises_on_page: bool = False):
         self._raises = raises_on_page
@@ -361,7 +330,7 @@ def test_internal_value_error_from_page_read_propagates(tmp_path, monkeypatch):
     import app.tools.document_parser as parser_module
 
     monkeypatch.setattr(
-        parser_module.fitz, "open", lambda *a, **k: _FakePdfDocument(raises_on_page=True)
+        parser_module, "_open_pdf_document", lambda *a, **k: _FakePdfDocument(raises_on_page=True)
     )
     path = tmp_path / "any.pdf"
     path.write_bytes(b"%PDF-1.7\n%%EOF\n")
@@ -377,9 +346,10 @@ def test_value_error_from_ocr_propagates(tmp_path, monkeypatch):
         raise ValueError("ocr decode defect")
 
     monkeypatch.setattr("app.tools.document_parser.recognize_image", failing_recognizer)
+    monkeypatch.setattr("app.tools.document_parser._render_pdf_page_png", lambda *a, **k: b"png")
     import app.tools.document_parser as parser_module
 
-    monkeypatch.setattr(parser_module.fitz, "open", lambda *a, **k: _FakePdfDocument())
+    monkeypatch.setattr(parser_module, "_open_pdf_document", lambda *a, **k: _FakePdfDocument())
     path = tmp_path / "scanned.pdf"
     path.write_bytes(b"%PDF-1.7\n%%EOF\n")
 
@@ -414,9 +384,9 @@ def test_password_protected_pdf_is_detected_without_an_exception(tmp_path, monke
     import app.tools.document_parser as parser_module
 
     class _Encrypted(_FakePdfDocument):
-        needs_pass = 1
+        is_encrypted = True
 
-    monkeypatch.setattr(parser_module.fitz, "open", lambda *a, **k: _Encrypted())
+    monkeypatch.setattr(parser_module, "_open_pdf_document", lambda *a, **k: _Encrypted())
     path = tmp_path / "locked.pdf"
     path.write_bytes(b"%PDF-1.7\n%%EOF\n")
 

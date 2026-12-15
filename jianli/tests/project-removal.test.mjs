@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import * as upload from "../src/lib/portfolio-upload.ts";
 import * as material from "../src/lib/material-upload.ts";
 import * as demoPresentation from "../src/lib/demo-display-identity.js";
+import * as jobReturn from "../src/lib/job-return.js";
 
 const require = createRequire(import.meta.url);
 const runtime = require("react/jsx-runtime");
@@ -25,25 +26,38 @@ function workspace(client = {}) {
   const calls = [];
   const api = { archiveMaterial: async (...args) => { calls.push(args); return { archived: true }; }, listResumes: async () => [], listProjects: async () => [], ...client };
   const modules = {
+    "@/components/OverflowMenu": { __esModule: true, default: () => null },
+    "./material-cards.module.css": { __esModule: true, default: {} },
     react: { Suspense: () => null, useCallback: fn => fn, useEffect() {}, useMemo: fn => fn(),
       useState(initial) { const i=cursor++; if (!(i in state)) state[i]=initial; return [state[i], value => { state[i]=typeof value === "function" ? value(state[i]) : value; }]; },
       useRef(initial) { const i=refCursor++; return refs[i] ??= { current: initial }; } },
     "react/jsx-runtime": runtime, "next/link": { default: () => null, __esModule: true },
+    "next/navigation": { useSearchParams: () => new URLSearchParams() },
+    "@/lib/job-return": jobReturn, "@/lib/job-return.js": jobReturn,
     "@/components/AuthProvider": { useAuth: () => ({}) }, "@/components/AccessGate": { ErrorNotice: () => null },
     "@/lib/portfolio-upload": upload, "@/lib/material-upload": material,
     "@/lib/demo-display-identity.js": demoPresentation,
-    "@/lib/api/client": { api, errorMessage: error => error.message },
+    "@/lib/api/client": { api, clearReadCache() {}, errorMessage: error => error.message },
   };
-  for (const name of ["LoginLink", "MaterialFileDropzone", "GrowthUploadReturn", "ReportUploadReturn", "MaterialUploadIntent", "ListPagination"]) modules[`@/components/${name}`] = { default: () => null, __esModule: true };
+  for (const name of ["LoginLink", "MaterialFileDropzone", "GrowthUploadReturn", "ReportUploadReturn", "MaterialUploadIntent", "ListPagination", "PortfolioJobReturnBanner", "WorkbenchTabs"]) modules[`@/components/${name}`] = { default: () => null, __esModule: true };
   const code = transform(`${source}\nexport { PortfolioWorkspace };`, { transforms: ["typescript", "jsx", "imports"], jsxRuntime: "automatic", production: true }).code;
   const mod = { exports: {} };
   new Function("require", "module", "exports", code)(id => { assert.ok(id in modules, id); return modules[id]; }, mod, mod.exports);
   const render = () => { cursor=0; refCursor=0; return mod.exports.PortfolioWorkspace({ userId: "owner" }); };
   function remove(tree, id="owned") {
-    const card = nodes(tree, n => n.props?.item?.resourceId === id && n.props?.onArchive)[0];
-    const container = card ? card.type(card.props) : nodes(tree, n => n.type === "div" && n.key === id)[0];
+    const row = nodes(tree, n => n.type === "button" && n.props?.["data-material-row"] === id)[0];
+    assert.ok(row, `project ${id} must be selectable in the material list`);
+    row.props.onClick();
+    tree = render();
+    const card = nodes(tree, n => n.props?.item?.resourceId === id && n.props?.onArchive)[0]
+      ?? nodes(tree, n => n.props?.project?.id === id && n.props?.onArchive)[0];
+    const container = card ? card.type(card.props) : null;
     assert.ok(container, `project ${id} must have its own removal control`);
-    const button = nodes(container, n => n.type === "button" && n.props.children === "删除")[0];
+    const overflow = nodes(container, n => n.type.name === "MaterialOverflowMenu")[0];
+    assert.ok(overflow);
+    const menu = overflow.type(overflow.props);
+    assert.equal(menu.props.label, "更多操作");
+    const button = nodes(menu, n => n.type === "button" && n.props.children === "删除")[0];
     assert.ok(button, `project ${id} removal control must be present`);
     return button;
   }

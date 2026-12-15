@@ -5,12 +5,14 @@ import { usePathname } from "next/navigation";
 import { useEffect, useRef } from "react";
 import { displayIdentity, identityLabel } from "@/lib/demo-display-identity.js";
 
-export type AccountMenuProps = { name: string; identityId?: string; unreadCount: number | null; busy: boolean; onLogout: () => void };
-export default function AccountMenu({ name: originalName, identityId, unreadCount, busy, onLogout, role = "student" }: AccountMenuProps & { role?: "student" | "enterprise" }) {
+export type AccountMoreLink = { href: string; label: string; current?: "page" };
+export type AccountMenuProps = { name: string; identityId?: string; unreadCount: number | null; busy: boolean; onLogout: () => void; moreLinks?: AccountMoreLink[] };
+export default function AccountMenu({ name: originalName, identityId, unreadCount, busy, onLogout, role = "student", moreLinks = [] }: AccountMenuProps & { role?: "student" | "enterprise" }) {
   const identity = displayIdentity(originalName, identityId);
   const name = identity.name;
   const enterprise = role === "enterprise";
   const roleLabel = enterprise ? "企业" : "求职者";
+  const surfaceLabel = enterprise ? "企业账号" : "求职者端";
   const menu = useRef<HTMLDetailsElement>(null);
   const pathname = usePathname();
   useEffect(() => { if (menu.current) menu.current.open = false; }, [pathname]);
@@ -31,14 +33,18 @@ export default function AccountMenu({ name: originalName, identityId, unreadCoun
   const linkClass = "flex min-h-11 items-center rounded-lg px-3 py-2 text-slate-700 hover:bg-brand-surface hover:text-brand-ink";
   return <details ref={menu} className="account-menu relative ml-auto">
     <summary aria-label={`${roleLabel}账户：${identityLabel(originalName, identityId)}${unreadCount ? `，${unreadCount} 条未读通知` : ""}`} className={`flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-slate-700 hover:bg-slate-50 [&::-webkit-details-marker]:hidden ${enterprise ? "max-w-[min(12rem,48vw)] lg:max-w-[17rem]" : ""}`}>
-      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-brand-surface text-brand-ink" aria-hidden="true">{name.slice(0,1)}</span>
-      <span className="min-w-0 max-w-24 truncate sm:max-w-32 lg:max-w-40" title={name}><span className="hidden sm:inline">{roleLabel} · </span>{name}</span>
-      {!!unreadCount && <span className="shrink-0 whitespace-nowrap rounded-full bg-brand-primary px-2 py-0.5 text-xs text-white">{unreadCount > 99 ? "99+" : unreadCount}<span className="hidden sm:inline">{enterprise ? "" : " 未读"}</span></span>}
-      <span aria-hidden="true">▾</span>
+      {enterprise && <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-brand-surface text-brand-ink" aria-hidden="true">{name.slice(0,1)}</span>}
+      <span className="min-w-0 max-w-24 truncate sm:max-w-32 lg:max-w-40" title={name}><span className="hidden sm:inline">{surfaceLabel} · </span>{name}</span>
+      {unreadCount !== null && (!enterprise || unreadCount > 0) && <span className="account-unread shrink-0 whitespace-nowrap rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 text-xs text-[var(--ink-muted)]" aria-hidden="true">{unreadCount > 99 ? "99+" : unreadCount}{!enterprise && <span> 未读</span>}</span>}
+      {enterprise && <span aria-hidden="true">▾</span>}
     </summary>
     <nav aria-label={`${roleLabel}账户`} className="absolute right-0 top-full z-20 mt-2 w-60 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 bg-white p-2 shadow-lg">
-      <p className="break-words border-b border-slate-100 px-3 py-2 text-xs text-slate-500">{name} · {roleLabel}</p>
-      {!enterprise && <Link className={linkClass} href="/applications" onClick={close}>求职工作台</Link>}
+      <p className="break-words border-b border-slate-100 px-3 py-2 text-xs text-slate-500">{name} · {surfaceLabel}</p>
+      {moreLinks.length > 0 && <nav aria-label="更多页面" className="mt-1 border-t border-slate-100 pt-1">
+        <p className="px-3 py-1 text-xs text-slate-500">更多页面</p>
+        {moreLinks.map(link => <Link key={link.href} className={`${linkClass}${link.current ? " bg-brand-surface text-brand-ink" : ""}`}
+          href={link.href} aria-current={link.current} onClick={close}>{link.label}</Link>)}
+      </nav>}
       <Link className={linkClass} href={enterprise ? "/notifications" : "/applications?messages=1"} onClick={event => {
         close();
         if (!enterprise && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {

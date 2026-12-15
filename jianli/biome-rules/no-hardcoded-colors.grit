@@ -1,0 +1,14 @@
+engine biome(1.0)
+language css
+
+`$property: $value` where {
+  $property <: r"(?i)^(?:color|background(?:-color)?|border(?:-(?:color|(?:top|right|bottom|left)-color|(?:inline|block)(?:-(?:start|end))?(?:-color)?))?|outline(?:-color)?|fill|stroke|box-shadow)$",
+  $value <: contains or {
+    CssColor(),
+    CssFunction(name=$name, items=$items) where {
+      $name <: r"(?i)^(?:rgba?|hsla?|oklch|oklab|lab|lch)$",
+      $items <: not r"(?i)^\s*var\(\s*--[\w-]+\s*\)\s*$"
+    }
+  } as $color,
+  register_diagnostic(span=$color, message="Use a CSS custom property for this color.", severity="error")
+}

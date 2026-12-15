@@ -1,12 +1,17 @@
 from __future__ import annotations
 
+import math
+import os
+import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from zipfile import BadZipFile
 
-import fitz
 from docx import Document
 from docx.oxml.ns import qn
+from pypdf import PdfReader
+from pypdf.errors import PdfReadError
 
 from app.core.config import settings
 from app.core.exceptions import AppError
@@ -15,11 +20,48 @@ from app.tools.ocr import marked_ocr_text, recognize_image
 # Failures that belong to the *input* rather than to our code, captured only around the
 # library call that opens the file. Deliberately narrow: a ValueError or KeyError raised
 # later by our own reading/OCR code is a defect in this program and must keep
-# propagating, and a process-level failure stays with the isolated worker in
-# app.services.task_runner. Password protection is detected explicitly, not by
-# exception type.
-_PDF_OPEN_ERRORS = (fitz.FileDataError, fitz.FileNotFoundError)
+# propagating, and PDF rasterization runs in a dedicated single-threaded subprocess to
+# isolate native library state and honor process-level boundaries. Password protection
+# is detected explicitly via ``is_encrypted``, not by exception type.
+_PDF_OPEN_ERRORS = (PdfReadError, FileNotFoundError)
 _DOCX_OPEN_ERRORS = (BadZipFile, KeyError, ValueError)
+_PDF_RENDER_SCALE = 2.0
+_PIXEL_LIMIT_EXIT_CODE = 42
+
+_PDFIUM_RENDER_SCRIPT = """
+import math
+import sys
+import pypdfium2 as pdfium
+
+path, page_index_raw, scale_raw, max_pixels_raw = sys.argv[1:5]
+page_index = int(page_index_raw)
+scale = float(scale_raw)
+max_pixels = int(max_pixels_raw)
+
+doc = None
+page = None
+bitmap = None
+image = None
+try:
+    doc = pdfium.PdfDocument(path)
+    page = doc[page_index]
+    width, height = page.get_size()
+    pixel_width = math.ceil(width * scale)
+    pixel_height = math.ceil(height * scale)
+    if pixel_width <= 0 or pixel_height <= 0 or pixel_width * pixel_height > max_pixels:
+        sys.exit(42)
+    bitmap = page.render(scale=scale)
+    if bitmap.width <= 0 or bitmap.height <= 0 or bitmap.width * bitmap.height > max_pixels:
+        sys.exit(42)
+    image = bitmap.to_pil()
+    image.save(sys.stdout.buffer, format="PNG")
+finally:
+    for resource in (image, bitmap, page, doc):
+        if resource is not None:
+            closer = getattr(resource, "close", None)
+            if callable(closer):
+                closer()
+"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,6 +69,83 @@ class DocumentSection:
     section_type: str
     content: str
     page_number: int | None
+
+
+class _PdfDocument:
+    """Explicitly closed PDF reader wrapper without finaliser reliance."""
+
+    def __init__(self, path: Path) -> None:
+        self._stream = Path(path).open("rb")  # noqa: SIM115
+        try:
+            self._reader = PdfReader(self._stream, strict=False)
+        except BaseException:
+            self._stream.close()
+            raise
+
+    @property
+    def is_encrypted(self) -> bool:
+        return bool(self._reader.is_encrypted)
+
+    def __enter__(self) -> _PdfDocument:
+        return self
+
+    def __exit__(self, *_args) -> bool:
+        self.close()
+        return False
+
+    def close(self) -> None:
+        stream = getattr(self, "_stream", None)
+        if stream is not None and not stream.closed:
+            stream.close()
+
+    def __iter__(self):
+        yield from self._reader.pages
+
+
+def _open_pdf_document(path: Path) -> _PdfDocument:
+    return _PdfDocument(path)
+
+
+def _expected_render_size(page, scale: float) -> tuple[int, int]:
+    box = getattr(page, "cropbox", None) or page.mediabox
+    width = float(box.width)
+    height = float(box.height)
+    rotation = int(getattr(page, "rotation", 0) or 0) % 360
+    if rotation in {90, 270}:
+        width, height = height, width
+    return math.ceil(width * scale), math.ceil(height * scale)
+
+
+def _render_pdf_page_png(
+    path: Path, page_index: int, *, scale: float, max_image_pixels: int
+) -> bytes:
+    """Render one PDF page to PNG bytes in a dedicated single-threaded subprocess."""
+    timeout = min(30.0, float(settings.task_timeout_seconds))
+    try:
+        completed = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                _PDFIUM_RENDER_SCRIPT,
+                str(path),
+                str(page_index),
+                str(scale),
+                str(max_image_pixels),
+            ],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            check=False,
+            timeout=timeout,
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise AppError("处理超时，已终止解析进程；请精简文件后重试", code=4026) from error
+
+    if completed.returncode == _PIXEL_LIMIT_EXIT_CODE:
+        raise AppError("PDF页面像素过大，无法安全进行OCR识别", code=4026)
+    if completed.returncode != 0 or not completed.stdout.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise AppError("PDF页面渲染失败，请重新导出后上传", code=4025)
+    return completed.stdout
 
 
 def _docx_text(root) -> str:
@@ -68,33 +187,35 @@ def parse_document(path: Path, mime_type: str) -> list[DocumentSection]:
         # document (page reads, OCR) runs outside this capture so an internal ValueError
         # is never reported to the user as a corrupt upload.
         try:
-            document = fitz.open(path)
+            document = _open_pdf_document(Path(path))
         except _PDF_OPEN_ERRORS as error:
             raise AppError(
                 "PDF文件无法解析，可能已损坏，请重新导出后上传", code=4024
             ) from error
         with document:
-            if document.needs_pass:
+            if document.is_encrypted:
                 raise AppError("PDF文件已加密，需要密码才能打开，请移除密码后重新上传", code=4024)
             sections = []
             ocr_pages = 0
             for index, page in enumerate(document):
-                text = page.get_text("text").strip()
+                text = (page.extract_text() or "").strip()
                 if text:
                     sections.append(DocumentSection("page", text, index + 1))
                 elif settings.ocr_enabled and ocr_pages < settings.ocr_max_pages:
-                    matrix = fitz.Matrix(2, 2)
-                    bounds = (page.rect * matrix).irect
+                    pixel_width, pixel_height = _expected_render_size(page, _PDF_RENDER_SCALE)
                     if (
-                        bounds.width <= 0
-                        or bounds.height <= 0
-                        or bounds.width * bounds.height > settings.ocr_max_image_pixels
+                        pixel_width <= 0
+                        or pixel_height <= 0
+                        or pixel_width * pixel_height > settings.ocr_max_image_pixels
                     ):
                         raise AppError("PDF页面像素过大，无法安全进行OCR识别", code=4026)
-                    pixmap = page.get_pixmap(matrix=matrix, alpha=False)
-                    if pixmap.width * pixmap.height > settings.ocr_max_image_pixels:
-                        raise AppError("PDF页面像素过大，无法安全进行OCR识别", code=4026)
-                    result = recognize_image(pixmap.tobytes("png"))
+                    png_bytes = _render_pdf_page_png(
+                        Path(path),
+                        index,
+                        scale=_PDF_RENDER_SCALE,
+                        max_image_pixels=settings.ocr_max_image_pixels,
+                    )
+                    result = recognize_image(png_bytes)
                     ocr_pages += 1
                     if result.text:
                         sections.append(

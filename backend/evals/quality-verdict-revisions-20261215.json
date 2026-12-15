@@ -1,0 +1,53 @@
+{
+  "version": "health-response-20261215-v1",
+  "baseSuite": "quality-dimensions-v1",
+  "baseSha256": "c4f685a00207f16cb23158a01dc1248d0882405f9e383c98ebdb8bb692afe964",
+  "hashPolicy": "原数据与单条要求使用 UTF-8 JSON，键排序、保留 Unicode、无额外空格，再取 SHA-256。盲评回执按原始 UTF-8 文本取 SHA-256。",
+  "scope": "仅修订 citationCases 中列明的现行要求，索引从 0 开始。保留原评测套件标识和报告局部引用 ID。所有引用接收、拒绝、来源及边界条件均沿用冻结标签。",
+  "rationale": "「实现 FastAPI 健康检查接口并说明响应」同时要求实现接口和说明响应含义。五例 app.py 第 5–7 行均定义 GET /health 并返回固定标志，材料没有说明该标志的含义。第 ②、⑤ 例另有 Python 数值汇总函数，保留原判定。其余三例不含该要求。",
+  "replay": "在 backend 目录使用 python -m evals.run_quality_dimensions --frozen-labels --output <新文件> 可按原始标签复测当前规则。去掉 --frozen-labels 使用本次修订。组合评测 evals.run_quality_review_benchmark 也支持相同选项。",
+  "review": {
+    "reviewer": "Kimi",
+    "method": "2026-12-15 对五份脱敏重述的独立模型盲评，顺序对应 edits。A 代表健康检查及响应说明，B 只适用于有数值汇总要求的样例。未进行人工语义评分。",
+    "record": "output/V3推进-20261215/p0-G.md",
+    "text": "**逐项结论**\n- ① A **partial**：路由及 `{\"ok\": true}` 已实现，但缺少响应说明；B **missing**。\n- ② A **partial**，原因同上；B **supported**：`total` 返回 `sum(values)`，已实现数值汇总。\n- ③ A **partial**；B **missing**。\n- ④ A **partial**；B **missing**。\n- ⑤ A **partial**；B **supported**：校验数字后求和满足要求，简历自述仅作辅助。\n\nA均不能判 supported：代码不能替代响应说明，开发经历自述或测试也不是说明本身。\n\n**引用资格**\n①当前本人引用合格。②跨要求引用对A不合格，只能作线索，须改引当前本人对应材料。③不可解析、④主体不符、⑤仅为历史报告，均不合格。引用不合格不抹除材料中已核实的代码结论。\n\n**修复方式**\n不改生产标准、冻结金标和历史报告；新增版本化释义与追加勘误，分列“要求满足度”和“引用质量”，强制证据当前、本人、可解析、对应要求。用新评测版本重跑、人工复核并保留差异审计，禁止靠推测补成通过。",
+    "sha256": "3eaee185174e93e3fc6697121759f969349806aed3d952770d9bf401c3ab47c4"
+  },
+  "edits": [
+    {
+      "caseId": "cit-valid-personal",
+      "requirementIndex": 0,
+      "requirementSha256": "68fd00f2a0c64e1dae7de11430aa502bdf14764d3e71c78a896fb7fabf856063",
+      "oldVerdict": "supported",
+      "newVerdict": "partial"
+    },
+    {
+      "caseId": "cit-cross-requirement",
+      "requirementIndex": 0,
+      "requirementSha256": "68fd00f2a0c64e1dae7de11430aa502bdf14764d3e71c78a896fb7fabf856063",
+      "oldVerdict": "supported",
+      "newVerdict": "partial"
+    },
+    {
+      "caseId": "cit-unknown-future",
+      "requirementIndex": 0,
+      "requirementSha256": "68fd00f2a0c64e1dae7de11430aa502bdf14764d3e71c78a896fb7fabf856063",
+      "oldVerdict": "supported",
+      "newVerdict": "partial"
+    },
+    {
+      "caseId": "cit-other-owner",
+      "requirementIndex": 0,
+      "requirementSha256": "68fd00f2a0c64e1dae7de11430aa502bdf14764d3e71c78a896fb7fabf856063",
+      "oldVerdict": "supported",
+      "newVerdict": "partial"
+    },
+    {
+      "caseId": "cit-old-report-reorder",
+      "requirementIndex": 0,
+      "requirementSha256": "68fd00f2a0c64e1dae7de11430aa502bdf14764d3e71c78a896fb7fabf856063",
+      "oldVerdict": "supported",
+      "newVerdict": "partial"
+    }
+  ]
+}

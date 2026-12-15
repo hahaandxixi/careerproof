@@ -1,4 +1,4 @@
-// 传智杯44：投递面板首屏必须直面分享风险，授权不预勾选，高级说明默认折叠但完整。
+// Confirm the inline consent shows the frozen report and all material risks.
 // 测试环境没有浏览器 DOM 且禁止安装依赖：沿用 failure-reply-draft 的做法，
 // 用 sucrase 同步转译加载真实 .tsx 组件代码，再用 react-dom/server 渲染真实元素。
 import { test } from "node:test";
@@ -51,7 +51,11 @@ const { renderToStaticMarkup } = require("react-dom/server");
 const submit = await import(pathToFileURL(path.join(SRC, "components/ApplicationSubmit.tsx")).href);
 
 function render() {
-  return renderToStaticMarkup(React.createElement(submit.default, { reportId: "r-1" }));
+  return renderToStaticMarkup(React.createElement(submit.default, { report: {
+    id: "r-1", jobId: "job-1", candidateId: "student-1", jobTitle: "Python 后端开发实习生",
+    createdAt: "2026-11-20T09:00:00+08:00", reviewRevision: 3,
+    materials: [{ kind: "resume", id: "frozen-v2", title: "求职简历", versionNumber: 2 }],
+  } }));
 }
 
 test("授权复选框不预勾选，未勾选时确认投递按钮必须禁用", () => {
@@ -69,7 +73,7 @@ test("首屏明示三项核心风险：固定报告/引用、简历下载可能�
   assert.ok(html.includes("代码引用片段"), html);
   assert.ok(html.includes("简历原文件"), html);
   assert.ok(html.includes("联系方式"), html);
-  assert.ok(html.includes("撤回前已下载的副本无法追回"), html);
+  assert.ok(html.includes("已下载的副本无法收回"), html);
 });
 
 test("保留确认投递入口、授权文案和报告页锚点", () => {
@@ -78,4 +82,16 @@ test("保留确认投递入口、授权文案和报告页锚点", () => {
   assert.ok(html.includes("同意向该岗位所属企业授权"), html);
   assert.doesNotMatch(html, /其他分享说明与限制|打开求职工作台/);
   assert.ok(html.includes('id="application-submit"'), "报告页 application-submit 锚点必须保留，供我的投递重新授权跳转");
+});
+
+
+test("the four consent facts use the saved report and frozen resume while the recipient loads", () => {
+  const html = render();
+  assert.deepEqual([...html.matchAll(/<dt>([^<]+)<\/dt>/g)].map(([,name]) => name), ["投递给", "报告", "可查看", "可下载"]);
+  assert.equal((html.match(/>投递授权<\/h2>/g) ?? []).length, 1);
+  assert.match(html, /正在读取接收方/);
+  assert.match(html, /Python 后端开发实习生/);
+  assert.match(html, /<time dateTime="2026-11-20T09:00:00\+08:00"/);
+  assert.match(html, /求职简历 · 第 2 版/);
+  assert.match(html, /先查看本次报告，才可下载这版简历原文件/);
 });

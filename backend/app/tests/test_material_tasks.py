@@ -5,9 +5,9 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
-import fitz
 import pytest
 from docx import Document
+from pypdf import PdfWriter
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -40,9 +40,10 @@ def test_docx_tables_are_extracted_and_blank_pdf_without_ocr_fails(tmp_path, mon
     text = parse_document(path, "")[0].content
     assert "用户调研" in text and "20份访谈" in text
     pdf = tmp_path / "blank.pdf"
-    with fitz.open() as empty:
-        empty.new_page()
-        empty.save(pdf)
+    writer = PdfWriter()
+    writer.add_blank_page(width=595, height=842)
+    with pdf.open("wb") as handle:
+        writer.write(handle)
     monkeypatch.setattr("app.tools.document_parser.settings.ocr_enabled", False)
     with pytest.raises(AppError, match="未提取或识别"):
         parse_document(pdf, "")
