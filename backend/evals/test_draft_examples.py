@@ -31,12 +31,13 @@ GOOD = {
     "inventory": [
         (
             "待测假设：inventory_low_stock([('Z',1),('B',2),('A',0),('C',5)],2) "
-            "→ ['Z','A']"
+            "→ ['Z','A']；inventory_low_stock([],2) → []"
         ),
         (
-            "待测假设：inventory_low_stock([('A',-1)],2) -> ValueError；"
-            "inventory_low_stock('x',2) -> TypeError；inventory_low_stock([],2) → []；"
-            "inventory_low_stock([('A',1)],True) -> ValueError"
+            "待测假设：inventory_low_stock([('A',-1)],2)→ValueError；"
+            "inventory_low_stock('x',2)→TypeError；"
+            "inventory_low_stock([('A',1)],True)→ValueError；"
+            "inventory_low_stock([('',1)],2)→ValueError"
         ),
     ],
     "temperature": [
@@ -73,6 +74,19 @@ def _reference(function, **overrides):
     return reference
 
 
+def _edit_clause(steps, clause, replacement=None):
+    result = []
+    for step in steps:
+        parts = [
+            replacement if replacement is not None and part.strip() == clause else part
+            for part in step.removeprefix("待测假设：").split("；")
+            if replacement is not None or part.strip() != clause
+        ]
+        if parts:
+            result.append("待测假设：" + "；".join(parts))
+    return result
+
+
 def _doc(kind, steps=None, reference=None):
     function = _KIND_FUN[kind]
     return {
@@ -88,7 +102,7 @@ def _doc(kind, steps=None, reference=None):
 
 class CheckDraftExamplesTest(unittest.TestCase):
     def test_all_three_compliant_documents_pass(self):
-        for kind, expected_count in (("orders", 4), ("inventory", 5), ("temperature", 5)):
+        for kind, expected_count in (("orders", 4), ("inventory", 6), ("temperature", 5)):
             with self.subTest(kind=kind):
                 result = checker.check_draft(_doc(kind))
                 self.assertTrue(result["passed"], result["issues"])
@@ -261,7 +275,7 @@ class CheckDraftExamplesTest(unittest.TestCase):
             (
                 [
                     "待测假设：inventory_low_stock([('Z',1),('A',0),('C',5)],2) "
-                    "→ ['Z','A']",
+                    "→ ['Z','A']；inventory_low_stock([],2) → []",
                     GOOD["inventory"][1],
                 ],
                 "等于阈值",
@@ -269,7 +283,7 @@ class CheckDraftExamplesTest(unittest.TestCase):
             (
                 [
                     "待测假设：inventory_low_stock([('Z',1),('B',2),('A',0)],2) "
-                    "→ ['Z','A']",
+                    "→ ['Z','A']；inventory_low_stock([],2) → []",
                     GOOD["inventory"][1],
                 ],
                 "大于阈值",
@@ -284,6 +298,53 @@ class CheckDraftExamplesTest(unittest.TestCase):
                 result = checker.check_draft(_doc("inventory", steps))
                 self.assertFalse(result["passed"])
                 self.assertTrue(any(expected_issue in issue for issue in result["issues"]))
+
+    def test_inventory_invalid_branches_are_required_separately(self):
+        clauses = GOOD["inventory"][1].removeprefix("待测假设：").split("；")
+        expected_issues = (
+            "漏测（inventory_low_stock）：缺少非法输入（数量非法）"
+            "且精确匹配 ValueError 的异常样例",
+            "漏测（inventory_low_stock）：缺少非法输入（非序列容器）"
+            "且精确匹配 TypeError 的异常样例",
+            "漏测（inventory_low_stock）：缺少非法输入（阈值非法）"
+            "且精确匹配 ValueError 的异常样例",
+            "漏测（inventory_low_stock）：缺少非法输入（空白或非字符串标识）"
+            "且精确匹配 ValueError 的异常样例",
+        )
+        for clause, expected_issue in zip(clauses, expected_issues, strict=True):
+            with self.subTest(clause=clause):
+                steps = _edit_clause(GOOD["inventory"], clause)
+                result = checker.check_draft(_doc("inventory", steps))
+                self.assertFalse(result["passed"])
+                self.assertTrue(all(check["passed"] for check in result["checks"]))
+                self.assertEqual(result["issues"], [expected_issue])
+
+    def test_inventory_bad_threshold_does_not_mask_later_branches(self):
+        clauses = GOOD["inventory"][1].removeprefix("待测假设：").split("；")
+        for original in (clause for clause in clauses if ",2)→" in clause):
+            masked = original.replace(",2)→", ",0)→").replace("→TypeError", "→ValueError")
+            with self.subTest(original=original):
+                steps = _edit_clause(GOOD["inventory"], original, masked)
+                result = checker.check_draft(_doc("inventory", steps))
+                self.assertTrue(all(check["passed"] for check in result["checks"]))
+                self.assertFalse(result["passed"])
+                self.assertTrue(result["issues"])
+
+    def test_inventory_wrong_exception_types_are_rejected(self):
+        clauses = GOOD["inventory"][1].removeprefix("待测假设：").split("；")
+        for original in clauses:
+            actual = original.rsplit("→", 1)[1]
+            expected = "ValueError" if actual == "TypeError" else "TypeError"
+            wrong = original.removesuffix(actual) + expected
+            with self.subTest(original=original):
+                steps = _edit_clause(GOOD["inventory"], original, wrong)
+                result = checker.check_draft(_doc("inventory", steps))
+                self.assertFalse(result["passed"])
+                failed = [check for check in result["checks"] if not check["passed"]]
+                self.assertEqual(len(failed), 1)
+                self.assertEqual(failed[0]["expected"], expected)
+                self.assertEqual(failed[0]["actual"], actual)
+                self.assertTrue(result["issues"])
 
     def test_temperature_coverage_gaps_are_reported(self):
         cases = [
@@ -332,6 +393,77 @@ class CheckDraftExamplesTest(unittest.TestCase):
                 result = checker.check_draft(_doc("temperature", steps))
                 self.assertFalse(result["passed"])
                 self.assertTrue(any(expected_issue in issue for issue in result["issues"]))
+
+    def test_temperature_endpoints_and_repeated_sensor_ids_are_legal(self):
+        steps = [
+            "待测假设：temperature_anomalies([('A',30),('A',30)],10,30) → []",
+            (
+                "待测假设：temperature_anomalies([('C',9),('A',10),('A',31)],10,30) "
+                "→ ['C','A']"
+            ),
+            GOOD["temperature"][2],
+        ]
+        result = checker.check_draft(_doc("temperature", steps))
+        self.assertTrue(result["passed"], result["issues"])
+        self.assertEqual(len(result["checks"]), 5)
+        self.assertTrue(all(check["passed"] for check in result["checks"]))
+
+    def test_temperature_endpoint_and_duplicate_expectations_are_enforced(self):
+        cases = (
+            (
+                "待测假设：temperature_anomalies([('A',10),('B',30)],10,30) → ['A','B']",
+                [],
+                ["A", "B"],
+            ),
+            (
+                "待测假设：temperature_anomalies([('C',9),('A',10),('A',31)],10,30) "
+                "→ ['A','C']",
+                ["C", "A"],
+                ["A", "C"],
+            ),
+            (
+                "待测假设：temperature_anomalies([('C',9),('A',10),('A',31)],10,30) "
+                "→ ['C','A','A']",
+                ["C", "A"],
+                ["C", "A", "A"],
+            ),
+        )
+        for bad_step, actual, expected in cases:
+            with self.subTest(bad_step=bad_step[:80]):
+                result = checker.check_draft(
+                    _doc("temperature", [bad_step, GOOD["temperature"][2]])
+                )
+                self.assertFalse(result["passed"])
+                self.assertFalse(result["checks"][0]["passed"])
+                self.assertEqual(result["checks"][0]["actual"], actual)
+                self.assertEqual(result["checks"][0]["expected"], expected)
+
+    def test_temperature_boundary_and_ordering_gaps_are_not_accepted(self):
+        invalid_step = GOOD["temperature"][2]
+        cases = (
+            (
+                "boundary",
+                [
+                    "待测假设：temperature_anomalies([('B',15),('C',20)],10,30) → []",
+                    "待测假设：temperature_anomalies([('C',9),('A',31)],10,30) → ['C','A']",
+                    invalid_step,
+                ],
+            ),
+            (
+                "ordering",
+                [
+                    "待测假设：temperature_anomalies([('A',10),('B',30)],10,30) → []",
+                    "待测假设：temperature_anomalies([('A',9),('B',31)],10,30) → ['A','B']",
+                    invalid_step,
+                ],
+            ),
+        )
+        for label, steps in cases:
+            with self.subTest(label=label):
+                result = checker.check_draft(_doc("temperature", steps))
+                self.assertTrue(all(check["passed"] for check in result["checks"]))
+                self.assertFalse(result["passed"])
+                self.assertTrue(result["issues"])
 
     def test_persisted_real_drafts_are_not_modified_and_do_not_pass(self):
         root = Path(__file__).resolve().parent / "draft_examples"

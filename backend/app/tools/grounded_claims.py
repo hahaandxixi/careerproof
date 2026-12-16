@@ -56,10 +56,12 @@ _WRITE = re.compile(
 _DML = re.compile(r"^\s*(?:insert\s+into|update\s+\w+\s+set|delete\s+from|replace\s+into)\b", re.I)
 _PENDING = re.compile(
     r"是否|能否|有无|不(?:等于|代表|意味着|足以|能|可|含|包含|涉及|存在|会|支持|做|执行|进行)"
-    r"|并非|缺少|缺乏|无(?:法|证据|依据|记录)|未(?:见|发现|提供|展示|包含|显示|说明|实现|做"
-    r"|执行|能|证明|证实|确认|写|存|加|减|乘|除|过滤|剔除|排除|移除|删除|部署|上线|投产|通过)"
-    r"|尚未|没有|没看到|待核|待查|需(?:要)?核|建议|拟补|应(?:当|该)?补|计划|若要|如需|假如"
-    r"|\b(?:cannot|not|no evidence|unclear|whether|without|never)\b",
+    r"|并非|缺少|缺乏|无(?:法|证据|依据|记录)|未(?:见|发现|找到|看到|查到|检索到|提及|提到|记载"
+    r"|提供|展示|包含|显示|说明|实现|做|执行|能|证明|证实|确认|写|存|加|减|乘|除|过滤|剔除|排除"
+    r"|移除|删除|部署|上线|投产|通过)"
+    r"|找(?:不到|未到)|没找到|尚未|没有|没看到|待核|待查|需(?:要)?核|建议|拟补|应(?:当|该)?补"
+    r"|计划|若要|如需|假如|若(?!干)|(?:如果|若是|倘若|假设|一旦|只要|只有|每当|除非)"
+    r"|\b(?:cannot|not|no evidence|unclear|whether|without|never|if|unless)\b",
     re.I,
 )
 _QUALIFIED = re.compile(
@@ -98,11 +100,29 @@ _OP_CLAIMS = {
 }
 
 
+# Both the report and the citation check must stop a qualifier at the
+# beginning of a new claim. Keep compound words such as 合并 and 一并 intact.
+_CLAIM_BREAK = re.compile(
+    r"[。！？；，,;:!：、?\n]|但是?|然而|而且?|并且|同时|不过|却|以及|且|\bbut\b"
+    r"|(?<![合一归兼吞])并(?=(?:测试|代码|服务|程序|系统|用例|候选人|本人|项目|实际))"
+)
+
+
+def claim_clauses(text: str) -> list[str]:
+    return _CLAIM_BREAK.split(text)
+
+
 def attributed_statement(sentence: str) -> bool:
     """A scoped attribution reports a claim without endorsing it."""
+    stripped = sentence.strip()
     return bool(
-        re.fullmatch(r"材料中仅包含对.+的声明", sentence.strip())
-        or re.fullmatch(r"声明中提到.+", sentence.strip())
+        re.fullmatch(r"材料中仅包含对.+的声明", stripped)
+        or re.fullmatch(
+            # 引用、材料、原文等限定来源的转述同样只报告声明，不作背书。
+            r"(?:引用(?:材料|资料)?|参考(?:材料|资料)?|材料|原文|声明|简历|自述|汇报)"
+            r"(?:内容)?中?(?:仅)?(?:提到|提及|称|写道|写明|声明|指出|记载).+",
+            stripped,
+        )
     ) and not re.search(r"证实|确认|验证|确实|事实|证明", sentence)
 
 
@@ -212,12 +232,12 @@ def check_grounded_claims(text, citations, *, planned=False, suggestion=False):
     # clause excuse the separate assertion in '没有运行记录，返回 32'。
     normalized = _PAIR.sub(lambda match: match[0].replace(",", " "), normalized)
     normalized = re.sub(
-        r"(?:声称|自述|声明)[^。;!,?\n]{1,60},(?:该|此)?(?:文本|声明|说法|结果)?"
+        r"(?:声称|自述|声明|提到|写道|提及)[^。;!,?\n]{1,60},(?:该|此)?(?:文本|声明|说法|结果)?"
         r"(?:不作为事实|未核实|待核验|不予采纳|未验证|未核验)",
         "",
         normalized,
     )
-    for clause in re.split(r"[。;!?,\n]|但是?|然而|不过|却|而且|并且|同时|\bbut\b", normalized):
+    for clause in claim_clauses(normalized):
         if not clause or _PENDING.search(clause) or _QUALIFIED.search(clause):
             continue
         if attributed_statement(clause):

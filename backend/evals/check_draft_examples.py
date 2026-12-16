@@ -268,6 +268,18 @@ def _strict_equal(left, right):
     return left == right
 
 
+def _temperature_boundary_included(args, expected, actual):
+    # Called only after the trusted reference returned, so it already checked the inputs.
+    # A sensor may have a boundary reading and a second, genuinely out-of-range one.
+    if not isinstance(expected, list):
+        return False
+    samples, low, high = args
+    return any(
+        expected.count(sensor_id) > actual.count(sensor_id)
+        for sensor_id, reading in samples if reading in (low, high)
+    )
+
+
 def _record(step, expression, *, function=None, expected=None, expected_kind=None,
             actual=None, outcome=None, passed=False, reason="", args=None, expected_cls=None):
     return {
@@ -356,7 +368,14 @@ def _check_clause(raw, step_number, verified):
             reason = f"预期抛出 {expected}，实际正常返回 {_show(actual)}"
         else:
             passed = False
-            reason = f"返回值不匹配（含类型敏感比较）：预期 {_show(expected)}，实际 {_show(actual)}"
+            if function == "temperature_anomalies" and _temperature_boundary_included(
+                args, expected, actual
+            ):
+                reason = "返回值不匹配：等于端点的读数不越界"
+            else:
+                reason = (
+                    f"返回值不匹配（含类型敏感比较）：预期 {_show(expected)}，实际 {_show(actual)}"
+                )
     except Exception as exc:
         outcome = "exception"
         actual = type(exc).__name__
@@ -466,7 +485,8 @@ def _inventory_pairs(record):
 
 def _coverage_inventory(records):
     missing = []
-    ordered = equal_threshold = above_threshold = illegal = False
+    ordered = equal_threshold = above_threshold = False
+    invalid_threshold = invalid_container = invalid_sku = invalid_qty = False
     empty_input = zero_quantity = False
     for record in records:
         if record["function"] != "inventory_low_stock" or not record["passed"]:
@@ -491,7 +511,15 @@ def _coverage_inventory(records):
                 above_threshold = True
         elif (record["expected_kind"] == "exception"
               and record["expected"] in ("ValueError", "TypeError")):
-            illegal = True
+            detail = record["_exception_detail"]
+            if detail == "threshold must be a positive integer":
+                invalid_threshold = True
+            elif detail == "items must be a sequence":
+                invalid_container = True
+            elif detail == "sku must be a non-empty string":
+                invalid_sku = True
+            elif detail == "qty must be a non-negative integer":
+                invalid_qty = True
     if not ordered:
         missing.append(
             "漏测（inventory_low_stock）：缺少保序样例，同一例至少两种命中商品编号按输入顺序呈逆字母序"
@@ -504,9 +532,22 @@ def _coverage_inventory(records):
         missing.append("漏测（inventory_low_stock）：缺少数量等于阈值的排除样例")
     if not above_threshold:
         missing.append("漏测（inventory_low_stock）：缺少数量大于阈值的排除样例")
-    if not illegal:
+    if not invalid_threshold:
         missing.append(
-            "漏测（inventory_low_stock）：缺少非法输入且精确匹配 ValueError/TypeError 的异常样例"
+            "漏测（inventory_low_stock）：缺少非法输入（阈值非法）且精确匹配 ValueError 的异常样例"
+        )
+    if not invalid_container:
+        missing.append(
+            "漏测（inventory_low_stock）：缺少非法输入（非序列容器）且精确匹配 TypeError 的异常样例"
+        )
+    if not invalid_sku:
+        missing.append(
+            "漏测（inventory_low_stock）：缺少非法输入（空白或非字符串标识）"
+            "且精确匹配 ValueError 的异常样例"
+        )
+    if not invalid_qty:
+        missing.append(
+            "漏测（inventory_low_stock）：缺少非法输入（数量非法）且精确匹配 ValueError 的异常样例"
         )
     return missing
 
@@ -550,14 +591,14 @@ def _coverage_temperature(records):
                 continue
             below = False
             above = False
-            for sensor_id, reading in pairs:
-                if reading == low and sensor_id not in expected:
+            for _, reading in pairs:
+                if reading == low:
                     boundary_low = True
-                if reading == high and sensor_id not in expected:
+                if reading == high:
                     boundary_high = True
-                if reading < low and sensor_id in expected:
+                if reading < low:
                     below = True
-                if reading > high and sensor_id in expected:
+                if reading > high:
                     above = True
             if below and above:
                 both_sides = True

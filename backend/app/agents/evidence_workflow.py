@@ -365,6 +365,26 @@ def _fallback_reason(exc: Exception) -> str:
     return "provider_error"
 
 
+def _contexts_by_unique_id(
+    contexts: list[RequirementEvidenceContext],
+) -> dict[str, RequirementEvidenceContext]:
+    by_id: dict[str, RequirementEvidenceContext] = {}
+    for context in contexts:
+        if context.requirement_id in by_id:
+            raise ValueError("duplicate requirement ids in request")
+        by_id[context.requirement_id] = context
+    return by_id
+
+
+_STRUCTURAL_ID_FAILURE_REASONS = frozenset(
+    {
+        "duplicate requirement ids in request",
+        "duplicate requirement_id in answer",
+        "unknown requirement_id",
+    }
+)
+
+
 def item_validation_failures(
     contexts: list[RequirementEvidenceContext], analysis: EvidenceAnalysis,
     result: MatchResult | None = None,
@@ -373,17 +393,26 @@ def item_validation_failures(
 
     The whole-batch validator stays authoritative; this only locates which
     requirements would fail it, including requirements the model omitted.
+    Duplicate or unknown requirement IDs are structural failures: every copy
+    is rejected rather than choosing one owner for the answer.
     """
     from app.agents.contracts import validate_grounded_analysis
 
-    by_id = {context.requirement_id: context for context in contexts}
+    by_id = _contexts_by_unique_id(contexts)
+    counts: dict[str, int] = {}
+    for item in analysis.items:
+        counts[item.requirement_id] = counts.get(item.requirement_id, 0) + 1
     failures: dict[str, str] = {}
     present: set[str] = set()
     for item in analysis.items:
-        present.add(item.requirement_id)
-        context = by_id.get(item.requirement_id)
+        requirement_id = item.requirement_id
+        present.add(requirement_id)
+        if counts[requirement_id] > 1:
+            failures[requirement_id] = "duplicate requirement_id in answer"
+            continue
+        context = by_id.get(requirement_id)
         if context is None:
-            failures[item.requirement_id] = "unknown requirement_id"
+            failures[requirement_id] = "unknown requirement_id"
             continue
         # The summary is validated once for the batch, independently of each answer.
         subset = analysis.model_copy(update={"items": [item], "summary": "逐项核验"})
@@ -392,7 +421,7 @@ def item_validation_failures(
                 qualify_analysis(subset, result, [context])
             validate_grounded_analysis([context], subset, enforce_plan_completeness=True)
         except ValueError as exc:
-            failures[item.requirement_id] = str(exc)[:_SALVAGE_REASON_LIMIT]
+            failures[requirement_id] = str(exc)[:_SALVAGE_REASON_LIMIT]
     for context in contexts:
         if context.requirement_id not in present:
             failures[context.requirement_id] = "the answer omitted this requirement"
@@ -405,15 +434,42 @@ def merge_salvaged_analysis(
     salvaged: EvidenceAnalysis,
     target_ids: set[str],
 ) -> EvidenceAnalysis:
-    """Keep every validated item and replace only the repaired requirements."""
+    """Keep every validated item and replace only the repaired requirements.
+
+    Duplicate or unowned IDs are rejected rather than dropped or merged, so a
+    malformed repair cannot silently overwrite the valid part of a report.
+    """
+    context_ids = [context.requirement_id for context in contexts]
+    if len(context_ids) != len(set(context_ids)):
+        raise ValueError("duplicate requirement ids in request")
+    expected = set(context_ids)
+    if not set(target_ids) <= expected:
+        raise ValueError("AI salvage targeted an unknown requirement")
+    original_ids = [item.requirement_id for item in original.items]
+    if len(original_ids) != len(set(original_ids)):
+        raise ValueError("AI analysis contains duplicate requirement IDs")
+    if not set(original_ids) <= expected:
+        raise ValueError("AI analysis requirement IDs do not match the request")
+    salvaged_ids = [item.requirement_id for item in salvaged.items]
+    if len(salvaged_ids) != len(set(salvaged_ids)):
+        raise ValueError("AI analysis contains duplicate requirement IDs")
+    if set(salvaged_ids) != set(target_ids):
+        raise ValueError("AI salvage requirement IDs do not match the failed requirements")
     patched = {item.requirement_id: item for item in salvaged.items}
-    merged = [
-        patched.pop(item.requirement_id, item) if item.requirement_id in target_ids else item
-        for item in original.items
-    ]
+    merged = []
+    for item in original.items:
+        if item.requirement_id in target_ids:
+            merged.append(patched.pop(item.requirement_id))
+        else:
+            merged.append(item)
     merged.extend(patched.values())
     order = {context.requirement_id: index for index, context in enumerate(contexts)}
     merged.sort(key=lambda item: order.get(item.requirement_id, len(order)))
+    merged_ids = [item.requirement_id for item in merged]
+    if len(merged_ids) != len(set(merged_ids)):
+        raise ValueError("AI analysis contains duplicate requirement IDs")
+    if set(merged_ids) != expected:
+        raise ValueError("AI analysis requirement IDs do not match the request")
     return original.model_copy(update={"items": merged})
 
 
@@ -428,11 +484,103 @@ def _add_usage(left: ModelUsage, right: ModelUsage) -> ModelUsage:
     )
 
 
+def _usage_since(
+    provider: object,
+    before_count: int,
+    response: EvidenceAnalysis | None = None,
+) -> ModelUsage | None:
+    """Prefer the response's usage; fall back to ledger records for one call.
+
+    The real provider reports both the returned usage and usage_records, so
+    reading both would double count. Scripted providers may expose only one.
+    """
+    if isinstance(response, EvidenceAnalysis):
+        return response.usage
+    records = getattr(provider, "usage_records", None)
+    if not isinstance(records, list) or len(records) <= before_count:
+        return None
+    total: ModelUsage | None = None
+    for record in records[before_count:]:
+        usage = getattr(record, "usage", None)
+        if isinstance(usage, ModelUsage):
+            total = usage if total is None else _add_usage(total, usage)
+    return total
+
+
+_REBUILD_FALLBACK_SUMMARY = (
+    "模型输出未全部通过校验，已保留通过校验的要求项，其余要求采用本地规则结果。"
+)
+
+
+def _trusted_rule_summary(result: MatchResult) -> str:
+    candidate = getattr(result, "summary", None)
+    if isinstance(candidate, str):
+        text = candidate.strip()
+        if text and len(text) <= 2000:
+            return text
+    return _REBUILD_FALLBACK_SUMMARY
+
+
+def _retained_valid_items(
+    contexts: list[RequirementEvidenceContext],
+    analysis: EvidenceAnalysis,
+    result: MatchResult | None,
+) -> list:
+    """Return only uniquely owned items that pass per-item validation."""
+    from app.agents.contracts import validate_grounded_analysis
+
+    by_id = _contexts_by_unique_id(contexts)
+    counts: dict[str, int] = {}
+    for item in analysis.items:
+        counts[item.requirement_id] = counts.get(item.requirement_id, 0) + 1
+    retained = []
+    for item in analysis.items:
+        requirement_id = item.requirement_id
+        if counts[requirement_id] != 1:
+            continue
+        context = by_id.get(requirement_id)
+        if context is None:
+            continue
+        subset = analysis.model_copy(update={"items": [item], "summary": "逐项核验"})
+        try:
+            if result is not None:
+                qualify_analysis(subset, result, [context])
+            validate_grounded_analysis([context], subset, enforce_plan_completeness=True)
+        except ValueError:
+            continue
+        retained.append(item)
+    order = {context.requirement_id: index for index, context in enumerate(contexts)}
+    retained.sort(key=lambda item: order[item.requirement_id])
+    return retained
+
+
+def _rebuild_partial_analysis(
+    contexts: list[RequirementEvidenceContext],
+    analysis: EvidenceAnalysis,
+    result: MatchResult | None,
+) -> EvidenceAnalysis | None:
+    """Keep validated items and replace model prose with the trusted rule summary."""
+    retained = _retained_valid_items(contexts, analysis, result)
+    if not retained:
+        return None
+    summary = (
+        _trusted_rule_summary(result)
+        if result is not None
+        else _REBUILD_FALLBACK_SUMMARY
+    )
+    return analysis.model_copy(update={"summary": summary, "items": retained})
+
+
 def salvage_applicable(
     contexts: list[RequirementEvidenceContext], failures: dict[str, str]
 ) -> bool:
     """Only a mostly-valid batch is worth a targeted repair."""
-    return bool(failures) and len(failures) <= SALVAGE_MAX_FAILED and len(failures) < len(contexts)
+    return (
+        bool(failures)
+        and len(failures) <= SALVAGE_MAX_FAILED
+        and len(failures) < len(contexts)
+        and not any(reason in _STRUCTURAL_ID_FAILURE_REASONS for reason in failures.values())
+    )
 
 
 async def _salvage_failed_items(
@@ -445,6 +593,7 @@ async def _salvage_failed_items(
     *,
     input_token_limit: int,
     output_token_limit: int,
+    observed_responses: list[EvidenceAnalysis] | None = None,
 ) -> EvidenceAnalysis | None:
     """Re-ask only for the failed requirements and merge the repaired items."""
     from app.agents.contracts import validate_grounded_analysis
@@ -476,11 +625,13 @@ async def _salvage_failed_items(
         input_token_limit=input_token_limit,
         output_token_limit=output_token_limit,
     )
+    if observed_responses is not None:
+        observed_responses.append(salvaged)
     salvaged = qualify_analysis(salvaged, result, failed_contexts)
     validate_grounded_analysis(failed_contexts, salvaged, enforce_plan_completeness=True)
     merged = merge_salvaged_analysis(contexts, analysis, salvaged, set(failures))
     validate_grounded_analysis(contexts, merged, enforce_plan_completeness=True)
-    return merged
+    return merged.model_copy(update={"usage": salvaged.usage})
 
 
 _GUARD_REASON_MAP = (
@@ -646,6 +797,9 @@ async def run_evidence_workflow(
     )
     analysis = None
     repaired = False
+    partial_fallback = False
+    partial_reason: str | None = None
+    partial_stage: str | None = None
     tool_calls: list[dict] = []
     planning_usage: ModelUsage | None = None
     request_count = 0
@@ -1007,12 +1161,28 @@ async def run_evidence_workflow(
                                     model_contexts, repair_failures, repair_error,
                                     "blocked_fallback", "repair"
                                 ))
-                            raise
-                        analysis = repaired_analysis.model_copy(
-                            update={"usage": _add_usage(first_usage, repaired_analysis.usage)}
-                        )
-                        repaired = True
-                        format_repaired = True
+                                partial = _rebuild_partial_analysis(
+                                    model_contexts, repaired_analysis, result
+                                ) if settings.ai_local_fallback_enabled else None
+                                if partial is not None:
+                                    analysis = partial.model_copy(
+                                        update={
+                                            "usage": _add_usage(first_usage, partial.usage)
+                                        }
+                                    )
+                                    repaired = True
+                                    format_repaired = True
+                                    partial_fallback = True
+                                    partial_reason = "invalid_output_or_config"
+                                    partial_stage = "repair"
+                            if not format_repaired:
+                                raise
+                        if not format_repaired:
+                            analysis = repaired_analysis.model_copy(
+                                update={"usage": _add_usage(first_usage, repaired_analysis.usage)}
+                            )
+                            repaired = True
+                            format_repaired = True
                 else:
                     analysis = await provider.analyze_evidence(contexts=model_contexts)
                 stage = "validation"
@@ -1024,90 +1194,198 @@ async def run_evidence_workflow(
                         )
                 except ValueError as validation_error:
                     if not isinstance(provider, OpenAICompatibleProvider):
-                        raise
-                    first_usage = analysis.usage
-                    remaining_input = settings.ai_per_report_input_token_limit - (
-                        (planning_usage.input_tokens if planning_usage else 0)
-                        + first_usage.input_tokens
-                    )
-                    remaining_output = settings.ai_per_report_output_token_limit - (
-                        (planning_usage.output_tokens if planning_usage else 0)
-                        + first_usage.output_tokens
-                    )
-                    # Salvage first: keep every item that already passed and
-                    # re-ask only for the 1-2 requirements that failed locally.
-                    failures = item_validation_failures(model_contexts, analysis, result)
-                    guard_interceptions = _capture_guard_interceptions(
-                        model_contexts, failures, validation_error, "blocked_fallback", "analysis"
-                    )
-                    salvaged_analysis = None
-                    if salvage_applicable(model_contexts, failures):
-                        await _notify(progress, "模型输出存在局部冲突，正在定向修复失败项")
-                        stage = "salvage"
-                        request_count += 1
-                        install_durable_observer(provider, "salvage")
-                        try:
-                            salvaged_analysis = await _salvage_failed_items(
-                                provider,
-                                result,
-                                model_contexts,
-                                analysis,
-                                validation_error,
-                                failures,
-                                input_token_limit=remaining_input,
-                                output_token_limit=remaining_output,
-                            )
-                        except (ValidationError, ValueError, KeyError, TypeError):
-                            salvaged_analysis = None
-                    if salvaged_analysis is not None:
-                        analysis = salvaged_analysis.model_copy(
-                            update={"usage": _add_usage(first_usage, salvaged_analysis.usage)}
+                        failures = item_validation_failures(
+                            model_contexts, analysis, result
                         )
-                        repaired = True
-                        guard_interceptions = [
-                            {**row, "action": "salvaged"} for row in guard_interceptions
-                        ]
-                    else:
-                        await _notify(progress, "模型输出存在冲突，正在进行一次定向修正")
-                        stage = "repair"
-                        request_count += 1
-                        install_durable_observer(provider, "repair")
-                        repaired_analysis = None
-                        try:
-                            repaired_analysis = await provider.analyze_evidence(
-                                contexts=model_contexts,
-                                validation_feedback=_full_repair_feedback(
-                                    validation_error, failures
-                                ),
-                                previous_analysis=analysis,
-                                input_token_limit=remaining_input,
-                                output_token_limit=remaining_output,
-                            )
-                            repaired_analysis = qualify_analysis(
-                                repaired_analysis, result, model_contexts
-                            )
-                            validate_grounded_analysis(
-                                model_contexts, repaired_analysis, enforce_plan_completeness=True
-                            )
-                        except ValueError as repair_error:
-                            if _fallback_reason(repair_error) != "invalid_output_or_config":
-                                raise
-                            repair_failures = (
-                                item_validation_failures(model_contexts, repaired_analysis, result)
-                                if repaired_analysis is not None else {}
-                            )
-                            guard_interceptions.extend(_capture_guard_interceptions(
-                                model_contexts, repair_failures, repair_error,
-                                "blocked_fallback", "repair"
-                            ))
+                        if not failures:
                             raise
-                        repaired = True
-                        guard_interceptions = [
-                            {**row, "action": "repaired"} for row in guard_interceptions
-                        ]
-                        analysis = repaired_analysis.model_copy(
-                            update={"usage": _add_usage(first_usage, repaired_analysis.usage)}
+                        guard_interceptions = _capture_guard_interceptions(
+                            model_contexts, failures, validation_error,
+                            "blocked_fallback", "analysis"
                         )
+                        partial = _rebuild_partial_analysis(
+                            model_contexts, analysis, result
+                        ) if settings.ai_local_fallback_enabled else None
+                        if partial is None:
+                            raise
+                        analysis = partial
+                        partial_fallback = True
+                        partial_reason = "invalid_output_or_config"
+                        partial_stage = "analysis"
+                    else:
+                        first_usage = analysis.usage
+                        remaining_input = settings.ai_per_report_input_token_limit - (
+                            (planning_usage.input_tokens if planning_usage else 0)
+                            + first_usage.input_tokens
+                        )
+                        remaining_output = settings.ai_per_report_output_token_limit - (
+                            (planning_usage.output_tokens if planning_usage else 0)
+                            + first_usage.output_tokens
+                        )
+                        # Salvage first: keep every item that already passed and
+                        # re-ask only for the 1-2 requirements that failed locally.
+                        failures = item_validation_failures(
+                            model_contexts, analysis, result
+                        )
+                        guard_interceptions = _capture_guard_interceptions(
+                            model_contexts, failures, validation_error,
+                            "blocked_fallback", "analysis"
+                        )
+                        salvaged_analysis = None
+                        salvage_failed = False
+                        salvage_failed_reason: str | None = None
+                        salvage_usage: ModelUsage | None = None
+                        salvage_usage_before = len(getattr(provider, "usage_records", []))
+                        salvage_responses: list[EvidenceAnalysis] = []
+                        if salvage_applicable(model_contexts, failures):
+                            salvage_budget_error = (
+                                ProviderInputBudgetError(
+                                    "No local input admission budget remains for salvage"
+                                )
+                                if remaining_input < 1
+                                else ProviderOutputBudgetError(
+                                    "No output token budget remains for this report"
+                                )
+                                if remaining_output < 1
+                                else None
+                            )
+                            if salvage_budget_error is not None:
+                                salvage_failed = True
+                                salvage_failed_reason = _fallback_reason(salvage_budget_error)
+                            else:
+                                await _notify(progress, "模型输出存在局部冲突，正在定向修复失败项")
+                                stage = "salvage"
+                                request_count += 1
+                                install_durable_observer(provider, "salvage")
+                                try:
+                                    salvaged_analysis = await _salvage_failed_items(
+                                        provider,
+                                        result,
+                                        model_contexts,
+                                        analysis,
+                                        validation_error,
+                                        failures,
+                                        input_token_limit=remaining_input,
+                                        output_token_limit=remaining_output,
+                                        observed_responses=salvage_responses,
+                                    )
+                                except asyncio.CancelledError:
+                                    raise
+                                except Exception as exc:
+                                    salvaged_analysis = None
+                                    salvage_failed = True
+                                    salvage_failed_reason = _fallback_reason(exc)
+                                    salvage_usage = _usage_since(
+                                        provider,
+                                        salvage_usage_before,
+                                        salvage_responses[0] if salvage_responses else None,
+                                    )
+                        if salvaged_analysis is not None:
+                            analysis = salvaged_analysis.model_copy(
+                                update={"usage": _add_usage(first_usage, salvaged_analysis.usage)}
+                            )
+                            repaired = True
+                            guard_interceptions = [
+                                {**row, "action": "salvaged"} for row in guard_interceptions
+                            ]
+                        elif salvage_failed and settings.ai_local_fallback_enabled:
+                            # A failed local repair must not trigger another paid
+                            # call or leak raw validation text into the report.
+                            partial = _rebuild_partial_analysis(
+                                model_contexts, analysis, result
+                            )
+                            if partial is not None:
+                                if salvage_usage is not None:
+                                    partial = partial.model_copy(
+                                        update={
+                                            "usage": _add_usage(partial.usage, salvage_usage)
+                                        }
+                                    )
+                                analysis = partial
+                                partial_fallback = True
+                                partial_reason = (
+                                    salvage_failed_reason or "invalid_output_or_config"
+                                )
+                                partial_stage = "salvage"
+                        if salvaged_analysis is None and not partial_fallback:
+                            base_usage = (
+                                _add_usage(first_usage, salvage_usage)
+                                if salvage_usage is not None
+                                else first_usage
+                            )
+                            if salvage_usage is not None:
+                                remaining_input -= salvage_usage.input_tokens
+                                remaining_output -= salvage_usage.output_tokens
+                            if remaining_input < 1:
+                                raise ProviderInputBudgetError(
+                                    "No local input admission budget remains for repair"
+                                ) from validation_error
+                            if remaining_output < 1:
+                                raise ProviderOutputBudgetError(
+                                    "No output token budget remains for this report"
+                                ) from validation_error
+                            await _notify(progress, "模型输出存在冲突，正在进行一次定向修正")
+                            stage = "repair"
+                            request_count += 1
+                            install_durable_observer(provider, "repair")
+                            repair_usage_before = len(getattr(provider, "usage_records", []))
+                            repaired_analysis = None
+                            try:
+                                repaired_analysis = await provider.analyze_evidence(
+                                    contexts=model_contexts,
+                                    validation_feedback=_full_repair_feedback(
+                                        validation_error, failures
+                                    ),
+                                    previous_analysis=analysis,
+                                    input_token_limit=remaining_input,
+                                    output_token_limit=remaining_output,
+                                )
+                                repaired_analysis = qualify_analysis(
+                                    repaired_analysis, result, model_contexts
+                                )
+                                validate_grounded_analysis(
+                                    model_contexts, repaired_analysis,
+                                    enforce_plan_completeness=True
+                                )
+                            except ValueError as repair_error:
+                                if _fallback_reason(repair_error) != "invalid_output_or_config":
+                                    raise
+                                repair_failures = (
+                                    item_validation_failures(
+                                        model_contexts, repaired_analysis, result
+                                    )
+                                    if repaired_analysis is not None else {}
+                                )
+                                guard_interceptions.extend(_capture_guard_interceptions(
+                                    model_contexts, repair_failures, repair_error,
+                                    "blocked_fallback", "repair"
+                                ))
+                                repair_usage = _usage_since(
+                                    provider, repair_usage_before, repaired_analysis
+                                )
+                                partial = _rebuild_partial_analysis(
+                                    model_contexts, analysis, result
+                                ) if settings.ai_local_fallback_enabled else None
+                                if partial is None:
+                                    raise
+                                if repair_usage is not None:
+                                    base_usage = _add_usage(base_usage, repair_usage)
+                                analysis = partial.model_copy(
+                                    update={"usage": base_usage}
+                                )
+                                partial_fallback = True
+                                partial_reason = "invalid_output_or_config"
+                                partial_stage = "repair"
+                            else:
+                                repaired = True
+                                guard_interceptions = [
+                                    {**row, "action": "repaired"} for row in guard_interceptions
+                                ]
+                                analysis = repaired_analysis.model_copy(
+                                    update={
+                                        "usage": _add_usage(base_usage, repaired_analysis.usage)
+                                    }
+                                )
                 if planning_usage:
                     usage = analysis.usage
                     analysis = analysis.model_copy(
@@ -1131,9 +1409,10 @@ async def run_evidence_workflow(
             analysis=analysis,
             provider=provider.name,
             model=analysis.model,
-            fallback_used=False,
-            fallback_reason=None,
+            fallback_used=partial_fallback,
+            fallback_reason=partial_reason,
             repaired=repaired,
+            failure_stage=partial_stage,
             input_preflights=(
                 tuple(provider.input_preflights)
                 if isinstance(provider, OpenAICompatibleProvider) else ()

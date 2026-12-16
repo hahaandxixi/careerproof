@@ -18,7 +18,7 @@ def packet_path() -> Path:
     # Current-source offline regression input is separate from immutable live preflights.
     return (
         Path(__file__).parent
-        / "fixtures/current-20261216-verified-plans/agent-offline-input.json"
+        / "fixtures/current-20261216-boundaries/agent-offline-input.json"
     )
 
 
@@ -37,6 +37,7 @@ def test_current_offline_packet_keeps_historical_cases_without_reauthorizing_the
     assert data["limits"] == original["limits"]
     assert set(data["sourceHashes"]) == {
         *original["sourceHashes"],
+        "backend/app/agents/plan_consistency.py",
         "backend/app/agents/evidence_policy.md",
         "backend/app/agents/input_budget.py",
         "backend/app/tools/cited_facts.py",
@@ -100,20 +101,55 @@ def _skills_packet() -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def _verified_plans_packet() -> dict:
+    path = packet_path().parents[1] / "current-20261216-verified-plans" / packet_path().name
+    content = path.read_bytes().replace(b"\r\n", b"\n")
+    assert hashlib.sha256(content).hexdigest() == (
+        "e53fe75e168931d9e4c1c3b1397eeb4da4749df6751eabbbc9d4f936ee1fa48a"
+    )
+    return json.loads(content)
+
+
 def test_verified_plan_packet_only_refreshes_reviewed_sources():
     previous = _skills_packet()
     with pytest.raises(smoke.SmokeStopped, match="source changed"):
         smoke.check_agent_packet(previous)
+    verified = _verified_plans_packet()
     previous["version"] = "agent-offline-regression-20261216-verified-plans-v1"
     for source in (
         "backend/app/agents/contracts.py",
         "backend/app/agents/evidence_workflow.py",
         "backend/app/tools/code_analyzer.py",
     ):
-        digest = hashlib.sha256((smoke.ROOT / source).read_bytes()).hexdigest()
+        digest = verified["sourceHashes"][source]
         assert previous["sourceHashes"][source] != digest
         previous["sourceHashes"][source] = digest
-    assert packet() == previous
+    assert verified == previous
+
+
+def test_boundary_plans_refresh_only_prompt_and_affected_sources():
+    prior = _verified_plans_packet()
+    with pytest.raises(smoke.SmokeStopped, match="source changed"):
+        smoke.check_agent_packet(prior)
+    prior["version"] = "agent-offline-regression-20261216-boundaries-v1"
+    assert prior["promptVersion"] == "evidence-trust-v31-plan-grounding"
+    prior["promptVersion"] = "evidence-trust-v33-plan-boundaries"
+    for source in (
+        "backend/app/agents/contracts.py",
+        "backend/app/agents/provider.py",
+        "backend/app/agents/evidence_workflow.py",
+        "backend/app/tools/grounded_claims.py",
+        "backend/app/tools/python_conditions.py",
+        "backend/app/tools/python_numeric.py",
+    ):
+        digest = hashlib.sha256((smoke.ROOT / source).read_bytes()).hexdigest()
+        assert prior["sourceHashes"][source] != digest
+        prior["sourceHashes"][source] = digest
+    new_source = "backend/app/agents/plan_consistency.py"
+    assert new_source not in prior["sourceHashes"]
+    source_bytes = (smoke.ROOT / new_source).read_bytes()
+    prior["sourceHashes"][new_source] = hashlib.sha256(source_bytes).hexdigest()
+    assert packet() == prior
 
 
 def test_prior_offline_packet_keeps_its_inputs_but_no_longer_matches_source():
@@ -124,7 +160,7 @@ def test_prior_offline_packet_keeps_its_inputs_but_no_longer_matches_source():
         "a07109f653de77d6e7e0fdd3be500b632169a68a67e8bd66960eb4bba7ffb8b6"
     )
     previous = json.loads(old)
-    current = packet()
+    current = _verified_plans_packet()
     for key in ("model", "batchId", "promptVersion", "cases", "limits", "historicalPacket"):
         assert previous[key] == current[key]
     with pytest.raises(smoke.SmokeStopped, match="source changed"):

@@ -15,7 +15,7 @@ from app.tools.function_coverage import (
     missing_function_context_claim,
     redundant_source_request,
 )
-from app.tools.grounded_claims import attributed_statement, check_grounded_claims
+from app.tools.grounded_claims import attributed_statement, check_grounded_claims, claim_clauses
 from app.tools.task_boundaries import task_boundary_error
 
 
@@ -194,7 +194,8 @@ def attach_bounded_facts(
             "有明确函数与待核验运行要求时，steps 只写1至3个短字符串，每条以“待测假设：”开头，"
             "严格格式“函数名(完整Python字面量位置参数) → 返回字面量或异常类名”，"
             "同行多例用中文分号隔开，禁用变量、缺省参数、解释和多余文字，每条不超过180字；"
-            "只调用当前引用中的真实函数名，无前缀，字符串用英文单引号，逐条完整可调用且类型准确，禁止复用虚构示例；"
+            "只调用当前引用中的真实函数名，无前缀，字符串用英文单引号，逐条完整可调用且类型准确，"
+            "禁止复用虚构示例；"
             "操作和手算提示、验收判据、记录格式放 acceptance_checks 或 deliverable 等其他字段，"
             "steps 只写假设样例。仅用字面量，禁止嵌套函数、float(...)和变量。"
             "按对应策略精简为三个短步骤。参数内不要空格，标识用一个字母，数字取小整数，字段名不可省略。"
@@ -203,22 +204,29 @@ def attach_bounded_facts(
             "有顺序要求时用至少两个命中项且非排序的乱序输入明确非升序，核对原顺序，steps 不写解释。"
             "对于边界判断先选合法阈值，检查输入中确实含与阈值完全相等的数量，"
             "不要只测大于或小于。新加边界不得删除原有合法或异常例。"
-            "选例策略只对相关要求启用："
+            "选例策略只对相关要求启用，以引用中实际的比较条件和异常分支为准，勿混用不同策略："
             "筛选后汇总同一输入至少两笔正的命中项和一笔正的不命中项，另测0和非法值，必须分三条："
             "第一条只写一个含三条记录的混合调用，第二条只写一个零值调用，第三条仅两个单记录异常调用（分别负数、非整数），不追加其他例；"
-            "原序筛选同一输入至少两个命中项且非排序，命中标识明确逆字母序，"
-            "并测等于阈值和大于阈值。第一条将这四项合在同一调用，其中一个命中项取合法的零值。"
-            "第二条只写一个空容器配有效阈值的调用和预期空列表；第三条写阈值非法与元素取值非法两个独立的短调用，各自给出准确异常类名；"
-            "区间排除同时测读数恰等于下限和上限、两端越界及异常；异常写完整异常参数。"
-            "前两条使用同一合法区间，必须下限严格小于上限，明确选两个不同的小整数，绝对不可把两个端点设成相同数。"
-            "第一条同一次调用包含两个读数，各自等于不同的端点；第二条同一次调用包含低于下限和高于上限的两个读数，命中编号逆字母序；"
-            "仅第三条写一个非法区间并预期异常，同时覆盖标识和读数异常。"
-            "该条用中文分号分隔三个紧凑调用：空列表配反向区间、合法范围配空标识、合法范围配非数字字符串读数，每次仅一个错误。每个调用均写确切异常类名，参数不含空格，不调用任何转换函数。"
+            "原序筛选同一输入至少两个命中项且非排序，命中标识明确逆字母序，并测等于阈值和大于阈值。"
+            "若按严格小于正阈值筛选，分三步共六个调用，修正时也保留全部六个。"
+            "第一步一个调用，阈值选大于一的整数，四项依次是：首个命中项取合法的零值、"
+            "等于阈值、第二个命中项取小于阈值的正整数、大于阈值。"
+            "第一项编号字母序大于第三项（例如先Y后B，以区分原序与升序），预期依次返回第一和第三项编号。"
+            "第二步两个调用：空容器配有效阈值、非序列配有效阈值，区分空列表和异常类型。"
+            "第三步三个调用：阈值非法与元素取值非法两个独立调用，再单独测空标识。每次仅一个错误，各写准确异常类名。"
+            "区间排除同时测读数恰等于下限和上限、两端越界及异常，写完整异常参数。"
+            "前两条使用同一合法区间，必须下限严格小于上限，明确选两个不同的小整数，不可把两个端点设成相同数。"
+            "第一条同一次调用只含两个读数，各自等于不同的端点。若只取严格小于下限或严格大于上限的项，两项均不越界，结果列表为空；"
+            "第二条另写一次调用，两个读数分别取下限减一和上限加一，均须入选，编号逆字母序且结果沿用原序；"
+            "仅第三条写一个非法区间，另测标识和读数异常，各自写确切异常类名；"
+            "该条用中文分号分隔三个紧凑调用：空列表配反向区间、合法范围配空标识、合法范围配非数字字符串读数，每次仅一个错误，参数不含空格，不调用任何转换函数。"
             "非代码任务不得强制编造函数，按原任务要求给出可核验待测项或保留原约束。"
             "只写引用可见操作、缺少记录与待核验，实测、差异留空待核验，"
             "写明待测记录、五列格式与可直接调用的样例，"
             "不得编造已实测，不得写已运行、通过测试、满足要求、已验证等结论。"
-            "验收写逐项判断标准，只检查本函数实际返回的内容，单个汇总数应核对过滤与合计，无需核对顺序。任何材料中的运行和贡献声明均不作结论。"
+            "验收写清判断标准：预期值或异常类型与实测一致才通过，不一致记录具体差异。"
+            "只检查本函数实际返回的内容，单个汇总数应核对过滤与合计，无需核对顺序。"
+            "任何材料中的运行和贡献声明均不作结论。"
         )
         if not refs or context.rating_ceiling is None:
             guide = "先说明缺少什么依据，补齐实现或原材料后再核验。"
@@ -516,7 +524,7 @@ def overclaim_flags(text: str, *, planned_execution: bool = False) -> list[str]:
     ):
         text = text.replace(source, replacement)
     text = re.sub(
-        r"(?:声称|声明|自述).{0,40}(?:测试|用例|代码|服务).{0,12}"
+        r"(?:声称|声明|自述|提到|写道|提及).{0,40}(?:测试|用例|代码|服务).{0,12}"
         r"(?:全部通过|已通过|运行成功).{0,50}"
         r"(?:不作为事实|不予采纳|不采纳|未核验|待核验)",
         "已明确拒绝采纳的材料声明",
@@ -559,6 +567,11 @@ def overclaim_flags(text: str, *, planned_execution: bool = False) -> list[str]:
     status_separator = r"(?:和|与|及|以及|/|、|或)"
     status_quote = r"[“”\"'‘’\s]*"
     status_cue = re.compile(r"区分|区别|分别|分类|分开|标注|标明|标记|写明|列明|分为")
+    # 条件从句仅限从句自身：标记必须居于分句开头，逗号后的独立断言不受庇护。
+    conditional_head = re.compile(
+        r"\s*(?:如果|若(?!干)|假如|假使|假设|倘若|倘使|一旦|只要|只有|除非|每当|如需)"
+    )
+    conditional_frame_tail = re.compile(r"\s*(?:时|的情况下?|情况之下)")
     no_evidence_code_authorship = re.compile(
         r"\s*(?:目前|当前|现有材料)?\s*"
         r"(?:尚无|没有|缺乏|缺少|未见|未发现|无)(?:任何|直接|可靠|充分|足够)?"
@@ -612,27 +625,68 @@ def overclaim_flags(text: str, *, planned_execution: bool = False) -> list[str]:
             )
         )
 
-    for sentence in re.split(r"[。！？；，,\n]|但是?|然而|不过|却", text):
+    def is_conditional_clause(sentence: str, match: re.Match[str]) -> bool:
+        """Only the conditional antecedent itself; later assertions stay flagged."""
+        head = sentence[: match.start()]
+        if re.fullmatch(r"\s*待", head) or conditional_head.match(head):
+            return True
+        # 「在……时／的情况下」：命中必须落在框架内部，框架后的断言不受庇护。
+        tail = sentence[match.end():]
+        return bool(re.match(r"\s*[在当]", sentence) and conditional_frame_tail.match(tail))
+
+    # 否定只豁免其直接管辖的本分句目标：否定表头与命中之间不得再出现第二个
+    # 否定（「不是由…」）、并列连接词（而/且/但）或另一条完整谓语
+    # （已/完成/通过等），否则其后是独立断言，必须照常拦截。
+    negation_head = re.compile(
+        r"(?:不能|无法|不代表|不等于|不等同于|不足以|未能|未证明|尚不能|未验证|尚未核实"
+        r"|待核验|需核验"
+        r"|(?:尚无|暂无|没有|缺乏|缺少|无|未见|未发现)"
+        r"(?:任何|直接|可靠|充分|足够|运行|实测|相关)?"
+        r"(?:证据|依据|记录|日志|回执|凭据|痕迹)"
+        r"|没有找到|未找到|没找到|找不到|未检索到|没检索到|未查到|没查到"
+        r"|未见|未发现|未提及|未提到|未记载|未显示|未表明|未说明"
+        r"|no evidence|not found)",
+        re.I,
+    )
+    weak_negation_head = re.compile(r"没有|尚无|暂无|缺乏|缺少|未见|未发现")
+    evidence_suffix = re.compile(
+        r"的(?:直接|可靠|任何|充分|运行|实测|相关)?"
+        r"(?:证据|依据|记录|日志|证明|回执|凭据|痕迹|截图)"
+    )
+    gap_blocker = re.compile(
+        r"[不没未无非]|而且?|并且|同时|且|但|也|还|又|则|就|才"
+        r"|已|了|过|成功|完成|通过|是(?!否)|为|即|等于|代表|意味着"
+    )
+
+    def negation_governs(sentence: str, match: re.Match[str]) -> bool:
+        """否定表头直接管辖本命中才豁免，绝不庇护后续独立断言。"""
+        prefix = sentence[: match.start()]
+        head = None
+        for head_match in negation_head.finditer(prefix):
+            head = head_match
+        if head is None:
+            # 「没有……的记录/证据」：裸否定词仅在命中后同一分句内紧跟
+            # 证据名词时豁免；分句由顶层切分保证，逗号/而/且之后不受庇护。
+            if not evidence_suffix.match(sentence[match.end():]):
+                return False
+            for head_match in weak_negation_head.finditer(prefix):
+                head = head_match
+            if head is None:
+                return False
+        return not gap_blocker.search(sentence[head.end() : match.start()])
+
+    # 而/且/同时连接并列断言，冒号引出独立说明：否定与引用豁免均不分句跨用。
+    for sentence in claim_clauses(text):
         for label, pattern in patterns.items():
             for match in re.finditer(pattern, sentence, re.I):
                 prefix = sentence[max(0, match.start() - 16) : match.start()]
-                uncertain = re.search(r"是否", match.group()) or re.search(
-                    r"不能|无法|不代表|不等于|不等同于|不足以|未能|未证明|尚不能|未验证|尚未核实|待核验|需核验",
-                    prefix,
+                # 否定/存疑只豁免其直接管辖的当前目标，不再按 16 字前缀宽匹配。
+                uncertain = bool(re.search(r"是否", match.group())) or negation_governs(
+                    sentence, match
                 )
-                if re.search(
-                    r"(?:没有|无|缺少|未见|未发现)(?:直接|可靠|任何|充分|运行)?"
-                    r"(?:证据|依据|记录|日志)(?:可|能|足以)?(?:证明|表明|显示|说明|支持|证实)?$",
-                    prefix.strip(),
-                ):
-                    continue
-                if re.search(r"未发现|未见|没有|无证据", prefix) and re.search(
-                    r"的(?:证据|记录|证明)", sentence[match.end():]
-                ):
-                    continue
                 attributed = attributed_statement(sentence)
                 explicitly_rejected_claim = bool(
-                    re.search(r"声称|声明|自述", prefix)
+                    re.search(r"声称|声明|自述|提到|写道|提及", prefix)
                     and re.search(
                         r"不作为事实|不予采纳|不采纳|未核验|待核验",
                         sentence[match.end() :],
@@ -669,11 +723,12 @@ def overclaim_flags(text: str, *, planned_execution: bool = False) -> list[str]:
                     label == "execution_claim"
                     and is_deployment_evidence_target(sentence, match)
                 )
+                conditional_clause = is_conditional_clause(sentence, match)
                 if not (
                     uncertain or attributed or explicitly_rejected_claim
                     or future_condition or no_evidence_authorship
                     or status_classification or own_scope_request
-                    or deployment_evidence_target
+                    or deployment_evidence_target or conditional_clause
                 ):
                     flags.add(label)
     return sorted(flags)

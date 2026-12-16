@@ -1009,6 +1009,8 @@ def test_bounds_are_distinct_in_valid_interval_examples():
     guide = attach_bounded_facts([_context()])[0].plan_checks
     assert "下限严格小于上限" in guide
     assert "各自等于不同的端点" in guide
+    assert "第二条另写一次调用" in guide
+    assert "下限减一和上限加一" in guide
     assert "仅第三条写一个非法区间" in guide
     assert "单个汇总数应核对过滤与合计" in guide
 
@@ -1027,6 +1029,12 @@ def test_ordered_filter_exercises_empty_and_zero_separately():
     assert "命中项取合法的零值" in guide
     assert "空容器配有效阈值" in guide
     assert "阈值非法与元素取值非法两个独立" in guide
+    assert "非序列配有效阈值" in guide
+    assert "单独测空标识" in guide
+    assert "第一项编号字母序大于第三项" in guide
+    assert "两项均不越界" in guide
+    for name in ("total_paid_cents", "temperature_anomalies", "inventory_low_stock"):
+        assert name not in guide
 
 
 @pytest.mark.parametrize(
