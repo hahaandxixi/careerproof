@@ -6,6 +6,12 @@ from fractions import Fraction
 
 _SCALE = re.compile(r"摄氏|华氏|℃|℉|°\s*[CF]|celsius|fahrenheit", re.I)
 REVERSE_COMPARISON = {ast.Gt: ast.Lt, ast.Lt: ast.Gt, ast.GtE: ast.LtE, ast.LtE: ast.GtE}
+# Negating a comparison lands on the complementary operator, never the reversed one.
+NEGATE_COMPARISON = {
+    ast.Lt: ast.GtE, ast.GtE: ast.Lt, ast.Gt: ast.LtE, ast.LtE: ast.Gt,
+    ast.Eq: ast.NotEq, ast.NotEq: ast.Eq,
+    ast.In: ast.NotIn, ast.NotIn: ast.In, ast.Is: ast.IsNot, ast.IsNot: ast.Is,
+}
 
 
 def signed_number(node):

@@ -20,6 +20,13 @@ _META = {
     "temperature_anomalies": ("temperatureanomaly.py", 2, 14),
 }
 
+_INVENTORY_INVALID_STEP = (
+    "待测假设：inventory_low_stock([('A',-1)],2)→ValueError；"
+    "inventory_low_stock('x',2)→TypeError；"
+    "inventory_low_stock([('A',1)],True)→ValueError；"
+    "inventory_low_stock([('',1)],2)→ValueError"
+)
+
 _GOOD = {
     "orders": [
         (
@@ -34,12 +41,11 @@ _GOOD = {
         ),
     ],
     "inventory": [
-        ("待测假设：inventory_low_stock([('Z',1),('B',2),('A',0),('C',5)],2) → ['Z','A']"),
         (
-            "待测假设：inventory_low_stock([('A',-1)],2) -> ValueError；"
-            "inventory_low_stock('x',2) -> TypeError；inventory_low_stock([],2) → []；"
-            "inventory_low_stock([('A',1)],True) -> ValueError"
+            "待测假设：inventory_low_stock([('Z',1),('B',2),('A',0),('C',5)],2) "
+            "→ ['Z','A']；inventory_low_stock([],2) → []"
         ),
+        _INVENTORY_INVALID_STEP,
     ],
     "temperature": [
         "待测假设：temperature_anomalies([('A',10),('B',20),('C',30)],10,30) → []",
@@ -121,6 +127,19 @@ def _item(
         confidence=0.5,
         task_plan=plan,
     )
+
+
+def _edit_clause(steps, clause, replacement=None):
+    result = []
+    for step in steps:
+        parts = [
+            replacement if replacement is not None and part.strip() == clause else part
+            for part in step.removeprefix("待测假设：").split("；")
+            if replacement is not None or part.strip() != clause
+        ]
+        if parts:
+            result.append("待测假设：" + "；".join(parts))
+    return result
 
 
 class DraftFeedbackTest(unittest.TestCase):
@@ -259,38 +278,39 @@ class DraftFeedbackTest(unittest.TestCase):
             ),
         ]
         message = self.assert_invalid(_context("temperature_anomalies"), _item(steps))
-        self.assertIn("步1第1例", message)
-        self.assertIn("长度不符", message)
-        self.assertIn("预期2实际0", message)
-        self.assertIn("下限", message)
-        self.assertIn("上限", message)
-        self.assertIn("取等须排除", message)
+        self.assertEqual(
+            message,
+            "draft_example_invalid: "
+            "步1第1例等于下限或上限的读数不越界，只保留严格越界项；"
+            "返回列表长度不符（预期2实际0）；"
+            "步1同例补读数等于下限low的边界例（取等须排除）且预期排除，保留其余；"
+            "步1同例补读数等于上限high的边界例（取等须排除）且预期排除，保留其余",
+        )
         self.assertNotIn("temperature_anomalies", message)
-        self.assertNotIn("['b','a']", message)
 
     def test_missing_coverage_hints_include_zero_and_equal_threshold(self):
-        steps = [
-            ("待测假设：inventory_low_stock([('Z',1),('A',1),('B',2),('C',5)],2) → ['Z','A']"),
+        cases = (
             (
-                "待测假设：inventory_low_stock([],2) → []；"
-                "inventory_low_stock([('A',-1)],2) → ValueError"
+                "待测假设：inventory_low_stock([('Z',1),('A',1),('B',2),('C',5)],2) → ['Z','A']",
+                "步1列表追加数量为零的新编号（库存为零的命中例）并按原序列入预期，保留其余",
             ),
-        ]
-        message = self.assert_invalid(_context("inventory_low_stock"), _item(steps))
-        self.assertIn("库存为零", message)
-        self.assertNotIn("inventory_low_stock", message)
-
-        steps = [
-            ("待测假设：inventory_low_stock([('Z',1),('A',0),('C',5)],2) → ['Z','A']"),
             (
-                "待测假设：inventory_low_stock([],2) → []；"
-                "inventory_low_stock([('A',-1)],2) → ValueError"
+                "待测假设：inventory_low_stock([('Z',1),('A',0),('C',5)],2) → ['Z','A']",
+                "步1列表追加新编号，数量为与第2参数相同整数（恰等阈值须排除），预期列表排除，保留原有两命中、乱序、零及其他",
             ),
-        ]
-        message = self.assert_invalid(_context("inventory_low_stock"), _item(steps))
-        self.assertIn("恰等阈值", message)
-        self.assertIn("排除", message)
-        self.assertNotIn("inventory_low_stock", message)
+        )
+        for good, hint in cases:
+            with self.subTest(hint=hint):
+                steps = [
+                    good,
+                    "待测假设：inventory_low_stock([],2) → []",
+                    _INVENTORY_INVALID_STEP,
+                ]
+                message = self.assert_invalid(
+                    _context("inventory_low_stock"), _item(steps)
+                )
+                self.assertEqual(message, "draft_example_invalid: " + hint)
+                self.assertNotIn("inventory_low_stock", message)
 
     def test_missing_ordering_coverage_is_reported(self):
         steps = [
@@ -303,8 +323,11 @@ class DraftFeedbackTest(unittest.TestCase):
             ),
         ]
         message = self.assert_invalid(_context("temperature_anomalies"), _item(steps))
-        self.assertIn("原序", message)
-        self.assertTrue("非升序" in message or "逆字母序" in message)
+        self.assertEqual(
+            message,
+            "draft_example_invalid: "
+            "步2两项越界编号逆字母序，预期按原序（非升序），保留其余",
+        )
         self.assertNotIn("temperature_anomalies", message)
 
     def test_exception_type_difference_is_concise_and_safe(self):
@@ -338,81 +361,130 @@ class DraftFeedbackTest(unittest.TestCase):
     def test_single_missing_equal_threshold_gives_actionable_fix(self):
         steps = [
             "待测假设：inventory_low_stock([('Z',1),('A',0),('C',5)],2) → ['Z','A']",
-            (
-                "待测假设：inventory_low_stock([],2) → []；"
-                "inventory_low_stock([('A',-1)],2) → ValueError"
-            ),
+            "待测假设：inventory_low_stock([],2) → []",
+            _INVENTORY_INVALID_STEP,
         ]
         message = self.assert_invalid(_context("inventory_low_stock"), _item(steps))
-        for phrase in (
-            "步1列表追加新编号",
-            "与第2参数相同整数",
-            "恰等阈值",
-            "须排除",
-            "预期列表排除",
-            "保留原有两命中、乱序、零及其他",
-        ):
-            self.assertIn(phrase, message)
+        self.assertEqual(
+            message,
+            "draft_example_invalid: "
+            "步1列表追加新编号，数量为与第2参数相同整数（恰等阈值须排除），"
+            "预期列表排除，保留原有两命中、乱序、零及其他",
+        )
         self.assertNotIn("inventory_low_stock", message)
-        self.assertNotIn("['Z','A']", message)
-        self.assertNotIn("待测假设", message)
 
     def test_multiple_missing_inventory_hints_are_actionable_and_safe(self):
         steps = [
             "待测假设：inventory_low_stock([('Z',1),('A',1)],2) → ['Z','A']",
-            "待测假设：inventory_low_stock([('A',-1)],2) → ValueError",
+            _INVENTORY_INVALID_STEP,
         ]
         message = self.assert_invalid(_context("inventory_low_stock"), _item(steps))
-        for phrase in (
-            "空列表配合法阈值",
-            "返回空列表",
-            "数量为零的新编号",
-            "库存为零的命中例",
-            "恰等阈值",
-            "第2参数",
-            "预期列表排除",
-            "大于第2参数",
-            "大于阈值须排除",
-            "保留其余",
-        ):
-            self.assertIn(phrase, message)
-        for leaked in (
-            "inventory_low_stock",
-            "['Z','A']",
-            "('Z',1)",
-            "('A',1)",
-            "amount_cents",
-            "待测假设",
-        ):
-            self.assertNotIn(leaked, message)
+        self.assertEqual(
+            message,
+            "draft_example_invalid: "
+            "任一步补空列表配合法阈值返回空列表，保留其余；"
+            "步1列表追加数量为零的新编号（库存为零的命中例）并按原序列入预期，保留其余；"
+            "步1列表追加新编号，数量为与第2参数相同整数（恰等阈值须排除），"
+            "预期列表排除，保留原有两命中、乱序、零及其他；"
+            "步1列表追加新编号，数量为大于第2参数的整数（大于阈值须排除），预期排除，保留其余",
+        )
+        self.assertNotIn("inventory_low_stock", message)
 
     def test_missing_boundary_and_out_of_range_hints_are_actionable(self):
         steps = [
             "待测假设：temperature_anomalies([('A',15),('B',16)],10,30) → []",
-            (
-                "待测假设：temperature_anomalies([('Z','x')],10,30) → ValueError；"
-                "temperature_anomalies([],30,10) → ValueError；"
-                "temperature_anomalies([('',10)],10,30) → ValueError"
-            ),
+            _GOOD["temperature"][2],
         ]
         message = self.assert_invalid(_context("temperature_anomalies"), _item(steps))
-        for phrase in (
-            "读数等于下限low的边界例（取等须排除）",
-            "读数等于上限high的边界例（取等须排除）",
-            "低于low且高于high的两个读数（两侧越界）",
-            "预期都列入",
-            "至少两个异常",
-            "逆字母序",
-            "预期按原序（非升序）",
-        ):
-            self.assertIn(phrase, message)
-        for leaked in (
-            "temperature_anomalies",
-            "('A',15)",
-            "('B',16)",
-            "待测假设",
-        ):
-            self.assertNotIn(leaked, message)
+        self.assertEqual(
+            message,
+            "draft_example_invalid: "
+            "步1同例补读数等于下限low的边界例（取等须排除）且预期排除，保留其余；"
+            "步1同例补读数等于上限high的边界例（取等须排除）且预期排除，保留其余；"
+            "步2同例补低于low且高于high的两个读数（两侧越界），预期都列入，保留其余；"
+            "步2两项越界编号逆字母序，预期按原序（非升序），保留其余",
+        )
+        self.assertNotIn("temperature_anomalies", message)
+
+
+    def test_temperature_endpoints_and_repeated_sensor_ids_pass(self):
+        steps = [
+            "待测假设：temperature_anomalies([('A',30),('A',30)],10,30) → []",
+            (
+                "待测假设：temperature_anomalies([('C',9),('A',10),('A',31)],10,30) "
+                "→ ['C','A']"
+            ),
+            _GOOD["temperature"][2],
+        ]
+        self.assertIsNone(
+            verify_example_plan(_context("temperature_anomalies"), _item(steps))
+        )
+
+    def test_temperature_wrong_expectations_are_rejected_without_leaks(self):
+        steps = [
+            (
+                "待测假设：temperature_anomalies([('SECRET_SENSOR',10),"
+                "('SECRET_SENSOR',30)],10,30) → ['SECRET_SENSOR']"
+            ),
+            _GOOD["temperature"][2],
+        ]
+        message = self.assert_invalid(_context("temperature_anomalies"), _item(steps))
+        self.assertEqual(
+            message,
+            "draft_example_invalid: "
+            "步1第1例等于下限或上限的读数不越界，只保留严格越界项；"
+            "返回列表长度不符（预期1实际0）；"
+            "步1同例补读数等于下限low的边界例（取等须排除）且预期排除，保留其余；"
+            "步1同例补读数等于上限high的边界例（取等须排除）且预期排除，保留其余；"
+            "步2同例补低于low且高于high的两个读数（两侧越界），预期都列入，保留其余",
+        )
+        self.assertNotIn("SECRET_SENSOR", message)
+
+    def test_inventory_branch_gaps_are_reported_without_leaks(self):
+        clauses = _INVENTORY_INVALID_STEP.removeprefix("待测假设：").split("；")
+        hints = (
+            "补负数、布尔或非整数数量触发ValueError的异常例，保留其余",
+            "补有效阈值配非序列输入触发TypeError的异常例，保留其余",
+            "补非法阈值（非正整数或布尔）触发ValueError的异常例，保留其余",
+            "补空白或非字符串标识触发ValueError的异常例，保留其余",
+        )
+        for clause, hint in zip(clauses, hints, strict=True):
+            with self.subTest(clause=clause):
+                steps = _edit_clause(_GOOD["inventory"], clause)
+                message = self.assert_invalid(
+                    _context("inventory_low_stock"), _item(steps)
+                )
+                self.assertEqual(message, "draft_example_invalid: " + hint)
+                self.assertNotIn("inventory_low_stock", message)
+
+    def test_bad_threshold_mask_feedback_is_private(self):
+        steps = _edit_clause(
+            _GOOD["inventory"],
+            "inventory_low_stock([('A',-1)],2)→ValueError",
+            "inventory_low_stock([('LEAK_MASK_SKU',-1)],0)→ValueError",
+        )
+        message = self.assert_invalid(_context("inventory_low_stock"), _item(steps))
+        self.assertEqual(
+            message,
+            "draft_example_invalid: "
+            "补负数、布尔或非整数数量触发ValueError的异常例，保留其余",
+        )
+        self.assertNotIn("LEAK_MASK_SKU", message)
+
+    def test_wrong_exception_feedback_is_private(self):
+        steps = _edit_clause(
+            _GOOD["inventory"],
+            "inventory_low_stock('x',2)→TypeError",
+            "inventory_low_stock('LEAK_WRONG_TYPE',2)→ValueError",
+        )
+        message = self.assert_invalid(_context("inventory_low_stock"), _item(steps))
+        self.assertEqual(
+            message,
+            "draft_example_invalid: "
+            "步2第2例异常类型不符：预期ValueError实际TypeError；"
+            "补有效阈值配非序列输入触发TypeError的异常例，保留其余",
+        )
+        self.assertNotIn("LEAK_WRONG_TYPE", message)
 
 
 if __name__ == "__main__":

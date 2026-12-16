@@ -29,6 +29,32 @@ def provider(**overrides):
     )
 
 
+def test_regular_report_requests_reviewable_boundaries_without_fixed_example_data():
+    contexts = build_evidence_contexts(evidenced_result())
+    messages = evidence_analysis_messages(contexts)
+    instructions = messages[0]["content"]
+    assert (
+        instructions.index("confidence:number")
+        < instructions.index("rating:{level:")
+        < instructions.index("task_plan:{")
+    )
+    checks = ("<=", ">=", "相等", "乱序", "合法空结果", "实测值")
+    assert all(term in instructions for term in checks)
+    assert "看不到判断条件" in instructions
+    assert "具体输入→预期值或异常类型" in instructions
+    assert "手算预期" in instructions
+    assert "上限为1时operation和task必须为false" in instructions
+    assert "上限为2时task必须为false" in instructions
+    assert "不生成代码" in instructions
+    # The standard report does not send the local verifier's examples or response skeleton.
+    request = json.loads(messages[1]["content"])
+    assert request["requirements"]
+    for item in request["requirements"]:
+        assert not {"plan_checks", "response_shape", "bounded_facts"}.intersection(item)
+    for sample in ("temperature_anomalies", "inventory_low_stock", "total_paid_cents"):
+        assert sample not in instructions
+
+
 def test_structured_requirement_uuid_survives_both_sanitization_passes():
     context = build_evidence_contexts(evidenced_result())[0]
     phone = "13800138000"

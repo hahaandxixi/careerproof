@@ -9,6 +9,7 @@ from dataclasses import replace
 from app.tools.code_analyzer import CodeEvidence, ProjectFileSnapshot, _parsed_python
 from app.tools.condition_evidence import anchor
 from app.tools.python_numeric import (
+    NEGATE_COMPARISON,
     REVERSE_COMPARISON,
     affine,
     signed_number,
@@ -25,6 +26,54 @@ _DOMAINS = (
 )
 _WRITE = {"add", "append", "insert", "save", "create", "store", "register", "reserve", "book"}
 _PERFORMANCE = re.compile(r"高并发|性能优化|优化性能|压测|吞吐|performance", re.I)
+# Request vocabulary is matched across common spellings; no sample name is pinned.
+_PAID_FLAGS = {"paid", "is_paid", "pay_ok", "已缴费", "已付款", "已支付", "是否已付"}
+_PAID_STATUS = {"status", "state", "pay_status", "payment_status", "支付状态"}
+_PAID_VALUES = {"paid", "true", "yes", "success", "已支付", "已付款", "已缴费"}
+_PAID_REQUEST = re.compile("缴费|付款|已付|支付")
+_MONEY_TOKENS = {"amount", "fee", "price", "cost", "charge", "cents", "money", "payment",
+                 "金额", "费用", "货款", "款"}
+_QTY_TOKENS = {"stock", "inventory", "quantity", "qty", "count", "库存", "数量", "存量"}
+_ID_TOKENS = {"id", "sku", "code", "no", "number", "key", "sn", "uid", "编号", "标识"}
+_THRESHOLD_OPS = {
+    "低于": ast.Lt, "小于": ast.Lt, "高于": ast.Gt, "大于": ast.Gt,
+    "不超过": ast.LtE, "不高于": ast.LtE, "不大于": ast.LtE, "小于等于": ast.LtE,
+    "不少于": ast.GtE, "不低于": ast.GtE, "不小于": ast.GtE, "大于等于": ast.GtE,
+}
+_THRESHOLD = re.compile(
+    r"(?<![不未非])(" + "|".join(_THRESHOLD_OPS) + r")\s*(\d+|阈值|门槛|给定|指定|传入|参数)"
+)
+_RUN_RECORDS = re.compile(
+    r"(?:保存|提供|保留|留存|记录|提交|附上).{0,18}(?:输入输出记录|运行记录|测试结果|测试记录|异常处理记录)"
+)
+_ORIGINAL_ORDER = re.compile("原先?顺序|原序|保序|输入顺序")
+_TEMPERATURE = re.compile("温度|测温|读数|气温|室温")
+_BOUNDS_REQUEST = re.compile(r"上下界|上限|下限|超出|越界|超温|异常|范围|区间")
+
+
+def _mentions(name, words):
+    """Match request vocabulary inside a field name without pinning one spelling."""
+    if not isinstance(name, str):
+        return False
+    lowered = name.lower()
+    parts = {part for part in re.split(r"[^a-z0-9]+", lowered) if part}
+    return bool(parts & words) or any(word in lowered for word in words if not word.isascii())
+
+
+def _paid_skip(test, field):
+    """A continue-guard skips unpaid rows for both flag and status spellings."""
+    if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
+        return _mentions(field(test.operand), _PAID_FLAGS)
+    if (
+        isinstance(test, ast.Compare)
+        and len(test.ops) == 1
+        and isinstance(test.ops[0], ast.NotEq)
+    ):
+        value = getattr(test.comparators[0], "value", None)
+        return _mentions(field(test.left), _PAID_STATUS) and (
+            isinstance(value, str) and value.lower() in _PAID_VALUES or value is True
+        )
+    return False
 
 
 def _body(fn):
@@ -343,6 +392,13 @@ def _result(locations, skill, facts):
     ]
 
 
+def _calculation_evidence(file, start, end, skill, title, facts):
+    """A computation alone cannot establish that a requested run record exists."""
+    if _RUN_RECORDS.search(title):
+        facts = {**facts, "运行或测试记录": False}
+    return _result([(file, start, end)], skill, facts)
+
+
 def _uses_input(fn, nodes, calls):
     """Track request fields through simple assignments, e.g. payload -> key -> add(key)."""
     names = {a.arg for a in fn.args.args + fn.args.kwonlyargs} - {"self", "cls"}
@@ -357,7 +413,7 @@ def _uses_input(fn, nodes, calls):
 
 
 def _grouped_sum(fn, nodes, title):
-    """Check a direct key-based accumulator from a single loop over the input."""
+    """Tell a per-dimension accumulator from one scalar running total."""
     inputs = {a.arg for a in fn.args.args}
     outputs = {_name(n.value) for n in nodes if isinstance(n, ast.Return)}
     dimensions = {
@@ -366,7 +422,8 @@ def _grouped_sum(fn, nodes, title):
         "用户": {"user", "user_id", "uid", "用户"},
         "部门": {"department", "dept_id", "department_id", "部门"},
     }
-    group = next((fields for dim, fields in dimensions.items() if dim in title), set())
+    dimension = next((name for name in dimensions if name in title), None)
+    group = dimensions.get(dimension, set())
     for loop in fn.body:
         if not (
             isinstance(loop, ast.For)
@@ -383,47 +440,66 @@ def _grouped_sum(fn, nodes, title):
                 return node.attr
             return None
 
-        aliases = {}
-        filtered = False
+        aliases, filtered, found = {}, False, None
         for stmt in loop.body:
             if isinstance(stmt, ast.If) and isinstance(stmt.body[0], ast.Continue):
-                expr = stmt.test
-                if (
-                    isinstance(expr, ast.UnaryOp)
-                    and isinstance(expr.op, ast.Not)
-                    and field(expr.operand) in ("paid", "is_paid", "已缴费")
-                ):
-                    filtered = True
+                filtered |= _paid_skip(stmt.test, field)
+                continue
+            target = increment = None
             if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
-                target = stmt.targets[0]
+                target, value = stmt.targets[0], stmt.value
                 if isinstance(target, ast.Name):
-                    aliases[target.id] = field(stmt.value)
-                    continue
-                if not (isinstance(stmt.value, ast.BinOp) and isinstance(stmt.value.op, ast.Add)):
-                    continue
-                increment, prior = stmt.value.right, stmt.value.left
-                if not (
+                    if (
+                        isinstance(value, ast.BinOp)
+                        and isinstance(value.op, ast.Add)
+                        and isinstance(value.left, ast.Name)
+                        and value.left.id == target.id
+                    ):
+                        increment = value.right
+                    else:
+                        aliases[target.id] = field(value)
+                        continue
+                elif (
                     isinstance(target, ast.Subscript)
-                    and isinstance(prior, ast.Call)
-                    and isinstance(prior.func, ast.Attribute)
-                    and prior.func.attr == "get"
-                    and _name(prior.func.value) == _name(target.value)
-                    and prior.args
-                    and ast.dump(prior.args[0]) == ast.dump(target.slice)
+                    and isinstance(value, ast.BinOp)
+                    and isinstance(value.op, ast.Add)
+                    and isinstance(value.left, ast.Call)
+                    and isinstance(value.left.func, ast.Attribute)
+                    and value.left.func.attr == "get"
+                    and _name(value.left.func.value) == _name(target.value)
+                    and value.left.args
+                    and ast.dump(value.left.args[0]) == ast.dump(target.slice)
                 ):
+                    increment = value.right
+                else:
                     continue
             elif isinstance(stmt, ast.AugAssign) and isinstance(stmt.op, ast.Add):
                 target, increment = stmt.target, stmt.value
             else:
                 continue
-            if not isinstance(target, ast.Subscript) or _name(target.value) not in outputs:
+            owner = target.id if isinstance(target, ast.Name) else _name(target.value)
+            if owner not in outputs:
                 continue
-            key = field(target.slice) or aliases.get(_name(target.slice))
-            amount = field(increment) or aliases.get(_name(increment))
-            checks = {"分组字段": key in group, "累加金额": amount in ("amount", "fee", "金额")}
-            if re.search("缴费|付款|已付|支付", title):
-                checks["只计已付记录"] = filtered
-            return checks
+            found = (target, increment, aliases)
+            # A later continue cannot undo a value that was already added.
+            break
+        if not found:
+            continue
+        target, increment, seen = found
+        amount = field(increment) or seen.get(_name(increment))
+        checks = {}
+        if dimension:
+            key = None
+            if isinstance(target, ast.Subscript):
+                key = field(target.slice) or seen.get(_name(target.slice))
+            # One scalar total is not a per-dimension grouping.
+            checks["分组字段"] = key in group
+        else:
+            checks["单一合计"] = isinstance(target, ast.Name)
+        checks["累加金额"] = _mentions(amount, _MONEY_TOKENS)
+        if _PAID_REQUEST.search(title):
+            checks["只计已付记录"] = filtered
+        return checks
     return {}
 
 
@@ -452,84 +528,323 @@ def _sorted_projection(ret, title):
     return call.args[0], valid
 
 
+def _record_view(target):
+    """Rows carry named fields, or fixed slots from one tuple unpacking."""
+    if isinstance(target, ast.Name):
+        return target.id, {}
+    if isinstance(target, ast.Tuple) and target.elts and all(
+        isinstance(element, ast.Name) for element in target.elts
+    ):
+        return "", {element.id: index for index, element in enumerate(target.elts)}
+    return None
+
+
+def _row_field(node, row, slots):
+    """Resolve a record access to its field name, or to an unpacked slot."""
+    if isinstance(node, ast.Attribute) and _name(node.value) == row:
+        return node.attr
+    if isinstance(node, ast.Subscript) and _name(node.value) == row:
+        key = getattr(node.slice, "value", None)
+        if isinstance(key, int) and not isinstance(key, bool):
+            return next((name for name, index in slots.items() if index == key), None)
+        return key
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "get"
+        and _name(node.func.value) == row
+        and node.args
+    ):
+        return getattr(node.args[0], "value", "")
+    if isinstance(node, ast.Name) and node.id in slots:
+        return node.id
+    return None
+
+
+def _and_terms(expr):
+    """Split AND-ed predicates; other connectives stay one opaque condition."""
+    if isinstance(expr, ast.BoolOp) and isinstance(expr.op, ast.And):
+        for value in expr.values:
+            yield from _and_terms(value)
+    else:
+        yield expr
+
+
+def _filter_term(expr, row, slots, skip):
+    """Normalize one predicate to (field, op, value, bound); skipped guards invert."""
+    if isinstance(expr, ast.UnaryOp) and isinstance(expr.op, ast.Not):
+        return _filter_term(expr.operand, row, slots, not skip)
+    if isinstance(expr, ast.BoolOp) or not isinstance(expr, ast.Compare) or len(expr.ops) != 1:
+        key = _row_field(expr, row, slots)
+        return (key, None, not skip, expr) if key is not None else None
+    left, right, op = expr.left, expr.comparators[0], type(expr.ops[0])
+    key = _row_field(left, row, slots)
+    if key is None and _row_field(right, row, slots) is not None:
+        # `8 >= stock` states the same bound as `stock <= 8`.
+        key, left, right = _row_field(right, row, slots), right, left
+        op = REVERSE_COMPARISON.get(op)
+        if op is None:
+            return None
+    if key is None:
+        return None
+    if skip:
+        op = NEGATE_COMPARISON[op]
+    return key, op, getattr(right, "value", None), right
+
+
+def _comprehension_plan(query):
+    if not isinstance(query, ast.ListComp) or len(query.generators) != 1:
+        return None
+    generator = query.generators[0]
+    view = _record_view(generator.target) if generator.ifs else None
+    if view is None:
+        return None
+    row, slots = view
+    return (
+        generator.iter, row, slots, query.elt,
+        [(expr, False) for expr in generator.ifs], query.lineno,
+    )
+
+
+def _append_loop(loop, output):
+    """Match the collecting loop: raise guards, skip guards, then one append."""
+    view = _record_view(loop.target)
+    if view is None or loop.orelse:
+        return None
+    row, slots = view
+    conditions, element = [], None
+    for stmt in loop.body:
+        if element is not None:
+            # A guard below append does not constrain that append.
+            return None
+        if isinstance(stmt, ast.If) and not stmt.orelse and stmt.body:
+            if isinstance(stmt.body[0], ast.Raise):
+                continue
+            if len(stmt.body) == 1 and isinstance(stmt.body[0], ast.Continue):
+                conditions.append((stmt.test, True))
+                continue
+            kept = stmt.body[0]
+            call = kept.value if isinstance(kept, ast.Expr) else None
+            if (
+                len(stmt.body) == 1
+                and isinstance(call, ast.Call)
+                and isinstance(call.func, ast.Attribute)
+                and call.func.attr == "append"
+                and len(call.args) == 1
+                and ast.dump(call.func.value) == ast.dump(output)
+            ):
+                conditions.append((stmt.test, False))
+                element = call.args[0]
+                continue
+            return None
+        if (
+            isinstance(stmt, ast.Expr)
+            and isinstance(stmt.value, ast.Call)
+            and isinstance(stmt.value.func, ast.Attribute)
+            and stmt.value.func.attr == "append"
+            and len(stmt.value.args) == 1
+            and ast.dump(stmt.value.func.value) == ast.dump(output)
+        ):
+            element = stmt.value.args[0]
+            continue
+        return None
+    if element is None:
+        return None
+    return loop.iter, row, slots, element, conditions, loop.lineno
+
+
+def _projection_plan(fn, ret, query):
+    """One collecting projection: a comprehension or its equivalent append loop."""
+    plan = _comprehension_plan(query)
+    if plan is None and isinstance(query, ast.Name):
+        initial = next(
+            (
+                s.value
+                for s in fn.body
+                if isinstance(s, ast.Assign)
+                and s.lineno < ret.lineno
+                and len(s.targets) == 1
+                and isinstance(s.targets[0], ast.Name)
+                and s.targets[0].id == query.id
+            ),
+            None,
+        )
+        if isinstance(initial, ast.List) and not initial.elts:
+            for loop in (s for s in fn.body if isinstance(s, ast.For)):
+                plan = _append_loop(loop, query)
+                if plan:
+                    break
+    return plan
+
+
 def _filter_checks(fn, nodes, title):
-    """For a list projection, require predicates on the same input record."""
+    """For a list projection, require predicates on the same input record.
+
+    An appending loop is the same action as the equivalent comprehension,
+    so both spellings share the fact checks below.
+    """
+    inputs = {a.arg for a in fn.args.args}
     for ret in nodes:
         if not isinstance(ret, ast.Return):
             continue
         query, sorted_correctly = _sorted_projection(ret, title)
-        if not isinstance(query, ast.ListComp) or len(query.generators) != 1:
+        plan = _projection_plan(fn, ret, query)
+        if plan is None:
             continue
-        generator = query.generators[0]
-        if not generator.ifs or not isinstance(generator.target, ast.Name):
-            continue
-        row = generator.target.id
-
-        def field(node, row=row):
-            if isinstance(node, ast.Attribute) and _name(node.value) == row:
-                return node.attr
-            if isinstance(node, ast.Subscript) and _name(node.value) == row:
-                return getattr(node.slice, "value", "")
-            if (
-                isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Attribute)
-                and node.func.attr == "get"
-                and _name(node.func.value) == row
-                and node.args
-            ):
-                return getattr(node.args[0], "value", "")
-            return ""
-
-        def terms(expr):
-            if isinstance(expr, ast.BoolOp) and isinstance(expr.op, ast.And):
-                for value in expr.values:
-                    yield from terms(value)
-            elif isinstance(expr, ast.Compare) and len(expr.ops) == 1:
-                yield field(expr.left), expr.ops[0], getattr(expr.comparators[0], "value", None)
-
-        tests = [term for expr in generator.ifs for term in terms(expr)]
+        source, row, slots, element, conditions, _ = plan
+        tests = [
+            parsed
+            for expr, skip in conditions
+            for term in _and_terms(expr)
+            if (parsed := _filter_term(term, row, slots, skip))
+        ]
         facts = {"输入筛选": bool(tests)}
         if re.search("已付|已支付|支付成功", title):
             facts["支付状态"] = any(
                 key in ("payment_status", "status", "state")
-                and isinstance(op, ast.Eq)
+                and op is ast.Eq
                 and value in ("paid", "已支付", "已付款")
-                for key, op, value in tests
+                or op is None
+                and value
+                and _mentions(key, _PAID_FLAGS)
+                for key, op, value, _ in tests
             )
         if re.search("大于零|大于0|正数|> ?0", title):
             facts["正数金额"] = any(
-                key in ("amount", "price", "total") and isinstance(op, ast.Gt) and value == 0
-                for key, op, value in tests
+                key in ("amount", "price", "total") and op is ast.Gt and value == 0
+                for key, op, value, _ in tests
             )
-        if re.search("编号|ID", title, re.I):
-            facts["返回标识"] = field(query.elt) in ("id", "order_id", "number", "order_no")
+        quantity = set()
         if "库存" in title:
-            threshold = re.search(r"(低于|小于|高于|大于|不超过|不少于)\s*(\d+)", title)
-            ops = {
-                "低于": ast.Lt,
-                "小于": ast.Lt,
-                "高于": ast.Gt,
-                "大于": ast.Gt,
-                "不超过": ast.LtE,
-                "不少于": ast.GtE,
-            }
-            facts["库存阈值"] = bool(threshold) and any(
-                key in ("stock", "inventory", "quantity")
-                and isinstance(op, ops[threshold[1]])
-                and value == int(threshold[2])
-                for key, op, value in tests
+            threshold = _THRESHOLD.search(title)
+            wanted_op = _THRESHOLD_OPS.get(threshold[1]) if threshold else None
+            hits = False
+            for key, op, value, bound in tests:
+                # A truthy predicate carries op=None and must never match here.
+                if wanted_op is None or op is not wanted_op or not _mentions(key, _QTY_TOKENS):
+                    continue
+                quantity.add(key)
+                if threshold[2].isdigit():
+                    hits |= value == int(threshold[2])
+                else:
+                    # An unnumbered requested threshold must be this input argument.
+                    hits |= isinstance(bound, ast.Name) and bound.id in inputs
+            facts["库存阈值"] = bool(threshold) and hits
+        if re.search("编号|ID", title, re.I):
+            identifier = _row_field(element, row, slots)
+            facts["返回标识"] = _mentions(identifier, _ID_TOKENS) or (
+                bool(quantity) and bool(slots)
+                and identifier is not None and identifier not in quantity
             )
-        if re.search("排序|升序|降序|从少到多|从多到少|从大到小|从小到大", title):
+        if _ORIGINAL_ORDER.search(title):
+            facts["保留输入顺序"] = query is ret.value
+        elif re.search("排序|升序|降序|从少到多|从多到少|从大到小|从小到大", title):
             facts["结果排序"] = sorted_correctly
         # Don't equate an arbitrary predicate with unspecified business semantics.
-        if (
-            len(facts) == 1
-            or not isinstance(generator.iter, ast.Name)
-            or not any(a.arg == generator.iter.id for a in fn.args.args)
-        ):
+        if len(facts) == 1 or not isinstance(source, ast.Name) or source.id not in inputs:
             facts["具体过滤条件与输入来源"] = False
+        if not any(facts.values()):
+            continue
         return facts
     return {}
+
+
+def _bounds_walk(expr, row, slots, inputs, skip, found):
+    """Accumulate {reading: {end: (bound, strict)}} from one interval test."""
+    if isinstance(expr, ast.UnaryOp) and isinstance(expr.op, ast.Not):
+        _bounds_walk(expr.operand, row, slots, inputs, not skip, found)
+    elif isinstance(expr, ast.BoolOp):
+        # To return outliers either side may match. A skip guard is the inverse.
+        if not isinstance(expr.op, ast.And if skip else ast.Or):
+            return
+        for value in expr.values:
+            _bounds_walk(value, row, slots, inputs, skip, found)
+    elif isinstance(expr, ast.Compare) and len(expr.ops) == 2 and skip:
+        middle = expr.comparators[0]
+        _bounds_walk(
+            ast.Compare(expr.left, [expr.ops[0]], [middle]), row, slots, inputs, skip, found
+        )
+        _bounds_walk(
+            ast.Compare(middle, [expr.ops[1]], [expr.comparators[1]]),
+            row, slots, inputs, skip, found,
+        )
+    elif isinstance(expr, ast.Compare) and len(expr.ops) == 1:
+        left, right, op = expr.left, expr.comparators[0], type(expr.ops[0])
+        reading = _row_field(left, row, slots)
+        if reading is not None:
+            bound = right
+        else:
+            mirrored = _row_field(right, row, slots)
+            if mirrored is None or not (
+                (isinstance(left, ast.Name) and left.id in inputs)
+                or signed_number(left) is not None
+            ):
+                return
+            reading, bound = mirrored, left
+            op = REVERSE_COMPARISON.get(op)
+        if op is None or not (
+            (isinstance(bound, ast.Name) and bound.id in inputs)
+            or signed_number(bound) is not None
+        ):
+            return
+        if skip:
+            op = NEGATE_COMPARISON[op]
+        if op in (ast.Lt, ast.LtE):
+            found.setdefault(reading, {})["low"] = (bound, op is ast.Lt)
+        elif op in (ast.Gt, ast.GtE):
+            found.setdefault(reading, {})["high"] = (bound, op is ast.Gt)
+
+
+def _numbered(bound, text):
+    value = signed_number(bound)
+    return value is not None and value == float(text)
+
+
+def temperature_bounds(fn, nodes, title):
+    """Collecting out-of-range ids requires both ends of one requested interval."""
+    inputs = {a.arg for a in fn.args.args}
+    for ret in nodes:
+        if not isinstance(ret, ast.Return):
+            continue
+        query, _ = _sorted_projection(ret, title)
+        plan = _projection_plan(fn, ret, query)
+        if plan is None:
+            continue
+        source, row, slots, element, conditions, start = plan
+        found = {}
+        if len(conditions) == 1:
+            expr, skip = conditions[0]
+            _bounds_walk(expr, row, slots, inputs, skip, found)
+        complete = [
+            (reading, ends) for reading, ends in found.items() if {"low", "high"} <= set(ends)
+        ]
+        facts = {
+            "遍历输入样本": isinstance(source, ast.Name) and source.id in inputs,
+            "上下界同时检测": bool(complete),
+            "边界读数不误报": bool(complete)
+            and all(strict for _, ends in complete for _, strict in ends.values()),
+        }
+        identifier = _row_field(element, row, slots)
+        facts["返回异常标识"] = identifier is not None and (
+            not re.search(r"编号|标识|ID|传感器", title, re.I)
+            or not complete
+            or identifier != complete[0][0]
+        )
+        low = re.search(r"(?:低于|下限)\s*(-?\d+(?:\.\d+)?)", title)
+        high = re.search(r"(?:高于|上限|超过)\s*(-?\d+(?:\.\d+)?)", title)
+        if _ORIGINAL_ORDER.search(title):
+            facts["保留输入顺序"] = query is ret.value
+        if low or high:
+            facts["上下界数值"] = bool(complete) and (
+                (not low or _numbered(complete[0][1]["low"][0], low[1]))
+                and (not high or _numbered(complete[0][1]["high"][0], high[1]))
+            )
+        if re.search("校验|非法|抛出|报错|无效", title):
+            facts["非法输入拒绝"] = any(isinstance(n, ast.Raise) for n in nodes)
+        if not any(facts.values()):
+            continue
+        return start, ret.end_lineno, facts
+    return None
 
 
 def _interval_checks(fn, nodes, same_room):
@@ -1169,14 +1484,43 @@ def _api_checks(fn, decorator, path, method, title, methods, paths, subject):
         update = re.search("修改|更新", title)
         if not methods and method not in ({"put", "patch"} if update else {"post", "put"}):
             return None
+        scratch = {
+            _name(s.targets[0])
+            for s in fn.body
+            if isinstance(s, ast.Assign)
+            and len(s.targets) == 1
+            and isinstance(s.targets[0], ast.Name)
+            and (
+                isinstance(s.value, ast.Dict | ast.List | ast.Set)
+                or isinstance(s.value, ast.Call)
+                and _name(s.value.func) in {"dict", "list", "set"}
+            )
+        }
+
+        def persisted(target):
+            node = target
+            while isinstance(node, ast.Subscript | ast.Attribute):
+                node = node.value
+            return not (isinstance(node, ast.Name) and node.id in scratch)
+
         assignments = [
             t
             for n in nodes
             if isinstance(n, ast.Assign) and _uses_input(fn, nodes, [n.value])
             for t in n.targets
-            if isinstance(t, ast.Subscript | ast.Attribute)
+            if isinstance(t, ast.Subscript | ast.Attribute) and persisted(t)
         ]
-        checks["保存请求数据"] = bool(assignments) or _uses_input(fn, nodes, writes)
+        stores = [
+            c
+            for c in writes
+            if not (
+                isinstance(c.func, ast.Attribute)
+                and isinstance(c.func.value, ast.Name)
+                and c.func.value.id in scratch
+            )
+        ]
+        # A freshly built local container is scratch space, not a saved record.
+        checks["保存请求数据"] = bool(assignments) or _uses_input(fn, nodes, stores)
         if update and by_id:
             checks["按编号更新"] = keyed(assignments + writes)
         if update and "名称" in title:
@@ -1254,10 +1598,20 @@ def assess_python(
         and (re.search(r"解析|导入|清洗|读取", title) or _ISOLATION.search(title))
         and re.search(r"订单|记录|数据|CSV|字段|坏行|无效行|错误行", title, re.I)
     )
-    grouped_sum = not api and re.search("汇总|合计|求和", title) and "金额" in title
+    grouped_sum = not api and re.search("汇总|合计|求和", title) and re.search(
+        "金额|总额|总价|费用", title
+    )
     conversion = not api and temperature_formula(title)
     sequence = not api and sequence_task(title)
-    if not api and not (data or resource or filter_task or grouped_sum or conversion or sequence):
+    bounds = (
+        not api
+        and not conversion
+        and bool(_TEMPERATURE.search(title))
+        and bool(_BOUNDS_REQUEST.search(title))
+    )
+    if not api and not (
+        data or resource or filter_task or grouped_sum or conversion or sequence or bounds
+    ):
         return None
     if _PERFORMANCE.search(title):
         return [
@@ -1284,9 +1638,18 @@ def assess_python(
                     options.append(_result(locations, skill, facts))
                 continue
             nodes = list(_body(fn))
+            if bounds:
+                if proof := temperature_bounds(fn, nodes, title):
+                    start, last, facts = proof
+                    # One interval proof stays one anchor; split spans would
+                    # present the same facts as two separate hits.
+                    options.append(_calculation_evidence(file, start, last, skill, title, facts))
+                continue
             if grouped_sum:
                 if facts := _grouped_sum(fn, nodes, title):
-                    options.append(_result([(file, fn.lineno)], skill, facts))
+                    options.append(_calculation_evidence(
+                        file, fn.lineno, fn.end_lineno, skill, title, facts
+                    ))
                 continue
             if data:
                 if evidence := _data_check(file, fn, nodes, title):
@@ -1300,7 +1663,9 @@ def assess_python(
             if not api:
                 if filter_task:
                     if facts := _filter_checks(fn, nodes, title):
-                        options.append(_result([(file, fn.lineno)], skill, facts))
+                        options.append(_calculation_evidence(
+                            file, fn.lineno, fn.end_lineno, skill, title, facts
+                        ))
                     continue
                 if not writes or not fn.args.args:
                     continue
@@ -1389,3 +1754,195 @@ def assess_python(
             if e.evidence_type == "fastapi_dependency" or e.file_path in setup
         ]
     return max(options, key=lambda group: group[0].strength == "high", default=[])
+
+
+# A narrow, static description of a function for pending test cases. Never import
+# the project, resolve names, or evaluate user expressions. Unrecognized shapes
+# (extra mutations, decorators, arithmetic, unknown validation) have no template.
+def _known_raises(statements, labels):
+    allowed = {ast.dump(ast.parse(expression).body[0].value): label
+               for expression, label in labels.items()}
+    seen = {}
+    for stmt in statements:
+        if not (isinstance(stmt, ast.If) and not stmt.orelse and len(stmt.body) == 1
+                and isinstance(stmt.body[0], ast.Raise)):
+            return None
+        if stmt.body[0].cause is not None:
+            return None
+        raised = stmt.body[0].exc
+        if isinstance(raised, ast.Call):
+            if raised.keywords or any(not isinstance(a, ast.Constant) for a in raised.args):
+                return None
+            raised = raised.func
+        if not isinstance(raised, ast.Name) or raised.id not in {"TypeError", "ValueError"}:
+            return None
+        test = stmt.test
+        is_or = isinstance(test, ast.BoolOp) and isinstance(test.op, ast.Or)
+        parts = test.values if is_or else [test]
+        for part in parts:
+            label = allowed.get(ast.dump(part))
+            if not label:
+                return None
+            seen.setdefault(label, raised.id)
+    return seen
+
+
+def _tuple_filter_facts(fn, args, init, loop):
+    if len(args) not in (2, 3) or not isinstance(init, ast.List) or init.elts:
+        return None
+    view = _record_view(loop.target)
+    if not view or len(view[1]) != 2 or len(loop.target.elts) != 2:
+        return None
+    key, field = view[1]
+    if {key, field} & {*args, fn.body[-1].value.id}:
+        return None
+    rows, lower, *upper = args
+    checks = {
+        f"not isinstance({rows}, (list, tuple))": "container",
+        f"isinstance({lower}, bool)": "type",
+        f"not isinstance({lower}, int)": "type",
+        f"{lower} <= 0": "positive",
+    }
+    if upper:
+        high = upper[0]
+        checks.update({
+            f"type({a}) not in (int, float)": "type" for a in (lower, high)
+        })
+        checks[f"{lower} >= {high}"] = "range"
+        checks[f"not (math.isfinite({lower}) and math.isfinite({high}) and {lower} < {high})"] = (
+            "range"
+        )
+    outer = _known_raises(fn.body[:-3], checks)
+    inner = _known_raises(loop.body[:-1], {
+        f"not isinstance({key}, str)": "key_type",
+        f"not {key}.strip()": "empty_key",
+        f"isinstance({field}, bool)": "bool",
+        f"not isinstance({field}, int)": "numeric_type",
+        f"type({field}) not in (int, float)": "numeric_type",
+        f"not math.isfinite({field})": "finite",
+        f"{field} < 0": "negative",
+    })
+    if outer is None or inner is None:
+        return None
+    if any(isinstance(node, ast.Call) and node.keywords for node in ast.walk(loop)):
+        return None
+    plan = _append_loop(loop, fn.body[-1].value)
+    if not plan or not isinstance(plan[3], ast.Name) or plan[3].id != key:
+        return None
+    if len(plan[4]) != 1 or plan[4][0][1]:
+        return None
+    condition = plan[4][0][0]
+    if isinstance(condition, ast.BoolOp) and isinstance(condition.op, ast.Or):
+        parts = condition.values
+    else:
+        parts = [condition]
+    if len(parts) != len(args) - 1:
+        return None
+    ops = {ast.Lt: "<", ast.LtE: "<=", ast.Gt: ">", ast.GtE: ">="}
+    predicates = {}
+    for part in parts:
+        if not isinstance(part, ast.Compare) or len(part.ops) != 1 or type(part.ops[0]) not in ops:
+            return None
+        if not all(isinstance(x, ast.Name) for x in (part.left, part.comparators[0])):
+            return None
+        term = _filter_term(part, "", view[1], False)
+        if not term or term[0] != field or term[3].id not in args[1:]:
+            return None
+        predicates[term[3].id] = ops[term[1]]
+    if len(predicates) != len(parts):
+        return None
+    return {
+        "function": fn.name, "kind": "filter",
+        "operators": [predicates[a] for a in args[1:]],
+        "errors": outer | inner,
+    }
+
+
+def _sum_filter_facts(fn, args, init, loop):
+    if len(args) != 1 or len(fn.body) != 3 or not isinstance(loop.target, ast.Name):
+        return None
+    if not (isinstance(init, ast.Constant) and type(init.value) is int and init.value == 0):
+        return None
+    if len(loop.body) < 3:
+        return None
+    guard, assign, *checks, add = loop.body
+    if not (isinstance(guard, ast.If) and not guard.orelse and len(guard.body) == 1
+            and isinstance(guard.body[0], ast.Continue)
+            and isinstance(guard.test, ast.Compare) and len(guard.test.ops) == 1
+            and isinstance(guard.test.ops[0], ast.NotEq)
+            and isinstance(guard.test.comparators[0], ast.Constant)):
+        return None
+    if not (isinstance(assign, ast.Assign) and len(assign.targets) == 1
+            and isinstance(assign.targets[0], ast.Name) and isinstance(add, ast.AugAssign)
+            and isinstance(add.op, ast.Add) and isinstance(add.target, ast.Name)
+            and add.target.id == fn.body[-1].value.id and isinstance(add.value, ast.Name)
+            and add.value.id == assign.targets[0].id):
+        return None
+    row, value = loop.target.id, add.value.id
+    if len({args[0], row, value, add.target.id}) != 4:
+        return None
+    fields = []
+    for term in (guard.test.left, assign.value):
+        if not (isinstance(term, ast.Subscript) and isinstance(term.value, ast.Name)
+                and term.value.id == row and isinstance(term.slice, ast.Constant)
+                and isinstance(term.slice.value, str)
+                and re.fullmatch(r"[a-zA-Z_]\w{0,23}", term.slice.value)):
+            return None
+        fields.append(term.slice.value)
+    target = guard.test.comparators[0].value
+    if (fields[0] == fields[1] or not isinstance(target, str)
+            or not _mentions(fields[0], _PAID_STATUS | {"kind", "category", "type"})
+            or not re.fullmatch(r"[a-zA-Z]{1,12}", target)):
+        return None
+    errors = _known_raises(checks, {
+        f"type({value}) is not int": "numeric_type",
+        f"not isinstance({value}, int)": "numeric_type",
+        f"{value} < 0": "negative",
+    })
+    if errors is None:
+        return None
+    return {
+        "function": fn.name, "kind": "sum", "flag": fields[0],
+        "target": target, "field": fields[1], "errors": errors,
+    }
+
+
+def numeric_plan_facts(snippet):
+    """Recognise one direct tuple selection or a filtered dictionary total."""
+    if len(snippet) > 12000:
+        return None
+    try:
+        body = ast.parse(snippet).body
+    except (SyntaxError, ValueError, RecursionError):
+        return None
+    if not body or not isinstance(body[-1], ast.FunctionDef):
+        return None
+    if any(not isinstance(n, ast.Import) or ast.unparse(n) != "import math" for n in body[:-1]):
+        return None
+    fn = body[-1]
+    args = [a.arg for a in fn.args.args]
+    if (not args or len(fn.body) < 3 or fn.decorator_list or fn.args.kwonlyargs
+            or fn.args.posonlyargs or fn.args.kwarg or fn.args.vararg or fn.args.defaults
+            or len(set(args)) != len(args) or len(fn.name) > 36):
+        return None
+    init, loop, ret = fn.body[-3:]
+    if not (isinstance(init, ast.Assign) and len(init.targets) == 1
+            and isinstance(init.targets[0], ast.Name)
+            and isinstance(loop, ast.For) and not loop.orelse
+            and isinstance(loop.iter, ast.Name) and loop.iter.id == args[0]
+            and isinstance(ret, ast.Return) and isinstance(ret.value, ast.Name)
+            and ret.value.id == init.targets[0].id and ret.value.id not in args):
+        return None
+    reserved = {"isinstance", "type", "bool", "str", "int", "float", "math", "list",
+                "tuple", "TypeError", "ValueError"}
+    if fn.name in reserved or set(args) & reserved or any(
+        isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store) and n.id in reserved
+        for n in ast.walk(fn)
+    ):
+        return None
+    try:
+        if isinstance(loop.target, ast.Tuple):
+            return _tuple_filter_facts(fn, args, init.value, loop)
+        return _sum_filter_facts(fn, args, init.value, loop)
+    except RecursionError:
+        return None
