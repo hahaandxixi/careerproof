@@ -33,15 +33,18 @@ _PAID_VALUES = {"paid", "true", "yes", "success", "已支付", "已付款", "已
 _PAID_REQUEST = re.compile("缴费|付款|已付|支付")
 _MONEY_TOKENS = {"amount", "fee", "price", "cost", "charge", "cents", "money", "payment",
                  "金额", "费用", "货款", "款"}
-_QTY_TOKENS = {"stock", "inventory", "quantity", "qty", "count", "库存", "数量", "存量"}
+_STOCK_FIELDS = {"stock", "inventory", "库存", "存量", "存货"}
+_QUANTITY_FIELDS = {"quantity", "qty", "数量"}
 _ID_TOKENS = {"id", "sku", "code", "no", "number", "key", "sn", "uid", "编号", "标识"}
 _THRESHOLD_OPS = {
-    "低于": ast.Lt, "小于": ast.Lt, "高于": ast.Gt, "大于": ast.Gt,
+    "低于": ast.Lt, "小于": ast.Lt, "少于": ast.Lt, "高于": ast.Gt, "大于": ast.Gt,
+    "超过": ast.Gt, "超出": ast.Gt,
     "不超过": ast.LtE, "不高于": ast.LtE, "不大于": ast.LtE, "小于等于": ast.LtE,
     "不少于": ast.GtE, "不低于": ast.GtE, "不小于": ast.GtE, "大于等于": ast.GtE,
 }
 _THRESHOLD = re.compile(
-    r"(?<![不未非])(" + "|".join(_THRESHOLD_OPS) + r")\s*(\d+|阈值|门槛|给定|指定|传入|参数)"
+    r"(?<![不未非])(" + "|".join(_THRESHOLD_OPS) + r")\s*"
+    r"(\d+|阈值|门槛|上限|下限|给定|指定|传入|参数)"
 )
 _RUN_RECORDS = re.compile(
     r"(?:保存|提供|保留|留存|记录|提交|附上).{0,18}(?:输入输出记录|运行记录|测试结果|测试记录|异常处理记录)"
@@ -49,6 +52,12 @@ _RUN_RECORDS = re.compile(
 _ORIGINAL_ORDER = re.compile("原先?顺序|原序|保序|输入顺序")
 _TEMPERATURE = re.compile("温度|测温|读数|气温|室温")
 _BOUNDS_REQUEST = re.compile(r"上下界|上限|下限|超出|越界|超温|异常|范围|区间")
+_INVENTORY = re.compile(r"库存|存货")
+_INVENTORY_BOUNDS = re.compile(
+    r"上下限|上下界|越界|"
+    r"(?<![不未非])(?:低于|小于|少于|下限).{0,24}?(?<![不未非])(?:高于|大于|超过|上限)|"
+    r"(?<![不未非])(?:高于|大于|超过|上限).{0,24}?(?<![不未非])(?:低于|小于|少于|下限)"
+)
 
 
 def _mentions(name, words):
@@ -927,7 +936,7 @@ def _sorted_projection(ret, title):
     descending = bool(re.search("降序|从多到少|从大到小", title))
     key = keywords.get("key")
     valid = isinstance(reverse, ast.Constant) and reverse.value is descending
-    if "库存" in title:
+    if _INVENTORY.search(title):
         if not isinstance(key, ast.Lambda) or not key.args.args:
             return call.args[0], False
         item = key.args.args[0].arg
@@ -974,6 +983,16 @@ def _row_field(node, row, slots):
     if isinstance(node, ast.Name) and node.id in slots:
         return node.id
     return None
+
+
+def _stock_field(key, source, fn):
+    """A returned SKU also appears on order lines. Check the quantity's source."""
+    if _mentions(key, _STOCK_FIELDS):
+        return True
+    return _mentions(key, _QUANTITY_FIELDS) and (
+        _mentions(_name(source), _STOCK_FIELDS | {"products", "goods", "商品"})
+        or _mentions(fn.name, _STOCK_FIELDS)
+    )
 
 
 def _and_terms(expr):
@@ -1135,6 +1154,44 @@ def _filter_checks(fn, nodes, title):
         if plan is None:
             continue
         source, row, slots, element, conditions, _ = plan
+        inventory = _INVENTORY.search(title)
+        if inventory:
+            identifier = _row_field(element, row, slots)
+            returns_row = isinstance(element, ast.Name) and element.id == row
+            if not returns_row and identifier is None:
+                continue
+            if re.search("编号|ID|SKU", title, re.I):
+                output = {"返回标识": _mentions(identifier, _ID_TOKENS)}
+            else:
+                output = {"返回匹配商品": returns_row or _mentions(
+                    identifier, _ID_TOKENS | {"product", "name", "title", "商品", "名称"}
+                )}
+        if inventory and _INVENTORY_BOUNDS.search(title):
+            found = {}
+            if len(conditions) == 1:
+                expr, skip = conditions[0]
+                _bounds_walk(expr, row, slots, inputs, skip, found)
+            stock = [
+                ends for key, ends in found.items()
+                if _stock_field(key, source, fn)
+            ]
+            if not stock:
+                continue
+            pair = next((ends for ends in stock if {"low", "high"} <= ends.keys()), {})
+            facts = {
+                "遍历输入商品": isinstance(source, ast.Name) and source.id in inputs,
+                "库存上下界": bool(pair),
+                "严格边界比较": bool(pair) and all(strict for _, strict in pair.values()),
+                **output,
+            }
+            low = re.search(r"(?:低于|下限|少于|小于)\s*(-?\d+(?:\.\d+)?)", title)
+            high = re.search(r"(?:高于|上限|超过|大于)\s*(-?\d+(?:\.\d+)?)", title)
+            if low or high:
+                facts["上下界数值"] = bool(pair) and (
+                    (not low or _numbered(pair["low"][0], low[1]))
+                    and (not high or _numbered(pair["high"][0], high[1]))
+                )
+            return facts
         tests = [
             parsed
             for expr, skip in conditions
@@ -1157,28 +1214,27 @@ def _filter_checks(fn, nodes, title):
                 key in ("amount", "price", "total") and op is ast.Gt and value == 0
                 for key, op, value, _ in tests
             )
-        quantity = set()
-        if "库存" in title:
+        if inventory:
+            # Never reward an unrelated amount/status predicate or an order count.
+            quantity = {key for key, *_ in tests if _stock_field(key, source, fn)}
+            if not quantity and not any(_stock_field(slot, source, fn) for slot in slots):
+                continue
             threshold = _THRESHOLD.search(title)
             wanted_op = _THRESHOLD_OPS.get(threshold[1]) if threshold else None
             hits = False
             for key, op, value, bound in tests:
                 # A truthy predicate carries op=None and must never match here.
-                if wanted_op is None or op is not wanted_op or not _mentions(key, _QTY_TOKENS):
+                if wanted_op is None or op is not wanted_op or key not in quantity:
                     continue
-                quantity.add(key)
                 if threshold[2].isdigit():
                     hits |= value == int(threshold[2])
                 else:
                     # An unnumbered requested threshold must be this input argument.
                     hits |= isinstance(bound, ast.Name) and bound.id in inputs
             facts["库存阈值"] = bool(threshold) and hits
-        if re.search("编号|ID", title, re.I):
-            identifier = _row_field(element, row, slots)
-            facts["返回标识"] = _mentions(identifier, _ID_TOKENS) or (
-                bool(quantity) and bool(slots)
-                and identifier is not None and identifier not in quantity
-            )
+            facts.update(output)
+        elif re.search("编号|ID", title, re.I):
+            facts["返回标识"] = _mentions(_row_field(element, row, slots), _ID_TOKENS)
         if _ORIGINAL_ORDER.search(title):
             facts["保留输入顺序"] = query is ret.value
         elif re.search("排序|升序|降序|从少到多|从多到少|从大到小|从小到大", title):
@@ -2018,10 +2074,15 @@ def assess_python(
     if skill not in {"Python", "FastAPI"}:
         return None
     api = skill == "FastAPI"
-    filter_task = (
-        not api
-        and re.search("筛选|筛出|过滤", title)
-        and (re.search("库存|订单|已付|已支付", title))
+    filter_task = not api and (
+        (re.search("筛选|筛出|过滤", title) and re.search("订单|已付|已支付", title))
+        or (
+            _INVENTORY.search(title)
+            and (
+                _THRESHOLD.search(title)
+                or re.search(r"筛选|筛出|过滤|列出|找出|阈值|门槛|上限|下限|越界|上下界", title)
+            )
+        )
     )
     resource = next((tokens for query, tokens in _DOMAINS if re.search(query, title, re.I)), None)
     if api:

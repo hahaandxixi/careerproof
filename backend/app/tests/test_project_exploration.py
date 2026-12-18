@@ -220,6 +220,32 @@ async def test_real_rules_dedup_and_revoke(preview):
     assert (await preview.client.post(URL, json=body(1))).status_code == 404
 
 
+async def test_older_relevant_job_survives_unrelated_python_roles(preview):
+    db = preview.db
+    db.file(
+        1, "payments.py",
+        "def summarize(payments):\n"
+        "    totals = {}\n"
+        "    for store, amount in payments:\n"
+        "        totals[store] = totals.get(store, 0) + amount\n"
+        "    return totals\n",
+    )
+    # Different companies can publish the same requirement. They are distinct
+    # jobs, so deduplication cannot protect the top five from a false match.
+    for i in range(99):
+        text = ("使用 Python 核对库存，列出低于阈值的商品。", "为数量阈值添加异常测试。")[i % 2]
+        db.job(i, text=text, title="仓储开发实习生", skill="Python")
+        db.jobs[-1].company_name = f"仓储企业{i}"
+    db.job(99, title="订单数据分析实习生")
+    db.job(100, title="查询范围以外的订单岗位")
+
+    response = await preview.client.post(URL, json=body(1))
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data["scannedCount"] == data["candidateCount"] == 100
+    assert [row["jobTitle"] for row in data["recommendations"]] == ["订单数据分析实习生"]
+
+
 def test_equal_scores_favor_distinct_project_skills_not_repeated_labels():
     def partial(skill):
         return Row(skill=skill, verdict="partial")

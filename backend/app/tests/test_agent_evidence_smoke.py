@@ -18,7 +18,7 @@ def packet_path() -> Path:
     # Current-source offline regression input is separate from immutable live preflights.
     return (
         Path(__file__).parent
-        / "fixtures/current-20261219-csv/agent-offline-input.json"
+        / "fixtures/current-20261219-inventory/agent-offline-input.json"
     )
 
 
@@ -217,9 +217,34 @@ def test_csv_packet_only_updates_filter_dependency_without_changing_calls():
         smoke.check_agent_packet(prior)
     prior["version"] = "agent-offline-regression-20261219-csv-v1"
     source = "backend/app/tools/python_conditions.py"
-    digest = hashlib.sha256((smoke.ROOT / source).read_bytes()).hexdigest()
+    digest = _csv_packet()["sourceHashes"][source]
     assert prior["sourceHashes"][source] != digest
     prior["sourceHashes"][source] = digest
+    assert _csv_packet() == prior
+
+
+def _csv_packet():
+    path = packet_path().parents[1] / "current-20261219-csv" / packet_path().name
+    raw = path.read_bytes().replace(b"\r\n", b"\n")
+    assert hashlib.sha256(raw).hexdigest() == (
+        "e34430631156cb6d1197e911306b8b15cea6b38853540572fe5ddddff83f6c28"
+    )
+    return json.loads(raw)
+
+
+def test_inventory_packet_preserves_examples_and_call_limits():
+    prior = _csv_packet()
+    with pytest.raises(smoke.SmokeStopped, match="source changed"):
+        smoke.check_agent_packet(prior)
+    prior["version"] = "agent-offline-regression-20261219-inventory-v1"
+    for source in (
+        "backend/app/tools/python_conditions.py",
+        "backend/app/tools/requirement_conditions.py",
+        "backend/app/tools/test_evidence_conditions.py",
+    ):
+        digest = hashlib.sha256((smoke.ROOT / source).read_bytes()).hexdigest()
+        assert prior["sourceHashes"][source] != digest
+        prior["sourceHashes"][source] = digest
     assert packet() == prior
 
 

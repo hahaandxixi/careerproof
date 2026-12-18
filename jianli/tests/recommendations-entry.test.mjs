@@ -525,9 +525,35 @@ test("default recommendations entry selects the latest ready owned versions by d
   fake.requests[2].deferred.resolve({ summary: "", primaryDirection: null, materials: [{ kind: "project", id: "p1v1", title: "项目一", versionNumber: 1, contentHash: "h3" }], recommendations: [] });
   tree = await harness.settle();
   assert.ok(textOf(tree).includes("先用项目看看方向"));
+  assert.ok(!textOf(tree).includes("最多推荐 5 个"));
   assert.ok(walk(tree).some(node => node.type === module.MatchedJobs));
   harness.cleanup();
   assert.equal(fake.requests[2].options.signal.aborted, true);
+});
+
+test("project preview shows the scope at the search or result cap, without claiming a global ranking", async () => {
+  for (const [scannedCount, listed, expected] of [[100, 1, true], [20, 5, true], [20, 2, false]]) {
+    const { module, fake, ReactHooks } = loadEntryModule();
+    Object.assign(fake.api, {
+      listResumes: async () => [],
+      listProjects: async () => [
+        { id: "p", name: "订单", versions: [{ id: "pv", versionNumber: 1, status: "completed", createdAt: "2026-10-01T08:00:00Z" }] },
+      ],
+    });
+    const harness = createEntryHarness(ReactHooks, module.RecommendationsEntry, {
+      explicitSelection: true, initialProjectVersionIds: ["pv"],
+    });
+    harness.draw();
+    await harness.settle();
+    assert.equal(fake.requests[0].endpoint, "/project-job-previews");
+    fake.requests[0].deferred.resolve({
+      materials: [{ kind: "project", id: "pv", title: "订单" }], scannedCount,
+      recommendations: Array.from({ length: listed }, (_, index) => ({ jobId: String(index) })),
+    });
+    const text = textOf(await harness.settle());
+    assert.equal(text.includes(`最近的 ${scannedCount} 个可见岗位，最多推荐 5 个`), expected);
+    harness.cleanup();
+  }
 });
 
 test("explicit selections stay exact, missing versions are reported without fallback, and errors/empty are handled", async () => {

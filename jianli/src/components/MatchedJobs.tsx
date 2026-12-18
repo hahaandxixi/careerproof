@@ -14,8 +14,17 @@ import MatchMaterialSelect, { type MaterialSelection } from "./MatchMaterialSele
 import styles from "./MatchedJobs.module.css";
 
 type Results = JobRecommendationResult & {
+  scannedCount?: number;
   skippedProjects?: { projectVersionId: string; reason: string }[];
 };
+
+function projectPreviewNote(result: Results) {
+  const count = result.scannedCount;
+  if (count && (count >= 100 || result.recommendations.length === 5)) {
+    return `这次只看最近的 ${count} 个可见岗位，最多推荐 5 个。选好岗位后，再用简历核对要求。`;
+  }
+  return "先用项目看看方向。选好岗位后，再用简历核对具体要求。";
+}
 
 const EMPTY_PROJECT_IDS: string[] = [];
 const UNAVAILABLE_SELECTION = "链接中的部分材料版本不可用或不属于当前账号，已移除不可用版本；请确认下方选择。";
@@ -132,7 +141,7 @@ function UploadMatches({ resume = "", projects = EMPTY_PROJECT_IDS, compact = fa
     : compact ? <MatchedJobs result={result} compact />
     : <>
       <p className={styles.note}>{result.materials.map(item => displayMaterialTitle(item.title, item.id)).join("、")} · 本次匹配不会投递材料</p>
-      {!resume && <p className={styles.note}>先用项目看看方向。选好岗位后，再用简历核对具体要求。</p>}
+      {!resume && <p className={styles.note}>{projectPreviewNote(result)}</p>}
       <MatchedJobs result={result} />
     </>;
   if (compact) return contents;
@@ -327,7 +336,7 @@ export function RecommendationsEntry({ explicitSelection = false, initialResumeV
                     {result.materials.map(item => displayMaterialTitle(item.title, item.id)).filter(Boolean).join("、")}
                     {result.materials.length ? " · " : ""}本次匹配不会投递材料
                   </p>
-                  {!selection?.resumeVersionId && <p className={styles.note}>先用项目看看方向。选好岗位后，再用简历核对具体要求。</p>}
+                  {!selection?.resumeVersionId && <p className={styles.note}>{projectPreviewNote(result)}</p>}
                   <MatchedJobs key={selectionKey} result={result} workbenchOrigin={workbenchOrigin} jobsContext={jobsContext} />
                 </>}
         </>;
