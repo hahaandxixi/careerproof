@@ -258,7 +258,7 @@ test("a first resume uploaded from a job returns automatically once this upload 
     refresh.props.onClick();
     tree = await h.settle();
     assert.deepEqual(h.navigation, [
-      "/jobs/job-backend?resumeVersionId=new-resume-v&projectVersionId=pv-1&projectVersionId=pv-2",
+      "/jobs/job-backend?resumeVersionId=new-resume-v&projectVersionId=pv-1&projectVersionId=pv-2#job-match",
     ]);
 
     refresh.props.onClick();
