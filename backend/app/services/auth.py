@@ -45,9 +45,12 @@ class RegistrationLimit:
     Each app instance gets its own window so tests and restarts start clean.
     """
 
-    __slots__ = ("_limit", "_max_sources", "_window", "_windows")
+    __slots__ = ("_action", "_limit", "_max_sources", "_window", "_windows")
 
-    def __init__(self, limit: int, window_seconds: int, *, max_sources: int = 4096) -> None:
+    def __init__(
+        self, limit: int, window_seconds: int, *, max_sources: int = 4096, action: str = "注册",
+    ) -> None:
+        self._action = action
         self._limit = max(1, limit)
         self._window = max(1, window_seconds)
         self._max_sources = max(1, max_sources)
@@ -68,7 +71,7 @@ class RegistrationLimit:
         if attempts >= self._limit:
             retry = max(1, started + self._window - current)
             raise AppError(
-                f"注册请求过于频繁，请在{retry}秒后重试",
+                f"{self._action}请求过于频繁，请在{retry}秒后重试",
                 code=4293,
                 status_code=429,
                 headers={"Retry-After": str(retry)},

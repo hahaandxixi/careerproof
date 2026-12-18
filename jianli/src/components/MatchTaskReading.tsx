@@ -78,9 +78,11 @@ export default function MatchTaskReading({ task }: { task: MatchTask }) {
     && materials.some(m => m.kind === "project" && m.id === s.projectVersionId));
   const location = finding?.source ?? firstRuleSource;
   const stages = buildTaskStages(task);
-  const title = finished ? "匹配报告已生成" : task.status === "failed" ? "匹配分析未完成" : task.status === "cancelled" ? "匹配分析已取消" : "正在分析岗位匹配";
+  const failedExplanation = task.status === "failed" && task.explanationSourceReportId;
+  const title = failedExplanation ? "AI 解读未完成" : finished ? "匹配报告已生成" : task.status === "failed" ? "匹配分析未完成" : task.status === "cancelled" ? "匹配分析已取消" : "正在分析岗位匹配";
   let message: string;
-  if (stopped) message = task.status === "failed" ? "分析已中断，可以用相同版本重试。" : "本次任务已取消。";
+  if (failedExplanation) message = "可返回原报告查看结果，或重新确认发送范围后再试。";
+  else if (stopped) message = task.status === "failed" ? "分析已中断，可以用相同版本重试。" : "本次任务已取消。";
   else if (finding) message = finding.text.match(/^[^。！？\n]+[。！？]?/u)?.[0] || finding.text;
   else if (finished && !saved) message = loadError ? "本次报告暂时无法读取。" : "正在读取已保存报告中的核对结果。";
   else if (finished && !finding) message = "岗位要求已核对，完整报告保留了本次材料与判断依据。";

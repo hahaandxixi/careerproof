@@ -6,6 +6,7 @@ import * as upload from "../src/lib/portfolio-upload.ts";
 import * as material from "../src/lib/material-upload.ts";
 import * as demoPresentation from "../src/lib/demo-display-identity.js";
 import * as jobReturn from "../src/lib/job-return.js";
+import * as matchingFunnel from "../src/lib/matching-funnel.ts";
 
 const require = createRequire(import.meta.url);
 const runtime = require("react/jsx-runtime");
@@ -34,6 +35,7 @@ function workspace(client = {}) {
     "react/jsx-runtime": runtime, "next/link": { default: () => null, __esModule: true },
     "next/navigation": { useSearchParams: () => new URLSearchParams() },
     "@/lib/job-return": jobReturn, "@/lib/job-return.js": jobReturn,
+    "@/lib/matching-funnel": matchingFunnel,
     "@/components/AuthProvider": { useAuth: () => ({}) }, "@/components/AccessGate": { ErrorNotice: () => null },
     "@/lib/portfolio-upload": upload, "@/lib/material-upload": material,
     "@/lib/demo-display-identity.js": demoPresentation,

@@ -222,7 +222,7 @@ def _example_rows(title):
     return rows
 
 
-def _subject_matches(title, name):
+def _subject_matches(title, name, file=None):
     explicit = re.search(
         r"(?:函数|测试|验证|针对|为(?=\s+[a-zA-Z_]\w*\s*编写))\s*"
         r"[\x60“'\"]?([a-zA-Z_][a-zA-Z0-9_.]*)", title
@@ -231,11 +231,29 @@ def _subject_matches(title, name):
         target = explicit[1]
         if not target.endswith(("Error", "Exception")):
             return name == target or name.endswith("." + target)
+    if file and re.search("库存|存货|数量阈值", title):
+        # Use the called symbol's module, never the test filename or a comment.
+        tree = _parsed_python(file.content)
+        for stmt in tree.body if tree else ():
+            if isinstance(stmt, ast.ImportFrom) and stmt.module:
+                for alias in stmt.names:
+                    if (alias.asname or alias.name) == name:
+                        name = f"{stmt.module}.{alias.name}"
+                        break
+        # An inventory module can also contain unrelated helpers such as pricing.
+        if "阈值" in title and not re.search(
+            r"threshold|limit|stock|inventory|qty|quantity|库存|存货|数量|阈值",
+            name.rsplit(".", 1)[-1],
+            re.I,
+        ):
+            return False
     subjects = (
         (r"运费|包邮|邮费", r"ship|freight|postage|delivery|运费|邮费"),
         (r"折扣|优惠", r"discount|coupon|rebate|折扣|优惠"),
         (r"税额|税率", r"tax|税"),
         (r"解析", r"parse|decode|read|split|解析"),
+        (r"库存|存货", r"stock|inventory|库存|存货"),
+        (r"数量阈值", r"stock|inventory|qty|quantity|库存|数量"),
     )
     return name and all(
         not re.search(term, title) or re.search(pattern, name, re.I) for term, pattern in subjects
@@ -653,9 +671,9 @@ def _message_asserted(fn, i, row, text):
     )
 
 
-def _unit_tests(title, files):
+def _unit_tests(title, files, *, receipt=False):
     exceptions = set(re.findall(r"[A-Z][a-zA-Z0-9_]*(?:Error|Exception)", title))
-    raises = bool(exceptions or re.search("抛出|引发|报错", title))
+    raises = bool(exceptions or re.search("抛出|引发|报错|异常(?:场景)?测试", title))
     paired = _example_rows(title) if not raises else set()
     message = _MESSAGE.search(title) if raises else None
     required = paired or _unit_requirements(_MESSAGE.sub("", title) if message else title)
@@ -696,7 +714,7 @@ def _unit_tests(title, files):
             local = definitions.get(name)
             inputs = _inputs(call, local, row)
             key = file.path, name, error
-            if not _subject_matches(title, name):
+            if not _subject_matches(title, name, file):
                 # A local comparison against a requested boundary establishes a
                 # partial input match, never the business meaning of the result.
                 if paired or not (
@@ -781,6 +799,14 @@ def _unit_tests(title, files):
         reason += "已找到边界比较，计算对象仍需核对。"
     if len(exceptions) > 1:
         reason += "多种异常与各自的输入条件仍需核对。"
+    logs = []
+    if receipt:
+        records = _log_index(files)
+        wanted = {(f.path.replace("\\", "/"), fn.name) for f, _, fn, _ in hits.values()}
+        logs = [records[key] for key in sorted(wanted) if records.get(key)]
+        if len(logs) < len(wanted):
+            strength = "medium"
+            reason += "尚未确认对应用例的通过记录。"
     reason += "未执行测试。"
     evidence = []
     for file, start, fn, fixture in dict.fromkeys(hits.values()):
@@ -799,6 +825,11 @@ def _unit_tests(title, files):
                     reason,
                 )
             )
+    for log, line in logs:
+        evidence.append(anchor(
+            log, "pytest", "pytest_output", line, line, strength,
+            "材料中存在对应用例的通过记录，未执行测试。",
+        ))
     return evidence
 
 
@@ -1017,10 +1048,9 @@ def assess_tests(
         and _example_rows(title)
     ):
         return _unit_tests(title, files)
-    if not (
-        domains or receipt or re.search(r"接口测试|API\s*测试|HTTP|状态码|接口正常", title, re.I)
-    ):
-        return _unit_tests(title, files)
+    api_task = domains or re.search(r"接口测试|API\s*测试|HTTP|状态码|接口正常", title, re.I)
+    if not api_task and (not receipt or re.search("单元测试|异常(?:场景)?测试|边界值?测试", title)):
+        return _unit_tests(title, files, receipt=receipt)
 
     required = _required(title)
     records = _log_index(files) if receipt else {}

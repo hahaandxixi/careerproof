@@ -19,7 +19,7 @@ import { invalidNarrativeCitations, readableCitationText } from "@/lib/report-ci
  *   stay with the surrounding page so the chart never carries repeated headers or inner scrolling. */
 export type SkillRadarVariant = "full" | "overview";
 
-export default function SkillRadar({ dimensions, items = [], initialRequirementId = "", selectedRequirementId, synthetic = false, sampleScale, materials = [], aiFallbackUsed = false, onRequirementChange, evidenceExpanded, onEvidenceExpandedChange, compact = false, variant }: {
+export default function SkillRadar({ dimensions, items = [], initialRequirementId = "", selectedRequirementId, synthetic = false, sampleScale, materials = [], aiFallbackUsed = false, onRequirementChange, evidenceExpanded, onEvidenceExpandedChange, compact = false, variant, labels: statusLabels = RADAR_STATUS }: {
   dimensions: ApplicationView["dimensions"]; items?: ReportItem[]; initialRequirementId?: string; selectedRequirementId?: string; synthetic?: boolean; materials?: readonly SourceMaterial[]; aiFallbackUsed?: boolean;
   onRequirementChange?: (id: string) => void;
   evidenceExpanded?: boolean;
@@ -27,6 +27,7 @@ export default function SkillRadar({ dimensions, items = [], initialRequirementI
   onEvidenceExpandedChange?: (open: boolean) => void;
   compact?: boolean;
   variant?: SkillRadarVariant;
+  labels?: typeof RADAR_STATUS;
 }) {
   const mode: SkillRadarVariant = variant ?? (compact ? "overview" : "full");
   // Read a controlled selection immediately so the filter, axis and evidence change together.
@@ -61,7 +62,7 @@ export default function SkillRadar({ dimensions, items = [], initialRequirementI
     }));
   const status = (d: typeof dimension) => {
     const review = reviewItems.get(d.requirementId);
-    return review ? workspaceStatusLabel(review) : RADAR_STATUS[d.verdict] ?? "暂不可评";
+    return review ? workspaceStatusLabel(review) : statusLabels[d.verdict] ?? "暂不可评";
   };
 
   const chart = dimensions.length >= 3 && dimensions.length <= 8 ? <svg className={mode === "overview" ? "radar-chart-svg mx-auto w-full" : "mx-auto mt-2 w-full max-w-[520px]"} viewBox="-62 -2 524 404" role="group" aria-label={`${scale.label}，点选轴标签查看证据`}>
@@ -98,10 +99,10 @@ export default function SkillRadar({ dimensions, items = [], initialRequirementI
       <span className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-600">{dimensions.length} 项岗位要求</span>
     </div>
     <div className="mt-4 flex flex-wrap gap-x-5 gap-y-2 text-sm text-slate-600" aria-label="雷达图例">
-      <span className="inline-flex items-center gap-2"><span aria-hidden="true" className="radar-legend-dot h-2.5 w-2.5 rounded-full" data-verdict="supported" />{RADAR_STATUS.supported}</span>
-      <span className="inline-flex items-center gap-2"><span aria-hidden="true" className="radar-legend-dot h-2.5 w-2.5 rounded-full" data-verdict="claimed_only" />{RADAR_STATUS.claimed_only}</span>
-      <span className="inline-flex items-center gap-2"><span aria-hidden="true" className="radar-legend-dot h-2.5 w-2.5 rounded-full" data-verdict="gap" />{RADAR_STATUS.gap}</span>
-      <span>— {RADAR_STATUS.unsupported}</span>
+      <span className="inline-flex items-center gap-2"><span aria-hidden="true" className="radar-legend-dot h-2.5 w-2.5 rounded-full" data-verdict="supported" />{statusLabels.supported}</span>
+      <span className="inline-flex items-center gap-2"><span aria-hidden="true" className="radar-legend-dot h-2.5 w-2.5 rounded-full" data-verdict="claimed_only" />{statusLabels.claimed_only}</span>
+      <span className="inline-flex items-center gap-2"><span aria-hidden="true" className="radar-legend-dot h-2.5 w-2.5 rounded-full" data-verdict="gap" />{statusLabels.gap}</span>
+      <span>— {statusLabels.unsupported}</span>
     </div>
     <p className="mt-3 text-sm font-medium text-slate-700">{scale.label}</p>
     <details className="text-sm leading-6 text-slate-600"><summary className="w-fit cursor-pointer py-2 text-brand-hover">计量详情</summary><p>{supportScaleNote(scale)}</p></details>

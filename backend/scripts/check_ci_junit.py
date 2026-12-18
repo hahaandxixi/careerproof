@@ -40,6 +40,14 @@ STRICT_MODULES = (
     "test_login_limit_migration",
     "test_paginated_lists_postgres",
     "test_material_admission_postgres",
+    "test_ai_budget_admin",
+    "test_ai_budget_fault_recovery",
+    "test_product_history_filters_postgres",
+    "test_project_upload_concurrency_postgres",
+    "test_recruitment_postgres",
+    "test_retrieval_filtered_recall",
+    "test_roster_page",
+    "test_submission_revision_postgres",
 )
 HARD_STOP_MODULE = "test_attempt_hard_stop"
 HARD_STOP_FUNCTION = "test_real_child_hard_stop_then_database_only_recovery"

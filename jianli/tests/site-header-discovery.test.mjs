@@ -9,6 +9,18 @@ const React = require("react");
 const { renderToStaticMarkup } = require("react-dom/server");
 const { transform } = require("sucrase");
 const source = readFileSync(new URL("../src/components/SiteHeader.tsx", import.meta.url), "utf8");
+function loadLib(file, dependencies = {}) {
+  const libSource = readFileSync(new URL(`../src/lib/${file}`, import.meta.url), "utf8");
+  const { code } = transform(libSource, { transforms: ["typescript", "imports"], production: true });
+  const mod = { exports: {} };
+  new Function("require", "module", "exports", code)(id => {
+    assert.ok(id in dependencies, `unexpected dependency: ${id}`);
+    return dependencies[id];
+  }, mod, mod.exports);
+  return mod.exports;
+}
+const notifications = loadLib("notification-session.ts");
+const siteNavigation = loadLib("site-navigation.ts", { "./notification-session": notifications });
 
 function render(role, status = role ? "authenticated" : "anonymous", pathname = "/jobs") {
   const Link = ({ children, ...props }) => React.createElement("a", props, children);
@@ -34,6 +46,7 @@ function render(role, status = role ? "authenticated" : "anonymous", pathname = 
     "./SiteHeader.module.css": { __esModule: true, default: { toggle: "site-nav-toggle", location: "site-nav-location" } },
     "@/lib/api/client": { errorMessage: String },
     "@/lib/demo-display-identity.js": demoDisplay,
+    "@/lib/site-navigation": siteNavigation,
   };
   const mod = { exports: {} };
   new Function("require", "module", "exports", transform(source, { transforms: ["typescript", "jsx", "imports"], jsxRuntime: "automatic", production: true }).code)(id => {
@@ -62,17 +75,26 @@ test("public header keeps job discovery and the authentication entry points", ()
   assert.ok(render(null, "error").includes("连接异常 · 重试"));
 });
 
-test("applicant primary navigation keeps the four workflows and the example link in the capsule", () => {
+test("applicant primary navigation keeps the four compact workflows and overflow keeps secondary pages", () => {
   const html = render("student", "authenticated", "/reports/saved-report");
   assert.deepEqual(links(html, "主导航"), [
     ["/applications", "工作台"],
+    ["/portfolio", "我的材料"],
+    ["/recommendations", "推荐岗位"],
+    ["/applications?tab=tracking", "投递记录"],
+  ]);
+  assert.deepEqual(links(html, "更多页面"), [
     ["/jobs", "岗位发现"],
     ["/skills", "技能全景"],
     ["/interview", "模拟面试"],
+    ["/reports", "我的报告"],
+    ["/growth", "材料完善记录"],
+    ["/interview?practiceStatus=completed", "练习记录"],
   ]);
-  assert.deepEqual(links(html, "更多页面"), [["/demo/enterprise-scenario", "企业对照示例"]]);
-  assert.match(navigation(html, "主导航"), /href="\/applications" aria-current="page">工作台<\/a>/);
+  assert.doesNotMatch(navigation(html, "主导航"), /aria-current="page"/);
+  assert.match(navigation(html, "更多页面"), /href="\/reports" aria-current="page">我的报告<\/a>/);
   assert.doesNotMatch(html, /href="\/jobs\/mine"|href="\/jobs\/new"/);
+  assert.doesNotMatch(html, /\/demo\/enterprise-scenario|企业对照示例/);
   assert.doesNotMatch(html, /class="site-nav-location"/);
 });
 
@@ -85,7 +107,13 @@ test("enterprise has all three destinations in primary navigation and admin keep
   ]);
   assert.doesNotMatch(enterprise, /site-nav-toggle|href="\/(?:portfolio|reports|demo\/enterprise-scenario)"/);
   const admin = render("admin");
-  assert.deepEqual(links(admin, "主导航"), [["/reports", "岗位报告"], ["/jobs/mine", "企业对照"], ["/jobs", "岗位发现"], ["/jobs/new", "发布岗位"]]);
+  assert.deepEqual(links(admin, "主导航"), [
+    ["/reports", "岗位报告"],
+    ["/admin/matching", "求职转化"],
+    ["/jobs/mine", "企业对照"],
+    ["/jobs", "岗位发现"],
+    ["/jobs/new", "发布岗位"],
+  ]);
   assert.match(admin, /title="林晓">林晓<\/span>/);
   assert.doesNotMatch(admin, /合成演示/);
   assert.equal(navigation(admin, "更多页面"), "", "管理员没有账户胶囊，次级页面并入主导航");
@@ -93,10 +121,10 @@ test("enterprise has all three destinations in primary navigation and admin keep
 
 test("primary navigation marks one destination for both indexes and their related pages", () => {
   for (const [role, path, expected] of [
-    ["student", "/materials/project/version", "/applications"],
-    ["student", "/portfolio", "/applications"],
-    ["student", "/recommendations", "/applications"],
-    ["student", "/reports/one", "/applications"],
+    ["student", "/materials/project/version", "/portfolio"],
+    ["student", "/portfolio", "/portfolio"],
+    ["student", "/recommendations", "/recommendations"],
+    ["student", "/reports/one", "/reports"],
     ["student", "/skills", "/skills"],
     ["student", "/interview", "/interview"],
     ["student", "/interview/session-1", "/interview"],
@@ -105,18 +133,27 @@ test("primary navigation marks one destination for both indexes and their relate
     ["enterprise", "/jobs/one/applications", "/jobs/mine"],
     ["enterprise", "/jobs/one/edit", "/jobs/mine"],
     ["enterprise", "/jobs/new", "/jobs/new"],
+    ["admin", "/admin/matching", "/admin/matching"],
   ]) {
     const html = render(role, "authenticated", path);
-    const current = Array.from(navigation(html, "主导航").matchAll(/href="([^"]+)" aria-current="page"/g), match => match[1]);
+    const current = Array.from(html.matchAll(/href="([^"]+)" aria-current="page"/g), match => match[1]);
     assert.deepEqual(current, [expected], path);
     assert.equal((html.match(/aria-current="page"/g) || []).length, 1, path);
   }
 });
 
-test("the applicant capsule keeps the example link and the header renders one menu", () => {
+test("the applicant capsule drops the example link and the header renders one menu", () => {
   const html = render("student", "authenticated", "/demo/enterprise-scenario");
   assert.doesNotMatch(html, /site-nav-toggle|id="site-more-navigation"|aria-expanded=/);
-  assert.equal((html.match(/aria-current="page"/g) || []).length, 1);
-  assert.deepEqual(links(html, "更多页面"), [["/demo/enterprise-scenario", "企业对照示例"]]);
-  assert.equal(navigation(html, "更多页面").match(/aria-current="page">([^<]+)/)?.[1], "企业对照示例");
+  assert.doesNotMatch(html, /\/demo\/enterprise-scenario|企业对照示例/);
+  assert.equal((html.match(/aria-current="page"/g) || []).length, 0);
+  assert.deepEqual(links(html, "更多页面"), [
+    ["/jobs", "岗位发现"],
+    ["/skills", "技能全景"],
+    ["/interview", "模拟面试"],
+    ["/reports", "我的报告"],
+    ["/growth", "材料完善记录"],
+    ["/interview?practiceStatus=completed", "练习记录"],
+  ]);
+  assert.doesNotMatch(navigation(html, "更多页面"), /aria-current="page"/);
 });

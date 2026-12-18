@@ -1,6 +1,6 @@
 import type { ApplicationView } from "./api/client.ts";
 import { heatmapCellClass } from "./heatmap-cell.js";
-import { VERDICT_LABELS } from "./verdict-display.js";
+import { REVIEW_VERDICT_LABELS as VERDICT_LABELS } from "./verdict-display.js";
 export const DEMO_REQUIREMENTS = [
   { id: "demo-python", title: "Python 数据处理", skill: "Python" },
   { id: "demo-sql", title: "SQL 聚合查询", skill: "SQL" },

@@ -63,6 +63,50 @@ def paid_total(orders):
     return totals
 """
 
+PAID_SUM_KEYED_DEFAULTDICT = """\
+from collections import defaultdict
+
+def paid_total(orders):
+    totals = defaultdict(int)
+    for order in orders:
+        if not order["is_paid"]:
+            continue
+        totals[order["store"]] += order["amount"]
+    return totals
+"""
+
+PAID_SUM_KEYED_COUNTER = """\
+from collections import Counter
+
+def paid_total(orders):
+    totals = Counter()
+    for order in orders:
+        if not order["is_paid"]:
+            continue
+        totals[order["store"]] += order["amount"]
+    return totals
+"""
+
+POSITIVE_PAID_SUM = """\
+def paid_total(orders):
+    total = 0
+    for order in orders:
+        if order["status"] == "paid":
+            total += order["amount_cents"]
+    return total
+"""
+
+ALIAS_PAID_SUM = """\
+def paid_total(orders):
+    total = 0
+    for order in orders:
+        status = order["status"]
+        if status != "paid":
+            continue
+        total += order["amount_cents"]
+    return total
+"""
+
 GREETING = """\
 def greet(name):
     return "hello " + name
@@ -147,9 +191,51 @@ def test_single_paid_total_is_supported_and_never_grouped():
 
 
 def test_grouped_dimension_requires_keyed_accumulator():
-    assert [m.strength for m in evidence_for(DIM_TITLE, PAID_SUM_KEYED)] == ["high"]
+    # A plain {} bucket with += fails on the first paid row (KeyError).
+    assert evidence_for(DIM_TITLE, PAID_SUM_KEYED) == []
+    assert [m.strength for m in evidence_for(DIM_TITLE, PAID_SUM_KEYED_DEFAULTDICT)] == ["high"]
+    assert [m.strength for m in evidence_for(DIM_TITLE, PAID_SUM_KEYED_COUNTER)] == ["high"]
     # A keyed bucket is not one single total either.
-    assert [m.strength for m in evidence_for(SUM_TITLE, PAID_SUM_KEYED)] == ["medium"]
+    assert [m.strength for m in evidence_for(SUM_TITLE, PAID_SUM_KEYED_DEFAULTDICT)] == ["medium"]
+
+
+def test_paid_positive_guard_and_continue_are_equivalent():
+    for source in (PAID_SUM, POSITIVE_PAID_SUM, ALIAS_PAID_SUM):
+        matches = evidence_for(SUM_TITLE, source)
+        assert [m.strength for m in matches] == ["high"]
+        assert "只计已付记录" in matches[0].explanation
+        assert verdict_of(SUM_TITLE, source).verdict == "supported"
+    wrong_positive = (
+        "def paid_total(orders):\n"
+        "    total = 0\n"
+        "    for order in orders:\n"
+        '        if order["status"] != "paid":\n'
+        '            total += order["amount_cents"]\n'
+        "    return total\n"
+    )
+    assert verdict_of(SUM_TITLE, wrong_positive).verdict != "supported"
+
+
+def test_deterministic_finalizer_keeps_sum_but_resets_do_not():
+    rounded = PAID_SUM.replace(
+        "    return total\n", "    total = round(total, 2)\n    return total\n"
+    )
+    assert [m.strength for m in evidence_for(SUM_TITLE, rounded)] == ["high"]
+    assert verdict_of(SUM_TITLE, rounded).verdict == "supported"
+    forbidden = "汇总已付订单的金额合计，不要四舍五入"
+    assert evidence_for(forbidden, rounded) == []
+    for replacement in (
+        "    total = total + 10\n    return total\n",
+        "    total = -total\n    return total\n",
+        "    total = 0\n    return total\n",
+    ):
+        broken = PAID_SUM.replace("    return total\n", replacement)
+        assert evidence_for(SUM_TITLE, broken) == []
+    ignored = PAID_SUM.replace(
+        "    return total\n",
+        "    if False:\n        total = 0\n    return total\n",
+    )
+    assert [m.strength for m in evidence_for(SUM_TITLE, ignored)] == ["high"]
 
 
 def test_total_equivalent_spellings_keep_full_support():
@@ -336,3 +422,197 @@ def test_implementation_does_not_prove_a_run_record_was_submitted():
         item = verdict_of(title + extra, source)
         assert item.verdict == "partial"
         assert "运行或测试记录" in item.evidence.explanation
+
+
+def test_unrelated_named_variables_and_docstrings_do_not_support():
+    decoy_sum = (
+        "def summarize(orders):\n"
+        '    """汇总已付订单的金额合计：只累加已付订单的 amount_cents。"""\n'
+        '    status = "paid"\n'
+        "    amount_cents = 120\n"
+        "    total = amount_cents\n"
+        "    return total\n"
+    )
+    assert evidence_for(SUM_TITLE, decoy_sum) == []
+    decoy_stock = (
+        "def low_stock_items(items, threshold):\n"
+        '    """筛选库存低于阈值的商品编号：低于 threshold 时返回 sku。"""\n'
+        '    sku = "SKU-001"\n'
+        "    qty = 10\n"
+        "    threshold = 5\n"
+        "    return [sku]\n"
+    )
+    assert evidence_for(STOCK_TITLE, decoy_stock) == []
+    decoy_bounds = (
+        "def anomaly_sensors(samples, low, high):\n"
+        '    """检测超出上下界的温度异常读数，返回异常传感器编号。\n'
+        "    for sid, reading in samples: if reading < low or reading > high: append(sid)\n"
+        '    """\n'
+        "    low = -5\n"
+        "    high = 25\n"
+        '    sensor_id = "sensor-1"\n'
+        "    reading = 0\n"
+        "    return [sensor_id]\n"
+    )
+    assert evidence_for(BOUNDS_TITLE, decoy_bounds) == []
+
+
+def test_dead_code_after_return_raise_or_false_branch_is_ignored():
+    dead_sum = (
+        "def paid_total(orders):\n"
+        '    raise RuntimeError("stop")\n'
+        "    total = 0\n"
+        "    for order in orders:\n"
+        '        if order["status"] != "paid":\n'
+        "            continue\n"
+        '        total += order["amount_cents"]\n'
+        "    return total\n"
+    )
+    assert evidence_for(SUM_TITLE, dead_sum) == []
+    dead_after_return = (
+        "def low_stock_items(items, threshold):\n"
+        "    result = []\n"
+        "    return result\n"
+        "    for sku, qty in items:\n"
+        "        if qty < threshold:\n"
+        "            result.append(sku)\n"
+    )
+    assert evidence_for(STOCK_TITLE, dead_after_return) == []
+    dead_false_branch = (
+        "def anomaly_sensors(samples, low, high):\n"
+        "    if False:\n"
+        "        return [sid for sid, r in samples if r < low or r > high]\n"
+        "    return []\n"
+    )
+    assert evidence_for(BOUNDS_TITLE, dead_false_branch) == []
+    dead_in_loop = (
+        "def paid_total(orders):\n"
+        "    total = 0\n"
+        "    for order in orders:\n"
+        '        if order["status"] != "paid":\n'
+        "            continue\n"
+        "        continue\n"
+        '        total += order["amount_cents"]\n'
+        "    return total\n"
+    )
+    assert evidence_for(SUM_TITLE, dead_in_loop) == []
+
+
+def test_unconditional_true_returns_raises_and_resets_are_respected():
+    for dead in ("return 0", 'raise RuntimeError("stop")'):
+        unreachable = (
+            "def paid_total(orders):\n"
+            "    if True:\n"
+            f"        {dead}\n"
+            "    total = 0\n"
+            "    for order in orders:\n"
+            '        if order["status"] != "paid":\n'
+            "            continue\n"
+            '        total += order["amount_cents"]\n'
+            "    return total\n"
+        )
+        assert evidence_for(SUM_TITLE, unreachable) == []
+    dead_loop_tail = (
+        "def paid_total(orders):\n"
+        "    total = 0\n"
+        "    for order in orders:\n"
+        "        if True:\n"
+        "            return 0\n"
+        '        total += order["amount_cents"]\n'
+        "    return total\n"
+    )
+    assert evidence_for(SUM_TITLE, dead_loop_tail) == []
+    hardcoded_after = PAID_SUM.replace(
+        "    return total\n", "    if True:\n        return 0\n    return total\n"
+    )
+    assert evidence_for(SUM_TITLE, hardcoded_after) == []
+    unreachable_reset = PAID_SUM.replace(
+        "    return total\n", "    if True:\n        total = 100\n    return total\n"
+    )
+    assert evidence_for(SUM_TITLE, unreachable_reset) == []
+    nested_reset = PAID_SUM.replace(
+        "    return total\n",
+        "    def reset():\n        total = 100\n    return total\n",
+    )
+    assert [m.strength for m in evidence_for(SUM_TITLE, nested_reset)] == ["high"]
+
+
+def test_hardcoded_output_overrides_and_nonzero_seeds_are_not_supported():
+    override_sum = PAID_SUM.replace("    return total\n", "    total = 100\n    return total\n")
+    assert evidence_for(SUM_TITLE, override_sum) == []
+    override_keyed = PAID_SUM_KEYED_DEFAULTDICT.replace(
+        "    return totals\n", '    totals = {"门店A": 100}\n    return totals\n'
+    )
+    assert evidence_for(DIM_TITLE, override_keyed) == []
+    seeded_sum = PAID_SUM.replace("    total = 0\n", "    total = 100\n")
+    assert evidence_for(SUM_TITLE, seeded_sum) == []
+    seeded_keyed = PAID_SUM_KEYED_DEFAULTDICT.replace(
+        "    totals = defaultdict(int)\n",
+        '    totals = defaultdict(int, {"门店A": 100})\n',
+    )
+    assert evidence_for(DIM_TITLE, seeded_keyed) == []
+    override_stock = STOCK_LOOP.replace(
+        "    return found\n", '    found = ["SKU-001"]\n    return found\n'
+    )
+    assert evidence_for(STOCK_TITLE, override_stock) == []
+    override_bounds = BOUNDS_LOOP.replace(
+        "    return result\n", '    result = ["sensor-1"]\n    return result\n'
+    )
+    assert evidence_for(BOUNDS_TITLE, override_bounds) == []
+
+
+def test_deterministic_sorted_projection_stays_supported_unless_order_requested():
+    sorted_assignment = STOCK_LOOP.replace(
+        "    return found\n", "    found = sorted(found)\n    return found\n"
+    )
+    assert [m.strength for m in evidence_for(STOCK_TITLE, sorted_assignment)] == ["high"]
+    ordered = "按原顺序" + STOCK_TITLE
+    assert evidence_for(ordered, sorted_assignment) == []
+    fallback = STOCK_LOOP.replace(
+        "    return found\n", '    found = found or ["SKU-001"]\n    return found\n'
+    )
+    assert evidence_for(STOCK_TITLE, fallback) == []
+
+
+def test_hardcoded_elements_or_increments_are_not_full_support():
+    hardcoded_stock = STOCK_LOOP.replace("found.append(sku)", 'found.append("SKU-001")')
+    assert verdict_of(STOCK_TITLE, hardcoded_stock).verdict != "supported"
+    hardcoded_bounds = BOUNDS_LOOP.replace(
+        "result.append(sensor_id)", 'result.append("sensor-1")'
+    )
+    assert verdict_of(BOUNDS_TITLE, hardcoded_bounds).verdict != "supported"
+    hardcoded_increment = PAID_SUM.replace('order["amount_cents"]', "100")
+    assert verdict_of(SUM_TITLE, hardcoded_increment).verdict != "supported"
+
+
+def test_genuine_equivalent_constructs_remain_supported():
+    skip_stock = (
+        "def low_stock_items(items, threshold):\n"
+        "    found = []\n"
+        "    for sku, qty in items:\n"
+        "        if qty >= threshold:\n"
+        "            continue\n"
+        "        found.append(sku)\n"
+        "    return found\n"
+    )
+    assert [m.strength for m in evidence_for(STOCK_TITLE, skip_stock)] == ["high"]
+    get_totals = (
+        "def store_totals(orders):\n"
+        "    totals = {}\n"
+        "    for order in orders:\n"
+        '        if order["status"] != "paid":\n'
+        "            continue\n"
+        '        store = order["store"]\n'
+        '        totals[store] = totals.get(store, 0) + order["amount"]\n'
+        "    return totals\n"
+    )
+    assert [m.strength for m in evidence_for(DIM_TITLE, get_totals)] == ["high"]
+    attr_bounds = (
+        "def anomaly_sensors(samples, low, high):\n"
+        "    result = []\n"
+        "    for sample in samples:\n"
+        "        if not (low <= sample.temp <= high):\n"
+        "            result.append(sample.id)\n"
+        "    return result\n"
+    )
+    assert [m.strength for m in evidence_for(BOUNDS_TITLE, attr_bounds)] == ["high"]

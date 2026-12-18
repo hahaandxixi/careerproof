@@ -163,9 +163,9 @@ test("axis labels distinguish missing evidence from a scored zero without changi
  const html=render({dimensions:[dim("材料缺口","gap",0),dim("可评零值","supported",0),dim("规则未覆盖","unsupported",null)]});
  assert.ok(html.includes('aria-label="材料缺口，材料待补充，查看证据"'));
  assert.ok(!html.includes('0 · 材料待补充'));
- assert.ok(html.includes('aria-label="可评零值，有证据支持，0，查看证据"'));
- assert.ok(html.includes('0 · 有证据支持'));
- assert.ok(html.includes('aria-label="规则未覆盖，规则暂未支持，查看证据"'));
+ assert.ok(html.includes('aria-label="可评零值，材料里有依据，0，查看证据"'));
+ assert.ok(html.includes('0 · 材料里有依据'));
+ assert.ok(html.includes('aria-label="规则未覆盖，暂未自动识别，查看证据"'));
 });
 
 test("known whole-chart index changes geometry and readable values together; selection does not rescale axes",()=>{
@@ -173,7 +173,7 @@ test("known whole-chart index changes geometry and readable values together; sel
  const before=JSON.stringify(dimensions);
  const first=render({dimensions,initialRequirementId:"FastAPI"}), second=render({dimensions,initialRequirementId:"SQL"});
  for(const html of [first,second]){
-   assert.match(html,/材料支持度指数 100/);assert.match(html,/61.5 · 材料待补充/);assert.match(html,/15.4 · 仅简历声明/);
+   assert.match(html,/材料支持度指数 100/);assert.match(html,/61.5 · 材料待补充/);assert.match(html,/15.4 · 简历写过，缺项目佐证/);
    assert.match(html,/原始分值/);assert.match(html,/evidence-v4/);assert.doesNotMatch(html,/65%|100%/);
  }
  // Same plotted coordinates after selecting another requirement; highlight/radius can differ.
@@ -185,7 +185,7 @@ test("known whole-chart index changes geometry and readable values together; sel
 });
 test("unknown versions keep a whole raw chart; anomalous known raw values remain visible without a dot",()=>{
  const dimensions=[knownDim("FastAPI","supported",65),{...knownDim("SQL","partial",40),formulaVersion:"unknown"},knownDim("pytest","gap",0)];
- const html=render({dimensions});assert.match(html,/未换算/);assert.match(html,/65 · 有证据支持/);assert.match(html,/40 · 材料待补充/);
+ const html=render({dimensions});assert.match(html,/未换算/);assert.match(html,/65 · 材料里有依据/);assert.match(html,/40 · 材料待补充/);
  assert.match(html, /<summary[^>]*>计量详情<\/summary><p>整图规则上限未能一致确认/);
  assert.doesNotMatch(html, /<p role="status"[^>]*>整图规则上限未能一致确认/);
  const overview = render({ dimensions, variant: "overview" });
@@ -241,7 +241,7 @@ test("linked detail renders only selected requirement citations and keeps source
 test("synthetic radar never fabricates citations and supports fewer than three requirements", () => {
  const html=render({dimensions:[dim("SQL","unsupported",null)],synthetic:true});
  assert.ok(html.includes("没有真实来源文件"));
-  assert.ok(html.includes("规则暂未支持") && !html.includes("<svg"));
+  assert.ok(html.includes("暂未自动识别") && !html.includes("<svg"));
  assert.ok(html.includes('aria-pressed="true"') && html.includes("选择岗位要求"));
 });
 test("reference source cannot be presented as personal contribution", () => {

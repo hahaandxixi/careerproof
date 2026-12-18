@@ -139,7 +139,7 @@ export function assistantCommands(
       href: "/reports",
       aliases: report
         ? "报告 匹配 证据"
-        : "报告 匹配 来源 A/B 证据 引用 文件 版本 报告材料来源 要求 判断 岗位对照 报告岗位对照 版本对比 对比 报告版本对比 A/B 按需补证 补证 缺口 上传新版 材料 投递授权 授权 企业 分享",
+        : "报告 匹配 来源 A/B 证据 引用 文件 版本 报告材料来源 要求 判断 岗位对照 报告岗位对照 版本对比 对比 报告版本对比 A/B 补充项目证明 补证 缺口 上传新版 材料 投递授权 授权 企业 分享",
     },
     {
       id: "applications",
@@ -174,7 +174,7 @@ export function assistantCommands(
       ? [
           {
             id: "supplement",
-            label: "本报告 · 按需补证",
+            label: "本报告 · 补充项目证明",
             group: "报告",
             href: `/reports/${report}#report-supplement`,
             aliases: "补证 缺口 上传新版 材料",
@@ -334,7 +334,7 @@ export async function answerAssistant(
       return {
         text: /双人|a\/b|对照/i.test(question)
           ? "在同一岗位的候选人总览选中两位已授权的候选人，再点「双人对照」。按相同的岗位要求逐项比对，点证据可查看报告依据。"
-          : "先在岗位投递打开「候选人总览」，按岗位要求查看哪些人有证据支持。需要细看时，进入「单人核对」或选两位做对照，再打开对应原文。",
+          : "先在岗位投递打开「候选人总览」，按岗位要求查看哪些人材料里有依据。需要细看时，进入「单人核对」或选两位做对照，再打开对应原文。",
         actions: [entry],
       };
     }
@@ -356,7 +356,7 @@ export async function answerAssistant(
     if (asksGaps || asksSources) {
       if (!reportId)
         return {
-          text: "从报告列表打开要核对的报告。材料缺口在「按需补证」，引用的固定版本在「材料来源」。",
+          text: "从报告列表打开要核对的报告。需要补哪些证明在「补充项目证明」，引用的固定版本在「材料来源」。",
           actions: actions("reports"),
         };
       const reading = await readReport(reportId);
@@ -377,7 +377,7 @@ export async function answerAssistant(
       }
       const { supported, gaps, other } = reading;
       const total = supported.length + gaps.length + other.length;
-      const counts = `${total} 项要求中，${supported.length} 项有证据支持，${gaps.length} 项待补或仅有声明${other.length ? `，另有 ${other.length} 项未覆盖或需复核` : ""}。`;
+      const counts = `${total} 项要求中，${supported.length} 项项目里有依据，${gaps.length} 项待补充（含简历写过，缺项目佐证）${other.length ? `，另有 ${other.length} 项未覆盖或需复核` : ""}。`;
       const first = gaps[0];
       const priority = gaps
         .slice(0, 3)
@@ -385,16 +385,16 @@ export async function answerAssistant(
         .join("、");
       return {
         text: first
-          ? `${counts}\n按报告的优先顺序，先看${priority}。在「按需补证」可看缺什么依据和可补的材料。`
+          ? `${counts}\n按报告的优先顺序，先看${priority}。在「补充项目证明」可看还缺哪些证明和可补的材料。`
           : total
             ? `${counts}可以打开岗位对照逐项核对。`
             : "这份报告暂时没有逐项要求可供核对。",
         actions: first
           ? [
-              { ...actions("supplement")[0], actionLabel: "去补证" },
+              { ...actions("supplement")[0], actionLabel: "去补充证明" },
               {
                 id: `requirement-${first.requirementId}`,
-                label: "优先补证项",
+                label: "优先补充项",
                 group: "报告",
                 href: `/reports/${reportId}#requirement-${encodeURIComponent(first.requirementId)}`,
                 aliases: "",

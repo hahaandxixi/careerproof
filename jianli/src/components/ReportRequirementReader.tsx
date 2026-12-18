@@ -17,7 +17,7 @@ export function applicantStatusLabel(item: ReportItem) {
   const status = effectiveReportStatus(item);
   if (status === "partial") return "部分支持";
   if (status === "gap") return "证据不足";
-  if (status === "unsupported") return "未评估";
+  if (status === "unsupported") return "暂未自动识别";
   return workspaceStatusLabel(item);
 }
 
@@ -200,8 +200,8 @@ export default function ReportRequirementReader({
   const filters: { key: WorkspaceFilter; label: string; count: number }[] = [
     { key: "priority", label: "优先处理", count: state.priorities.length + state.other.length },
     { key: "all", label: "全部要求", count: items.length },
-    { key: "supported", label: "有证据支持", count: state.supported.length },
-    { key: "gaps", label: "待补或仅声明", count: state.gaps.length },
+    { key: "supported", label: "材料里有依据", count: state.supported.length },
+    { key: "gaps", label: "待补充或简历写过", count: state.gaps.length },
     { key: "other", label: "未覆盖或需复核", count: state.other.length },
   ];
   const selectRequirement = (event: ReactMouseEvent<HTMLAnchorElement>, requirementId: string) => {

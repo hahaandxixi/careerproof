@@ -40,11 +40,11 @@ export function SkillRecordScope({ skill }: { skill?: PanoramaSkill }) {
   const measure = skill && measureOf(skill);
   return <details className={styles.radarHelp}>
     <summary style={{ overflowWrap: "anywhere" }}>统计范围 · {skill && measure && measure.ratio !== null
-      ? <>{skill.name} 涉及 {measure.jobs} 个岗位，当前报告中 {measure.supported}/{measure.total} 条要求记录有证据支持
-        {measure.unassessed > 0 && ` · 未评估 ${measure.unassessed} 条`}
+      ? <>{skill.name} 涉及 {measure.jobs} 个岗位；当前报告共 {measure.total} 条要求记录，其中 {measure.supported} 条项目里有依据
+        {measure.unassessed > 0 && ` · 另有 ${measure.unassessed} 条暂未自动识别或尚未核对`}
         {measure.omitted > 0 && ` · 旧报告 ${measure.omitted} 条仅在证据中保留`}</>
-      : "有证据支持的记录数 / 该技能当前报告的要求记录数"}</summary>
-    <p>每个岗位只取一份当前报告，优先服务端标记的最新报告，缺少标记时取已读的最新一份。明确标注为历史的报告不参与当前统计。只合并大小写、全半角、空格差异和已收录的别名。同名岗位分别统计。同一要求只计一次，同一技能的多条要求分别计数。分母排除状态未知和规则暂未支持的记录。筛选不改变分母，全部未评估时不显示占比。分组卡片保留历次报告的记录，可查看原版依据。</p>
+      : "项目里有依据的记录数 / 该技能当前报告的要求记录数"}</summary>
+    <p>每个岗位只取一份当前报告，优先采用明确标记为最新的报告，缺少标记时取已读取的最新一份。明确标注为历史的报告不参与当前统计。只合并大小写、全半角、空格差异和已收录的别名。同名岗位分别统计。同一要求只计一次，同一技能的多条要求分别计数。分母排除暂无判断和暂未自动识别的记录。筛选不改变分母，没有已核对记录时不显示占比。分组卡片保留历次报告的记录，可查看原版依据。</p>
   </details>;
 }
 
@@ -82,7 +82,7 @@ export default function SkillOverviewRadar({ skills, selected, onSelect, onBrows
     const anchor: "end" | "start" | "middle" = side < 0 ? "end" : side > 0 ? "start" : "middle";
     const caption = radarCaption(skill.name);
     const percentage = `${Math.round(ratio * 100)}%`;
-    const value = `${percentage} · ${measure.supported}/${measure.total}${measure.unassessed > 0 ? " · 另有未评估" : ""}`;
+    const value = `${percentage} · ${measure.supported}/${measure.total}${measure.unassessed > 0 ? " · 另有未计入" : ""}`;
     const textWidth = Math.max(visualWidth(caption) * 14, visualWidth(value) * 11);
     const textLeft = x - (side < 0 ? textWidth : side === 0 ? textWidth / 2 : 0);
     const left = textLeft - 6;
@@ -95,7 +95,7 @@ export default function SkillOverviewRadar({ skills, selected, onSelect, onBrows
       {pages > 1 && <div className={styles.radarPages}><button type="button" className="btn-secondary btn-compact" disabled={currentPage === 0} onClick={() => browseGroup(currentPage - 1)}>上一组</button><span>{currentPage + 1} / {pages} 组</span><button type="button" className="btn-secondary btn-compact" disabled={currentPage + 1 >= pages} onClick={() => browseGroup(currentPage + 1)}>下一组</button></div>}
     </div>
     <SkillRecordScope skill={slice.find(({ skill }) => skill.key === selected)?.skill} />
-    {visible.length > 0 && <svg className={styles.radarSvg} viewBox={`${-padding} -12 ${500 + 2 * padding} ${visible.length === 3 ? 380 : 474}`} role="group" aria-label="已加载的岗位当前报告中有证据支持的占比，选择技能">
+    {visible.length > 0 && <svg className={styles.radarSvg} viewBox={`${-padding} -12 ${500 + 2 * padding} ${visible.length === 3 ? 380 : 474}`} role="group" aria-label="已加载岗位当前报告要求中，项目里有依据的占比，选择技能">
       <g transform={`translate(250 225) scale(${PLOT_SCALE}) translate(-250 -225)`} aria-hidden="true">
         {RING_LEVELS.map(value => <circle key={value} cx="250" cy="225" r={112 * value / 100} fill="none" className={styles.radarRing} />)}
         {RING_LEVELS.map(value => {
@@ -113,12 +113,12 @@ export default function SkillOverviewRadar({ skills, selected, onSelect, onBrows
       </g>
       {axes.map(({ skill, measure: m, ratio, x, y, anchor, caption, percentage, value, left, right, mark }) => {
         const active = skill.key === selected;
-        const support = `有证据支持 ${m.supported}/${m.total} 条`;
+        const support = `项目里有依据 ${m.supported}/${m.total} 条`;
         const history = m.omitted > 0 ? `，旧报告 ${m.omitted} 条仅在证据中保留` : "";
         return <g key={skill.key}>
-          <g role="button" tabIndex={0} aria-pressed={active} aria-label={`${skill.name}，${support}，未评估 ${m.unassessed} 条，需复核 ${m.review} 条，按各岗位当前报告统计${history}，选择技能`} onClick={() => onSelect(skill.key)} onKeyDown={event => { if(event.key==="Enter" || event.key===" "){event.preventDefault();onSelect(skill.key);} }} className={styles.radarAxis}>
+          <g role="button" tabIndex={0} aria-pressed={active} aria-label={`${skill.name}，${support}，另有 ${m.unassessed} 条暂未自动识别或尚未核对，需复核 ${m.review} 条，按各岗位当前报告统计${history}，选择技能`} onClick={() => onSelect(skill.key)} onKeyDown={event => { if(event.key==="Enter" || event.key===" "){event.preventDefault();onSelect(skill.key);} }} className={styles.radarAxis}>
             <circle cx={mark.x} cy={mark.y} r={active ? 6.5 : 4.5} className={ratio === 0 ? styles.radarZeroPoint : styles.radarPoint}/>
-            <title>{`${skill.name} · ${percentage} · ${m.supported}/${m.total} 条当前报告要求记录有证据支持，未评估 ${m.unassessed} 条，需复核 ${m.review} 条${history}`}</title>
+            <title>{`${skill.name} · ${percentage} · 当前报告共 ${m.total} 条要求记录，其中 ${m.supported} 条项目里有依据，另有 ${m.unassessed} 条暂未自动识别或尚未核对，需复核 ${m.review} 条${history}`}</title>
             <rect x={left} y={y-18} width={right-left} height="39" rx="6" className={styles.radarAxisFrame}/>
             <rect x={left-2} y={y-20} width={right-left+4} height="43" rx="8" className={styles.radarAxisFocus} aria-hidden="true"/>
             <text x={x} y={y-4} textAnchor={anchor} className={styles.radarLabel}>{caption}</text>
@@ -133,8 +133,8 @@ export default function SkillOverviewRadar({ skills, selected, onSelect, onBrows
         <button type="button" className="selection-toggle flex w-full flex-wrap items-center justify-between gap-x-3 gap-y-1 text-left"
           aria-pressed={skill.key === selected} onClick={() => onSelect(skill.key)}>
           <span className={styles.skillName}>{skill.name}</span>
-          <span className="text-sm tabular-nums">{Math.round(ratio * 100)}% · 有证据支持 {measure.supported}/{measure.total} 条
-            {measure.unassessed > 0 && ` · 未评估 ${measure.unassessed} 条`}
+          <span className="text-sm tabular-nums">{Math.round(ratio * 100)}% · 项目里有依据 {measure.supported}/{measure.total} 条
+            {measure.unassessed > 0 && ` · 另有 ${measure.unassessed} 条暂未自动识别或尚未核对`}
             {measure.review > 0 && ` · 需复核 ${measure.review} 条`}
             {measure.omitted > 0 && ` · 旧报告 ${measure.omitted} 条${visible.length ? "仅在证据中保留" : "另存"}`}
           </span>

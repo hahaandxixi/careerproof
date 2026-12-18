@@ -75,6 +75,18 @@
             ],
             "title": "Errormessage"
           },
+          "explanationSourceReportId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Explanationsourcereportid"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -5425,6 +5437,55 @@
         "title": "MatchReportView",
         "type": "object"
       },
+      "MatchingFunnelEvent": {
+        "additionalProperties": false,
+        "properties": {
+          "journeyId": {
+            "format": "uuid",
+            "title": "Journeyid",
+            "type": "string"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "resume",
+                  "project"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "step": {
+            "enum": [
+              "start",
+              "authenticated",
+              "submitted",
+              "parsed",
+              "upload_failed",
+              "parse_failed",
+              "matched",
+              "empty",
+              "match_failed",
+              "job_open",
+              "report_ready",
+              "applied"
+            ],
+            "title": "Step",
+            "type": "string"
+          }
+        },
+        "required": [
+          "journeyId",
+          "step"
+        ],
+        "title": "MatchingFunnelEvent",
+        "type": "object"
+      },
       "MaterialArchiveUpdate": {
         "properties": {
           "archived": {
@@ -7304,6 +7365,27 @@
           "limitations"
         ],
         "title": "ReportComparison",
+        "type": "object"
+      },
+      "ReportExplanationRequest": {
+        "additionalProperties": false,
+        "description": "Strict opt-in body; callers cannot supply job or material identifiers.",
+        "properties": {
+          "externalAiConsent": {
+            "const": true,
+            "title": "Externalaiconsent",
+            "type": "boolean"
+          },
+          "usePreviousReport": {
+            "default": false,
+            "title": "Usepreviousreport",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "externalAiConsent"
+        ],
+        "title": "ReportExplanationRequest",
         "type": "object"
       },
       "ReportMaterial": {
@@ -12287,6 +12369,64 @@
         ]
       }
     },
+    "/api/v1/match-reports/{report_id}/explanation": {
+      "post": {
+        "operationId": "create_report_explanation_api_v1_match_reports__report_id__explanation_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "report_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Report Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportExplanationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_TaskAccepted_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Report Explanation",
+        "tags": [
+          "analysis"
+        ]
+      }
+    },
     "/api/v1/match-reports/{report_id}/growth-tasks": {
       "post": {
         "operationId": "create_api_v1_match_reports__report_id__growth_tasks_post",
@@ -12621,6 +12761,102 @@
         "summary": "Create Match",
         "tags": [
           "analysis"
+        ]
+      }
+    },
+    "/api/v1/matching-funnel/events": {
+      "post": {
+        "operationId": "record_event_api_v1_matching_funnel_events_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MatchingFunnelEvent"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_dict_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Record Event",
+        "tags": [
+          "matching-funnel"
+        ]
+      }
+    },
+    "/api/v1/matching-funnel/summary": {
+      "get": {
+        "operationId": "summary_api_v1_matching_funnel_summary_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 7,
+              "maximum": 30,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_dict_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Summary",
+        "tags": [
+          "matching-funnel"
         ]
       }
     },
@@ -14412,6 +14648,70 @@
               ],
               "title": "Scope",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 1000000,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Page"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 25,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "job_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Job Id"
             }
           }
         ],

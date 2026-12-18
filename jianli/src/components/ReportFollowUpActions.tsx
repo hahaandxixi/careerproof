@@ -64,7 +64,7 @@ export function CopySupplementAdvice({ text, scope, subject = "补证建议", va
     </>;
   }
   return <>
-    <button type="button" className="btn-secondary min-h-11" disabled={status === "copying"} onClick={() => void copy()}>{status === "copying" ? "正在复制…" : `复制${subject}`}</button>
+    <button type="button" className="btn-quiet min-h-11" disabled={status === "copying"} onClick={() => void copy()}>{status === "copying" ? "正在复制…" : `复制${subject}`}</button>
     <p role="status" className={status === "idle" ? "sr-only" : "text-sm leading-6 text-brand-ink"}>{status === "copied" ? `已复制${subject}。` : status === "manual" ? "浏览器未能复制，请在下方手动复制。" : status === "copying" ? "正在复制…" : ""}</p>
     {status === "manual" && <label className="block basis-full text-sm text-slate-700">{`可手动复制的${subject}`}<textarea readOnly className="field mt-2 min-h-48" value={text} onFocus={event => event.currentTarget.select()} /></label>}
   </>;
@@ -73,8 +73,9 @@ export function CopySupplementAdvice({ text, scope, subject = "补证建议", va
 export default function ReportFollowUpActions({ reportId, requirementId, text, projectVersionId, showCopy = true }: {
   reportId: string; requirementId: string; text: string | null; projectVersionId?: string; showCopy?: boolean;
 }) {
-  return <div className="flex flex-wrap items-center gap-3" aria-label="在自己的开发环境补证">
+  return <div role="group" className="flex flex-wrap items-center gap-3" aria-label="在自己的开发环境补证">
     {showCopy && text && <CopySupplementAdvice variant="icon" scope={`${reportId}:${requirementId}`} text={text} />}
-    <Link className="btn inline-flex min-h-11 items-center" href={reportUploadHref(reportId, requirementId, projectVersionId)}>{projectVersionId ? "上传新版材料" : "添加项目材料"}</Link>
+    <Link className="btn inline-flex min-h-11 items-center" href={reportUploadHref(reportId, requirementId, projectVersionId)}
+      title="上传后返回本报告核对；原报告、材料旧版本与已投递快照保持不变。">{projectVersionId ? "上传新版材料" : "添加项目材料"}</Link>
   </div>;
 }

@@ -13,26 +13,30 @@ export type SiteLink = {
 export type SiteGroup = { title?: string; links: readonly SiteLink[] };
 
 const discovery: SiteLink = { href: "/jobs", label: "岗位发现", icon: "search" };
+const workbench: SiteLink = { href: "/applications", label: "工作台", icon: "desk" };
+const portfolio: SiteLink = { href: "/portfolio", label: "我的材料", icon: "folder" };
+const recommendations: SiteLink = { href: "/recommendations", label: "推荐岗位", icon: "compass" };
+const tracking: SiteLink = { href: TRACKING_HREF, label: "投递记录", icon: "send" };
+const skills: SiteLink = { href: "/skills", label: "技能全景", icon: "radar" };
+const reports: SiteLink = { href: "/reports", label: "我的报告", icon: "report" };
+const growth: SiteLink = { href: "/growth", label: "材料完善记录", icon: "chart" };
+const interview: SiteLink = { href: "/interview", label: "模拟面试", icon: "mic" };
+const practiceHistory: SiteLink = { href: completedPractice, label: "练习记录", icon: "clock" };
 const studentGroups: SiteGroup[] = [
-  { links: [{ href: "/applications", label: "工作台", icon: "desk" }] },
-  { title: "岗位中心", links: [
-    discovery,
-    { href: "/recommendations", label: "推荐岗位", icon: "compass" },
-  ] },
-  { title: "能力中心", links: [
-    { href: "/skills", label: "技能全景", icon: "radar" },
-    { href: "/reports", label: "我的报告", icon: "report" },
-    { href: "/growth", label: "成长记录", icon: "chart" },
-  ] },
-  { title: "面试中心", links: [
-    { href: "/interview", label: "模拟面试", icon: "mic" },
-    { href: completedPractice, label: "练习记录", icon: "clock" },
-  ] },
-  { title: "我的资产", links: [
-    { href: "/portfolio", label: "我的材料", icon: "folder" },
-    { href: TRACKING_HREF, label: "投递记录", icon: "send" },
-  ] },
+  { links: [workbench] },
+  { links: [portfolio] },
+  { title: "岗位中心", links: [discovery, recommendations, tracking] },
+  { title: "能力中心", links: [skills, reports, growth] },
+  { title: "面试中心", links: [interview, practiceHistory] },
 ];
+const studentLinks = studentGroups.flatMap(group => group.links);
+function studentLink(href: string) {
+  const link = studentLinks.find(item => item.href === href);
+  if (!link) throw new Error(`Missing student navigation link: ${href}`);
+  return link;
+}
+export const studentCompactPrimary: readonly SiteLink[] = ["/applications", "/portfolio", "/recommendations", TRACKING_HREF].map(studentLink);
+export const studentCompactMore: readonly SiteLink[] = ["/jobs", "/skills", "/interview", "/reports", "/growth", completedPractice].map(studentLink);
 
 const dashboard: SiteGroup = { links: [{ href: "/", label: "工作台", icon: "desk" }] };
 const jobs: SiteGroup = { title: "岗位管理", links: [
@@ -62,6 +66,7 @@ export function siteNavigation(role: UserRole, access?: ReturnType<typeof enterp
     label: "管理员",
     groups: [dashboard, jobs, { title: "报告管理", links: [
       { href: "/reports", label: "岗位报告", icon: "report" },
+      { href: "/admin/matching", label: "求职转化", icon: "chart" },
     ] }] satisfies SiteGroup[],
   };
   return {

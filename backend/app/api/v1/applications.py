@@ -57,9 +57,16 @@ async def recruitment(
     response: Response, user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
     scope: Literal["full", "access"] = "full",
+    page: int | None = Query(default=None, ge=1, le=1_000_000),
+    page_size: int = Query(default=25, ge=1, le=100),
+    q: str | None = Query(default=None, max_length=200),
+    job_id: UUID | None = Query(default=None),
 ):
     response.headers["Cache-Control"] = "private, no-store"
-    return success(await RecruitmentService(session).roster(user, access_only=scope == "access"))
+    return success(await RecruitmentService(session).roster(
+        user, access_only=scope == "access", page=page, page_size=page_size,
+        q=q, job_id=job_id,
+    ))
 
 
 @router.put("/applications/{application_id}/handoff", response_model=ApiResponse[dict])

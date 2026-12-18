@@ -122,14 +122,14 @@ export default function ProjectExploration({ initialIds }: { initialIds: string[
           <Link className="btn-secondary" prefetch={false}
             href={jobAnalysisHref(job.jobId, "", result.materials.map(m => m.id)) + "#job-match"}>选择简历，进入正式匹配 →</Link>
         </header>
-        <p>共 {job.requirementCount} 项要求 · 有证据支持 {job.supportedCount} 项 · 部分支持 {job.partialCount} 项 · 未评估 {job.requirementCount - job.assessedCount} 项</p>
-        {job.gaps.length > 0 && <p>待补证据　{job.gaps.map(text => displayFixtureText(text)).join("、")}</p>}
+        <p>共 {job.requirementCount} 项要求 · 项目里有依据 {job.supportedCount} 项 · 还需补充 {job.partialCount} 项 · 暂未自动识别 {job.requirementCount - job.assessedCount} 项</p>
+        {job.gaps.length > 0 && <p>还需说明　{job.gaps.map(text => displayFixtureText(text)).join("、")}</p>}
         {job.evidence.map(source => {
           const rows = job.requirements?.filter(r => r.requirementId === source.requirementId);
           if (!source.requirementId || rows?.length !== 1 || !source.snippet ||
               !result.materials.some(m => m.id === source.projectVersionId)) return null;
           return <details key={source.requirementId} className={styles.source}>
-            <summary>{rows[0].ruleVerdict === "supported" ? "有证据支持" : "部分支持"} · {displayFixtureText(rows[0].text)}
+            <summary>{rows[0].ruleVerdict === "supported" ? "项目里有依据" : "部分支持"} · {displayFixtureText(rows[0].text)}
               <span>{sourceLabel(source, result.materials)} · 第 {source.lineStart}–{source.lineEnd} 行</span>
             </summary>
             <EvidenceSnippet theme="dark" showContextNote={false} materials={result.materials}

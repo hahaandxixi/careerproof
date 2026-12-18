@@ -28,8 +28,9 @@ from app.schemas.project_exploration import (
 )
 from app.services.matching.preview import MAX_REQUIREMENTS, match_preview_items
 from app.services.matching_materials import MatchMaterials, analyze_recommendation_materials
-from app.services.recommendations import MAX_RECOMMENDATION_JOBS
+from app.services.recommendations import MAX_RECOMMENDATION_JOBS, material_rank
 from app.services.task_runner import run_isolated
+from app.tools.code_analyzer import canonical_skill
 from app.tools.evidence_levels import CANDIDATE_TYPES
 from app.tools.matcher import MatchItemResult, MatchResult, RequirementInput
 
@@ -152,7 +153,7 @@ def _recommendation(
     rows: list[JobRequirement],
     items: dict[UUID, MatchItemResult],
     sources: dict,
-) -> tuple[float, JobRecommendationView] | None:
+) -> tuple[tuple[float, int, int], JobRecommendationView] | None:
     backed = [r for r in rows if r.id in sources]
     if not backed:
         return None
@@ -174,7 +175,7 @@ def _recommendation(
         for i, r in enumerate(preview[:3])
         if r.id in sources
     ]
-    return score, JobRecommendationView(
+    return material_rank(score, [items[r.id] for r in backed]), JobRecommendationView(
         job_id=job.id,
         job_title=job.title,
         company_name=job.company_name,
@@ -187,7 +188,9 @@ def _recommendation(
         supported_count=full,
         partial_count=len(backed) - full,
         claimed_count=0,
-        matched_skills=list(dict.fromkeys(r.skill_name for r in backed))[:6],
+        matched_skills=list(dict.fromkeys(
+            canonical_skill(r.skill_name) or r.skill_name for r in backed
+        ))[:6],
         gaps=[r.raw_text for r in assessed if items[r.id].verdict in {"gap", "partial"}][:3],
         requirements=[
             RecommendationRequirement(
@@ -273,7 +276,7 @@ async def preview_project_jobs(
         entry = _recommendation(job, by_job[job.id], items, sources)
         if entry:
             ranked.append(entry)
-    ranked.sort(key=lambda entry: (entry[0], entry[1].supported_count), reverse=True)
+    ranked.sort(key=lambda entry: entry[0], reverse=True)
     active = await repository.current_recommendation_ids(jobs)
     top = [job for _, job in ranked if job.job_id in active][:5]
     return ProjectPreviewResult(

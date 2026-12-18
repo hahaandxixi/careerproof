@@ -22,11 +22,11 @@ import { useAuth } from "./AuthProvider";
 import styles from "./SkillPanorama.module.css";
 
 const shortStatusLabels = {
-  supported: "证据",
-  claimed_only: "声明",
-  gap: "待补",
-  unsupported: "未支持",
-  unknown: "未知",
+  supported: "有依据",
+  claimed_only: "简历写过",
+  gap: "还需说明",
+  unsupported: "未识别",
+  unknown: "暂无判断",
 };
 
 // The report's back link opens a new skills page. Keep only the last position
@@ -182,7 +182,7 @@ function SelectedContext({ context, origin, report, restoredSource }: { context:
       {notices.size > 0 && <div id="skill-evidence-limits" className={styles.sourceNotices}>
         {[...notices].map(note => <p key={note}>{note}</p>)}
       </div>}
-    </div> : <p className={styles.contextNoSource}>{item.verdict === "unsupported" ? "此项暂未评估，请核对岗位要求与材料。" : item.verdict === "claimed_only" ? "暂无此项要求的可定位引用，目前仅见简历声明。" : item.verdict === "gap" ? "暂无此项要求的可定位引用，材料待补充。" : "暂无此项要求的可定位引用。"}</p>}
+    </div> : <p className={styles.contextNoSource}>{item.verdict === "unsupported" ? "暂未自动识别，请人工核对岗位要求与材料。" : item.verdict === "claimed_only" ? "暂无此项要求的可定位引用，简历写过，缺项目佐证。" : item.verdict === "gap" ? "暂无此项要求的可定位引用，还需说明。" : "暂无此项要求的可定位引用。"}</p>}
     <Link className={styles.reportLink} {...reportLink(`requirement-${item.requirementId}`)}>核对原报告这项要求 <span aria-hidden="true">↗</span></Link>
   </section>;
 }
@@ -466,7 +466,7 @@ export function SkillPanoramaView({ state, selected, filter = "all", restoredKey
                     {useGroupedOverview && value.jobMeasure?.ratio != null && (
                       <span className={styles.currentBar}>
                         <span aria-hidden="true"><i style={{ width: `${value.jobMeasure.ratio * 100}%` }} /></span>
-                        当前有证据支持 {value.jobMeasure.supported}/{value.jobMeasure.total} 条
+                        当前报告：项目里有依据 {value.jobMeasure.supported}/{value.jobMeasure.total} 条
                       </span>
                     )}
                     <span className={styles.statusCounts} role="img" aria-label={presentStatuses.map(status => `${PANORAMA_STATUS_LABELS[status]} ${value.counts[status]}/${measure.total} 条`).join(" · ")}>
@@ -491,7 +491,7 @@ export function SkillPanoramaView({ state, selected, filter = "all", restoredKey
         </div>}
         {!landscape.contextCount && !state.busy && <p className={styles.noRecords}>已读取报告中暂无技能或要求记录。</p>}
         {!!landscape.contextCount && !visibleSkills.length && !unclassifiedMatched && <p className={styles.noRecords}>
-          {filter === "all" ? <>已读取报告中暂无已评估技能。<Link href="/reports" className="btn-secondary btn-compact">查看原报告</Link></>
+          {filter === "all" ? <>已读取报告中暂无已核对技能。<Link href="/reports" className="btn-secondary btn-compact">查看原报告</Link></>
             : <>当前筛选没有匹配的要求记录。<button type="button" className="btn-secondary btn-compact" onClick={() => onFilterChange?.("all")}>清除筛选</button></>}
         </p>}
       </section>

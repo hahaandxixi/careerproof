@@ -6,7 +6,7 @@ import type { ReportItem } from "@/lib/api/domain";
 import { effectiveReportStatus } from "@/lib/evidence-workspace";
 import type { ApplicationView } from "@/lib/api/client";
 import { comparableRadarAxes, pairSourceScroll } from "@/lib/application-comparison";
-import { radarPosition, radarLabelPosition, radarPointKind, radarSegments, radarRequirementLabels, RADAR_STATUS } from "@/lib/skill-radar";
+import { radarPosition, radarLabelPosition, radarPointKind, radarSegments, radarRequirementLabels, REVIEW_STATUS as RADAR_STATUS } from "@/lib/skill-radar";
 import { resolveSupportScale, supportMeasure, supportScaleNote } from "@/lib/support-index.js";
 import SupportMeasureDetails from "./SupportMeasureDetails";
 import { reportModeLabel } from "@/lib/report-display";

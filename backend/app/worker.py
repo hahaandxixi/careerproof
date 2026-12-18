@@ -94,18 +94,19 @@ async def run_worker(stop: asyncio.Event | None = None) -> None:
             "single owner of task execution."
         )
     rounds = 0
+    # A recently stopped worker may have left a fresh timestamp.
+    write_worker_heartbeat(rounds=rounds, healthy=False)
     try:
         while not stop_event.is_set():
-            # Stamp liveness before the bounded round so /ready can see this
-            # process even when the database is briefly unavailable.
             rounds += 1
-            write_worker_heartbeat(rounds=rounds)
-            await run_worker_round()
+            healthy = await run_worker_round()
+            write_worker_heartbeat(rounds=rounds, healthy=healthy)
             with suppress(TimeoutError):
                 await asyncio.wait_for(
                     stop_event.wait(), timeout=settings.task_dispatch_interval_seconds
                 )
     finally:
+        write_worker_heartbeat(rounds=rounds, healthy=False)
         _restore_signal_handlers(previous)
         await stop_dispatched_tasks()
         logger.info("Dispatcher worker stopped")

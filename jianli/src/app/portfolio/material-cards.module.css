@@ -1,5 +1,22 @@
 /* My Materials ledger: one continuous paper surface, register on the left and
    the chosen material's version history on the right. */
+.matchUpload {
+  max-width: 700px;
+  margin: clamp(16px, 4vh, 54px) auto;
+  color: var(--ink-nav);
+}
+.matchUpload > header p { margin: 12px 0 24px; color: var(--ink-muted); line-height: 1.7; }
+.matchUpload :global(.material-upload-surface) {
+  margin: 0 0 18px;
+  padding: clamp(18px, 2vw, 28px);
+  background: var(--bg-surface);
+  border: 1px solid var(--ink-line);
+  border-radius: 8px;
+}
+.matchUpload :global(.material-upload-heading) { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+.matchUpload form button[type=submit] { background: var(--ink-nav); min-height: 46px; font-size: 16px; }
+.matchUpload form button[type=submit]:hover { background: var(--nav-raised); }
+.matchUpload :global(.material-upload-kind-switch) { margin: 0 0 18px; }
 .ledger {
   --ledger-line: color-mix(in srgb, var(--workbench-line) 78%, var(--paper-bg));
   --ledger-paper: color-mix(in srgb, var(--bg-paper) 26%, var(--paper-bg));

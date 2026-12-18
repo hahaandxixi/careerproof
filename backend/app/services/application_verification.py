@@ -53,8 +53,8 @@ from app.services.ai_request_attempts import (
     AttemptService,
     DurableRequestObserver,
 )
-from app.services.analysis import _shared_budget_display
 from app.services.application_scope import access_role
+from app.services.budget.usage import _shared_budget_display
 from app.services.task_lifecycle import claim_task, finish_task, heartbeat_task
 from app.tools.fixture_provenance import is_fixture_job
 from app.tools.function_coverage import redundant_source_request

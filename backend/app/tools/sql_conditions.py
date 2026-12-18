@@ -44,6 +44,7 @@ _DIMENSIONS = {
     "站点|网点|中转站": r"site|hub|station|branch|depot|站点|网点",
     "产线|生产线": r"line|production_line|产线",
     "批次": r"batch|lot|批次",
+    "渠道": r"channel|渠道",
 }
 _METRICS = {
     "min": r"最低|最小|最少|最短|\bmin\b",
@@ -56,7 +57,11 @@ _METRICS = {
 # Match the whole source column. A qualifier on a measure can change what
 # is summed, even when the output alias and the last word are identical.
 _MEASURES = {
-    "金额|销售额|总额": r"(?:(?:total|order|sales)_)?amount|total|sales|revenue|price|金额",
+    "金额|销售额|总额": (
+        r"(?:(?:total|order|sales)_)?amount(?:_cents?)?"
+        r"|(?:total|sales|revenue|price)(?:_(?:amount_)?cents?)?"
+        r"|金额"
+    ),
     "薪资|工资|薪水": r"pay|salary|wage|wages|工资",
     "时长|耗时|用时|分钟|小时": r"duration|time|(?:duration_)?(?:seconds?|minutes?|hours?)|时长",
     "单价|价格|均价": r"(?:unit_)?price|cost|价格|单价",
@@ -980,8 +985,10 @@ def _aggregation(title, stmt, subject, requested, threshold, definitions):
     named = _table_name(title)
     if named and tables.split()[0] != named:
         return None
-    if subject and not any(_contains(t, subject) for t in re.findall(r"(?:^| join )(\w+)", tables)):
-        return None
+    table_names = re.findall(r"(?:^| join )(\w+)", tables)
+    subject_mismatch = bool(subject) and not any(
+        _contains(table, subject) for table in table_names
+    )
     metrics = list(_projected(projection))
     zero = _ZERO_COUNT.search(title)
     if zero and not metrics and _SCALAR.search(title):
@@ -1060,6 +1067,28 @@ def _aggregation(title, stmt, subject, requested, threshold, definitions):
     if "未签到" in title:
         conditions["未签到记录"] = "left join " in sql or "not exists" in sql
     missing = [key for key, ok in conditions.items() if not ok]
+    if subject_mismatch:
+        money = "金额|销售额|总额"
+        monetary = bool(re.search(money, title)) and any(
+            metric[2] == "sum"
+            and re.fullmatch(_MEASURES[money], metric[4].split(".")[-1])
+            for metric in metrics
+        )
+        requested_dimensions = {
+            name: ok for name, ok in dimensions.items() if name != "分组字段"
+        }
+        if not monetary or (requested_dimensions and not any(requested_dimensions.values())):
+            return None
+        term = re.search(subject, title, re.I)
+        subject_label = term[0] if term else subject
+        uncertainty = (
+            f"查询表 {'、'.join(dict.fromkeys(table_names))} 与要求中的“{subject_label}”"
+            "对应关系尚未确认"
+        )
+        if missing:
+            missing.append(uncertainty)
+        else:
+            pending.append(uncertainty)
     return _statistics_evidence(stmt, missing, refs, pending)
 
 
@@ -1133,7 +1162,9 @@ def assess_sql(
     # A requested entity count (e.g. "返回部门和工单数") needs COUNT, even if
     # the prompt never uses the literal words 数量 or 总数.
     if not requested and re.search(
-        r"(?:统计|返回|列出|输出)[^，。；]{1,40}(?<!读)数(?=[，。；]|$)", title
+        r"(?:统计|返回|列出|输出)[^，。；]{1,40}(?<![读参数函数数据导指变])"
+        r"数(?=[，。；、和与及并]|$)",
+        title,
     ):
         requested.append("count")
     if (

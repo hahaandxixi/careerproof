@@ -5,6 +5,7 @@ import { api, ApiError, errorMessage } from "@/lib/api/client";
 import { displayJobTitle, displayMaterialTitle, displayOrganizationName, displayOriginalFilename } from "@/lib/demo-display-identity.js";
 import { safeCitationPath } from "@/lib/safe-citation-path";
 import ConsentSources from "./ConsentSources";
+import { appliedReport } from "@/lib/matching-funnel";
 import type { MatchReport } from "@/lib/api/domain";
 import { createApplicationSubmitSession, type ApplicationSubmitState } from "@/lib/application-submit-session";
 import { TRACKING_HREF } from "@/lib/notification-session";
@@ -87,6 +88,9 @@ export default function ApplicationSubmit({ report, blocked = false, onRefresh }
   const [consentKey, setConsentKey] = useState<string | null>(null);
   const consent = scopeValid && consentKey === shareKey;
   const [state, setState] = useState<ApplicationSubmitState>({ busy: false, notice: "", done: false, applicationId: "" });
+  useEffect(() => {
+    if (state.done && state.applicationId) appliedReport(reportId);
+  }, [state.done, state.applicationId, reportId]);
   const synchronized = !blocked && Number.isSafeInteger(reviewRevision) && (reviewRevision ?? 0) >= 1;
   const recipientReady = recipient.status === "resolved" && recipient.jobId === jobId && Boolean(recipient.companyName);
   const resume = shared.find(material => material.kind === "resume");
@@ -192,6 +196,12 @@ export default function ApplicationSubmit({ report, blocked = false, onRefresh }
       {recipient.status !== "loading" && retryRecipient}
     </> : <>
       {!synchronized && <div role="status" className="flex flex-wrap items-center gap-2 text-sm text-amber-800"><p>请先同步最新核对记录，再确认投递。</p>{!blocked && onRefresh && <button type="button" className="btn-secondary" onClick={onRefresh}>重新读取报告</button>}</div>}
+      <div role="group" aria-label="本次授权范围" className="applicant-consent-scope space-y-1 rounded-lg border border-brand-line bg-slate-50 p-3 text-sm leading-6 text-slate-700">
+        <p className="font-semibold text-brand-ink">本次授权范围</p>
+        <p>材料：{materials.length === 0 ? "本次未记录可授权材料，暂不可投递" : partial ? `已选 ${shared.length} / ${materials.length} 份固定材料；未选材料不共享` : `全部 ${materials.length} 份固定材料`}</p>
+        <p>下载：{materials.length === 0 ? "暂不可确认可下载内容" : resume ? resumeLabel ? `仅「${resumeLabel}」原文件可下载` : "简历版本信息不足" : "不授权下载简历"}</p>
+        <p>报告与评分：{materials.length === 0 ? "暂不可确认授权范围" : partial ? "不共享完整报告与综合评分；仅共享选中材料及其引用片段" : "共享投递时固定的报告、综合评分与引用片段"}</p>
+      </div>
       <label className="flex items-start gap-2 text-sm leading-6"><input className="mt-1" type="checkbox" checked={consent} disabled={!scopeValid || state.busy || !synchronized || !recipientReady} onChange={event => { if (scopeValid && !state.busy && synchronized && recipientReady) setConsentKey(event.target.checked ? shareKey : null); }} /><span>我已核对接收方和材料，同意向该岗位所属企业授权上述内容。</span></label>
       <button type="button" className="btn" disabled={!consent || state.busy || !synchronized || !recipientReady} onClick={() => { if (consent && !state.busy && synchronized && recipientReady) void session.submit(); }}>{state.busy ? "正在投递…" : "确认投递"}</button>
     </>}

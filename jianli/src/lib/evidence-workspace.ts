@@ -58,7 +58,7 @@ export function evidenceWorkspace(items: ReportItem[]) {
 export function evidenceWorkspaceSummary(items: ReportItem[]) {
   if (!items.length) return "这份报告尚无逐项要求，暂不能概括材料支持状态。";
   const state = evidenceWorkspace(items);
-  const counts = `${items.length} 项要求：${state.supported.length} 项有证据支持、${state.gaps.length} 项待补或仅声明、${state.other.length} 项未覆盖或需复核。`;
+  const counts = `${items.length} 项要求：${state.supported.length} 项材料里有依据、${state.gaps.length} 项待补充（含简历写过，缺项目佐证）、${state.other.length} 项未覆盖或需复核。`;
   const first = state.priorities[0];
   return first ? `${counts}按岗位权重，先补「${first.requirementTitle}」的材料缺口。` : counts;
 }

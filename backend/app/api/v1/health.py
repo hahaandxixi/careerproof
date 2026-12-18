@@ -4,14 +4,12 @@ from time import monotonic
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
-from sqlalchemy import func, select, text
+from sqlalchemy import text
 
 from app.core.config import settings
 from app.core.database import async_session_factory
-from app.models.analysis import AnalysisTask
-from app.models.enums import TaskStatus
 from app.schemas.common import ApiResponse, HealthData, success
-from app.services.worker_heartbeat import fresh_running_heartbeat, worker_is_alive
+from app.services.worker_heartbeat import worker_is_healthy
 
 router = APIRouter(tags=["health"])
 
@@ -29,18 +27,11 @@ async def ready(request: Request) -> JSONResponse:
     # "this process holds no loop, therefore fine".
     standalone_worker = not getattr(settings, "enable_dispatcher", True)
     database = False
-    last_task_heartbeat: datetime | None = None
     try:
         async with asyncio.timeout(2):
             async with async_session_factory() as session:
                 await session.execute(text("SELECT 1"))
                 database = True
-                if standalone_worker:
-                    last_task_heartbeat = await session.scalar(
-                        select(func.max(AnalysisTask.heartbeat_at)).where(
-                            AnalysisTask.status == TaskStatus.RUNNING
-                        )
-                    )
     except Exception:
         # Connection strings and driver errors must not become public response data.
         pass
@@ -48,9 +39,10 @@ async def ready(request: Request) -> JSONResponse:
     recovery = getattr(state, "recovery_task", None)
     last_success = getattr(state, "recovery_last_success", None)
     if standalone_worker:
-        dispatcher = bool(
-            database and (worker_is_alive() or fresh_running_heartbeat(last_task_heartbeat))
-        )
+        # A fresh RUNNING task heartbeat proves a task row was claimed, not that
+        # the dispatcher is healthy; only the worker's own successful-round
+        # marker may make this process ready.
+        dispatcher = database and worker_is_healthy()
     else:
         dispatcher = bool(
             recovery is not None

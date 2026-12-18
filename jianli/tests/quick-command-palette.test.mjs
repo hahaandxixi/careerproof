@@ -255,7 +255,7 @@ test("outside report detail, report search terms lead to a single report list op
     "引用",
     "岗位对照",
     "报告版本对比 A/B",
-    "按需补证",
+    "补充项目证明",
     "投递授权",
   ];
   view.go("/reports");
@@ -382,7 +382,7 @@ test("report replies use saved evidence, follow the source and stay open across 
 
   assert.match(
     view.html(),
-    /1 项有证据支持，1 项待补或仅有声明，另有 1 项未覆盖或需复核/,
+    /1 项项目里有依据，1 项待补充（含简历写过，缺项目佐证），另有 1 项未覆盖或需复核/,
   );
   assert.match(view.html(), /接口异常路径/);
   assert.doesNotMatch(view.html(), /读取中/);

@@ -12,10 +12,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agents.evidence_workflow import _model_semaphore
 from app.agents.provider import DeepSeekProvider, get_ai_provider, redact_external_text
 from app.core.config import settings
+from app.core.database import async_session_factory
 from app.core.exceptions import AppError
 from app.models.analysis import AiUsageLog, AnalysisTask
 from app.models.enums import TaskStatus
-from app.services.analysis import _daily_ai_budget, record_interrupted_usage
+from app.services.budget.usage import _daily_ai_budget, record_interrupted_usage
 from app.tools.credential_redaction import redact_credential_values
 
 _FEATURES = {
@@ -97,6 +98,7 @@ async def answer_product_question(
         await record_interrupted_usage(
             created_by=user_id, task_type="product_assistant", provider_name=provider.name,
             model=provider.model, usage=provider.combined_usage(),
+            session_factory=async_session_factory,
         )
         raise
     except (ValueError, TimeoutError, httpx.HTTPError) as exc:

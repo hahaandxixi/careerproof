@@ -27,6 +27,7 @@ from app.models.identity import (
 )
 from app.models.knowledge import TechnicalKnowledgeEntry
 from app.models.login_limit import LoginLimit
+from app.models.matching_funnel import MatchingFunnelJourney
 from app.models.notification import Notification
 from app.models.portfolio import (
     InterviewAnswer,
@@ -59,6 +60,7 @@ __all__ = [
     "Application",
     "ApplicationEvent",
     "AuditLog",
+    "MatchingFunnelJourney",
     "Enterprise",
     "EnterpriseMembership",
     "EvidenceSource",

@@ -144,6 +144,10 @@ def create_app() -> FastAPI:
     application.state.registration_limit = RegistrationLimit(
         settings.login_source_limit, settings.login_source_window_seconds,
     )
+    # Telemetry must never spend the sign-up budget for this address.
+    application.state.funnel_limit = RegistrationLimit(
+        settings.login_source_limit, settings.login_source_window_seconds, action="统计",
+    )
     application.include_router(api_v1_router, prefix=settings.api_v1_prefix)
     application.include_router(create_mcp_router(settings.api_v1_prefix))
     return application

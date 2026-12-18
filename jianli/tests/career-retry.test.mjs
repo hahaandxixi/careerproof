@@ -1223,7 +1223,7 @@ test("a verified focus identifies the exact employer and discloses one compariso
   const advice = f.nodes(jobs[1]).find(n => n.props?.["data-plan-advice"]);
   const details = f.get(advice, "details");
   assert.equal(details.props.open, undefined);
-  assert.equal(f.get(details, "summary").props.children, "待补充与下一步");
+  assert.equal(f.get(details, "summary").props.children, "还需说明与下一步");
   assert.deepEqual(f.nodes(details).filter(n => ["p", "dt", "dd", "li"].includes(n.type) && typeof n.props.children === "string")
     .map(n => n.props.children), ["缺少样例。", "补充样例。", "产物", "一份查询样例", "步骤", "准备输入", "写查询", "验收条件", "结果一致", "保留记录"]);
   assert.deepEqual(f.calls(), { createCalls: 0, listCalls: 1, historyCalls: 1 });
@@ -1253,7 +1253,7 @@ for (const aiStatus of ["model_timeout", "model_output_schema_invalid", "change_
     const f = fixture({ historyResult, query: "?returnPlan=saved" });
     f.render(); await f.settle(); f.render(); await f.settle();
     const tree = f.render();
-    assert.ok(f.nodes(f.get(tree, "article")).some(n => n.props?.children === "按规则匹配 · 已评估 2/5 项要求"));
+    assert.ok(f.nodes(f.get(tree, "article")).some(n => n.props?.children === "按规则匹配 · 已核对 2/5 项要求"));
     const text = f.visibleNodes(tree).map(n => n.props?.children).filter(value => typeof value === "string").join(" ");
     assert.doesNotMatch(text, /值得选择|AI 解释 ·|合成比较文本/);
     if (aiStatus === "model_output_schema_invalid") assert.match(text, /无需重填材料/);
@@ -1290,7 +1290,7 @@ test("unassessed requirements do not read as a successful match", async () => {
   const f = fixture({ historyResult, query: "?returnPlan=saved" });
   f.render(); await f.settle(); f.render(); await f.settle();
   const card = f.get(f.render(), "article");
-  assert.ok(f.nodes(card).some(n => n.props?.children === "规则未评估任何要求，请人工核对"));
+  assert.ok(f.nodes(card).some(n => n.props?.children === "规则尚未核对任何要求，请人工核对"));
 });
 
 test("requirement rows group by skill without collapsing different or repeated requirements", () => {
@@ -1348,7 +1348,7 @@ test("reordered SQL citations name the exact saved requirement on both file and 
     { ...savedSource, citationId: "J1-E2", projectFileId: null, requirementId: schemaId },
   ]);
   for (const label of [direct.title, direct["aria-label"]]) {
-    assert.match(label, /按活动汇总报名数量 · 有证据支持/);
+    assert.match(label, /按活动汇总报名数量 · 项目里有依据/);
     assert.doesNotMatch(label, /联合唯一约束/);
   }
   for (const label of [inline.title, inline["aria-label"]]) {
@@ -1395,7 +1395,7 @@ test("legacy and ambiguous citations stay usable without claiming a requirement 
     for (const chip of chips) {
       for (const label of [chip.title, chip["aria-label"]]) {
         assert.match(label, /岗位引用/);
-        assert.doesNotMatch(label, /按活动汇总报名数量|设置报名联合唯一约束|有证据支持|部分支持/);
+        assert.doesNotMatch(label, /按活动汇总报名数量|设置报名联合唯一约束|材料里有依据|项目里有依据|部分支持/);
       }
       assert.match(chip.href, /^\/materials\/project\/saved-version\?/);
     }

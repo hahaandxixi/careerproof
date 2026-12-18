@@ -17,7 +17,6 @@ import ApplicationReply from "./ApplicationReply";
 import { useAuth } from "./AuthProvider";
 import EditorialPageHeader from "./EditorialPageHeader";
 import JobWorkspaceNextStep from "./JobWorkspaceNextStep";
-import WorkbenchTabs from "./WorkbenchTabs";
 import { applicationWorkspaceHref, reportVersionHref } from "@/lib/report-navigation";
 import { isMaterialGap } from "@/lib/verdict-display.js";
 
@@ -57,10 +56,10 @@ export function ApplicationItemCard({item, confirming, busy, reportOrigin, onReq
       <div className="min-w-0"><h2 className="text-xl font-semibold break-words"><Link tabIndex={0} className="application-title-link text-brand-ink" href={jobHref}>{displayJobTitle(item.jobTitle, item.jobId)}</Link></h2><p className="mt-1 break-words text-sm text-slate-600">{displayJobCompany(item.companyName, item.jobId)}</p></div>
       <span className="status-chip application-status">{item.finalResult && !withdrawn ? "已有招聘结果" : applicationStatusText(item.status)}</span>
     </div>
-    {item.partialShare && !withdrawn && <p className="application-share-summary">本次仅授权 {item.sharedMaterialIds?.length} 份材料 · {item.canDownloadResume ? "企业可下载本次授权的简历" : "未授权下载简历"} · 完整报告和评分未共享。</p>}
-    {!item.finalResult && !item.replyText && !withdrawn && !item.appointments?.length && <p className="text-sm leading-6 text-slate-600">{applicationNextAction(item.status)}</p>}
-    <ApplicationAppointments appointments={item.appointments} withdrawn={withdrawn} />
+    {!item.finalResult && !item.replyText && !withdrawn && !item.appointments?.length && <p className="text-sm leading-6 text-slate-600"><span className="font-medium text-slate-700">下一步：</span>{applicationNextAction(item.status)}</p>}
     <ApplicationReply application={item}/>
+    {item.partialShare && !withdrawn && <p className="application-share-summary">本次仅授权 {item.sharedMaterialIds?.length} 份材料 · {item.canDownloadResume ? "企业可下载本次授权的简历" : "未授权下载简历"} · 完整报告和评分未共享。</p>}
+    <ApplicationAppointments appointments={item.appointments} withdrawn={withdrawn} />
     {!!item.replyReferences?.length && <div className="rounded-lg bg-slate-50 p-3 text-sm">
       <p className="font-medium">企业回复对应的原报告位置</p>
       <ul className="mt-2 space-y-2">{item.replyReferences.map(reference => {
@@ -292,7 +291,6 @@ function Workspace() {
 
   return <div className="application-workspace student-job-workspace">
     <EditorialPageHeader kicker="职证 / 求职者端" title="求职工作台" subtitle="先处理需要你确认的事。" />
-    <WorkbenchTabs active="tracking" />
     <div className="workbench-grid">
       <section className="workbench-card job-workspace-applications" aria-labelledby="workspace-applications-title">
         <header className="workbench-card-head">

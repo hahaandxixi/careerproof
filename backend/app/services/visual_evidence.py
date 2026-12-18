@@ -27,7 +27,11 @@ from app.models.identity import StudentProfile, User
 from app.models.portfolio import Project, ProjectVersion
 from app.schemas.visual import VisualResponse, VisualReviewView
 from app.services import analysis as _analysis_service
-from app.services.analysis import _daily_ai_budget, record_interrupted_usage
+from app.services.budget.usage import (
+    _daily_ai_budget,
+    _log_interrupted_booking,
+    record_interrupted_usage,
+)
 from app.tools.credential_redaction import redact_credential_values
 from app.tools.storage import LocalStorage
 
@@ -304,6 +308,7 @@ async def _cleanup_interrupted_visual(
                         "promptVersion": VISION_PROMPT_VERSION,
                     },
                     current_step=current_step,
+                    session_factory=_analysis_service.async_session_factory,
                 )
         finally:
             if needs_release:
@@ -321,7 +326,7 @@ async def _cleanup_interrupted_visual(
     try:
         await _asyncio.shield(cleanup)
     except _asyncio.CancelledError:
-        cleanup.add_done_callback(_analysis_service._log_interrupted_booking)
+        cleanup.add_done_callback(_log_interrupted_booking)
         raise
     except Exception:
         pass

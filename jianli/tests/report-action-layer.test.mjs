@@ -200,7 +200,7 @@ test("review-only keeps review guidance while unsupported keeps its rule gap wit
  assert.ok(review.includes("当前需核对")); assert.ok(review.includes("添加项目材料"));
  assert.ok(!review.includes(">开始补证</button>")); assert.ok(!review.includes("通用核对步骤与材料清单"));
  const unsupported=render(report([item("outside","unsupported")]));
- assert.ok(unsupported.includes("规则暂未支持")); assert.ok(unsupported.includes("请人工核对岗位要求和已保存材料"));
+ assert.ok(unsupported.includes("暂未自动识别")); assert.ok(unsupported.includes("请人工核对岗位要求和已保存材料"));
  assert.ok(!unsupported.includes("添加项目材料")); assert.ok(!unsupported.includes("上传即可解决"));
  assert.ok(!unsupported.includes("查看补证建议")); assert.ok(!unsupported.includes('href="/portfolio"'));
 });
@@ -230,7 +230,7 @@ test("a supported item with only a technical explanation omits the generated sou
 test("support survives incomplete context without duplicating the source pane's warning in actions", () => {
  const value=item("context","supported",{evidenceList:[{citationId:"C",contextComplete:false}]});
  const html=render(report([value]));
- assert.ok(html.includes("有证据支持")); assert.ok(!html.includes("部分引用上下文不完整"));
+ assert.ok(html.includes("材料里有依据")); assert.ok(!html.includes("部分引用上下文不完整"));
  assert.equal(value.evidenceList[0].contextComplete,false);
 });
 

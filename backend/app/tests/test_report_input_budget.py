@@ -7,7 +7,7 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from app.agents.contracts import RequirementEvidenceContext
+from app.agents.contracts import EvidenceCandidate, RequirementEvidenceContext
 from app.agents.evidence_workflow import build_evidence_contexts, run_evidence_workflow
 from app.agents.provider import (
     ProviderInputBudgetError,
@@ -335,6 +335,12 @@ async def test_default_budget_admits_frozen_complete_project_request(monkeypatch
     contexts = [RequirementEvidenceContext.model_validate(row) for row in fixture["contexts"]]
     assert len(contexts) == 5
     assert len({e.file_path for c in contexts for e in c.evidence}) >= 5
+    messages = evidence_analysis_messages(contexts)
+    sent = json.loads(messages[1]["content"])["requirements"]
+    for original, row in zip(contexts, sent, strict=True):
+        assert row["rating_ceiling"] == original.rating_ceiling
+        restored = [EvidenceCandidate.model_validate(item) for item in row["evidence"]]
+        assert restored == original.evidence
     default_limit = type(settings).model_fields["ai_per_report_input_token_limit"].default
     monkeypatch.setattr(settings, "ai_per_report_input_token_limit", default_limit)
     requests = []

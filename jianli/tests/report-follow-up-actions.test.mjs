@@ -153,7 +153,7 @@ test("upload return verifies the saved report and exposes navigation only, prese
   const html=f.html();assert.ok(html.includes(`/reports/${reportId}#requirement-${requirementId}`));assert.ok(html.includes(`/jobs/${report.jobId}`));
   assert.ok(!html.includes("本次上传已保存"));
   f.props({uploaded:{kind:"project",versionId:"new-version"}});
-  assert.ok(f.html().includes("本次上传仍在处理中")||f.html().includes("尚未找到本次上传版本")||f.html().includes("正在核对本次上传状态"));
+  assert.ok(f.html().includes("正在解析新版材料")||f.html().includes("尚未找到本次上传版本")||f.html().includes("正在核对本次上传状态"));
   assert.equal(f.calls.length,1);assert.equal(JSON.stringify(report),before);
  }finally{f.cleanup();}
 });
@@ -168,7 +168,7 @@ test("ready state is bound to the current report/kind/version and a delayed B ne
   assert.ok(f.html().includes("使用新版材料重新分析"),f.html().slice(0,500));
   f.props({uploaded:{kind:"resume",versionId:versionB},uploads:[{kind:"resume",versionId:versionA,status:"completed",resourceId:"a-resume"},{kind:"resume",versionId:versionB,status:"processing",resourceId:"b-resume"}]});
   assert.ok(!f.html().includes("使用新版材料重新分析"),"B must not inherit A's ready state");
-  assert.ok(f.html().includes("仍在处理中"));
+  assert.ok(f.html().includes("正在解析新版材料"));
   f.props({uploaded:{kind:"resume",versionId:versionB},uploads:[{kind:"resume",versionId:versionB,status:"completed",resourceId:"b-resume"}]});
   assert.ok(f.html().includes("使用新版材料重新分析"),"B opens only after its own completion");
  }finally{f.cleanup();}
@@ -180,7 +180,7 @@ test("ready state is bound to the current report/kind/version and a delayed B ne
  try{
   await f.settle(f.requests[0],report);
   f.props({uploaded:{kind:"project",versionId:"99999999-9999-9999-9999-999999999999"},uploads:[{kind:"project",versionId:oldProject,status:"completed",resourceId:"project-resource"},{kind:"project",versionId:"99999999-9999-9999-9999-999999999999",status:"completed",resourceId:"project-resource"}]});
-  const html=f.html();assert.ok(html.includes("使用新版材料重新分析"));assert.ok(!html.includes("本次上传仍在处理中"));
+  const html=f.html();assert.ok(html.includes("使用新版材料重新分析"));assert.ok(!html.includes("正在解析新版材料"));
   const link=html.match(/href="([^"]*\/jobs\/[^"]*)"/)?.[1]??"";
   const url=new URL(link.replaceAll("&amp;","&"),"http://local.test");
   assert.equal(url.searchParams.get("compareTo"),reportId);
@@ -214,11 +214,12 @@ function matchFormFixture(){
  const projects=[{id:"project",name:"项目",versions:[{id:"old-project",versionNumber:1,status:"completed"},{id:"new-project",versionNumber:2,status:"completed"}]}];
  const ResumePicker=()=>null,ProjectPicker=()=>null;
  const modules={"@/lib/demo-display-identity.js":demoPresentation,
-  react:{useEffect(){},useMemo:fn=>fn(),useRef(initial){const i=refIndex++;return refs[i]??={current:initial};},useState(initial){const i=index++;if(!(i in values))values[i]=i===0?resumes:i===1?projects:i===6?false:initial;return[values[i],value=>{values[i]=typeof value==="function"?value(values[i]):value;}];}},
+  react:{useEffect(){},useMemo:fn=>fn(),useRef(initial){const i=refIndex++;return refs[i]??={current:initial};},useState(initial){const i=index++;if(!(i in values))values[i]=i===0?resumes:i===1?projects:i===4?false:i===9?{kind:"unknown"}:initial;return[values[i],value=>{values[i]=typeof value==="function"?value(values[i]):value;}];}},
   "react/jsx-runtime":require("react/jsx-runtime"),"next/link":{__esModule:true,default:()=>null},
   "next/navigation":{useRouter:()=>({push:value=>navigated.push(value)})},
   "@/lib/api/client":{errorMessage:String,api:new Proxy({async createMatch(payload){sent.push(payload);return{taskId:"new-analysis"};}},{get(target,key){if(key in target)return target[key];return()=>{throw Error(`unexpected API ${String(key)}`);};}})},
   "@/lib/api/domain":{},"@/lib/application-display":{},
+  "@/lib/matching-funnel":{matchedJob(){}},
   "@/lib/job-application-status":{createJobApplicationStatusSession:()=>({})},
   "@/lib/recommendation-selection":{},"@/lib/task-navigation":taskNavigation,"./AuthProvider":{},"./AccessGate":{__esModule:true,default:()=>null,ErrorNotice:()=>null},
   "./PublicMatchExample":{__esModule:true,default:()=>null},"./ProjectVersionPicker":{__esModule:true,default:ProjectPicker},"./ResumeVersionPicker":{__esModule:true,default:ResumePicker},"./ScenarioMaterials":{__esModule:true,default:()=>null},
@@ -239,84 +240,38 @@ test("the original job form explicitly submits chosen new versions without creat
  nodes(tree).find(node=>node.type===ProjectPicker).props.onChange(["new-project"]);
  tree=render();assert.equal(sent.length,0,"changing selections must not start analysis");
  await submit(tree);
- assert.deepEqual(sent,[{jobId:reportId,resumeVersionId:"new-resume",projectVersionIds:["new-project"],externalAiConsent:false,usePreviousReport:false}],"local rules mode submits without external consent");
- assert.deepEqual(navigated,["/tasks/new-analysis"]);
+ assert.deepEqual(sent,[{jobId:reportId,resumeVersionId:"new-resume",projectVersionIds:["new-project"],externalAiConsent:false,usePreviousReport:false}],"local success submits without external AI or previous report");
+ assert.deepEqual(navigated,["/tasks/new-analysis?openReport=1"]);
  await submit(render({compareTo:reportId,sourceRequirement:"another-requirement"}));
  await submit(render({compareTo:reportId,sourceRequirement:requirementId}));
- assert.deepEqual(navigated.slice(1),[`/tasks/new-analysis?compareTo=${reportId}`,`/tasks/new-analysis?compareTo=${reportId}&sourceRequirement=${requirementId}`]);
+ assert.deepEqual(navigated.slice(1),[`/tasks/new-analysis?compareTo=${reportId}&openReport=1`,`/tasks/new-analysis?compareTo=${reportId}&sourceRequirement=${requirementId}&openReport=1`]);
  assert.equal(JSON.stringify({resumes,projects}),frozen);
  for(const route of ["portfolio/page.tsx","jobs/[id]/page.tsx","reports/[id]/page.tsx","tasks/[id]/page.tsx","growth/page.tsx","growth/[id]/page.tsx"]){
   assert.ok(existsSync(new URL(`../src/app/${route}`,import.meta.url)),route);
  }
 });
 
-test("local rules mode is the default, keeps the form keyboard-operable and requires a resume before submitting",async()=>{
+test("job detail keeps one local submit, no upfront AI/history choice, and requires a resume before submitting",async()=>{
  const {render,submit,sent,navigated,ResumePicker}=matchFormFixture();
  const inputs=(tree,type)=>nodes(tree).filter(node=>node.type==="input"&&node.props.type===type);
  const submitButton=tree=>nodes(tree).find(node=>node.type==="button"&&node.props.type==="submit");
  let tree=render();
- const radios=inputs(tree,"radio");
- assert.equal(radios.length,2,"two native radio inputs");
- assert.deepEqual(radios.map(input=>[input.props.name,input.props.value,input.props.checked]),[["match-mode","local",true],["match-mode","ai",false]],"radios share one group and default to local rules");
- const group=nodes(tree).find(node=>node.props?.role==="radiogroup");
- assert.ok(group);assert.equal(group.props["aria-labelledby"],"match-mode-label");
- assert.ok(nodes(tree).find(node=>node.props?.id==="match-mode-label"),"radiogroup has an accessible label");
- assert.deepEqual(inputs(group,"radio").map(r=>r.props.value),["local","ai"],"radios live in the same group");
- assert.equal(inputs(tree,"checkbox").length,0,"history reference is not offered in local mode");
- let html=renderToStaticMarkup(tree);
- assert.ok(html.includes("仅用站内规则")&&html.includes("使用 DeepSeek 辅助解释"));
- assert.ok(html.includes("仅使用站内规则，不向外部 AI 发送任何内容。"));
- assert.ok(!html.includes("查看发送范围")&&!html.includes("同时参考同岗位上份报告"));
+ assert.equal(inputs(tree,"radio").length,0,"no upfront analysis mode radio");
+ assert.equal(inputs(tree,"checkbox").length,0,"no upfront history consent checkbox");
+ const html=renderToStaticMarkup(tree);
+ assert.ok(html.includes("先在站内核对材料，不发送给外部 AI，也不会自动投递。"));
+ assert.ok(!html.includes("DeepSeek")&&!html.includes("分析方式")&&!html.includes("仅用站内规则")&&!html.includes("查看发送范围")&&!html.includes("同时参考同岗位上份报告"));
+ assert.ok(nodes(tree).some(node=>node.type==="form"),"native form keeps submission keyboard-operable");
  assert.equal(submitButton(tree).props.disabled,true,"no resume disables submit");
- assert.equal(submitButton(tree).props.children,"生成本地规则报告");
+ assert.equal(submitButton(tree).props.children,"生成岗位匹配报告");
  await submit(tree);assert.equal(sent.length,0,"no matching request before choosing a resume");
  nodes(tree).find(node=>node.type===ResumePicker).props.onChange("new-resume");
  tree=render();
  assert.equal(submitButton(tree).props.disabled,false);
- assert.equal(submitButton(tree).props.children,"生成本地规则报告");
+ assert.equal(submitButton(tree).props.children,"生成岗位匹配报告");
  await submit(tree);
  assert.deepEqual(sent,[{jobId:reportId,resumeVersionId:"new-resume",projectVersionIds:[],externalAiConsent:false,usePreviousReport:false}]);
- assert.deepEqual(navigated,["/tasks/new-analysis"]);
-});
-
-test("AI mode is explicit, shows the sending scope, keeps history optional and clears history after switching back",async()=>{
- const {render,submit,sent,ResumePicker}=matchFormFixture();
- const radios=tree=>nodes(tree).filter(node=>node.type==="input"&&node.props.type==="radio");
- const boxes=tree=>nodes(tree).filter(node=>node.type==="input"&&node.props.type==="checkbox");
- const radio=(tree,value)=>radios(tree).find(node=>node.props.value===value);
- const submitButton=tree=>nodes(tree).find(node=>node.type==="button"&&node.props.type==="submit");
- let tree=render();
- nodes(tree).find(node=>node.type===ResumePicker).props.onChange("new-resume");
- tree=render();
- radio(tree,"ai").props.onChange({target:{checked:true}});
- tree=render();
- assert.deepEqual([radio(tree,"local").props.checked,radio(tree,"ai").props.checked],[false,true]);
- assert.ok(renderToStaticMarkup(tree).includes("提交即同意将岗位要求、规则结论和脱敏证据片段发给 DeepSeek。"));
- const scope=renderToStaticMarkup(tree);
- assert.ok(scope.includes("查看发送范围"));
- assert.ok(scope.includes("将向 DeepSeek 发送 1 项岗位要求、规则结论和每项最多 3 条脱敏证据片段"));
- assert.ok(scope.includes("不发送原始文件、完整简历或原始图片"));
- assert.deepEqual(boxes(tree).map(box=>[box.props.checked,box.props.disabled??false]),[[false,false]],"history starts unchecked and enabled after switching to AI");
- assert.equal(submitButton(tree).props.children,"生成 AI 辅助报告");
- assert.equal(submitButton(tree).props.disabled,false);
- await submit(tree);
- boxes(tree)[0].props.onChange({target:{checked:true}});
- tree=render();
- assert.deepEqual(boxes(tree).map(box=>box.props.checked),[true]);
- await submit(tree);
- radio(tree,"local").props.onChange({target:{checked:true}});
- tree=render();
- assert.deepEqual([radio(tree,"local").props.checked,radio(tree,"ai").props.checked],[true,false]);
- assert.equal(boxes(tree).length,0,"switching back to local clears and hides history consent");
- assert.ok(!renderToStaticMarkup(tree).includes("查看发送范围"));
- assert.equal(submitButton(tree).props.children,"生成本地规则报告");
- await submit(tree);
- radio(tree,"ai").props.onChange({target:{checked:true}});
- tree=render();
- assert.deepEqual(boxes(tree).map(box=>box.props.checked),[false],"re-entering AI mode does not inherit previous history consent");
- await submit(tree);
- assert.deepEqual(sent.map(({externalAiConsent,usePreviousReport})=>[externalAiConsent,usePreviousReport]),
-  [[true,false],[true,true],[false,false],[true,false]]);
+ assert.deepEqual(navigated,["/tasks/new-analysis?openReport=1"]);
 });
 
 test("a repeated submit while the first request is pending is ignored",async()=>{
@@ -328,5 +283,5 @@ test("a repeated submit while the first request is pending is ignored",async()=>
  assert.equal(sent.length,1);
  await Promise.all([first,second]);
  assert.equal(sent.length,1,"the second submit is blocked while the first is in flight");
- assert.deepEqual(navigated,["/tasks/new-analysis"]);
+ assert.deepEqual(navigated,["/tasks/new-analysis?openReport=1"]);
 });

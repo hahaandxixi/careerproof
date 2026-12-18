@@ -11,7 +11,7 @@ export default function PublicMatchExample() {
         <pre className="match-example-code"><code>{source.lines.slice(0, 2).map(line => <span key={line.line}>{line.line}  {line.text}{"\n"}</span>)}</code></pre>
         <Link href="/demo/heatmap" className="action-link">查看完整对照 →</Link>
       </div>
-      <footer><span className="match-verdict" data-verdict="supported">有证据支持</span>项目里有处理订单的接口。仅凭这段代码，还不能判断线上运行情况。</footer>
+      <footer><span className="match-verdict" data-verdict="supported">材料里有依据</span>项目里有处理订单的接口。仅凭这段代码，还不能判断线上运行情况。</footer>
     </div>
   </section>;
 }

@@ -77,7 +77,7 @@ test("student recheck uses only the saved selection as hints and keeps old repor
   const [headline, details] = html.split(/<details[^>]*><summary[^>]*>报告信息<\/summary>/);
   assert.match(headline, /我的报告.*求职者端.*数据工程/);
   assert.match(details, /含旧版规则/);
-  assert.doesNotMatch(headline, /项有证据支持|含旧版规则/);
+  assert.doesNotMatch(headline, /项材料里有依据|含旧版规则/);
   assert.doesNotMatch(headline, /生成于|打开已有报告|当时要求|检索|evidence-v|项目作品|新报告|复查/);
   assert.match(details, /可能打开已有报告.*原投递不变.*分享新版须重新授权.*新报告仅自己可见/);
   assert.doesNotMatch(html, /<details[^>]* open/);
@@ -241,7 +241,7 @@ test("requirement reading groups the saved judgment and one fixed excerpt withou
   }));
   const student = render(true);
   assert.match(student, /<div class="reading"><header[^>]*>.*<h3 tabindex="-1".*持久化.*已保存的接口说明。.*id="citation-R1-E1"/s);
-  assert.match(student, /要求 01 · .*有证据支持.*<h3[^>]*>持久化<\/h3>/);
+  assert.match(student, /要求 01 · .*材料里有依据.*<h3[^>]*>持久化<\/h3>/);
   assert.match(student, /data-continuous="true"/);
   assert.doesNotMatch(student, /data-pane-preset|data-mobile-pane|<hr\b/);
   assert.doesNotMatch(student, /阅读布局|核对本报告引用的版本/);
@@ -684,6 +684,7 @@ async function mountApplicantReport(t, suffix = "") {
     "@/lib/demo-display-identity.js": await load("lib/demo-display-identity.js"),
     "@/lib/evidence-anchor": await load("lib/evidence-anchor.ts"),
     "@/lib/evidence-workspace": evidenceWorkspace, "@/lib/report-reader": helpers, "@/lib/report-workspace": workspace,
+    "@/lib/matching-funnel": { matchedReport: () => {} },
     "@/lib/report-review-session": await load("lib/report-review-session.ts"),
     "@/lib/report-navigation": await load("lib/report-navigation.ts"),
     "@/lib/report-timestamp": await load("lib/report-timestamp.ts"),
@@ -696,7 +697,7 @@ async function mountApplicantReport(t, suffix = "") {
     "./ReportDetail.module.css": {}, "./ReportRequirementReading.module.css": {},
   };
   for (const name of ["AccessGate", "ApplicationSubmit", "EvidenceLink", "McpAccessPanel", "PracticeEntry", "ProjectFileReader", "ReportAgentEvidence",
-    "ReportAiExplanation", "ReportCareerAdvice", "ReportComparisonPanel", "ReportEvidenceTimeline", "ReportPaperHeader", "ReportSections", "ReportSourcePanel"]) {
+    "ReportAiExplanation", "ReportCareerAdvice", "ReportComparisonPanel", "ReportEvidenceTimeline", "ReportExplanation", "ReportPaperHeader", "ReportSections", "ReportSourcePanel"]) {
     modules[`./${name}`] = { __esModule: true, default: () => null };
   }
   for (const name of ["ReportScope", "ReportRequirementReader", "ReportEvidenceWorkspace", "ReportRequirementReading", "ReportRequirementHeatmap", "ReportDetail"]) {
@@ -1154,7 +1155,7 @@ test("report overview draws one asymmetric vertex per recorded measure, with no 
   }));
   const render = () => renderToStaticMarkup(React.createElement(Heatmap, { items: axes }));
   const html = render();
-  assert.doesNotMatch(html, /项有证据支持/);
+  assert.doesNotMatch(html, /项材料里有依据/);
   assert.doesNotMatch(html, /report-radar-isolated/);
   assert.match(html, /<h2 id="report-radar-heading">证据概览<\/h2><\/header><svg class="report-radar-chart"/);
   assert.match(html, /每轴表示一项岗位要求的证据支持度，不是能力总分/);
@@ -1189,7 +1190,7 @@ test("nine axes keep their own judgment and never plot unassessed or disputed me
     values.map(entry => React.createElement("article", { key: entry.requirementId }, entry.requirementTitle))));
   assert.equal(html.match(/class="report-accordion-status">证据不足<\/span>/g)?.length, 2);
   assert.doesNotMatch(html, /未找到证据|report-status-counts/);
-  for (const label of ["有证据支持", "部分支持", "仅简历声明", "未评估", "尚未评估", "本人已驳回 · 需复核", "本人标记修正 · 需复核"]) {
+  for (const label of ["材料里有依据", "部分支持", "简历写过，缺项目佐证", "暂未自动识别", "尚未评估", "本人已驳回 · 需复核", "本人标记修正 · 需复核"]) {
     assert.ok(html.includes('class="report-accordion-status">' + label + '</span>'), label);
   }
   const axes = html.split('<a class="report-radar-link"').slice(1).map(axis => axis.split("</a>")[0]);
@@ -1436,7 +1437,7 @@ test("all-supported defaults to all; review-only defaults to its exact saved ite
  assert.equal(workspace.initialWorkspaceFilter([items[0],value]),"priority");
  assert.equal(helpers.initialReportRequirement([items[0],{...value,requirementId:"corrected"}]),"corrected");
  assert.equal(workspace.workspaceStatusLabel(value),"本人标记修正 · 需复核");
- assert.equal(workspace.workspaceStatusLabel({...items[0],evidenceList:[{contextComplete:false}]}),"有证据支持");
+ assert.equal(workspace.workspaceStatusLabel({...items[0],evidenceList:[{contextComplete:false}]}),"材料里有依据");
 });
 
 test("deep links escape a mismatched filter without losing the saved anchor", () => {
@@ -1463,8 +1464,8 @@ test("one reader filter group counts saved evidence states and distinguishes rev
  const before=JSON.stringify(value);
  const html=renderToStaticMarkup(React.createElement(Reader,{items:values},...articles));
  assert.equal((html.match(/按已保存的材料支持状态筛选/g) ?? []).length,1);
- assert.match(html,/有证据支持 <strong>1<\/strong>/);
- assert.match(html,/待补或仅声明 <strong>2<\/strong>/);
+ assert.match(html,/材料里有依据 <strong>1<\/strong>/);
+ assert.match(html,/待补充或简历写过 <strong>2<\/strong>/);
  assert.match(html,/全部要求 <strong>5<\/strong>/);
  assert.match(html,/未覆盖或需复核 <strong>2<\/strong>/);
  assert.doesNotMatch(html,/部分(?:证据)?支持/);
@@ -1518,7 +1519,7 @@ test("a short requirement set shows every saved item with one selection and no r
  const html=renderToStaticMarkup(React.createElement(Reader,{items:values},values.map(value=>React.createElement("article",{key:value.requirementId}))));
  for(const value of values) assert.ok(html.includes(`href="#requirement-${value.requirementId}"`));
  assert.equal((html.match(/aria-current="true"/g)||[]).length,1);
- assert.ok(!html.includes("其他 4 项已有证据支持") && !html.includes("岗位匹配与补证工作台"));
+ assert.ok(!html.includes("其他 4 项材料里有依据") && !html.includes("岗位匹配与补证工作台"));
  assert.equal((html.match(/aria-label="报告中的岗位要求"/g)||[]).length,1);
  assert.ok(!html.includes("岗位要求已全部满足"));
 });
@@ -1625,7 +1626,7 @@ test("twelve-source directory keeps every source and opens the exact bookmarked 
 test("filter actions keep an included selection and a zero-count filter remains an explicit empty view", () => {
  const f=navigationFixture();
  try {
-  f.filter("有证据支持"); assert.equal(f.values[0].selected,"implementation");
+  f.filter("材料里有依据"); assert.equal(f.values[0].selected,"implementation");
   assert.equal(window.location.hash,"#requirement-implementation");
   f.filter("全部要求"); assert.equal(f.values[0].selected,"implementation");
   f.filter("未覆盖或需复核"); assert.equal(f.values[0].selected,null);
@@ -1835,7 +1836,7 @@ test("report MCP access starts with a closed native disclosure and visible read-
   assert.match(opener, /data-mcp-state="idle"/);
   assert.doesNotMatch(opener, /\bopen(?:=|\s|>)/);
   const summary = html.match(/<summary\b[^>]*>[\s\S]*?<\/summary>/)?.[0] ?? "";
-  assert.match(summary, /外部工具只读访问（可选）/);
+  assert.match(summary, /外部工具只读连接（MCP）/);
   assert.match(summary, /data-mcp-pill="idle">未授权<\/span>/);
 });
 

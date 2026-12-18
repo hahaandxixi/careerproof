@@ -66,7 +66,7 @@ test("formal navigation carries only usable versions and identifies the exact re
   const html = renderToStaticMarkup(render(preview));
   assert.match(html, /扫描 8 个岗位 · 去重后 7 个 · 展示 1 个/);
   assert.match(html, /已跳过「订单 · 第 2 版」/);
-  assert.match(html, /有证据支持 · 按门店分组/);
+  assert.match(html, /项目里有依据 · 按门店分组/);
   assert.match(html, /第 3–5 行/);
   assert.match(html, /\/jobs\/job\?resumeVersionId=&amp;projectVersionId=old#job-match/);
   assert.doesNotMatch(html, /projectVersionId=new/);

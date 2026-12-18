@@ -9,6 +9,7 @@ import { setImmediate as nextTurn } from "node:timers/promises";
 import * as demoPresentation from "../src/lib/demo-display-identity.js";
 import * as listPagination from "../src/lib/list-pagination.js";
 import * as jobReturn from "../src/lib/job-return.js";
+import * as matchingFunnel from "../src/lib/matching-funnel.ts";
 import * as upload from "../src/lib/portfolio-upload.ts";
 import * as contract from "../src/lib/material-upload.ts";
 import * as apiClient from "../src/lib/api/client.ts";
@@ -77,6 +78,7 @@ function workspace(client, seeded = {}) {
     "next/link": { __esModule: true, default: props => runtime.jsx("a", props) },
     "next/navigation": { useSearchParams: () => new URLSearchParams() },
     "@/lib/job-return": jobReturn, "@/lib/job-return.js": jobReturn,
+    "@/lib/matching-funnel": matchingFunnel,
     "@/components/PortfolioJobReturnBanner": { __esModule: true, default: () => null },
     "@/components/GrowthUploadReturn": { __esModule: true, default: () => null },
     "@/components/ReportUploadReturn": { __esModule: true, default: () => null },
@@ -202,7 +204,8 @@ test("a file return outranks an earlier selection and opens the exact historic l
   } };
   try {
     // The reader had selected material B before returning to a file of material A.
-    const h = workspace(undefined, { 28: "project:b" });
+    // Hook cell 42 is useMaterialRegister's selectedKey state.
+    const h = workspace(undefined, { 42: "project:b" });
     h.data.projects = [
       { id: "a", name: "材料 A", versions: [version("a2", 2, "2026-11-02T00:00:00Z"), version("a1", 1, "2026-11-01T00:00:00Z")] },
       { id: "b", name: "材料 B", versions: [version("b1", 1, "2026-11-03T00:00:00Z")] },

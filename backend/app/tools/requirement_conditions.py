@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
+from dataclasses import replace
 from pathlib import PurePosixPath
 from uuid import UUID
 
@@ -381,12 +382,25 @@ def _react_checks(title, files):
     ]
 
 
+_PYTHON_TEST_TASK = re.compile(
+    r"单元测试|\bunit\s*tests?\b|"
+    r"(?:异常(?:场景)?|边界值?|自动化)测试"
+    r"(?!结果|记录|报告|日志|环境|平台|[和及与、][^，。；;]{0,8}记录)|"
+    r"(?:编写|添加|补充|增加|新增|写|实现|设计)[^，。；;\n]{0,20}?"
+    r"测试(?:用例|脚本|代码|(?=$|[\s，。；;、]))",
+    re.I,
+)
+
+
 def _assess(skill, title, files, detected):
     if skill == "数据库设计":
         return _database_design_checks(title, files)
     if skill == "运营策划":
         return _operations_checks(title, files)
     if skill == "Python":
+        if _PYTHON_TEST_TASK.search(title):
+            # A function implementing the feature is not a test of it.
+            return [replace(item, skill=skill) for item in (assess_tests(title, files, []) or [])]
         validation = assess_validation(title, files)
         if validation is not None:
             return validation

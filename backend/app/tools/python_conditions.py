@@ -33,15 +33,18 @@ _PAID_VALUES = {"paid", "true", "yes", "success", "已支付", "已付款", "已
 _PAID_REQUEST = re.compile("缴费|付款|已付|支付")
 _MONEY_TOKENS = {"amount", "fee", "price", "cost", "charge", "cents", "money", "payment",
                  "金额", "费用", "货款", "款"}
-_QTY_TOKENS = {"stock", "inventory", "quantity", "qty", "count", "库存", "数量", "存量"}
+_STOCK_FIELDS = {"stock", "inventory", "库存", "存量", "存货"}
+_QUANTITY_FIELDS = {"quantity", "qty", "数量"}
 _ID_TOKENS = {"id", "sku", "code", "no", "number", "key", "sn", "uid", "编号", "标识"}
 _THRESHOLD_OPS = {
-    "低于": ast.Lt, "小于": ast.Lt, "高于": ast.Gt, "大于": ast.Gt,
+    "低于": ast.Lt, "小于": ast.Lt, "少于": ast.Lt, "高于": ast.Gt, "大于": ast.Gt,
+    "超过": ast.Gt, "超出": ast.Gt,
     "不超过": ast.LtE, "不高于": ast.LtE, "不大于": ast.LtE, "小于等于": ast.LtE,
     "不少于": ast.GtE, "不低于": ast.GtE, "不小于": ast.GtE, "大于等于": ast.GtE,
 }
 _THRESHOLD = re.compile(
-    r"(?<![不未非])(" + "|".join(_THRESHOLD_OPS) + r")\s*(\d+|阈值|门槛|给定|指定|传入|参数)"
+    r"(?<![不未非])(" + "|".join(_THRESHOLD_OPS) + r")\s*"
+    r"(\d+|阈值|门槛|上限|下限|给定|指定|传入|参数)"
 )
 _RUN_RECORDS = re.compile(
     r"(?:保存|提供|保留|留存|记录|提交|附上).{0,18}(?:输入输出记录|运行记录|测试结果|测试记录|异常处理记录)"
@@ -49,6 +52,12 @@ _RUN_RECORDS = re.compile(
 _ORIGINAL_ORDER = re.compile("原先?顺序|原序|保序|输入顺序")
 _TEMPERATURE = re.compile("温度|测温|读数|气温|室温")
 _BOUNDS_REQUEST = re.compile(r"上下界|上限|下限|超出|越界|超温|异常|范围|区间")
+_INVENTORY = re.compile(r"库存|存货")
+_INVENTORY_BOUNDS = re.compile(
+    r"上下限|上下界|越界|"
+    r"(?<![不未非])(?:低于|小于|少于|下限).{0,24}?(?<![不未非])(?:高于|大于|超过|上限)|"
+    r"(?<![不未非])(?:高于|大于|超过|上限).{0,24}?(?<![不未非])(?:低于|小于|少于|下限)"
+)
 
 
 def _mentions(name, words):
@@ -58,6 +67,10 @@ def _mentions(name, words):
     lowered = name.lower()
     parts = {part for part in re.split(r"[^a-z0-9]+", lowered) if part}
     return bool(parts & words) or any(word in lowered for word in words if not word.isascii())
+
+
+def _paid_flag(value):
+    return isinstance(value, str) and value.lower() in _PAID_VALUES or value is True
 
 
 def _paid_skip(test, field):
@@ -70,20 +83,122 @@ def _paid_skip(test, field):
         and isinstance(test.ops[0], ast.NotEq)
     ):
         value = getattr(test.comparators[0], "value", None)
-        return _mentions(field(test.left), _PAID_STATUS) and (
-            isinstance(value, str) and value.lower() in _PAID_VALUES or value is True
+        return _mentions(field(test.left), _PAID_STATUS) and _paid_flag(value)
+    return False
+
+
+def _paid_guard(test, field):
+    """A positive if-guard lets only paid rows reach the increment."""
+    if isinstance(test, ast.Name | ast.Attribute | ast.Subscript):
+        return _mentions(field(test), _PAID_FLAGS)
+    if isinstance(test, ast.Compare) and len(test.ops) == 1 and isinstance(test.ops[0], ast.Eq):
+        value = getattr(test.comparators[0], "value", None)
+        name = field(test.left)
+        return _mentions(name, _PAID_STATUS) and _paid_flag(value) or (
+            value is True and _mentions(name, _PAID_FLAGS)
         )
     return False
 
 
+def _constant_truth(test):
+    return bool(test.value) if isinstance(test, ast.Constant) else None
+
+
+def _terminates(statements):
+    """Whether every path through this block leaves it (return, raise or jump)."""
+    for stmt in statements:
+        if isinstance(stmt, ast.Return | ast.Raise | ast.Break | ast.Continue):
+            return True
+        if isinstance(stmt, ast.If):
+            truth = _constant_truth(stmt.test)
+            if truth is True and _terminates(stmt.body):
+                return True
+            if truth is False and _terminates(stmt.orelse):
+                return True
+            if (
+                truth is None
+                and stmt.orelse
+                and _terminates(stmt.body)
+                and _terminates(stmt.orelse)
+            ):
+                return True
+    return False
+
+
+def _executable(statements):
+    """Yield reachable statements in order, unfolding constant if branches."""
+    for stmt in statements:
+        if isinstance(stmt, (*_FUNCTION, ast.ClassDef, ast.Lambda)):
+            continue
+        if isinstance(stmt, ast.If):
+            truth = _constant_truth(stmt.test)
+            if truth is True:
+                yield from _executable(stmt.body)
+                if _terminates(stmt.body):
+                    break
+                continue
+            if truth is False:
+                yield from _executable(stmt.orelse)
+                if _terminates(stmt.orelse):
+                    break
+                continue
+            yield stmt
+            if stmt.orelse and _terminates(stmt.body) and _terminates(stmt.orelse):
+                break
+            continue
+        yield stmt
+        if isinstance(stmt, ast.Return | ast.Raise | ast.Break | ast.Continue):
+            break
+
+
+def _walk_body(statements):
+    """Walk reachable AST nodes without nested functions or dead branches."""
+    def walk_node(node):
+        yield node
+        if isinstance(node, ast.If):
+            truth = _constant_truth(node.test)
+            yield from walk_node(node.test)
+            if truth is not False:
+                yield from walk_block(node.body)
+            if truth is not True:
+                yield from walk_block(node.orelse)
+            return
+        if isinstance(node, ast.While):
+            truth = _constant_truth(node.test)
+            yield from walk_node(node.test)
+            if truth is not False:
+                yield from walk_block(node.body)
+            yield from walk_block(node.orelse)
+            return
+        for _, value in ast.iter_fields(node):
+            if isinstance(value, list):
+                if value and all(isinstance(item, ast.stmt) for item in value):
+                    yield from walk_block(value)
+                else:
+                    for item in value:
+                        if isinstance(item, ast.AST) and not isinstance(
+                            item, (*_FUNCTION, ast.ClassDef, ast.Lambda)
+                        ):
+                            yield from walk_node(item)
+            elif isinstance(value, ast.AST) and not isinstance(
+                value, (*_FUNCTION, ast.ClassDef, ast.Lambda)
+            ):
+                yield from walk_node(value)
+
+    def walk_block(block):
+        for stmt in block:
+            if isinstance(stmt, (*_FUNCTION, ast.ClassDef, ast.Lambda)):
+                continue
+            yield from walk_node(stmt)
+            if _terminates([stmt]):
+                break
+
+    yield from walk_block(statements)
+
+
 def _body(fn):
     """Don't count the body of another handler nested in an app factory."""
-    stack = list(fn.body)
-    while stack:
-        n = stack.pop()
-        if not isinstance(n, (*_FUNCTION, ast.ClassDef, ast.Lambda)):
-            yield n
-            stack.extend(ast.iter_child_nodes(n))
+    yield from _walk_body(fn.body)
 
 
 def _name(node):
@@ -316,6 +431,139 @@ def _data_locations(file, reader, checks):
     return spans
 
 
+def _skips_surplus_csv_fields(stmt, row):
+    """DictReader puts surplus columns under None. Only skip a rejecting guard."""
+    if not isinstance(stmt, ast.If) or stmt.orelse:
+        return False
+    test = stmt.test
+    if not (
+        isinstance(test, ast.Compare) and len(test.ops) == 1 and isinstance(test.ops[0], ast.In)
+        and isinstance(test.left, ast.Constant) and test.left.value is None
+        and isinstance(test.comparators[0], ast.Name) and test.comparators[0].id == row
+    ):
+        return False
+    # No assignments, output writes or arbitrary calls before the payment filter.
+    # Allow the rejected row to increment a separate diagnostics counter.
+    match stmt.body:
+        case [ast.Continue()]:
+            return True
+        case [
+            ast.AugAssign(
+                target=ast.Subscript(value=ast.Name(id=name), slice=ast.Constant(value=str())),
+                op=ast.Add(),
+                value=ast.Constant(value=1),
+            ),
+            ast.Continue(),
+        ]:
+            return name != row
+    return False
+
+
+def _csv_paid_orders(file):
+    """Follow a DictReader into its loop, including one same-module helper call."""
+    tree = _parsed_python(file.content) if file.path.endswith(".py") else None
+    if not tree:
+        return []
+    readers = {
+        alias.asname or alias.name
+        for stmt in tree.body if isinstance(stmt, ast.Import)
+        for alias in stmt.names if alias.name == "csv"
+    }
+    if not readers:
+        return []
+
+    def is_reader(expr):
+        return (
+            isinstance(expr, ast.Call) and expr.args and isinstance(expr.func, ast.Attribute)
+            and expr.func.attr == "DictReader" and isinstance(expr.func.value, ast.Name)
+            and expr.func.value.id in readers
+        )
+
+    functions = [fn for fn, _, _ in _functions(file) if fn in tree.body]
+    sources = {}
+    for caller in functions:
+        for call in _body(caller):
+            if (
+                isinstance(call, ast.Call) and isinstance(call.func, ast.Name)
+                and len(call.args) == 1 and is_reader(call.args[0])
+            ):
+                sources[call.func.id] = call.args[0]
+
+    options = []
+    for fn in functions:
+        bindings = {}
+        if fn.name in sources and len(fn.args.args) == 1:
+            bindings[fn.args.args[0].arg] = sources[fn.name]
+        for node in _body(fn):
+            if isinstance(node, ast.Assign):
+                for target in node.targets:
+                    if isinstance(target, ast.Name):
+                        bindings[target.id] = node.value
+            if not isinstance(node, ast.For) or not isinstance(node.target, ast.Name):
+                continue
+            reader = bindings.get(node.iter.id) if isinstance(node.iter, ast.Name) else node.iter
+            if not is_reader(reader):
+                continue
+            row = node.target.id
+
+            def field(expr, row=row):
+                while (isinstance(expr, ast.Call) and isinstance(expr.func, ast.Attribute)
+                       and expr.func.attr in {"strip", "lower", "casefold"} and not expr.args):
+                    expr = expr.func.value
+                if (isinstance(expr, ast.BoolOp) and isinstance(expr.op, ast.Or)
+                    and len(expr.values) == 2 and getattr(expr.values[1], "value", None) == ""):
+                    expr = expr.values[0]
+                return _row_field(expr, row, {})
+
+            body = list(_executable(node.body))
+            if body and _skips_surplus_csv_fields(body[0], row):
+                body = body[1:]
+            if not body or not isinstance(body[0], ast.If):
+                continue
+            guard = body[0]
+            if guard.orelse or not guard.body:
+                continue
+            if _paid_skip(guard.test, field) and isinstance(guard.body[-1], ast.Continue):
+                accepted = body[1:]
+            elif _paid_guard(guard.test, field) and len(body) == 1:
+                accepted = list(_executable(guard.body))
+            else:
+                continue
+            if not any(
+                field(entry) in {"order_id", "order_no", "订单号"}
+                for entry in _walk_body(accepted)
+            ):
+                continue
+            # For compound transformations we can locate the filter but cannot infer
+            # the returned collection. Only a direct, initialized projection is complete.
+            end = accepted[-1]
+            call = end.value if isinstance(end, ast.Expr) else None
+            direct = (
+                len(accepted) == 1 and isinstance(call, ast.Call)
+                and isinstance(call.func, ast.Attribute) and call.func.attr == "append"
+                and isinstance(call.func.value, ast.Name) and len(call.args) == 1
+                and field(call.args[0]) in {"order_id", "order_no", "订单号"}
+            )
+            complete = False
+            if direct and node in fn.body and not node.orelse:
+                name = call.func.value.id
+                start = bindings.get(name)
+                following = fn.body[fn.body.index(node) + 1:]
+                complete = (
+                    isinstance(start, ast.List) and not start.elts and len(guard.body) == 1
+                    and len(following) == 1 and isinstance(following[0], ast.Return)
+                    and isinstance(following[0].value, ast.Name) and following[0].value.id == name
+                    and sum(
+                        isinstance(n, ast.Name) and n.id == name for n in _body(fn)
+                    ) == 3
+                )
+            options.append(_result(
+                [(file, reader.lineno), (file, guard.lineno), (file, end.lineno)],
+                "Python", {"读取 CSV": True, "按支付状态筛选": True, "返回筛选后的订单": complete},
+            ))
+    return min(options, key=lambda items: items[0].strength != "high", default=[])
+
+
 def _data_check(file, fn, nodes, title):
     """Require an actual record-processing loop, and a separate path for rejected rows."""
     readers = [
@@ -412,6 +660,131 @@ def _uses_input(fn, nodes, calls):
     return any(depends(c) for c in calls)
 
 
+def _target_writes(target, name):
+    if isinstance(target, ast.Name):
+        return target.id == name
+    if isinstance(target, ast.Subscript | ast.Attribute):
+        root = target
+        while isinstance(root, ast.Subscript | ast.Attribute):
+            root = root.value
+        return isinstance(root, ast.Name) and root.id == name
+    if isinstance(target, ast.Tuple | ast.List):
+        return any(_target_writes(element, name) for element in target.elts)
+    return False
+
+
+_ROUNDING_FORBIDDEN = re.compile(
+    r"不(?:要|得|可|能)?(?:四舍五入|舍入|取整)|保留(?:原值|原样|原始)|不能取整"
+)
+
+
+def _finalizer(value, owner, title, *, mapping=False):
+    """Accept finalization that deterministically keeps the accumulated result."""
+    if isinstance(value, ast.Call) and isinstance(value.func, ast.Name) and not value.keywords:
+        name, args = value.func.id, value.args
+
+        def own(arg):
+            return isinstance(arg, ast.Name) and arg.id == owner
+
+        if (
+            not mapping
+            and name == "round"
+            and 1 <= len(args) <= 2
+            and own(args[0])
+            and (
+                len(args) == 1
+                or isinstance(args[1], ast.Constant)
+                and type(args[1].value) is int
+                and args[1].value >= 0
+            )
+        ):
+            return not _ROUNDING_FORBIDDEN.search(title)
+        if not mapping and name == "float" and len(args) == 1 and own(args[0]):
+            return True
+        if mapping and name in {"dict", "Counter"} and len(args) == 1 and own(args[0]):
+            return True
+    if mapping:
+        return False
+    a, b = affine(value, {owner: (1, 0)}) or (None, None)
+    return a == 1 and b == 0
+
+
+def _overwritten(body, name, after, before, *, tolerable=None):
+    for stmt in _executable(body):
+        if not (after < stmt.lineno < before):
+            continue
+        if (
+            tolerable is not None
+            and isinstance(stmt, ast.Assign)
+            and len(stmt.targets) == 1
+            and _target_writes(stmt.targets[0], name)
+            and tolerable(stmt.value)
+        ):
+            continue
+        for node in _walk_body([stmt]):
+            if isinstance(node, ast.Assign) and any(
+                _target_writes(target, name) for target in node.targets
+            ):
+                return True
+            if isinstance(node, ast.AnnAssign | ast.AugAssign) and _target_writes(
+                node.target, name
+            ):
+                return True
+    return False
+
+
+def _default_mapping(init):
+    """A mapping whose missing key starts at zero for in-place accumulation."""
+    if not isinstance(init, ast.Call):
+        return False
+    if _name(init.func) == "Counter":
+        return not init.args and not init.keywords
+    if _name(init.func) != "defaultdict" or init.keywords or len(init.args) != 1:
+        return False
+    arg = init.args[0]
+    return isinstance(arg, ast.Name) and arg.id in {"int", "float"}
+
+
+def _initialized_accumulator(body, target, before_line, *, default_required=False):
+    owner = target.id if isinstance(target, ast.Name) else _name(target.value)
+    init = None
+    for stmt in _executable(body):
+        if stmt.lineno >= before_line:
+            break
+        if (
+            isinstance(stmt, ast.Assign)
+            and any(isinstance(t, ast.Name) and t.id == owner for t in stmt.targets)
+        ) or (
+            isinstance(stmt, ast.AnnAssign)
+            and isinstance(stmt.target, ast.Name)
+            and stmt.target.id == owner
+            and stmt.value is not None
+        ):
+            init = stmt.value
+    if init is None:
+        return False
+    if isinstance(target, ast.Name):
+        return (
+            isinstance(init, ast.Constant)
+            and type(init.value) in (int, float)
+            and init.value == 0
+        )
+    if default_required:
+        return _default_mapping(init)
+    if isinstance(init, ast.Dict):
+        return not init.keys
+    if isinstance(init, ast.Call) and _name(init.func) in {
+        "dict", "defaultdict", "OrderedDict", "Counter"
+    }:
+        if _name(init.func) == "Counter":
+            return not init.args and not init.keywords
+        return not init.keywords and not any(
+            isinstance(arg, ast.Dict | ast.List | ast.Tuple | ast.Set | ast.Constant)
+            for arg in init.args
+        )
+    return False
+
+
 def _grouped_sum(fn, nodes, title):
     """Tell a per-dimension accumulator from one scalar running total."""
     inputs = {a.arg for a in fn.args.args}
@@ -424,7 +797,9 @@ def _grouped_sum(fn, nodes, title):
     }
     dimension = next((name for name in dimensions if name in title), None)
     group = dimensions.get(dimension, set())
-    for loop in fn.body:
+    for loop in _executable(fn.body):
+        if isinstance(loop, ast.Return | ast.Raise):
+            break
         if not (
             isinstance(loop, ast.For)
             and isinstance(loop.target, ast.Name)
@@ -433,19 +808,18 @@ def _grouped_sum(fn, nodes, title):
         ):
             continue
 
-        def field(node, row=loop.target.id):
+        aliases, filtered, found = {}, False, None
+
+        def field(node, row=loop.target.id, aliases=aliases):
+            if isinstance(node, ast.Name) and node.id in aliases:
+                return aliases[node.id]
             if isinstance(node, ast.Subscript) and _name(node.value) == row:
                 return getattr(node.slice, "value", None)
             if isinstance(node, ast.Attribute) and _name(node.value) == row:
                 return node.attr
             return None
 
-        aliases, filtered, found = {}, False, None
-        for stmt in loop.body:
-            if isinstance(stmt, ast.If) and isinstance(stmt.body[0], ast.Continue):
-                filtered |= _paid_skip(stmt.test, field)
-                continue
-            target = increment = None
+        def increment_of(stmt, aliases=aliases):
             if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
                 target, value = stmt.targets[0], stmt.value
                 if isinstance(target, ast.Name):
@@ -455,11 +829,14 @@ def _grouped_sum(fn, nodes, title):
                         and isinstance(value.left, ast.Name)
                         and value.left.id == target.id
                     ):
-                        increment = value.right
+                        return target, value.right, False
+                    resolved = field(value)
+                    if resolved is None:
+                        aliases.pop(target.id, None)
                     else:
-                        aliases[target.id] = field(value)
-                        continue
-                elif (
+                        aliases[target.id] = resolved
+                    return None
+                if (
                     isinstance(target, ast.Subscript)
                     and isinstance(value, ast.BinOp)
                     and isinstance(value.op, ast.Add)
@@ -467,25 +844,72 @@ def _grouped_sum(fn, nodes, title):
                     and isinstance(value.left.func, ast.Attribute)
                     and value.left.func.attr == "get"
                     and _name(value.left.func.value) == _name(target.value)
-                    and value.left.args
+                    and len(value.left.args) == 2
                     and ast.dump(value.left.args[0]) == ast.dump(target.slice)
+                    and signed_number(value.left.args[1]) == 0
                 ):
-                    increment = value.right
+                    return target, value.right, False
+                return None
+            if isinstance(stmt, ast.AugAssign) and isinstance(stmt.op, ast.Add):
+                return stmt.target, stmt.value, isinstance(stmt.target, ast.Subscript)
+            return None
+
+        for stmt in _executable(loop.body):
+            if isinstance(stmt, ast.Continue | ast.Break | ast.Return | ast.Raise):
+                break
+            if isinstance(stmt, ast.If):
+                if (
+                    len(stmt.body) == 1
+                    and not stmt.orelse
+                    and isinstance(stmt.body[0], ast.Continue)
+                ):
+                    filtered |= _paid_skip(stmt.test, field)
+                    continue
+                if not stmt.orelse and _paid_guard(stmt.test, field):
+                    steps, paid = list(_executable(stmt.body)), True
                 else:
                     continue
-            elif isinstance(stmt, ast.AugAssign) and isinstance(stmt.op, ast.Add):
-                target, increment = stmt.target, stmt.value
             else:
-                continue
-            owner = target.id if isinstance(target, ast.Name) else _name(target.value)
-            if owner not in outputs:
-                continue
-            found = (target, increment, aliases)
-            # A later continue cannot undo a value that was already added.
-            break
+                steps, paid = [stmt], False
+            for part in steps:
+                if isinstance(part, ast.Continue | ast.Break | ast.Return | ast.Raise):
+                    break
+                step = increment_of(part)
+                if step is None:
+                    continue
+                target, increment, default_required = step
+                owner = target.id if isinstance(target, ast.Name) else _name(target.value)
+                if owner not in outputs:
+                    continue
+                filtered |= paid
+                found = (target, increment, dict(aliases), default_required)
+                break
+            if found:
+                break
         if not found:
             continue
-        target, increment, seen = found
+        target, increment, seen, default_required = found
+        owner = target.id if isinstance(target, ast.Name) else _name(target.value)
+        if not _initialized_accumulator(
+            fn.body, target, loop.lineno, default_required=default_required
+        ):
+            continue
+        returned_at = next(
+            (
+                stmt.lineno
+                for stmt in _executable(fn.body)
+                if stmt.lineno > loop.lineno and isinstance(stmt, ast.Return | ast.Raise)
+            ),
+            float("inf"),
+        )
+
+        keyed = isinstance(target, ast.Subscript)
+
+        def tolerable(value, owner=owner, title=title, mapping=keyed):
+            return _finalizer(value, owner, title, mapping=mapping)
+
+        if _overwritten(fn.body, owner, loop.lineno, returned_at, tolerable=tolerable):
+            continue
         amount = field(increment) or seen.get(_name(increment))
         checks = {}
         if dimension:
@@ -512,7 +936,7 @@ def _sorted_projection(ret, title):
     descending = bool(re.search("降序|从多到少|从大到小", title))
     key = keywords.get("key")
     valid = isinstance(reverse, ast.Constant) and reverse.value is descending
-    if "库存" in title:
+    if _INVENTORY.search(title):
         if not isinstance(key, ast.Lambda) or not key.args.args:
             return call.args[0], False
         item = key.args.args[0].arg
@@ -559,6 +983,16 @@ def _row_field(node, row, slots):
     if isinstance(node, ast.Name) and node.id in slots:
         return node.id
     return None
+
+
+def _stock_field(key, source, fn):
+    """A returned SKU also appears on order lines. Check the quantity's source."""
+    if _mentions(key, _STOCK_FIELDS):
+        return True
+    return _mentions(key, _QUANTITY_FIELDS) and (
+        _mentions(_name(source), _STOCK_FIELDS | {"products", "goods", "商品"})
+        or _mentions(fn.name, _STOCK_FIELDS)
+    )
 
 
 def _and_terms(expr):
@@ -653,27 +1087,55 @@ def _append_loop(loop, output):
     return loop.iter, row, slots, element, conditions, loop.lineno
 
 
-def _projection_plan(fn, ret, query):
+def _projection_finalizer(value, owner, title):
+    if isinstance(value, ast.Call) and isinstance(value.func, ast.Name) and not value.keywords:
+        name, args = value.func.id, value.args
+        if (
+            len(args) == 1
+            and isinstance(args[0], ast.Name)
+            and args[0].id == owner
+            and (
+                name == "list"
+                or name == "sorted" and not _ORIGINAL_ORDER.search(title)
+            )
+        ):
+            return True
+    return False
+
+
+def _projection_plan(fn, ret, query, title=""):
     """One collecting projection: a comprehension or its equivalent append loop."""
     plan = _comprehension_plan(query)
     if plan is None and isinstance(query, ast.Name):
-        initial = next(
-            (
-                s.value
-                for s in fn.body
-                if isinstance(s, ast.Assign)
-                and s.lineno < ret.lineno
-                and len(s.targets) == 1
-                and isinstance(s.targets[0], ast.Name)
-                and s.targets[0].id == query.id
-            ),
-            None,
-        )
-        if isinstance(initial, ast.List) and not initial.elts:
-            for loop in (s for s in fn.body if isinstance(s, ast.For)):
-                plan = _append_loop(loop, query)
-                if plan:
-                    break
+        assignments = [
+            s
+            for s in fn.body
+            if isinstance(s, ast.Assign)
+            and s.lineno < ret.lineno
+            and len(s.targets) == 1
+            and isinstance(s.targets[0], ast.Name)
+            and s.targets[0].id == query.id
+        ]
+        for loop in (
+            s for s in fn.body if isinstance(s, ast.For) and s.lineno < ret.lineno
+        ):
+            prior = [s for s in assignments if s.lineno < loop.lineno]
+            if not prior:
+                continue
+            initial = max(prior, key=lambda s: s.lineno)
+            if not (isinstance(initial.value, ast.List) and not initial.value.elts):
+                continue
+            if _overwritten(
+                fn.body,
+                query.id,
+                loop.lineno,
+                ret.lineno,
+                tolerable=lambda value: _projection_finalizer(value, query.id, title),
+            ):
+                continue
+            plan = _append_loop(loop, query)
+            if plan:
+                break
     return plan
 
 
@@ -688,10 +1150,48 @@ def _filter_checks(fn, nodes, title):
         if not isinstance(ret, ast.Return):
             continue
         query, sorted_correctly = _sorted_projection(ret, title)
-        plan = _projection_plan(fn, ret, query)
+        plan = _projection_plan(fn, ret, query, title)
         if plan is None:
             continue
         source, row, slots, element, conditions, _ = plan
+        inventory = _INVENTORY.search(title)
+        if inventory:
+            identifier = _row_field(element, row, slots)
+            returns_row = isinstance(element, ast.Name) and element.id == row
+            if not returns_row and identifier is None:
+                continue
+            if re.search("编号|ID|SKU", title, re.I):
+                output = {"返回标识": _mentions(identifier, _ID_TOKENS)}
+            else:
+                output = {"返回匹配商品": returns_row or _mentions(
+                    identifier, _ID_TOKENS | {"product", "name", "title", "商品", "名称"}
+                )}
+        if inventory and _INVENTORY_BOUNDS.search(title):
+            found = {}
+            if len(conditions) == 1:
+                expr, skip = conditions[0]
+                _bounds_walk(expr, row, slots, inputs, skip, found)
+            stock = [
+                ends for key, ends in found.items()
+                if _stock_field(key, source, fn)
+            ]
+            if not stock:
+                continue
+            pair = next((ends for ends in stock if {"low", "high"} <= ends.keys()), {})
+            facts = {
+                "遍历输入商品": isinstance(source, ast.Name) and source.id in inputs,
+                "库存上下界": bool(pair),
+                "严格边界比较": bool(pair) and all(strict for _, strict in pair.values()),
+                **output,
+            }
+            low = re.search(r"(?:低于|下限|少于|小于)\s*(-?\d+(?:\.\d+)?)", title)
+            high = re.search(r"(?:高于|上限|超过|大于)\s*(-?\d+(?:\.\d+)?)", title)
+            if low or high:
+                facts["上下界数值"] = bool(pair) and (
+                    (not low or _numbered(pair["low"][0], low[1]))
+                    and (not high or _numbered(pair["high"][0], high[1]))
+                )
+            return facts
         tests = [
             parsed
             for expr, skip in conditions
@@ -714,28 +1214,27 @@ def _filter_checks(fn, nodes, title):
                 key in ("amount", "price", "total") and op is ast.Gt and value == 0
                 for key, op, value, _ in tests
             )
-        quantity = set()
-        if "库存" in title:
+        if inventory:
+            # Never reward an unrelated amount/status predicate or an order count.
+            quantity = {key for key, *_ in tests if _stock_field(key, source, fn)}
+            if not quantity and not any(_stock_field(slot, source, fn) for slot in slots):
+                continue
             threshold = _THRESHOLD.search(title)
             wanted_op = _THRESHOLD_OPS.get(threshold[1]) if threshold else None
             hits = False
             for key, op, value, bound in tests:
                 # A truthy predicate carries op=None and must never match here.
-                if wanted_op is None or op is not wanted_op or not _mentions(key, _QTY_TOKENS):
+                if wanted_op is None or op is not wanted_op or key not in quantity:
                     continue
-                quantity.add(key)
                 if threshold[2].isdigit():
                     hits |= value == int(threshold[2])
                 else:
                     # An unnumbered requested threshold must be this input argument.
                     hits |= isinstance(bound, ast.Name) and bound.id in inputs
             facts["库存阈值"] = bool(threshold) and hits
-        if re.search("编号|ID", title, re.I):
-            identifier = _row_field(element, row, slots)
-            facts["返回标识"] = _mentions(identifier, _ID_TOKENS) or (
-                bool(quantity) and bool(slots)
-                and identifier is not None and identifier not in quantity
-            )
+            facts.update(output)
+        elif re.search("编号|ID", title, re.I):
+            facts["返回标识"] = _mentions(_row_field(element, row, slots), _ID_TOKENS)
         if _ORIGINAL_ORDER.search(title):
             facts["保留输入顺序"] = query is ret.value
         elif re.search("排序|升序|降序|从少到多|从多到少|从大到小|从小到大", title):
@@ -807,7 +1306,7 @@ def temperature_bounds(fn, nodes, title):
         if not isinstance(ret, ast.Return):
             continue
         query, _ = _sorted_projection(ret, title)
-        plan = _projection_plan(fn, ret, query)
+        plan = _projection_plan(fn, ret, query, title)
         if plan is None:
             continue
         source, row, slots, element, conditions, start = plan
@@ -1575,10 +2074,15 @@ def assess_python(
     if skill not in {"Python", "FastAPI"}:
         return None
     api = skill == "FastAPI"
-    filter_task = (
-        not api
-        and re.search("筛选|筛出|过滤", title)
-        and (re.search("库存|订单|已付|已支付", title))
+    filter_task = not api and (
+        (re.search("筛选|筛出|过滤", title) and re.search("订单|已付|已支付", title))
+        or (
+            _INVENTORY.search(title)
+            and (
+                _THRESHOLD.search(title)
+                or re.search(r"筛选|筛出|过滤|列出|找出|阈值|门槛|上限|下限|越界|上下界", title)
+            )
+        )
     )
     resource = next((tokens for query, tokens in _DOMAINS if re.search(query, title, re.I)), None)
     if api:
@@ -1619,10 +2123,19 @@ def assess_python(
             for e in detected
             if re.search(r"\bcache|lru_cache|bulk_|batch_", e.snippet)
         ]
+    paid_csv = (
+        data and filter_task and not grouped_sum and re.search(r"CSV", title, re.I)
+        and re.search(r"已付|已支付", title)
+        and not re.search(r"隔离|无效|校验|异常|去重|排序|汇总|统计", title)
+    )
     options, generic = [], []
     companions = {}
     actions = []
     for file in files:
+        if paid_csv:
+            if evidence := _csv_paid_orders(file):
+                options.append(evidence)
+            continue
         for fn, receivers, scope in _functions(file):
             if sequence:
                 if proof := check_sequence(fn, sequence, title):

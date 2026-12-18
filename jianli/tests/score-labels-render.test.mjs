@@ -53,7 +53,7 @@ const { default: SkillRadar } = await import(pathToFileURL(path.join(SRC, "compo
 const { default: ActionPlan } = await import(pathToFileURL(path.join(SRC, "components/ActionPlan.tsx")).href);
 const { default: GrowthComparison } = await import(pathToFileURL(path.join(SRC, "components/GrowthComparison.tsx")).href);
 const { default: VerdictBadge } = await import(pathToFileURL(path.join(SRC, "components/VerdictBadge.tsx")).href);
-const { VERDICT_LABELS, APPLICATION_STATUS_LABELS, verdictLabel } = await import(pathToFileURL(path.join(SRC, "lib/verdict-display.js")).href);
+const { VERDICT_LABELS, REVIEW_VERDICT_LABELS, APPLICATION_STATUS_LABELS, verdictLabel } = await import(pathToFileURL(path.join(SRC, "lib/verdict-display.js")).href);
 const { RADAR_STATUS } = await import(pathToFileURL(path.join(SRC, "lib/skill-radar.ts")).href);
 const { DEMO_LABELS } = await import(pathToFileURL(path.join(SRC, "lib/heatmap-demo.ts")).href);
 
@@ -62,8 +62,8 @@ const { workspaceStatusLabel } = await import(pathToFileURL(path.join(SRC, "lib/
 test("判定用语由同一来源提供，历史值和未评估不混为新结论", () => {
   assert.equal(RADAR_STATUS, VERDICT_LABELS);
   assert.equal(DEMO_LABELS.verified, undefined); // No duplicate legacy-only filter.
-  for (const [value, label] of Object.entries(DEMO_LABELS)) assert.equal(label, VERDICT_LABELS[value]);
-  assert.equal(verdictLabel("verified"), "有证据支持");
+  for (const [value, label] of Object.entries(DEMO_LABELS)) assert.equal(label, REVIEW_VERDICT_LABELS[value]);
+  assert.equal(verdictLabel("verified"), "材料里有依据");
   assert.equal(verdictLabel("not_evaluated"), "尚未评估");
   assert.equal(verdictLabel(null), "尚未评估");
   assert.equal(verdictLabel("future_value"), "future_value");
@@ -79,13 +79,13 @@ test("判定用语由同一来源提供，历史值和未评估不混为新结�
       assert.ok(helper.includes('from "./verdict-display.js"'));
       for (const [value, label] of Object.entries(VERDICT_LABELS)) assert.equal(workspaceStatusLabel({ verdict: value }), label);
     } else assert.ok(source.includes('from "@/lib/verdict-display.js"'), name);
-    assert.ok(!source.includes('claimed_only: "仅'), name);
+    assert.ok(!source.includes('claimed_only: "简历写过'), name);
   }
 });
 
 for (const [verdict, label] of Object.entries({
-  supported: "有证据支持", partial: "材料待补充", claimed_only: "仅简历声明",
-  gap: "材料待补充", unsupported: "规则暂未支持", verified: "有证据支持",
+  supported: "材料里有依据", partial: "材料待补充", claimed_only: "简历写过，缺项目佐证",
+  gap: "材料待补充", unsupported: "暂未自动识别", verified: "材料里有依据",
 })) {
   test(`徽标与雷达实际渲染统一判定：${verdict}`, () => {
     const badge = renderToStaticMarkup(React.createElement(VerdictBadge, { verdict }));
@@ -111,7 +111,7 @@ test("SkillRadar 指数与原始口径可追溯，证据等级不使用 /5 或�
   assert.ok(!html.includes("/ 100"));
   assert.ok(!html.includes("/5"));
   // Index labels and geometry share the authorized conversion; no percentage claim.
-  assert.match(html, /<circle cx="200" cy="92"[^>]+data-verdict="supported"><title>Python：材料支持度指数 100，有证据支持<\/title>/);
+  assert.match(html, /<circle cx="200" cy="92"[^>]+data-verdict="supported"><title>Python：材料支持度指数 100，材料里有依据<\/title>/);
   assert.doesNotMatch(html, /class="radar-grid-tick"/);
   assert.ok(!html.includes("100%"));
 });

@@ -6,11 +6,11 @@ import { compactSourceLabel, sourceLocationId } from "@/lib/source-label";
 import EvidenceLink from "./EvidenceLink";
 
 const VERDICT_LABELS: Record<string, string> = {
-  supported: "有证据支持",
+  supported: "材料里有依据",
   partial: "部分支持",
-  claimed_only: "仅简历声明",
+  claimed_only: "简历写过，缺项目佐证",
   gap: "材料缺口",
-  unsupported: "规则暂不支持",
+  unsupported: "暂未自动识别",
 };
 
 const GUARD_STATUS_LABELS: Record<string, string> = {

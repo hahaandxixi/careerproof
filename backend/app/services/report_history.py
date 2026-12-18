@@ -44,9 +44,16 @@ def _owner_history_query(owner_id, job_id):
     )
 
 
-async def select_history_report_id(session, owner_id, job_id):
+async def select_history_report_id(session, owner_id, job_id, *, before: MatchReport | None = None):
+    query = _owner_history_query(owner_id, job_id)
+    if before is not None:
+        # Use the same version ordering as the report list, even for an older source.
+        query = query.where(
+            (MatchReport.created_at < before.created_at)
+            | ((MatchReport.created_at == before.created_at) & (MatchReport.id < before.id))
+        )
     report_id = await session.scalar(
-        _owner_history_query(owner_id, job_id)
+        query
         .with_only_columns(MatchReport.id)
         .order_by(MatchReport.created_at.desc(), MatchReport.id.desc())
         .limit(1)

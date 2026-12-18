@@ -63,13 +63,18 @@ test("the shared masthead renders the breadcrumb kicker, serif page title and as
 
 test("the public home keeps the split hero and names its two concrete entries", () => {
   const source = readFileSync(path.join(SRC, "app/page.tsx"), "utf8");
-  assert.ok(source.includes('<span>用作品说清</span><span>你会什么</span>'));
-  assert.ok(source.includes('href="/jobs" className={`btn ${styles.primary}`}>选个岗位'));
-  assert.ok(source.includes('href="/demo" className={styles.secondary}>打开示例材料库'));
+  assert.ok(source.includes('<span>用做过的项目</span><span>找合适的工作</span>'));
+  assert.ok(source.includes('href={authEntry("/login", "/portfolio?match=1")} className={`btn ${styles.primary}`}>上传材料，查看匹配岗位'));
+  assert.ok(source.includes('href="/jobs" className={styles.secondary}>先看岗位'));
   assert.ok(source.includes('href="/jobs/manage">企业岗位管理'));
   assert.doesNotMatch(source, /浏览岗位/);
   assert.doesNotMatch(source, /整理我的材料/);
-  assert.match(source, /theme="dark"/, "首页证据片段必须保持深色 IDE 主题");
+  assert.match(source, /theme="light"/, "首页证据片段必须使用亮色 IDE 主题");
+  assert.doesNotMatch(source, /theme="dark"/, "首页不再使用深色 IDE 片段");
+  for (const label of ["数据分析", "用户运营", "开发"]) {
+    assert.ok(source.includes(`>${label}</label>`), `首页示例方向切换缺少 ${label}`);
+  }
+  assert.ok(source.includes('id="sample-dev"'), "开发示例位于三方向切换之后");
   assert.doesNotMatch(source, RETIRED_STUDENT_TERM);
 });
 

@@ -61,6 +61,78 @@ export function displayEntry(entry: RecruitmentEntry): RecruitmentEntry {
   };
 }
 
+export const recruitmentPageSize = 25;
+
+export interface RecruitmentPageQuery {
+  page: number;
+  pageSize?: number;
+  q?: string;
+  jobId?: string;
+}
+
+export interface RecruitmentViewQuery {
+  page: number;
+  q: string;
+  jobId: string;
+}
+
+export interface RecruitmentPageInfo {
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+export interface RecruitmentJobOption {
+  id: string;
+  title: string;
+}
+
+export interface RecruitmentAccessPageInfo extends RecruitmentPageInfo {
+  versions: Record<string, number>;
+}
+
+export function rosterPageMatches(
+  entries: RecruitmentEntry[],
+  expected: RecruitmentPageInfo,
+  access: RecruitmentAccessPageInfo,
+) {
+  if (access.total !== expected.total || access.page !== expected.page ||
+      access.pageSize !== expected.pageSize) return false;
+  const keys = Object.keys(access.versions);
+  return entries.length === keys.length && entries.every(entry =>
+    Object.hasOwn(access.versions, entry.applicationId) &&
+    access.versions[entry.applicationId] === entry.version);
+}
+
+export function rosterPageRevoked(
+  entries: RecruitmentEntry[],
+  expected: RecruitmentPageInfo,
+  access: RecruitmentAccessPageInfo,
+) {
+  return access.total < expected.total ||
+    entries.some(entry => !Object.hasOwn(access.versions, entry.applicationId)) ||
+    Object.keys(access.versions).length < entries.length;
+}
+
+export function mergeJobOptions(
+  serverJobs: RecruitmentJobOption[] | undefined,
+  previous: RecruitmentJobOption[],
+  entries: RecruitmentEntry[],
+): RecruitmentJobOption[] {
+  const byId = new Map<string, string>();
+  const add = (id: string, title: string) => {
+    if (!id || byId.has(id)) return;
+    byId.set(id, displayJobTitle(title, id) || "未命名岗位");
+  };
+  if (serverJobs) {
+    for (const job of serverJobs) add(job.id, job.title);
+  } else {
+    for (const job of previous) add(job.id, job.title);
+  }
+  for (const entry of entries) add(entry.jobId, entry.jobTitle);
+  return [...byId].map(([id, title]) => ({ id, title }));
+}
+
 export function filterEntries(entries: RecruitmentEntry[], jobId: string, query: string) {
   const text = query.trim().toLocaleLowerCase();
   return entries.filter(item =>

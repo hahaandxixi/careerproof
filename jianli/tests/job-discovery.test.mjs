@@ -179,6 +179,7 @@ test("the saved-plan return uses its bounded workbench state or its original dir
     "react/jsx-runtime": require("react/jsx-runtime"), "next/link": link,
     "@/components/AccessGate": { __esModule: true, default: () => null },
     "@/components/CareerRecommendations": { __esModule: true, default: () => null },
+    "@/components/MatchedJobs": { __esModule: true, default: () => null },
     "@/components/WorkbenchTabs": { __esModule: true, default: () => null },
     "@/lib/job-discovery": helpers, "@/lib/report-navigation": ts(path.join(root, "src/lib/report-navigation.ts")),
   });

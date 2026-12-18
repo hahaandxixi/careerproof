@@ -6,18 +6,16 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { api, errorMessage, request } from "@/lib/api/client";
 import type { ReportSummary, VerdictCounts } from "@/lib/api/domain";
 import {
-  findWorkbenchReports, recommendationCoverage,
-  skippedProjectNotice, workbenchCounts, workbenchEvidenceDistribution,
+  findWorkbenchReports, workbenchEvidenceDistribution,
 } from "@/lib/applicant-workbench";
 import { displayFixtureText, displayJobTitle, displayMaterialTitle } from "@/lib/demo-display-identity.js";
 import { isApplicationTracking } from "@/lib/notification-session";
-import { careerPlanHref, jobAnalysisHref } from "@/lib/recommendation-selection";
 import { reportVersionHref, WORKBENCH_GAPS, WORKBENCH_RECOMMENDATIONS, WORKBENCH_REPORTS } from "@/lib/report-navigation";
 import AccessGate from "./AccessGate";
 import ApplicationList from "./ApplicationList";
 import { reportMaterialCount } from "./ReportMaterialVersions";
 import { useWorkbenchSummary } from "./WorkbenchTabs";
-import { WorkbenchTabLinks } from "./WorkbenchTabLinks";
+import MatchesForUpload, { MatchedJobs } from "./MatchedJobs";
 import styles from "./ApplicantWorkbench.module.css";
 
 const reportOrigin = `/applications#${WORKBENCH_REPORTS}`;
@@ -25,6 +23,24 @@ const recommendationOrigin = `/applications#${WORKBENCH_RECOMMENDATIONS}`;
 const gapOrigin = `/applications#${WORKBENCH_GAPS}`;
 const reportDate = new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit" });
 const historyFilters = { scope: "product", view: "jobs" } as const;
+
+/** The single latest ready material, comparing only real timestamps across resumes and projects. */
+export function latestReadyMaterial<T extends { kind: string; id: string; createdAt?: string | null }>(materials: readonly T[] | undefined) {
+  let best: { item: T; at: number | null } | undefined;
+  for (const item of materials ?? []) {
+    const parsed = item.createdAt ? Date.parse(item.createdAt) : Number.NaN;
+    const at = Number.isFinite(parsed) ? parsed : null;
+    if (!best || (at !== null && (best.at === null || at > best.at))) best = { item, at };
+  }
+  return best?.item;
+}
+
+function selectionFromMaterial(material: { kind: string; id: string } | undefined) {
+  if (!material) return undefined;
+  return material.kind === "resume"
+    ? { resumeVersionId: material.id, projectVersionIds: [] as string[] }
+    : { resumeVersionId: "", projectVersionIds: [material.id] };
+}
 
 function subscribeToHash(update: () => void) {
   window.addEventListener("hashchange", update);
@@ -104,8 +120,31 @@ function WorkbenchMessage({ error, retry, pending, children }: {
   </div>;
 }
 
-function Metric({ label, value, unit }: { label: string; value?: number; unit: string }) {
-  return <div className={styles.metric}><dt>{label}</dt><dd><strong>{value ?? "—"}</strong> {value !== undefined && unit}</dd></div>;
+function MatchingSkeleton() {
+  return <div className={styles.matchSkeleton} role="status" aria-busy="true" data-workbench-matching-skeleton>
+    <span className="sr-only">正在匹配岗位…</span>
+    {[0, 1, 2].map(index => <div className={styles.matchSkeletonRow} key={index} aria-hidden="true">
+      <span className={styles.skeletonColumn}>
+        <span className={`${styles.skeletonLine} ${styles.skeletonTitle}`} />
+        <span className={`${styles.skeletonLine} ${styles.skeletonWide}`} />
+      </span>
+      <span className={`${styles.skeletonLine} ${styles.skeletonAction}`} />
+    </div>)}
+  </div>;
+}
+
+function ReportsSkeleton() {
+  return <div className={styles.reportSkeleton} role="status" aria-busy="true" data-workbench-report-skeleton>
+    <span className="sr-only">正在读取报告…</span>
+    {[0, 1, 2].map(index => <div className={styles.reportSkeletonRow} key={index} aria-hidden="true">
+      <span className={styles.skeletonColumn}>
+        <span className={`${styles.skeletonLine} ${styles.skeletonTitle}`} />
+        <span className={`${styles.skeletonLine} ${styles.skeletonMeta}`} />
+      </span>
+      <span className={`${styles.skeletonLine} ${styles.skeletonBar}`} />
+      <span className={`${styles.skeletonLine} ${styles.skeletonAction}`} />
+    </div>)}
+  </div>;
 }
 
 function EvidenceBar({ counts }: { counts: VerdictCounts }) {
@@ -140,7 +179,7 @@ function ReportRow({ report }: { report: ReportSummary }) {
     <div className={styles.rowActions}>
       {(report.jobReportCount ?? 0) > 1 && <Link className={`${styles.secondary} ${styles.compare}`}
         href={reportVersionHref(report.id, reportOrigin, "#report-comparison")} aria-label={`版本对比 · ${title}`}>版本对比</Link>}
-      <Link className={`${styles.primary} ${styles.reportLink}`} href={reportVersionHref(report.id, reportOrigin)}
+      <Link className={`${styles.textLink} ${styles.reportLink}`} href={reportVersionHref(report.id, reportOrigin)}
         aria-label={`查看报告 · ${title}`}>查看报告<span className={styles.reportArrow} aria-hidden="true">→</span></Link>
     </div>
   </li>;
@@ -155,39 +194,73 @@ function Overview() {
   const overview = useWorkbenchRead(readReportOverview);
   const gaps = overview.value?.preview;
   const recommendationResult = summary.recommendation;
-  const recommendedJobs = recommendationResult?.recommendations;
   const readyMaterials = summary.materials;
   const usedMaterials = recommendationResult?.materials;
   const resumeId = usedMaterials?.find(item => item.kind === "resume")?.id ?? readyMaterials?.resumeVersionId;
   const projectIds = usedMaterials?.filter(item => item.kind === "project").map(item => item.id) ?? readyMaterials?.projectVersionIds ?? [];
-  const recommendationsHref = (resumeId
-    ? careerPlanHref(resumeId, projectIds) + "&"
-    : "/recommendations?") + new URLSearchParams({ from: recommendationOrigin });
-  const counts = workbenchCounts({ ...summary, reportTotal: overview.value?.reportCount ?? summary.reportTotal });
-  const skippedProjects = skippedProjectNotice(recommendationResult?.skippedProjectCount);
+  const defaultMaterial = latestReadyMaterial(readyMaterials?.preview);
+  const defaultSelection = selectionFromMaterial(defaultMaterial);
+  const recommendationSelection = usedMaterials?.length ? {
+    resumeVersionId: usedMaterials.find(item => item.kind === "resume")?.id ?? "",
+    projectVersionIds: usedMaterials.filter(item => item.kind === "project").map(item => item.id),
+  } : defaultSelection ?? { resumeVersionId: resumeId ?? "", projectVersionIds: projectIds };
+  const recommendationQuery = new URLSearchParams({ from: recommendationOrigin });
+  if (recommendationSelection.resumeVersionId) recommendationQuery.set("resumeVersionId", recommendationSelection.resumeVersionId);
+  recommendationSelection.projectVersionIds.forEach(id => recommendationQuery.append("projectVersionId", id));
+  const recommendationsHref = `/recommendations?${recommendationQuery}`;
+  const hasReadyMaterial = (readyMaterials?.readyCount ?? readyMaterials?.preview.length ?? 0) > 0;
+  const noMaterials = readyMaterials?.total === 0 && !summary.materialsError;
+  const showHistory = !noMaterials || !!reports.value?.length || !!reports.error || !!overview.error;
+  const projectOnly = readyMaterials && !resumeId && readyMaterials.projectVersionIds.length > 0;
+  const previewProjectIds = defaultSelection && !defaultSelection.resumeVersionId && defaultSelection.projectVersionIds.length
+    ? defaultSelection.projectVersionIds : projectIds;
+  const matchingPending = !noMaterials && !summary.materialsError && !summary.recommendationError
+    && !projectOnly && recommendationResult === undefined;
 
   return <div className={styles.overview} data-applicant-workbench>
-    <header className={styles.masthead}>
+    {noMaterials ? <header className={styles.start} id={WORKBENCH_RECOMMENDATIONS}>
+      <p className={styles.kicker}>求职工作台</p>
+      <h1>从一份简历或项目开始</h1>
+      <p className={styles.intro}>上传后直接看匹配岗位，选中一个再看具体要求。</p>
+      <div className={styles.actions}>
+        <Link className={styles.primary} data-match-start="true" href="/portfolio?match=1">上传材料，查看匹配岗位<span aria-hidden="true">→</span></Link>
+        <Link className={styles.textLink} href="/jobs">先看所有岗位</Link>
+      </div>
+      <p className={styles.privacy}>材料只对你可见。投递时，你可以选择企业能看哪些内容。</p>
+    </header> : <header className={styles.masthead}>
       <span className={styles.mastheadGrid} aria-hidden="true" />
       <h1>求职工作台</h1>
       <div className={styles.actions}>
-        <Link className={styles.secondary} href="/portfolio?add=material">上传材料</Link>
-        <Link className={styles.primary} href="/jobs">新建岗位对照</Link>
+        {hasReadyMaterial
+          ? <Link className={styles.secondary} data-match-start="true" href="/portfolio?match=1">上传新材料</Link>
+          : <Link className={styles.primary} data-match-start="true" href="/portfolio?match=1">上传材料，查看匹配岗位</Link>}
       </div>
-    </header>
-    <WorkbenchTabLinks active="overview" counts={counts} recommendationsHref={recommendationsHref} />
-    <dl className={styles.metrics} aria-label="工作台统计">
-      <Metric label="已就绪材料" value={readyMaterials?.readyCount} unit="份" />
-      <Metric label="已生成报告" value={counts.reports} unit="份" />
-      <Metric label="推荐岗位" value={counts.recommendations} unit="个" />
-      <Metric label="待补证要求" value={overview.value?.gapCount} unit="项" />
-    </dl>
+    </header>}
 
-    <div className={styles.columns} data-workbench-columns>
+    {showHistory && <div className={styles.columns} data-workbench-columns>
       <div className={styles.column}>
+        {!noMaterials && <section className={styles.panel} id={WORKBENCH_RECOMMENDATIONS} aria-labelledby="workbench-recommendation-title">
+          <header className={styles.panelHead}>
+            <div className={styles.sectionIdentity}>
+              <h2 id="workbench-recommendation-title">匹配岗位</h2>
+              {recommendationResult && <p className={styles.meta}>根据 {recommendationResult.materials.length} 份材料</p>}
+            </div>
+            <Link className={styles.textLink} href="/jobs">所有岗位</Link>
+          </header>
+          <div className={styles.matchSlot} data-workbench-preview>
+          {summary.materialsError ? <WorkbenchMessage error={summary.materialsError} retry={retryMaterials}>材料暂时无法读取。</WorkbenchMessage>
+            : projectOnly ? <MatchesForUpload key={previewProjectIds.join(",")} resume="" projects={previewProjectIds} compact pending={<MatchingSkeleton />} />
+            : matchingPending ? <MatchingSkeleton />
+            : recommendationResult ? <MatchedJobs key={recommendationResult.materials.map(m => m.id).join(",")} result={recommendationResult} compact />
+            : recommendationResult === null ? <p className={styles.message}>材料还不能用于匹配，<Link className="action-link" href="/portfolio">查看处理进度</Link>。</p>
+            : <WorkbenchMessage error={summary.recommendationError} retry={retryRecommendations}>正在匹配岗位…</WorkbenchMessage>}
+          </div>
+          {(hasReadyMaterial || !!resumeId) && <Link className={styles.planLink} href={recommendationsHref}>查看完整匹配结果或切换材料 →</Link>}
+        </section>}
+
         <section className={styles.panel} id={WORKBENCH_REPORTS} aria-labelledby="workbench-report-title">
           <header className={styles.panelHead}>
-            <h2 id="workbench-report-title">我的报告</h2>
+            <h2 id="workbench-report-title">最近的报告</h2>
             <div className={styles.tools}>
               <label className={styles.search}>
                 <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
@@ -199,46 +272,17 @@ function Overview() {
               <Link className={styles.textLink} href="/reports">查看全部</Link>
             </div>
           </header>
-          {reports.value
+          {!matchingPending && reports.value
             ? reports.value.length ? <ul className={styles.rows}>{reports.value.map(report => <ReportRow key={report.id} report={report} />)}</ul>
-              : <WorkbenchMessage>{query.trim() ? "没有符合条件的报告。" : "完成岗位对照后，报告会显示在这里。"}</WorkbenchMessage>
-            : <WorkbenchMessage pending={!reports.error} error={reports.error} retry={reports.retry}>正在读取报告…</WorkbenchMessage>}
-        </section>
-
-        <section className={styles.panel} id={WORKBENCH_RECOMMENDATIONS} aria-labelledby="workbench-recommendation-title">
-          <header className={styles.panelHead}>
-            <div className={styles.sectionIdentity}>
-              <h2 id="workbench-recommendation-title">推荐岗位</h2>
-              {!!recommendedJobs?.length && recommendationResult && <p className={styles.meta}>
-                基于当前 {recommendationResult.materials.length} 份材料自动匹配{skippedProjects && ` · ${skippedProjects}`}
-              </p>}
-            </div>
-            <Link className={styles.textLink} href="/jobs">去岗位发现</Link>
-          </header>
-          {recommendationResult && recommendedJobs?.length ? <ul className={styles.recommendations}>
-            {recommendedJobs.slice(0, 2).map(job => {
-              const title = displayJobTitle(job.jobTitle, job.jobId);
-              const selected = recommendationResult.materials;
-              const href = jobAnalysisHref(job.jobId, selected.find(item => item.kind === "resume")?.id ?? "",
-                selected.filter(item => item.kind === "project").map(item => item.id), { workbenchOrigin: recommendationOrigin });
-              return <li className={styles.recommendation} key={job.jobId}>
-                <h3 title={title}>{title}</h3>
-                <p className={styles.coverage}>{recommendationCoverage(job)}</p>
-                <div className={styles.recommendationFoot}>
-                  <div className={styles.skills}>{job.matchedSkills.slice(0, 2).map(skill => <span className={styles.tag} key={skill}>{displayFixtureText(skill)}</span>)}</div>
-                  <Link className={styles.secondary} href={href} aria-label={`一键对照 · ${title}`}>一键对照</Link>
-                </div>
-              </li>;
-            })}
-          </ul> : recommendationResult ? <WorkbenchMessage>当前暂无可推荐的岗位。</WorkbenchMessage>
-            : summary.materialsError && !readyMaterials ? <WorkbenchMessage>材料读取成功后可匹配岗位。</WorkbenchMessage>
-            : recommendationResult === null ? <WorkbenchMessage>上传并解析一份简历后，即可匹配岗位。</WorkbenchMessage>
-            : <WorkbenchMessage pending={!summary.recommendationError} error={summary.recommendationError} retry={retryRecommendations}>正在用就绪材料匹配岗位…</WorkbenchMessage>}
+              : <WorkbenchMessage>{query.trim() ? "没有符合条件的报告。" : "查看岗位要求并生成报告后，就能在这里找到它。"}</WorkbenchMessage>
+            : !matchingPending && reports.error
+              ? <WorkbenchMessage error={reports.error} retry={reports.retry}>正在读取报告…</WorkbenchMessage>
+              : <ReportsSkeleton />}
         </section>
       </div>
 
       <div className={styles.column}>
-        <section className={styles.panel} aria-labelledby="workbench-material-title">
+        {!noMaterials && <section className={styles.panel} aria-labelledby="workbench-material-title">
           <header className={styles.panelHead}>
             <h2 id="workbench-material-title">我的材料</h2>
             <Link className={styles.textLink} href="/portfolio">管理全部</Link>
@@ -255,21 +299,21 @@ function Overview() {
               </li>;
             })}</ul> : <WorkbenchMessage>{readyMaterials.total ? "可在材料库查看处理进度。" : "上传简历或项目，准备岗位对照。"}</WorkbenchMessage>
             : <WorkbenchMessage pending={!summary.materialsError} error={summary.materialsError} retry={retryMaterials}>正在读取材料…</WorkbenchMessage>}
-        </section>
+        </section>}
 
-        <section className={styles.panel} id={WORKBENCH_GAPS} aria-labelledby="workbench-gap-title">
-          <header className={styles.panelHead}><h2 id="workbench-gap-title">待补证清单</h2></header>
+        {(!!gaps?.length || !!overview.error) && <section className={styles.panel} id={WORKBENCH_GAPS} aria-labelledby="workbench-gap-title">
+          <header className={styles.panelHead}><h2 id="workbench-gap-title">还需补充的材料</h2></header>
           {gaps?.length ? <ul className={styles.rows}>{gaps.map(gap => <li className={styles.gapRow} key={`${gap.reportId}:${gap.requirementId}`}>
             <div className={styles.gapCopy}>
               <h3 title={gap.title}>{gap.title}</h3>
               <p className={styles.meta} title={`${gap.job} · ${gap.hint}`}>{gap.job}{gap.hint && ` · ${gap.hint}`}</p>
             </div>
             <Link className={styles.secondary} href={reportVersionHref(gap.reportId, gapOrigin, `#supplement-${gap.requirementId}`)}
-              aria-label={`去补证 · ${gap.title}`}>去补证</Link>
-          </li>)}</ul> : gaps ? <WorkbenchMessage>当前暂无待补证要求。</WorkbenchMessage>
-            : <WorkbenchMessage pending={!overview.error} error={overview.error} retry={overview.retry}>正在读取待补证要求…</WorkbenchMessage>}
-        </section>
+              aria-label={`补充材料 · ${gap.title}`}>补充材料</Link>
+          </li>)}</ul> : gaps ? <WorkbenchMessage>暂时没有需要补充的材料。</WorkbenchMessage>
+            : <WorkbenchMessage pending={!overview.error} error={overview.error} retry={overview.retry}>正在查找还需补充的材料…</WorkbenchMessage>}
+        </section>}
       </div>
-    </div>
+    </div>}
   </div>;
 }

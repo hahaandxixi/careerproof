@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import * as identity from "../src/lib/demo-display-identity.js";
 import { interviewHref } from "../src/lib/report-navigation.ts";
+import { matchTaskHref } from "../src/lib/task-navigation.ts";
 
 const require = createRequire(import.meta.url);
 const React = require("react");
@@ -39,15 +40,17 @@ function mount(name, exportName, props) {
     "./ProjectVersionPicker": () => null,
     "./PublicMatchExample": () => null,
     "next/navigation": { useRouter: () => ({ push: href => navigation.push(href) }) },
+    "next/link": { __esModule: true, default: () => null },
+    "@/lib/matching-funnel": { matchedJob() {} },
     "@/lib/demo-display-identity.js": identity,
     "@/lib/report-navigation": { interviewHref },
-    "@/lib/api/client": { api: {
+    "@/lib/api/client": { errorMessage: reason => reason?.message ?? String(reason), api: {
       listResumes: async () => [{ versions: [{ id: "version", status: "completed" }] }], listProjects: async () => [],
       createMatch: () => response, createInterviewSession: () => response,
     } },
     "@/lib/job-application-status": { bindJobApplicationStatusLifecycle() {}, createJobApplicationStatusSession: () => ({}) },
     "@/lib/recommendation-selection": { resolveInitialMaterialSelection: () => ({ resumeVersionId: "version", projectVersionIds: [] }), unavailableRequestedMaterials: () => [] },
-    "@/lib/task-navigation": { matchTaskHref: id => `/tasks/${id}` },
+    "@/lib/task-navigation": { matchTaskHref },
   };
   const mod = { exports: {} };
   new Function("require", "module", "exports", code)(id => modules[id] ?? {}, mod, mod.exports);
@@ -73,14 +76,15 @@ for (const leaveEarly of [false, true]) {
     const match = mount("JobDetailView", "MatchForm", {
       job: { id: "job", requirements: [] }, initialResumeVersionId: "version", initialProjectVersionIds: [],
     });
-    const consent = descendants(await match.start()).find(node => node.type === "input" && node.props.type === "radio" && node.props.value === "ai");
-    consent.props.onChange({ target: { checked: true } });
-    const form = descendants(match.render()).find(node => node.type === "form");
+    const tree = await match.start();
+    assert.equal(descendants(tree).filter(node => node.type === "input" && (node.props.type === "radio" || node.props.type === "checkbox")).length, 0, "no upfront AI or history selection");
+    const form = descendants(tree).find(node => node.type === "form");
+    assert.ok(form, "the local direct-match form renders once materials load");
     const saving = form.props.onSubmit({ preventDefault() {} });
     if (leaveEarly) match.unmount();
     match.finish({ taskId: "match" });
     await saving;
-    assert.deepEqual(match.navigation, leaveEarly ? [] : ["/tasks/match"]);
+    assert.deepEqual(match.navigation, leaveEarly ? [] : ["/tasks/match?openReport=1"]);
 
     const practice = mount("PracticeEntry", null, { reportId: "report", requirementId: "requirement" });
     const button = descendants(await practice.start()).find(node => node.type === "button");

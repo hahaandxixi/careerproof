@@ -51,7 +51,7 @@ function mount(overrides={}) {
       return { id: overrides.applicationId ?? 'a' };
     },
   };
-  const modules={react:hooks,'react/jsx-runtime':jsx,'next/link':{__esModule:true,default:(props)=>React.createElement('a',{href:props.href},props.children)},'@/lib/application-submit-session':{createApplicationSubmitSession}, '@/lib/notification-session':{TRACKING_HREF}, '@/lib/demo-display-identity.js':presentation, '@/lib/api/client':{api, ApiError, errorMessage:e=>e.message}};
+  const modules={react:hooks,'react/jsx-runtime':jsx,'next/link':{__esModule:true,default:(props)=>React.createElement('a',{href:props.href},props.children)},'@/lib/application-submit-session':{createApplicationSubmitSession},'@/lib/matching-funnel':{appliedReport:()=>{}}, '@/lib/notification-session':{TRACKING_HREF}, '@/lib/demo-display-identity.js':presentation, '@/lib/api/client':{api, ApiError, errorMessage:e=>e.message}};
   modules['@/lib/safe-citation-path']={safeCitationPath};
   modules['@/lib/report-timestamp']=reportTimestampModule;
   modules['./ConsentSources']={__esModule:true,default:()=>null};

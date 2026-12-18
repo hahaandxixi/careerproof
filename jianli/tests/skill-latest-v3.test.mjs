@@ -84,8 +84,8 @@ test("the overview marks the current-report denominator and keeps retained histo
   const pytest = report("pytest", "job-t", "2026-02-01T00:00:00Z", [item("a", "pytest", "supported")]);
   const skills = buildSkillPanorama([old, current, sql, pytest]).skills;
   const html = markup(skills);
-  assert.match(html, /Python，有证据支持 1\/1 条，未评估 0 条，需复核 0 条，按各岗位当前报告统计，旧报告 1 条仅在证据中保留/);
-  assert.match(html, /有证据支持的占比，选择技能/);
+  assert.match(html, /Python，项目里有依据 1\/1 条，另有 0 条暂未自动识别或尚未核对，需复核 0 条，按各岗位当前报告统计，旧报告 1 条仅在证据中保留/);
+  assert.match(html, /项目里有依据的占比，选择技能/);
   assert.doesNotMatch(html, /旧报告 1 条另存/);
 });
 
@@ -94,7 +94,7 @@ test("one or two assessed skills keep the available list form with the same deno
   const current = report("cur", "job-p", "2026-02-01T00:00:00Z", [item("a", "Python", "supported")]);
   const html = markup(buildSkillPanorama([old, current]).skills);
   assert.doesNotMatch(html, /<svg/);
-  assert.match(html, /100% · 有证据支持 1\/1 条/);
+  assert.match(html, /100% · 项目里有依据 1\/1 条/);
   assert.match(html, /旧报告 1 条另存/);
 });
 
@@ -102,9 +102,9 @@ test("the scope note states the current-report rule without claiming unloaded hi
   const old = report("old", "job-p", "2026-01-01T00:00:00Z", [item("a", "Python", "gap")]);
   const current = report("cur", "job-p", "2026-02-01T00:00:00Z", [item("a", "Python", "supported")]);
   const html = renderToStaticMarkup(React.createElement(SkillRecordScope, { skill: pythonSkill([old, current]) }));
-  assert.match(html, /优先服务端标记的最新报告/);
+  assert.match(html, /优先采用明确标记为最新的报告/);
   assert.match(html, /旧报告 1 条仅在证据中保留/);
-  assert.match(html, /分母排除状态未知/);
+  assert.match(html, /分母排除暂无判断和暂未自动识别的记录/);
   assert.doesNotMatch(html, /全部历史/);
 });
 

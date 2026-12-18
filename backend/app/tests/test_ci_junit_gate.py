@@ -8,6 +8,7 @@ matrix) is deliberately restated here instead of imported from the script: the
 tests must stay red when the script drifts, not follow it.
 """
 
+import re
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -37,6 +38,14 @@ STRICT_MODULES = (
     "test_login_limit_migration",
     "test_paginated_lists_postgres",
     "test_material_admission_postgres",
+    "test_ai_budget_admin",
+    "test_ai_budget_fault_recovery",
+    "test_product_history_filters_postgres",
+    "test_project_upload_concurrency_postgres",
+    "test_recruitment_postgres",
+    "test_retrieval_filtered_recall",
+    "test_roster_page",
+    "test_submission_revision_postgres",
 )
 HARD_STOP_MODULE = "test_attempt_hard_stop"
 HARD_STOP_PHASES = (
@@ -193,6 +202,33 @@ def test_missing_module_exits_nonzero(tmp_path):
     result = run_gate(tmp_path, [build_junit(cases)])
     assert result.returncode == EXIT_MODULE_MISSING, result.stdout + result.stderr
     assert "test_real_matching" in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("module", [
+    "test_ai_budget_admin",
+    "test_ai_budget_fault_recovery",
+    "test_product_history_filters_postgres",
+    "test_project_upload_concurrency_postgres",
+    "test_recruitment_postgres",
+    "test_retrieval_filtered_recall",
+    "test_roster_page",
+    "test_submission_revision_postgres",
+])
+def test_extended_strict_module_is_required(tmp_path, module):
+    cases = [case for case in green_cases() if case[0] != module]
+    result = run_gate(tmp_path, [build_junit(cases)])
+    assert result.returncode == EXIT_MODULE_MISSING, result.stdout + result.stderr
+    assert module in result.stdout + result.stderr
+
+
+def test_workflow_paths_and_module_count_match_gate_contract():
+    workflow = (BACKEND_ROOT.parent / ".github" / "workflows" / "ci.yml").read_text(
+        encoding="utf-8"
+    )
+    listed = set(re.findall(r"app/tests/(test_[a-z0-9_]+)\.py", workflow))
+    assert len(STRICT_MODULES) == len(set(STRICT_MODULES)) == 26
+    assert listed == set(STRICT_MODULES)
+    assert f"strict {len(STRICT_MODULES)} modules" in workflow
 
 
 def test_module_without_cases_in_second_file_exits_nonzero(tmp_path):

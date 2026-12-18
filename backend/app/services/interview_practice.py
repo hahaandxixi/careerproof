@@ -34,7 +34,7 @@ from app.models.enums import TaskStatus, UserRole
 from app.models.identity import StudentProfile, User
 from app.models.knowledge import TechnicalKnowledgeEntry
 from app.models.portfolio import InterviewAnswer, InterviewSession
-from app.services.analysis import _daily_ai_budget
+from app.services.budget.usage import _daily_ai_budget
 from app.services.interview.contracts import (
     ASKS,
     CODE_CLAIM,

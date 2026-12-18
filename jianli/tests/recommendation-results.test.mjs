@@ -101,8 +101,8 @@ test("all jobs retain response order and distinct destinations, including same-n
   assert.match(html, /公司b · 测试工程师，材料引用 1 条/);
   assert.match(html, /基于 1 份简历和 2 个项目版本自动匹配 · 已跳过 1 份不可用的项目材料/);
   assert.match(html, /对比 测试工程师/);
-  assert.match(html, /1\/3 项有证据支持/);
-  assert.doesNotMatch(html, /2\/3 项有证据支持/);
+  assert.match(html, /项目里有依据 1\/3 项/);
+  assert.doesNotMatch(html, /项目里有依据 2\/3 项/);
   const links = Array.from(html.matchAll(/href="([^"]+)"/g), match =>
     new URL(match[1].replaceAll("&amp;", "&"), "https://localhost"));
   assert.deepEqual(links.map(url => url.pathname + url.hash), jobs.map(job => "/jobs/" + job.jobId));
@@ -424,12 +424,12 @@ test("comparison uses company columns and keeps both judgments for one skill", (
   });
   assert.match(html, /公司c.*公司b/);
   assert.match(html, /共有技能 1/);
-  assert.match(html, /待补充 1/);
+  assert.match(html, /还需说明 1/);
   assert.match(html, /查询c.*统计c.*查询b.*统计b/);
   assert.match(html, /明细未列/);
   assert.doesNotMatch(html, /公司a/);
   assert.match(render(comparison.default, { jobs: [jobs[0], jobs[2]] }), /公司c · 测试工程师.*公司b · 测试工程师/);
-  assert.equal(comparison.supportSummary({ ...jobs[0], requirements: [] }), "已评估 2/3 项要求");
+  assert.equal(comparison.supportSummary({ ...jobs[0], requirements: [] }), "已核对 2/3 项要求");
 });
 
 test("job-level evidence shows skill, fixed path, range and citation identity without guessing a requirement", () => {
@@ -441,19 +441,19 @@ test("job-level evidence shows skill, fixed path, range and citation identity wi
   assert.match(html, /本次推荐只返回了部分原文/);
   assert.match(html, /打开原始文件并定位行号/);
   assert.match(html, /返回岗位对比/);
-  assert.doesNotMatch(html, /查询c|统计c|有证据支持/);
+  assert.doesNotMatch(html, /查询c|统计c|材料里有依据|项目里有依据/);
   const stale = render(quotes.default, { job: jobs[0], materials: [] });
   assert.doesNotMatch(stale, /打开原始文件并定位行号|query.sql|select user_id|复制原文/);
   assert.match(stale, /不在本次推荐材料中/);
 });
 
 test("the incomplete filter omits unrelated judgments for the same skill across and within jobs", () => {
-  const filtered = load("CareerRequirementsComparison", { react: { ...React, useState: () => ["待补充", () => {}] } });
+  const filtered = load("CareerRequirementsComparison", { react: { ...React, useState: () => ["还需说明", () => {}] } });
   const other = { ...jobs[2], requirements: [requirement("SQL", "排除这个判断", "unsupported")] };
   const html = render(filtered.RecommendationComparison, { jobs: [jobs[0], other], citations: () => null });
   assert.match(html, /统计c/);
   assert.match(html, /<span>—<\/span>/);
-  assert.doesNotMatch(html, /排除这个判断|规则暂未支持|查询c/);
+  assert.doesNotMatch(html, /排除这个判断|暂未自动识别|查询c/);
 });
 
 test("comparison restores its opener and the historical requirement deep link remains readable", () => {

@@ -3,7 +3,7 @@ import type { MatchReport } from "@/lib/api/domain";
 import { displayMaterialTitle } from "@/lib/demo-display-identity.js";
 import { heatmapReview } from "@/lib/heatmap-cell.js";
 import { compactSourceLabel, sourceRelativePath } from "@/lib/source-label";
-import { VERDICT_LABELS, verdictLabel } from "@/lib/verdict-display.js";
+import { REVIEW_VERDICT_LABELS as VERDICT_LABELS, reviewVerdictLabel as verdictLabel } from "@/lib/verdict-display.js";
 import { frozenReport } from "./ApplicationFixedReport";
 
 export function verificationSnapshot(application: ApplicationView) {

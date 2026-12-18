@@ -49,7 +49,7 @@ test("added evidence and unchanged judgment are counted independently", () => {
 
 test("status transitions and remaining gaps come from the two actual reports", () => {
   const f=fixture({oldVerdict:"claimed_only",verdict:"supported",added:[source()],changes:["evidence","level"]});
-  const r=rows(f)[0]; assert.equal(r.baseStatus,"仅简历声明"); assert.equal(r.targetStatus,"有证据支持");
+  const r=rows(f)[0]; assert.equal(r.baseStatus,"简历写过，缺项目佐证"); assert.equal(r.targetStatus,"材料里有依据");
   assert.equal(comparisonCounts([r]).status,1); assert.equal(comparisonCounts([r]).needs,0);
   for (const verdict of ["partial","claimed_only","gap"]) assert.equal(comparisonCounts(rows(fixture({verdict}))).needs,1);
   assert.equal(comparisonCounts(rows(fixture({verdict:"unsupported"}))).needs,0,"rule not covered is not an invented missing-material judgment");
@@ -144,7 +144,7 @@ test("legacy verified and supported stay equivalent in both directions without c
     assert.deepEqual(f, saved);
     f.value.items[0].targetLevel = 3;
     assert.match(render(f), /共同要求的判断未变，证据等级有变化/);
-    assert.doesNotMatch(render(f), /从「有证据支持」变为「有证据支持」|>判断变化</);
+    assert.doesNotMatch(render(f), /从「材料里有依据」变为「材料里有依据」|>判断变化</);
   }
 });
 
@@ -192,7 +192,7 @@ test("a removed source keeps the base version and same-file conflicting excerpts
 
 test("status changes without sources still render both judgments and a single zero-reference line", () => {
   const html=render(fixture({oldVerdict:"claimed_only",verdict:"gap",sources:[],oldSources:[]}));
-  assert.match(html,/data-verdict="claimed_only">仅简历声明/);
+  assert.match(html,/data-verdict="claimed_only">简历写过，缺项目佐证/);
   assert.match(html,/data-verdict="gap">材料待补充/);
   assert.equal((html.match(/引用：A 0 处 → B 0 处/g)??[]).length,1);
   assert.doesNotMatch(html,/引用数量变化|没有可展开的记录/);
