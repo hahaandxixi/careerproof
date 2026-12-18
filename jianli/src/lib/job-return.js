@@ -75,7 +75,8 @@ export function portfolioJobReturnHref(jobId, jobTitle, projectVersionIds) {
 
 /**
  * Deep link from the material workspace back to the same job, preselecting the
- * ready version and the job's previously chosen project versions.
+ * ready version and the job's previously chosen project versions. A valid ready
+ * version also lands on the matching section, above the report actions.
  * @param {string} jobId
  * @param {string | null | undefined} [resumeVersionId]
  * @param {string[] | null | undefined} [projectVersionIds]
@@ -89,7 +90,7 @@ export function jobReturnHref(jobId, resumeVersionId, projectVersionIds) {
   const params = new URLSearchParams();
   if (resume) params.set("resumeVersionId", resume);
   for (const id of projects) params.append("projectVersionId", id);
-  return `${base}?${params}`;
+  return `${base}?${params}${resume ? "#job-match" : ""}`;
 }
 
 /**

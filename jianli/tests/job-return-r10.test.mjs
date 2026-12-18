@@ -55,7 +55,7 @@ test("the return links keep the job, the title and the ready resume version", ()
   assert.equal(portfolio.searchParams.get("add"), "resume");
   assert.equal(portfolio.searchParams.get("returnJob"), "job-python-backend");
   assert.equal(portfolio.searchParams.get("jobTitle"), "Python 后端实习");
-  assert.equal(jobReturn.jobReturnHref("job-python-backend", "resume-v9"), "/jobs/job-python-backend?resumeVersionId=resume-v9");
+  assert.equal(jobReturn.jobReturnHref("job-python-backend", "resume-v9"), "/jobs/job-python-backend?resumeVersionId=resume-v9#job-match");
   assert.equal(jobReturn.jobReturnHref("job-python-backend"), "/jobs/job-python-backend");
   assert.equal(jobReturn.jobReturnQuery("job-python-backend", "Python 后端实习"), "?returnJob=job-python-backend&jobTitle=Python+%E5%90%8E%E7%AB%AF%E5%AE%9E%E4%B9%A0");
   assert.equal(jobReturn.jobReturnQuery("javascript:x", "t"), "");
@@ -87,7 +87,31 @@ test("selected project version ids survive the job hand-off and are sanitized", 
   assert.equal(back.pathname, "/jobs/job-python-backend");
   assert.equal(back.searchParams.get("resumeVersionId"), "resume-v9");
   assert.deepEqual(back.searchParams.getAll("projectVersionId"), ["pv-1", "pv-2"]);
+  assert.equal(back.hash, "#job-match");
   assert.equal(jobReturn.jobReturnHref("job-python-backend", "../evil"), "/jobs/job-python-backend");
+});
+
+test("only a valid ready resume lands the return link on the matching section", () => {
+  const resumeOnly = jobReturn.jobReturnHref("job-python-backend", "resume-v9");
+  assert.equal(resumeOnly, "/jobs/job-python-backend?resumeVersionId=resume-v9#job-match");
+
+  const withProjects = jobReturn.jobReturnHref("job-python-backend", "resume-v9", ["pv-1", "pv-2", "pv-3"]);
+  assert.equal(withProjects, "/jobs/job-python-backend?resumeVersionId=resume-v9&projectVersionId=pv-1&projectVersionId=pv-2&projectVersionId=pv-3#job-match");
+  const withProjectsUrl = new URL(withProjects, "https://x.invalid");
+  assert.equal(withProjectsUrl.hash, "#job-match");
+  assert.equal(withProjectsUrl.searchParams.get("resumeVersionId"), "resume-v9");
+  assert.deepEqual(withProjectsUrl.searchParams.getAll("projectVersionId"), ["pv-1", "pv-2", "pv-3"]);
+
+  const projectOnly = jobReturn.jobReturnHref("job-python-backend", null, ["pv-1", "pv-2"]);
+  assert.equal(projectOnly, "/jobs/job-python-backend?projectVersionId=pv-1&projectVersionId=pv-2");
+  assert.equal(new URL(projectOnly, "https://x.invalid").hash, "");
+
+  for (const invalid of [undefined, null, "", "   ", "../evil", "javascript:alert(1)"]) {
+    const href = jobReturn.jobReturnHref("job-python-backend", invalid, ["pv-1"]);
+    assert.equal(href, "/jobs/job-python-backend?projectVersionId=pv-1", String(invalid));
+    assert.equal(new URL(href, "https://x.invalid").hash, "");
+    assert.equal(jobReturn.jobReturnHref("job-python-backend", invalid), "/jobs/job-python-backend", String(invalid));
+  }
 });
 
 test("both upload hand-off links preserve the chosen project versions", () => {
@@ -199,8 +223,9 @@ test("the banner names the job and only links back once a parse finished", () =>
   const href = new URL(anchor[1].replaceAll("&amp;", "&"), "https://x.invalid");
   assert.equal(href.pathname, "/jobs/job-python-backend");
   assert.equal(href.searchParams.get("resumeVersionId"), "resume-v1");
+  assert.equal(href.hash, "#job-match");
   const restored = renderBanner("returnJob=job-python-backend&projectVersionId=p-1&projectVersionId=p-2", ready);
-  assert.match(restored, /resumeVersionId=resume-v1&amp;projectVersionId=p-1&amp;projectVersionId=p-2/);
+  assert.match(restored, /resumeVersionId=resume-v1&amp;projectVersionId=p-1&amp;projectVersionId=p-2#job-match/);
   assert.match(readyHtml, /class="btn"/, "回到岗位是深墨主按钮");
 });
 
@@ -226,4 +251,5 @@ test("job -> missing material -> portfolio -> back to the same job is one contin
   const back = new URL(/<a[^>]*href="([^"]+)"[^>]*>回到「Python 后端实习」生成报告 →<\/a>/.exec(banner)[1].replaceAll("&amp;", "&"), "https://x.invalid");
   assert.equal(back.pathname, "/jobs/job-python-backend");
   assert.equal(back.searchParams.get("resumeVersionId"), "resume-v1");
+  assert.equal(back.hash, "#job-match");
 });
