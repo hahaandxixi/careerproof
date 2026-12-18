@@ -2,8 +2,9 @@
 
 import pytest
 
+from app.agents.contracts import attach_bounded_facts
 from app.agents.evidence_workflow import build_evidence_contexts
-from app.agents.plan_consistency import check_plan_example
+from app.agents.plan_consistency import check_plan_example, plan_example_steps
 from app.agents.provider import evidence_analysis_messages
 from app.tests.test_ai_evidence_workflow import evidenced_result
 
@@ -404,3 +405,175 @@ def test_overlapping_include_and_exclude_do_not_depend_on_order():
             "rules": order, "expected": {"status": "return", "value": ["A"]},
         })
         assert result.status == "unverifiable"
+
+
+# --- Card D prompt/review clarifications ---------------------------------
+
+
+def test_prompt_clarifies_equality_exceptions_order_and_pending_receipts():
+    prompt = instructions()
+    assert "==含相等，!=不含相等" in prompt
+    assert "kind:normal|boundary|exception" in prompt
+    assert "effect:include|exclude|error" in prompt
+    assert "先判error" in prompt and "只用include或只用exclude，不混用" in prompt
+    assert "status:error" in prompt and "error_type" in prompt
+    assert "非空唯一字符串" in prompt
+    assert "按记录原序不排序" in prompt
+    assert "手算复算" in prompt
+    assert "实际运行回执、实测与差异留空" in prompt
+    assert "不得写成已运行、已通过或已验证" in prompt
+
+
+def test_prompt_and_bounded_guide_keep_review_terms_generic():
+    prompt = instructions()
+    guide = attach_bounded_facts(build_evidence_contexts(evidenced_result()))[0].plan_checks
+    for phrase in ("库存", "订单", "测温", "temperature_anomalies", "inventory_low_stock"):
+        assert phrase not in prompt
+        assert phrase not in guide
+    assert "等值条件（==/!=）" in guide
+    assert "重复标识" in guide
+    assert "取值非法含负数" in guide
+    assert "空标识（空白或非字符串）" in guide
+    assert "实际运行回执" in guide
+
+
+def test_equality_operator_includes_equal_threshold_and_not_equal_excludes_it():
+    records = [{"id": "A", "qty": 5}, {"id": "B", "qty": 6}]
+    equal_spec = {
+        "kind": "boundary",
+        "records": records,
+        "rules": [
+            {"effect": "include", "when": [{"field": "qty", "operator": "==", "value": 5}]}
+        ],
+    }
+    assert check_plan_example({
+        **equal_spec, "expected": {"status": "return", "value": ["A"]},
+    }).status == "consistent"
+    assert check_plan_example({
+        **equal_spec, "expected": {"status": "return", "value": ["B"]},
+    }).status == "inconsistent"
+
+    not_equal = {
+        "kind": "normal",
+        "records": records,
+        "rules": [
+            {"effect": "include", "when": [{"field": "qty", "operator": "!=", "value": 5}]}
+        ],
+    }
+    assert check_plan_example({
+        **not_equal, "expected": {"status": "return", "value": ["B"]},
+    }).status == "consistent"
+    assert check_plan_example({
+        **not_equal, "expected": {"status": "return", "value": ["A", "B"]},
+    }).status == "inconsistent"
+
+
+def test_exception_encoding_covers_negative_value_empty_field_and_invalid_row():
+    rules = [
+        {
+            "effect": "error",
+            "when": [{"field": "qty", "operator": "<", "value": 0}],
+            "error_type": "ValueError",
+        },
+        {"effect": "include", "when": [{"field": "qty", "operator": "<", "value": 5}]},
+    ]
+    negative = check_plan_example({
+        "kind": "exception",
+        "records": [{"id": "A", "qty": -1}],
+        "rules": rules,
+        "expected": {"status": "error", "error_type": "ValueError"},
+    })
+    assert negative.status == "consistent"
+
+    wrong_type = check_plan_example({
+        "kind": "exception",
+        "records": [{"id": "A", "qty": -1}],
+        "rules": rules,
+        "expected": {"status": "error", "error_type": "TypeError"},
+    })
+    assert wrong_type.status == "inconsistent"
+
+    empty_field = check_plan_example({
+        "kind": "exception",
+        "records": [{"id": "sku-1", "sku": "", "qty": 1}],
+        "rules": [
+            {
+                "effect": "error",
+                "when": [{"field": "sku", "operator": "==", "value": ""}],
+                "error_type": "ValueError",
+            },
+            {"effect": "include", "when": [{"field": "sku", "operator": "!=", "value": ""}]},
+        ],
+        "expected": {"status": "error", "error_type": "ValueError"},
+    })
+    assert empty_field.status == "consistent"
+
+    with_invalid = check_plan_example({
+        "kind": "normal",
+        "records": [{"id": "A", "qty": 5}, {"id": "B", "qty": 1}],
+        "rules": rules,
+        "expected": {"status": "return", "value": ["B"]},
+        "invalid": {"id": "C", "qty": -2},
+    })
+    assert with_invalid.status == "consistent"
+    assert with_invalid.exception_name == "ValueError"
+
+    unmatched_invalid = check_plan_example({
+        "kind": "normal",
+        "records": [{"id": "A", "qty": 5}, {"id": "B", "qty": 1}],
+        "rules": rules,
+        "expected": {"status": "return", "value": ["B"]},
+        "invalid": {"id": "C", "qty": 2},
+    })
+    assert unmatched_invalid.status == "inconsistent"
+
+
+def test_filter_ids_must_be_unique_nonempty_and_return_in_input_order():
+    rules = [
+        {"effect": "include", "when": [{"field": "qty", "operator": "<", "value": 4}]},
+    ]
+    records = [{"id": "Z", "qty": 0}, {"id": "A", "qty": 1}, {"id": "M", "qty": 4}]
+    assert check_plan_example({
+        "kind": "normal",
+        "records": records,
+        "rules": rules,
+        "expected": {"status": "return", "value": ["Z", "A"]},
+    }).status == "consistent"
+    assert check_plan_example({
+        "kind": "normal",
+        "records": records,
+        "rules": rules,
+        "expected": {"status": "return", "value": ["A", "Z"]},
+    }).status == "inconsistent"
+
+    duplicate = check_plan_example({
+        "kind": "normal",
+        "records": [{"id": "Z", "qty": 0}, {"id": "Z", "qty": 1}],
+        "rules": rules,
+        "expected": {"status": "return", "value": ["Z", "Z"]},
+    })
+    assert duplicate.status == "unverifiable"
+
+    empty_id = check_plan_example({
+        "kind": "normal",
+        "records": [{"id": "", "qty": 0}],
+        "rules": rules,
+        "expected": {"status": "return", "value": [""]},
+    })
+    assert empty_id.status == "unverifiable"
+
+
+def test_rendered_plan_steps_show_derived_expectation_and_blank_receipts():
+    spec = {
+        "kind": "normal",
+        "records": [{"id": "Z", "qty": 0}, {"id": "A", "qty": 1}, {"id": "M", "qty": 4}],
+        "rules": [
+            {"effect": "include", "when": [{"field": "qty", "operator": "<", "value": 4}]}
+        ],
+        "expected": {"status": "return", "value": ["Z", "A"]},
+    }
+    result = check_plan_example(spec)
+    assert result.status == "consistent"
+    steps = plan_example_steps(spec, result)
+    assert steps[-1].endswith("预期返回['Z', 'A']，实测留空待核验。")
+    assert all("已运行" not in step and "已通过" not in step for step in steps)

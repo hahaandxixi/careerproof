@@ -7,7 +7,7 @@ import { heatmapReview } from "@/lib/heatmap-cell.js";
 import { invalidNarrativeCitations, readableCitationText } from "@/lib/report-citations";
 import { isRuleCountSummary, reportModeLabel, reportSummaryText } from "@/lib/report-display";
 import { resolveSupportScale, supportMeasure, supportScaleNote, type SupportScale } from "@/lib/support-index.js";
-import { VERDICT_LABELS as VERDICT } from "@/lib/verdict-display.js";
+import { REVIEW_VERDICT_LABELS as VERDICT } from "@/lib/verdict-display.js";
 import EvidenceSnippet from "./EvidenceSnippet";
 import IdentityName from "./IdentityName";
 import ReportMaterialVersions from "./ReportMaterialVersions";

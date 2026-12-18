@@ -37,13 +37,22 @@ HISTORICAL_EVAL_OUTPUTS = {
                  "demo-zhipu-v4-20260916-run1")
     for suffix in ("md", "json")
 }
+# Explicit unpacked-source test/launcher dependencies; never directory-wide includes.
+PACKAGED_SUPPORT_FILES = {
+    "Select-V1Build.ps1",
+    "contracts/openapi-3.1.json",
+    "jianli/biome-rules/no-hardcoded-colors.grit",
+    "jianli/scripts/e2e-chromium-v2-check.mjs",
+    "jianli/scripts/verify-apca-wcag-tokens.mjs",
+    "jianli/scripts/verify-openapi-contract.mjs",
+}
 REQUIRED = {
     "README.md", "THIRD_PARTY_NOTICES.md", "Start-Local.ps1", "Stop-Local.ps1",
     "backend/pyproject.toml", "backend/app/main.py", "backend/.env.example",
     "backend/docker-compose.yml", "jianli/package.json", "jianli/package-lock.json",
     "jianli/src/app/page.tsx", "demo/build_role_packs.py", REVIEW_FIXTURE,
     "backend/evals/quality-blind-plan-review-input.json",
-} | REVIEW_DOCS | AGENT_FIXTURES
+} | REVIEW_DOCS | AGENT_FIXTURES | PACKAGED_SUPPORT_FILES
 PRIVATE_PARTS = {".git", "storage", "node_modules", "__pycache__", ".pytest_cache",
                  ".ruff_cache", ".cache"}
 SECRET_ASSIGNMENT = re.compile(
@@ -74,6 +83,8 @@ def included(name: str) -> bool:
     if (lower.endswith((".pem", ".key", ".p12", ".pfx", ".credentials.json"))
             or lower == "demo-credentials.json"):
         return False
+    if name in PACKAGED_SUPPORT_FILES:
+        return True
     if len(path.parts) == 1:
         return name in {"README.md", "THIRD_PARTY_NOTICES.md", ".gitignore",
                         ".gitattributes", "LICENSE", "LICENSE.md", "COPYING"} or (

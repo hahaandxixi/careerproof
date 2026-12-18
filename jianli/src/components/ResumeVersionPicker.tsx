@@ -17,12 +17,13 @@ const GROUPS = [
   { key: "history", label: "历史简历" },
 ] as const;
 
-export default function ResumeVersionPicker({ resumes, selectedId, onChange, returnJob = "", jobTitle = "", compact = false }: {
+export default function ResumeVersionPicker({ resumes, selectedId, onChange, returnJob = "", jobTitle = "", projectVersionIds, compact = false }: {
   resumes: ResumeHistory[];
   selectedId: string;
   onChange: (id: string) => void;
   returnJob?: string;
   jobTitle?: string;
+  projectVersionIds?: string[];
   compact?: boolean;
 }) {
   const [query, setQuery] = useState("");
@@ -48,7 +49,7 @@ export default function ResumeVersionPicker({ resumes, selectedId, onChange, ret
     }
   }
 
-  if (compact && !all.length) return <p className="rec-empty">还没有可用的简历。<Link className="underline" href={returnJob ? portfolioJobReturnHref(returnJob, jobTitle) : "/portfolio"}>去上传简历</Link></p>;
+  if (compact && !all.length) return <p className="rec-empty">还没有可用的简历。<Link className="underline" href={returnJob ? portfolioJobReturnHref(returnJob, jobTitle, projectVersionIds) : "/portfolio"}>去上传简历</Link></p>;
   if (compact) return <details ref={chooser} className="rec-picker" name="rec-materials">
     <summary className="rec-summary"><span>简历</span>
       <strong title={selected && versionDetails(selected, true)}>{selected && selectedResume
@@ -57,8 +58,8 @@ export default function ResumeVersionPicker({ resumes, selectedId, onChange, ret
       <span className="rec-action"><span>{selected ? "更换" : "选择"}</span><span>收起</span><i /></span>
     </summary>
     <div className="rec-resumes"><div className="rec-tools"><h3>可选简历</h3>
-      <input type="search" aria-label="搜索简历名称或文件名" placeholder="搜索简历" value={query} onChange={e => setQuery(e.target.value)} />
-      {historyCount > 0 && <label><input type="checkbox" checked={includeHistory} onChange={e => setIncludeHistory(e.target.checked)} />含历史简历</label>}
+      <input type="search" name="resumeSearch" aria-label="搜索简历名称或文件名" placeholder="搜索简历" value={query} onChange={e => setQuery(e.target.value)} />
+      {historyCount > 0 && <label><input type="checkbox" name="includeHistory" checked={includeHistory} onChange={e => setIncludeHistory(e.target.checked)} />含历史简历</label>}
       {selected && <button type="button" onClick={() => choose("")}>清除选择</button>}
     </div><ul className="rec-list" aria-label="简历版本">{visible.flatMap(resume => resume.versions.map(v => {
       const name = displayMaterialTitle(resume.title, v.id);
@@ -86,10 +87,10 @@ export default function ResumeVersionPicker({ resumes, selectedId, onChange, ret
       <div className="material-picker-panel">
         <div className="material-picker-tools">
           <label className="material-search">搜索简历名称或文件名
-            <input className="field" type="search" value={query} placeholder="输入简历名称或文件名" onChange={event => setQuery(event.target.value)} />
+            <input className="field" type="search" name="resumePickerSearch" value={query} placeholder="输入简历名称或文件名" onChange={event => setQuery(event.target.value)} />
           </label>
           {historyCount > 0 && <label className="material-history">
-            <input type="checkbox" checked={includeHistory} onChange={event => setIncludeHistory(event.target.checked)} />
+            <input type="checkbox" name="includeHistory" checked={includeHistory} onChange={event => setIncludeHistory(event.target.checked)} />
             <span>显示历史简历（{historyCount} 份）</span>
           </label>}
           {selected && <button type="button" className="material-clear" onClick={() => {
@@ -121,7 +122,7 @@ export default function ResumeVersionPicker({ resumes, selectedId, onChange, ret
     </details> : <div className="material-picker-empty">
       <p>还没有可用简历。上传第一份简历并完成解析后，就能回到这个岗位生成报告。</p>
       {returnJob
-        ? <Link className="btn inline-flex" href={portfolioJobReturnHref(returnJob, jobTitle)}>上传第一份简历并回到此岗位</Link>
+        ? <Link className="btn inline-flex" href={portfolioJobReturnHref(returnJob, jobTitle, projectVersionIds)}>上传第一份简历并回到此岗位</Link>
         : <p>请先<Link href="/portfolio" className="underline">上传并完成解析</Link>，也可从<Link href="/demo" className="underline">材料库</Link>下载示例。</p>}
     </div>}
   </section>;

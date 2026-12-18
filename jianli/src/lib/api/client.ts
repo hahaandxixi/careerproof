@@ -111,6 +111,7 @@ export interface AnalysisTask {
   startedAt: string | null;
   completedAt: string | null;
   reportId: string | null;
+  explanationSourceReportId?: string | null;
   // Async career-plan tasks expose the generated business result on completion.
   resultId?: string | null;
   steps: AgentStep[];

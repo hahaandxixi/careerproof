@@ -639,12 +639,12 @@ function CareerPlanWorkspace({ initialResumeVersionId, initialProjectVersionIds,
     const hasNext = !!(advice?.nextTask || deliverable || steps.length || checks.length);
     return <>
       <p className={styles.meta}>{item.assessedCount
-        ? `按规则匹配 · 已评估 ${item.assessedCount}/${item.requirementCount} 项要求`
-        : "规则未评估任何要求，请人工核对"}</p>
+        ? `按规则匹配 · 已核对 ${item.assessedCount}/${item.requirementCount} 项要求`
+        : "规则尚未核对任何要求，请人工核对"}</p>
       {advice ? <div data-plan-advice className="space-y-1 text-sm leading-6">
         {advice.reason && <p><strong>AI 建议</strong> · <span>{careerComparisonText(advice.reason, result.recommendations)}</span></p>}
         {(advice.keyGap || hasNext) && <details>
-          <summary className="disclosure">{advice.keyGap && hasNext ? "待补充与下一步" : advice.keyGap ? "待补充" : "下一步"}</summary>
+          <summary className="disclosure">{advice.keyGap && hasNext ? "还需说明与下一步" : advice.keyGap ? "还需说明" : "下一步"}</summary>
           {advice.keyGap && <p>{careerComparisonText(advice.keyGap, result.recommendations)}</p>}
           {advice.nextTask && <p>{careerComparisonText(advice.nextTask, result.recommendations)}</p>}
           {(deliverable || !!steps.length || !!checks.length) && <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1">

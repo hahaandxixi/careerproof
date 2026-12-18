@@ -220,6 +220,22 @@ async def test_real_rules_dedup_and_revoke(preview):
     assert (await preview.client.post(URL, json=body(1))).status_code == 404
 
 
+def test_equal_scores_favor_distinct_project_skills_not_repeated_labels():
+    def partial(skill):
+        return Row(skill=skill, verdict="partial")
+
+    # Captured floats from the order reconciliation example. These two
+    # fractions are identical before binary rounding.
+    sql = service.material_rank(53.846153846153854, [partial("SQL")])
+    both = service.material_rank(53.84615384615385, [partial("SQL"), partial("Python")])
+    assert both > sql
+    assert service.material_rank(53.84615384615385, [partial("SQL"), partial("sql")]) == sql
+    assert service.material_rank(54, [partial("SQL")]) > both
+    assert service.material_rank(
+        53.84615384615385, [Row(skill="SQL", verdict="supported")]
+    ) > both
+
+
 async def test_no_jobs_no_hits_and_bounded_scan(preview):
     db = preview.db
     for n in (0, 1):

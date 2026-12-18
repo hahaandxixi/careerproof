@@ -6,9 +6,12 @@ import os
 from uuid import UUID
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.enums import MembershipRole
+from app.models.identity import EnterpriseMembership
+from app.models.recruitment import Application, ApplicationEvent, HiringRound
 from app.tests import test_real_matching as pg_fixtures
 from app.tests.test_application_material_sharing import (  # noqa: F401
     sharing,
@@ -33,6 +36,7 @@ from app.tests.test_recruitment_result import (  # noqa: F401
     test_uninterviewed_result_is_explicit_once_and_no_empty_export,
 )
 from app.tests.test_recruitment_v3 import (  # noqa: F401 - rerun using the PG fixture
+    _assert_scheduled,
     _check_room_bookings,
     _handoff,
     _hr_member,
@@ -193,3 +197,142 @@ async def test_simultaneous_cross_company_booking_serializes_on_candidate(
         assert after["rounds"] == [] and after["version"] == second["version"]
     finally:
         await close(hr, owner, student, outsider, second_hr)
+
+
+async def test_same_application_double_schedule_conflicts_on_version(
+    hiring, monkeypatch,  # noqa: F811
+):
+    """Two schedulers for one application race on the locked application row itself.
+
+    Unlike the venue and candidate races above, the version check is the
+    discriminator here: the loser must be rejected before any room lookup and
+    leave no round, notice or audit behind.
+    """
+    c = hiring
+    base = await _transfer(c)
+    entry = await _recruitment_entry(c.hr, c.aid)
+    assert entry["rounds"] == [] and entry["version"] == base
+    booking = {"version": base, "startsAt": _slot(24), "location": "甲会议室"}
+
+    async def schedule():
+        return await c.hr.put(f"{c.path}/rounds/1", json=booking)
+
+    winner, conflict = await _race(
+        monkeypatch, c.factory, schedule, schedule, table="applications"
+    )
+    assert winner.status_code == 200, winner.text
+    assert conflict.status_code == 409, conflict.text
+    assert "投递已更新" in conflict.text and "甲会议室" not in conflict.text
+    await _assert_scheduled(c.factory, entry, booking["startsAt"], "甲会议室")
+    assert (await _recruitment_entry(c.hr, c.aid))["version"] == base + 1
+
+
+@pytest.mark.parametrize("first_action", ["withdraw", "schedule"])
+async def test_withdraw_race_ends_with_hr_locked_out(
+    hiring, monkeypatch, first_action,  # noqa: F811
+):
+    """Student withdrawal and an HR booking contend on one application row.
+
+    Whichever commits first, the withdrawal must converge on the same public
+    state: rounds cancelled or never created, exactly one withdrawn event and
+    the HR permanently locked out of the roster.
+    """
+    c = hiring
+    base = await _transfer(c)
+    booking = {"version": base, "startsAt": _slot(24), "location": "甲会议室"}
+
+    async def schedule():
+        return await c.hr.put(f"{c.path}/rounds/1", json=booking)
+
+    async def withdraw():
+        return await c.student.post(f"{c.path}/withdraw")
+
+    pair = (withdraw, schedule) if first_action == "withdraw" else (schedule, withdraw)
+    first_response, second_response = await _race(
+        monkeypatch, c.factory, pair[0], pair[1], table="applications"
+    )
+    if first_action == "withdraw":
+        assert first_response.status_code == 200, first_response.text
+        assert second_response.status_code == 404, second_response.text
+    else:
+        assert first_response.status_code == 200, first_response.text
+        assert second_response.status_code == 200, second_response.text
+    async with c.factory() as session:
+        rounds = (await session.scalars(select(HiringRound))).all()
+        events = (await session.scalars(
+            select(ApplicationEvent.event_type).where(
+                ApplicationEvent.application_id == UUID(c.aid)
+            )
+        )).all()
+        version = await session.scalar(
+            select(Application.version).where(Application.id == UUID(c.aid))
+        )
+    assert [row.status for row in rounds] == ([] if first_action == "withdraw" else ["cancelled"])
+    if rounds:
+        assert rounds[0].scores is None and rounds[0].location == "甲会议室"
+    assert events.count("withdrawn") == 1
+    assert [kind for kind in events if kind.startswith("scheduled:")] == (
+        [] if first_action == "withdraw" else [f"scheduled:{base + 1}"]
+    )
+    assert version == base + (1 if first_action == "withdraw" else 2)
+    assert await _recruitment_entry(c.hr, c.aid) is None
+    assert (await c.hr.get(c.path)).status_code == 404
+    appointments = (await _student_view(c.student, c.aid))["appointments"]
+    assert appointments == (
+        []
+        if first_action == "withdraw"
+        else [
+            {"roundNumber": 1, "status": "cancelled", "startsAt": "", "endsAt": "", "location": ""}
+        ]
+    )
+
+
+@pytest.mark.parametrize("first_action", ["deactivate", "confirm"])
+async def test_membership_revocation_serializes_with_result_confirmation(
+    hiring, monkeypatch, first_action,  # noqa: F811
+):
+    """The final result locks the HR membership row to serialize with deactivation.
+
+    Deactivation first denies the confirmation with 404; a committed
+    confirmation is recorded exactly once and survives the later deactivation.
+    Either order ends with the revoked member locked out of the roster.
+    """
+    c = hiring
+    base = await _transfer(c)
+    enterprise_id = UUID(c.job["enterpriseId"])
+    async with c.factory() as session:
+        membership_id = await session.scalar(
+            select(EnterpriseMembership.id).where(
+                EnterpriseMembership.enterprise_id == enterprise_id,
+                EnterpriseMembership.role == MembershipRole.HR,
+                EnterpriseMembership.is_active.is_(True),
+            )
+        )
+    assert membership_id is not None
+    body = _decision(base)
+
+    async def confirm():
+        return await c.hr.post(c.path + "/result", json=body)
+
+    async def deactivate():
+        return await c.owner.post(
+            f"/api/v1/enterprises/{enterprise_id}/hr-members/{membership_id}/deactivate",
+            json={},
+        )
+
+    pair = (deactivate, confirm) if first_action == "deactivate" else (confirm, deactivate)
+    first_response, second_response = await _race(
+        monkeypatch, c.factory, pair[0], pair[1], table="enterprise_memberships"
+    )
+    if first_action == "deactivate":
+        assert first_response.status_code == 200, first_response.text
+        assert second_response.status_code == 404, second_response.text
+    else:
+        assert first_response.status_code == 200, first_response.text
+        assert second_response.status_code == 200, second_response.text
+    events, recipients, audits = await _records(c)
+    if first_action == "deactivate":
+        assert (events, recipients, audits) == ([], [], [])
+    else:
+        assert len(events) == len(recipients) == len(audits) == 1
+    assert (await c.hr.get("/api/v1/recruitment")).status_code == 403

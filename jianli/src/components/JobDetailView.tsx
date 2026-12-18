@@ -1,4 +1,5 @@
 "use client";
+import { matchedJob } from "@/lib/matching-funnel";
 
 import { experienceJobCopy, demoJobAlias, displayJobTitle } from "@/lib/demo-display-identity.js";
 import Link from "next/link";
@@ -131,8 +132,6 @@ function MatchForm({
   const [projects, setProjects] = useState<ProjectHistory[]>([]);
   const [resumeVersionId, setResumeVersionId] = useState("");
   const [projectVersionIds, setProjectVersionIds] = useState<string[]>([]);
-  const [externalAiConsent, setExternalAiConsent] = useState(false);
-  const [usePreviousReport, setUsePreviousReport] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -172,21 +171,29 @@ function MatchForm({
         );
         setResumeVersionId(selection.resumeVersionId);
         setProjectVersionIds(selection.projectVersionIds);
+        matchedJob(job.id, [selection.resumeVersionId, ...selection.projectVersionIds]);
         setUnavailable(unavailableRequestedMaterials(selection, initialResumeVersionId, initialProjectVersionIds));
         materialsInitialized.current = true;
       }
     }).catch(reason => { if (current) setError(errorMessage(reason)); }).finally(() => { if (current) setLoading(false); });
     return () => { current = false; };
-  }, [initialProjectVersionIds, initialResumeVersionId, revision]);
+  }, [job.id, initialProjectVersionIds, initialResumeVersionId, revision]);
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (submitting.current || !resumeVersionId) return;
     submitting.current = true; setBusy(true); setError("");
     try {
-      const task = await api.createMatch({ jobId: job.id, resumeVersionId, projectVersionIds, externalAiConsent, usePreviousReport: externalAiConsent && usePreviousReport });
+      const task = await api.createMatch({
+        jobId: job.id,
+        resumeVersionId,
+        projectVersionIds,
+        externalAiConsent: false,
+        usePreviousReport: false,
+      });
       if (!mounted.current) return;
+      if (!task?.taskId) throw new Error("任务创建响应缺少任务编号，请重试。");
       const requirement = job.requirements.find(item => item.id === sourceRequirement);
-      router.push(matchTaskHref(task.taskId, compareTo, requirement?.id));
+      router.push(matchTaskHref(task.taskId, compareTo, requirement?.id, { openReport: true }));
     }
     catch (reason) { if (mounted.current) setError(errorMessage(reason)); }
     finally { submitting.current = false; if (mounted.current) setBusy(false); }
@@ -200,31 +207,14 @@ function MatchForm({
         <legend>这次用哪些材料</legend>
         {unavailable.length > 0 && <p role="status" className="rec-empty">上次选的{unavailable.join("、")}未载入，请核对版本。</p>}
         <div className="rec-stack">
-          <ResumeVersionPicker compact resumes={resumes} selectedId={resumeVersionId} onChange={setResumeVersionId} returnJob={job.id} jobTitle={displayJobTitle(job.title, job.id)} />
+          <ResumeVersionPicker compact resumes={resumes} selectedId={resumeVersionId} onChange={setResumeVersionId} returnJob={job.id} jobTitle={displayJobTitle(job.title, job.id)} projectVersionIds={projectVersionIds} />
           <ProjectVersionPicker compact projects={projects} selectedIds={projectVersionIds} onChange={setProjectVersionIds} />
         </div>
         <div className="match-form-actions">
           <div className="match-consent">
-            <div className="match-mode" role="radiogroup" aria-labelledby="match-mode-label">
-              <span id="match-mode-label" className="match-mode-label">分析方式</span>
-              <label><input type="radio" name="match-mode" value="local" checked={!externalAiConsent} onChange={() => {
-                setExternalAiConsent(false);
-                setUsePreviousReport(false);
-              }} /> 仅用站内规则</label>
-              <label><input type="radio" name="match-mode" value="ai" checked={externalAiConsent} onChange={() => setExternalAiConsent(true)} /> 使用 DeepSeek 辅助解释</label>
-            </div>
-            {externalAiConsent ? <>
-              <p className="match-mode-note">提交即同意将岗位要求、规则结论和脱敏证据片段发给 DeepSeek。</p>
-              <details className="match-scope">
-                <summary>查看发送范围</summary>
-                <p>提交后，将向 DeepSeek 发送 {job.requirements.length} 项岗位要求、规则结论和每项最多 3 条脱敏证据片段。不发送原始文件、完整简历或原始图片。</p>
-                <p>自动处理邮箱、手机号、身份证号、带姓名标签的姓名和可识别的密钥。自由文本可能漏识别，请先核对材料。</p>
-                <p>没有可引用的证据、达到用量上限或模型不可用时，报告仅展示站内规则结果。</p>
-              </details>
-              <label className="match-history"><input type="checkbox" checked={usePreviousReport} onChange={event => setUsePreviousReport(event.target.checked)} /> 同时参考同岗位上份报告的脱敏解释、缺口和最多 2 条历史片段。历史材料不参与本轮评级或引用。</label>
-            </> : <p className="match-mode-note">仅使用站内规则，不向外部 AI 发送任何内容。</p>}
+            <p className="match-mode-note">先在站内核对材料，不发送给外部 AI，也不会自动投递。</p>
           </div>
-          <div className="match-submit"><button type="submit" className="btn" disabled={busy || !resumeVersionId}>{busy ? "正在创建任务…" : externalAiConsent ? "生成 AI 辅助报告" : "生成本地规则报告"}</button></div>
+          <div className="match-submit"><button type="submit" className="btn" disabled={busy || !resumeVersionId}>{busy ? "正在创建任务…" : "生成岗位匹配报告"}</button></div>
         </div>
       </fieldset>
     </form>}

@@ -1,16 +1,58 @@
 import { safeReturnJob } from "./job-return.js";
 import type { AnalysisTask } from "./api/client";
 
-export function matchTaskHref(taskId: string, compareTo?: string | null, requirementId?: string | null) {
+export function matchTaskHref(
+  taskId: string,
+  compareTo?: string | null,
+  requirementId?: string | null,
+  options: { openReport?: boolean } = {},
+) {
   const params = new URLSearchParams();
   if (compareTo) params.set("compareTo", compareTo);
   if (compareTo && requirementId) params.set("sourceRequirement", requirementId);
+  if (options.openReport) params.set("openReport", "1");
   return `/tasks/${encodeURIComponent(taskId)}${params.size ? `?${params}` : ""}`;
 }
 
 /** Retrying into a new task keeps the report-comparison context. */
 export function retryTaskHref(currentId: string, acceptedId: string, compareTo?: string | null, requirementId?: string | null) {
   return acceptedId === currentId ? null : matchTaskHref(acceptedId, compareTo, requirementId);
+}
+
+const SAFE_LINK_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$/;
+
+function safeLinkId(value: unknown) {
+  return typeof value === "string" && SAFE_LINK_ID.test(value) ? value : null;
+}
+
+export interface DirectMatchRedirectOptions {
+  routeId?: string | null;
+  openReport?: string | null;
+  compareTo?: string | null;
+  requirementId?: string | null;
+}
+
+/**
+ * Only a direct job-detail submission carries openReport=1 and may leave the
+ * task view on its own. A completed job_match task for this route id with a
+ * safe saved report id uses the existing safe report href, once.
+ */
+export function directMatchReportHref(
+  task: Pick<AnalysisTask, "id" | "taskType" | "status" | "reportId"> | null | undefined,
+  options: DirectMatchRedirectOptions = {},
+): string | null {
+  if (options.openReport !== "1" || !task) return null;
+  if (task.taskType !== "job_match" || task.status !== "completed") return null;
+  const routeId = safeLinkId(options.routeId);
+  const reportId = safeLinkId(task.reportId);
+  if (!routeId || task.id !== routeId || !reportId) return null;
+  const compareTo = safeLinkId(options.compareTo) ?? undefined;
+  const requirementId = safeLinkId(options.requirementId) ?? undefined;
+  const outcome = resolveTaskOutcome(
+    { id: task.id, taskType: task.taskType, reportId },
+    { compareTo, requirementId },
+  );
+  return outcome.kind === "report" ? outcome.primary.href : null;
 }
 
 export interface TaskOutcomeLink {

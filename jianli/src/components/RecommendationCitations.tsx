@@ -27,7 +27,7 @@ export function citationScope(job: JobRecommendation, evidence: Evidence) {
   if (row.skill !== evidence.skill || !["supported", "partial"].includes(row.ruleVerdict)) return null;
   const title = displayFixtureText(row.text)?.trim();
   if (!title) return null;
-  return `${title} · ${row.ruleVerdict === "partial" ? "部分支持" : "有证据支持"}`;
+  return `${title} · ${row.ruleVerdict === "partial" ? "部分支持" : "项目里有依据"}`;
 }
 
 export function citationPath(item: Evidence, materials: Materials) {

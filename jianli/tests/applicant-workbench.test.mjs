@@ -219,9 +219,9 @@ test("工作台换行时仅约束装饰下划线，保留标签焦点、滑动�
 
 test("workbench cards and actionable rows lift with the shared two-layer hover shadow without clipping", () => {
   const css = workbenchStyles;
-  for (const selector of [".panel", ".recommendation"]) {
-    assert.equal(declarations(css, selector).get("overflow"), "visible");
-  }
+  assert.equal(declarations(css, ".panel").get("overflow"), "visible");
+  const jobs = parse(readFileSync(new URL("../src/components/MatchedJobs.module.css", import.meta.url), "utf8"));
+  assert.equal(declarations(jobs, ".list li").get("overflow"), "visible");
   for (const selector of [".reportRow", ".materialRow", ".gapRow"]) {
     assert.notEqual(declarations(css, selector).get("overflow"), "hidden");
   }
@@ -233,7 +233,8 @@ test("workbench cards and actionable rows lift with the shared two-layer hover s
     assert.equal(declarations(css, hover).get("box-shadow"), "var(--surface-hover-shadow)");
     assert.equal(declarations(css, selector).get("transition"), "var(--surface-hover-transition)");
   }
-  assert.equal(declarations(css, ".recommendation:hover").get("box-shadow"), "var(--surface-hover-shadow)");
+  assert.equal(declarations(jobs, ".list li:hover").get("box-shadow"), "var(--surface-hover-shadow)");
+  assert.equal(declarations(jobs, ".list li:focus-within").get("transform"), "translateY(-3px)");
   const reduced = css.nodes.find(node => node.type === "atrule" && node.params === "(prefers-reduced-motion: reduce)");
   assert.ok(reduced);
   for (const selector of [".panel:is(:hover, :focus-within)", ".reportRow:is(:hover, :focus-within)", ".materialRow:is(:hover, :focus-within)", ".gapRow:is(:hover, :focus-within)"]) {
@@ -294,7 +295,7 @@ test("evidence segments use actual requirement counts and never redistribute unc
     [{ supported: 2, partial: 1, claimedOnly: 1, gap: 1, unsupported: 1, total: 12 }, [2, 3, 1]],
   ]) {
     const { rows, segments, total } = workbenchEvidenceDistribution(counts);
-    const labels = ["有证据支持", "待补充", "未覆盖"];
+    const labels = ["材料里有依据", "还需补充", "暂未自动识别"];
     const tones = ["supported", "partial", "uncovered"];
     assert.equal(total, counts.total);
     assert.equal(reportGapCount(counts), expected[1]);
@@ -332,7 +333,7 @@ test("recommendations describe saved requirement coverage and carry the matched 
     ],
   };
   assert.equal(recommendationCoverage(job), "已覆盖 3/4 项核心要求 · 1 项部分支持");
-  assert.equal(recommendationCoverage({ ...job, requirements: undefined }), "3/4 项有相关证据（未区分完整与部分支持）");
+  assert.equal(recommendationCoverage({ ...job, requirements: undefined }), "3/4 项材料里有依据（未区分完整与部分支持）");
   const from = "/applications#workbench-recommendations";
   const href = new URL(jobAnalysisHref("job", "resume", ["project-1", "project-2"], { workbenchOrigin: from }), "http://localhost");
   assert.equal(href.pathname, "/jobs/job");

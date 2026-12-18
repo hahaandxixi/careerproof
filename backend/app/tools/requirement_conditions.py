@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
+from dataclasses import replace
 from pathlib import PurePosixPath
 from uuid import UUID
 
@@ -387,6 +388,9 @@ def _assess(skill, title, files, detected):
     if skill == "运营策划":
         return _operations_checks(title, files)
     if skill == "Python":
+        if re.search(r"单元测试|\bunit\s*tests?\b", title, re.I):
+            # A function implementing the feature is not a test of it.
+            return [replace(item, skill=skill) for item in (assess_tests(title, files, []) or [])]
         validation = assess_validation(title, files)
         if validation is not None:
             return validation

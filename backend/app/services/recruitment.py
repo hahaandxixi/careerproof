@@ -5,7 +5,7 @@ import io
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
-from sqlalchemy import and_, select
+from sqlalchemy import Text, and_, cast, func, or_, select
 from sqlalchemy.exc import IntegrityError
 
 from app.core.exceptions import AppError
@@ -183,7 +183,9 @@ class RecruitmentService:
                 by_id.setdefault(row.application_id, []).append(row)
         return by_id
 
-    async def roster(self, actor, *, access_only=False):
+    async def roster(
+        self, actor, *, access_only=False, page=None, page_size=25, q=None, job_id=None
+    ):
         allowed = memberships(actor.id, MembershipRole.HR)
         if (
             actor.role != UserRole.ENTERPRISE
@@ -191,47 +193,109 @@ class RecruitmentService:
             or not await self.session.scalar(allowed.limit(1))
         ):
             raise AppError("需要有效的 HR 成员身份", code=4033, status_code=403)
-        scope = (
+        authorized = (
+            Application.status.is_not(None),
             Application.status != "withdrawn",
             Application.consent_at.is_not(None),
             Application.report_snapshot.is_not(None),
+            # Empty snapshots serialize as '{}', or 'null' for a JSON null.
+            cast(Application.report_snapshot, Text).notin_(
+                ("", "{}", "null", "[]", '""', "false", "0")
+            ),
+            Job.enterprise_id.is_not(None),
             Job.enterprise_id.in_(allowed),
             granted_to_hr(Job.enterprise_id),
             Job.id.not_in(fixture_job_ids()),
         )
-        if access_only:
-            # No identity, material, appointment or score payload on a periodic check.
-            visible = await self.session.execute(
-                select(Application.id, Application.version)
-                .join(Job, Job.id == Application.job_id)
-                .where(*scope)
+        filters = list(authorized)
+        keyword = (q or "").strip()
+        if keyword:
+            filters.append(
+                or_(
+                    User.display_name.icontains(keyword, autoescape=True),
+                    Job.title.icontains(keyword, autoescape=True),
+                )
             )
-            return {"versions": {str(aid): version for aid, version in visible}}
-        rows = (
-            await self.session.execute(
-                select(Application, Job, User, ApplicationEvent)
+        if job_id is not None:
+            filters.append(Application.job_id == job_id)
+
+        def scoped(statement, conditions, *, events=False):
+            statement = (
+                statement
+                .select_from(Application)
                 .join(Job, Job.id == Application.job_id)
                 .join(StudentProfile, StudentProfile.id == Application.student_id)
                 .join(User, User.id == StudentProfile.user_id)
-                .outerjoin(
+            )
+            if events:
+                statement = statement.outerjoin(
                     ApplicationEvent,
                     and_(
                         ApplicationEvent.application_id == Application.id,
                         ApplicationEvent.event_type == FINAL_RESULT_EVENT,
                     ),
                 )
-                .where(*scope)
-                .order_by(Application.created_at.desc(), Application.id)
+            return statement.where(*conditions)
+
+        paged = page is not None
+        total = None
+        offset = 0
+        if paged:
+            total = await self.session.scalar(
+                scoped(select(func.count(Application.id)), filters)
             )
-        ).all()
+            offset = min((page - 1) * page_size, 1 << 62)
+        if access_only:
+            # No identity, material, appointment or score payload on a periodic check.
+            statement = (
+                scoped(select(Application.id, Application.version), filters)
+                .order_by(Application.created_at.desc(), Application.id.asc())
+            )
+            if paged:
+                statement = statement.limit(page_size).offset(offset)
+            visible = await self.session.execute(statement)
+            versions = {str(aid): version for aid, version in visible}
+            if paged:
+                return {
+                    "versions": versions,
+                    "total": total,
+                    "page": page,
+                    "page_size": page_size,
+                }
+            return {"versions": versions}
+        statement = (
+            scoped(
+                select(Application, Job, User, ApplicationEvent), filters, events=True
+            )
+            .order_by(Application.created_at.desc(), Application.id.asc())
+        )
+        if paged:
+            statement = statement.limit(page_size).offset(offset)
+        rows = (await self.session.execute(statement)).all()
         grouped = await self._rounds([item.id for item, *_ in rows])
-        return {
-            "items": [
-                _summary(item, job, user, grouped.get(item.id, []), event)
-                for item, job, user, event in rows
-                if item.report_snapshot
-            ]
-        }
+        items = [
+            _summary(item, job, user, grouped.get(item.id, []), event)
+            for item, job, user, event in rows
+        ]
+        if paged:
+            options = (
+                await self.session.execute(
+                    scoped(select(Job.id, Job.title), authorized)
+                    .distinct()
+                    .order_by(Job.title, Job.id)
+                )
+            ).all()
+            return {
+                "items": items,
+                "jobs": [
+                    {"id": str(option_id), "title": title}
+                    for option_id, title in options
+                ],
+                "total": total,
+                "page": page,
+                "page_size": page_size,
+            }
+        return {"items": items}
 
     async def _result_event(self, application_id):
         return await self.session.scalar(

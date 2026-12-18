@@ -54,6 +54,7 @@ const { renderToStaticMarkup } = require("react-dom/server");
 const labSourcePath = path.join(SRC, "lib/public-evidence-lab.ts");
 const lab = await import(pathToFileURL(labSourcePath).href);
 const { DEMO_REQUIREMENTS } = await import(pathToFileURL(path.join(SRC, "lib/heatmap-demo.ts")).href);
+const { VERDICT_LABELS } = await import(pathToFileURL(path.join(SRC, "lib/verdict-display.js")).href);
 
 const DIMENSION_IDS = ["demo-python", "demo-sql", "demo-test", "demo-contribution"];
 const VERDICTS = ["supported", "partial", "gap", "claimed_only"];
@@ -313,31 +314,54 @@ test("公开示例切换检索方式保留同一项，词法结果不再引用�
   assert.match(renderToStaticMarkup(React.createElement(HeatmapDemo)), /<caption[^>]*>.*预设.*不含个人原文.*<\/caption>/);
 });
 
-test("首页先展示同一公共示例的一条完整证据，保留入口，并收起检索基准和演练", async () => {
+test("首页公开样例把亮色 IDE 开发示例放在三方向切换后，/demo/lab 承载检索基准、演练与边界", async () => {
   const { default: HomePage } = await import(pathToFileURL(path.join(SRC, "app/page.tsx")).href);
-  const { default: PublicEvidenceLab } = await import(pathToFileURL(path.join(SRC, "components/PublicEvidenceLab.tsx")).href);
+  const { default: LabPage } = await import(pathToFileURL(path.join(SRC, "app/demo/lab/page.tsx")).href);
+  const { default: EvidenceSnippet } = await import(pathToFileURL(path.join(SRC, "components/EvidenceSnippet.tsx")).href);
   const [hero, jobs, aside] = React.Children.toArray(HomePage().props.children.props.children);
   const [intro, example] = React.Children.toArray(hero.props.children);
   const html = renderToStaticMarkup(example);
   const preview = lab.PUBLIC_LAB_DIMENSIONS[0];
   const snapshot = preview.hybrid;
   const [lineStart, lineEnd] = parseRange(snapshot);
+  const nodes = node => !React.isValidElement(node) ? []
+    : [node, ...React.Children.toArray(node.props?.children).flatMap(nodes)];
+  const tree = nodes(example);
 
   assert.match(html, /公开样例/);
   assert.doesNotMatch(html, /合成演示|演示学生/);
   assert.ok(html.includes("用 Python 处理订单请求"));
-  assert.ok(html.indexOf("用 Python 处理订单请求") < html.indexOf("有证据支持"));
-  assert.ok(html.indexOf("有证据支持") < html.indexOf(snapshot.filePath));
+  assert.ok(html.indexOf("用 Python 处理订单请求") < html.indexOf(VERDICT_LABELS[preview.verdict]));
+  assert.ok(html.indexOf(VERDICT_LABELS[preview.verdict]) < html.indexOf(snapshot.filePath));
   assert.ok(html.includes(snapshot.filePath));
   assert.match(html, /href="\/demo\/heatmap"[^>]*>查看完整对照/);
-  assert.match(html, /data-verdict="supported"[^>]*>有证据支持/);
-  assert.match(html, /evidence-reader-dark/);
-  assert.match(html, /复制原文/);
-  assert.doesNotMatch(html, /检索 p95|Recall@2|守卫演练|SQL 聚合查询/);
+  assert.match(html, /data-verdict="supported">材料里有依据/);
+  assert.match(html, /href="\/demo\?group=data"[^>]*>查看数据分析材料/);
+  assert.match(html, /href="\/demo\?group=product"[^>]*>查看产品与运营材料/);
+  assert.ok(html.includes("活动漏斗分析"));
+  assert.ok(html.includes("七日读书活动方案"));
+  assert.ok(html.includes("订单接口"));
+  assert.doesNotMatch(html, /evidence-reader-dark/);
+  assert.doesNotMatch(html, /检索 p95|Recall@2|守卫演练|SQL 聚合查询|home-benchmark-strip/);
+  assert.doesNotMatch(html, /<details\b/);
 
-  const [body] = React.Children.toArray(example.props.children);
-  const [, , , figure] = React.Children.toArray(body.props.children);
-  const [, snippet] = React.Children.toArray(figure.props.children);
+  const inputs = tree.filter(node => node.type === "input" && node.props.name === "home-example");
+  assert.deepEqual(inputs.map(node => node.props.id), ["sample-data", "sample-ops", "sample-dev"]);
+  assert.equal(inputs[0].props.defaultChecked, true);
+  assert.equal(inputs[1].props.defaultChecked, undefined);
+  assert.equal(inputs[2].props.defaultChecked, undefined, "亮色 IDE 开发示例默认收起");
+  for (const label of ["数据分析", "用户运营", "开发"]) assert.ok(html.includes(`>${label}</label>`), label);
+
+  const stories = tree.filter(node => node.type === "div" && node.props["data-story"]);
+  assert.deepEqual(stories.map(node => node.props["data-story"]), ["data", "ops", "dev"]);
+  const devStory = stories.find(node => node.props["data-story"] === "dev");
+  const devHtml = renderToStaticMarkup(devStory);
+  assert.match(devHtml, /evidence-snippet/);
+  assert.doesNotMatch(devHtml, /evidence-reader-dark/);
+  assert.match(devHtml, /复制原文/);
+  const snippet = nodes(devStory).find(node => node.type === EvidenceSnippet);
+  assert.ok(snippet, "开发示例必须渲染 EvidenceSnippet");
+  assert.equal(snippet.props.theme, "light");
   assert.deepEqual(snippet.props.evidence, {
     filePath: snapshot.filePath,
     lineStart, lineEnd,
@@ -345,55 +369,62 @@ test("首页先展示同一公共示例的一条完整证据，保留入口，�
   });
   assert.deepEqual(snippet.props.focusLines, highlights(snapshot).map(line => line.line));
 
-  const labHtml = renderToStaticMarkup(React.createElement(PublicEvidenceLab));
-  const [labReading] = /<div class="public-lab-reading page-card">[\s\S]*?<\/section>/.exec(labHtml);
-  for (const text of [preview.title, snapshot.summary, snapshot.filePath, snapshot.targetRange]) {
-    assert.ok(labReading.includes(text), text);
-  }
-  const labLines = [...labReading.matchAll(/<li value="(\d+)"[^>]*>.*?(<code>.*?<\/code>)<\/li>/g)];
-  assert.deepEqual(labLines.map(([, number, code]) => [Number(number), code]), snapshot.lines.map(line => [
-    line.line, renderToStaticMarkup(React.createElement("code", null, line.text)),
-  ]));
-
   const introHtml = renderToStaticMarkup(intro);
-  for (const href of ["/jobs", "/jobs/manage", "/demo"]) {
+  for (const href of ["/jobs", "/jobs/manage", "/login?next=%2Fportfolio%3Fmatch%3D1"]) {
     assert.ok(introHtml.includes(`href="${href}"`), href);
   }
-  assert.match(introHtml, /用作品说清/);
-  assert.match(introHtml, />选个岗位 /);
-  assert.match(introHtml, />打开示例材料库</);
+  assert.match(introHtml, /找合适的工作/);
+  assert.match(introHtml, />上传材料，查看匹配岗位 /);
+  assert.match(introHtml, />先看岗位</);
   assert.match(introHtml, />企业岗位管理</);
   assert.equal(jobs.props.children.props.compact, true);
   assert.equal(jobs.props.children.props.preview, true);
-  const [drill] = React.Children.toArray(aside.props.children);
-  assert.equal(drill.type, "details");
-  assert.equal(drill.props.open, undefined);
-  const [label, metrics, content, boundary] = React.Children.toArray(drill.props.children);
-  assert.equal(label.props.children, "技术详情与分析边界");
-  assert.equal(metrics.props.className, "home-benchmark-strip");
-  assert.strictEqual(content.props.children.props.dimensions, lab.PUBLIC_LAB_DIMENSIONS);
-  assert.match(boundary.props.children, /本地规则负责检索边界/);
-  assert.equal(React.Children.toArray(aside.props.children).length, 1, "技术详情与分析边界只保留一个折叠块");
+  assert.equal(aside.props.className, "home-boundary");
+  const asideHtml = renderToStaticMarkup(aside);
+  assert.match(asideHtml, /href="\/demo\/lab"[^>]*>了解匹配过程和判断依据/);
+  assert.equal(React.Children.toArray(aside.props.children).length, 1, "首页只保留去 /demo/lab 的一个边界入口");
+
+  const labTree = LabPage();
+  const labHtml = renderToStaticMarkup(labTree);
+  assert.match(labHtml, /<h1[^>]*>匹配过程演示<\/h1>/);
+  assert.match(labHtml, /href="\/demo"[^>]*>← 返回示例材料库/);
+  assert.equal([...labHtml.matchAll(/<details\b/g)].length, 1);
+  const details = nodes(labTree).find(node => node.type === "details");
+  assert.ok(details);
+  assert.equal(details.props.open, true);
+  assert.match(labHtml, /<summary>技术详情与分析边界<\/summary>/);
+  assert.match(labHtml, /class="home-benchmark-strip"/);
+  assert.match(labHtml, /aria-label="检索基准与技术约束"/);
+  for (const item of [lab.LAB_BENCHMARK_ANCHOR[0], lab.LAB_BENCHMARK_ANCHOR[2]]) {
+    assert.ok(labHtml.includes(item.label), item.label);
+    assert.ok(labHtml.includes(item.value), item.value);
+  }
+  assert.ok(labHtml.includes(lab.LAB_BENCHMARK_ANCHOR[3].value));
+  assert.match(labHtml, /引用白名单守卫/);
+  assert.match(labHtml, /守卫拦截 · 静态推断上线/);
+  assert.match(labHtml, /已核验/);
+  assert.match(labHtml, /本地规则负责检索边界/);
+  assert.match(labHtml, /材料只能说明项目里记录了什么，不能证明全部由本人完成/);
+  const labPreview = nodes(labTree).find(node => node.props?.dimensions && node.props?.deploymentDrill);
+  assert.ok(labPreview, "实验室页面必须渲染带公开维度的预览");
+  assert.deepEqual(labPreview.props.dimensions.map(item => item.id), lab.PUBLIC_LAB_DIMENSIONS.map(item => item.id));
+  assert.equal(labPreview.props.deploymentDrill.reasonCode, "deployment_outcome");
 });
 
-test("首页与样式契约落地 42fr/58fr、180ms、reduced-motion、home-benchmark-strip，并通过亮色反套路检查", () => {
+test("首页三方向切换、/demo/lab 与公开实验台样式契约落地，并通过亮色与反套路检查", () => {
   const files = {
     "page.tsx": readFileSync(path.join(SRC, "app/page.tsx"), "utf8"),
     "HomeScenarioPreview.tsx": readFileSync(path.join(SRC, "components/HomeScenarioPreview.tsx"), "utf8"),
+    "demo/lab/page.tsx": readFileSync(path.join(SRC, "app/demo/lab/page.tsx"), "utf8"),
+    "Home.module.css": readFileSync(path.join(SRC, "app/Home.module.css"), "utf8"),
     "globals.css": readFileSync(path.join(SRC, "app/globals.css"), "utf8"),
     "evidence-reader.css": readFileSync(path.join(SRC, "app/styles/evidence-reader.css"), "utf8"),
   };
   const corpus = Object.values(files).join("\n");
   const problems = [];
   for (const token of ["42fr", "58fr", "180ms", "prefers-reduced-motion", "home-benchmark-strip"]) {
-    if (!corpus.includes(token)) problems.push(`四个文件均未出现 ${token}`);
+    if (!corpus.includes(token)) problems.push(`相关文件均未出现 ${token}`);
   }
-
-  if (!/\.home-benchmark-strip(?![\w-])/.test(files["globals.css"])) problems.push("globals.css 缺少 .home-benchmark-strip 样式");
-  if (!files["page.tsx"].includes("home-benchmark-strip") && !files["HomeScenarioPreview.tsx"].includes("home-benchmark-strip")) {
-    problems.push("page.tsx / HomeScenarioPreview.tsx 未渲染 home-benchmark-strip");
-  }
-
   for (const [name, text] of Object.entries(files)) {
     text.split(/\r?\n/).forEach((line, index) => {
       if (/#94a3b8/i.test(line)) problems.push(`${name}:${index + 1} 使用 #94a3b8`);
@@ -404,15 +435,26 @@ test("首页与样式契约落地 42fr/58fr、180ms、reduced-motion、home-benc
       }
     });
   }
-  assert.deepEqual(problems, [], `切片 2 首页/样式契约未满足：\n- ${problems.join("\n- ")}`);
+  assert.deepEqual(problems, [], `首页与演示样式契约未满足：\n- ${problems.join("\n- ")}`);
 
-  const heroMediaBlocks = mediaBlocks(files["globals.css"], "min-width: 1024px");
-  const heroGridRule = /\.home-hero(?![\w-])[^{}]*\{[^}]*grid-template-columns:\s*minmax\(0,\s*42fr\)\s+minmax\(0,\s*58fr\)/;
-  assert.ok(heroMediaBlocks.some(block => heroGridRule.test(block)),
-    "globals.css 的 @media (min-width: 1024px) 必须在 .home-hero 上声明 minmax(0, 42fr) minmax(0, 58fr)");
+  assert.match(files["Home.module.css"], /\.hero\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*minmax\(0,\s*0\.94fr\)\s+minmax\(0,\s*1fr\)/,
+    "首页 hero 布局为双栏网格");
+  assert.match(files["Home.module.css"], /\.story\s*\{\s*display:\s*none;/, "三个方向故事默认隐藏");
+  for (const [id, story] of [["sample-data", "data"], ["sample-ops", "ops"], ["sample-dev", "dev"]]) {
+    assert.match(files["Home.module.css"], new RegExp(`#${id}\\):checked ~ \\[data-story="${story}"\\]`),
+      `方向切换 ${id} 必须显示 ${story} 示例`);
+  }
+  assert.match(files["globals.css"], /\.home-benchmark-strip(?![\w-])/);
+  assert.ok(files["demo/lab/page.tsx"].includes("home-benchmark-strip"), "/demo/lab 渲染检索基准带");
+  assert.ok(!files["page.tsx"].includes("home-benchmark-strip"), "首页不再渲染检索基准带");
+  assert.ok(!files["HomeScenarioPreview.tsx"].includes("home-benchmark-strip"), "技术详情已移出首页预览组件");
 
   const labMediaBlocks = mediaBlocks(files["evidence-reader.css"], "min-width: 1024px");
   const labGridRule = /\.public-lab-grid(?![\w-])[^{}]*\{[^}]*grid-template-columns:\s*minmax\(0,\s*42fr\)\s+minmax\(0,\s*58fr\)/;
   assert.ok(labMediaBlocks.some(block => labGridRule.test(block)),
     "evidence-reader.css 的 @media (min-width: 1024px) 必须在 .public-lab-grid 上声明 minmax(0, 42fr) minmax(0, 58fr)");
+  assert.match(files["evidence-reader.css"], /transition:\s*background-color 180ms ease, border-color 180ms ease/);
+  assert.ok(mediaBlocks(files["evidence-reader.css"], "prefers-reduced-motion: reduce")
+    .some(block => /\.lab-code-lines > li\s*\{[^}]*transition:\s*none/.test(block)),
+    "reduced-motion 必须关闭公开样例行过渡");
 });

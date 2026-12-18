@@ -14,6 +14,8 @@ import ReportPaperHeader from "./ReportPaperHeader";
 import { readReportComparisonReturn, reportBackLink, reportReturnOrigin } from "@/lib/report-navigation";
 import ReportComparisonPanel from "./ReportComparisonPanel";
 import McpAccessPanel from "./McpAccessPanel";
+import ReportExplanation from "./ReportExplanation";
+import { matchedReport } from "@/lib/matching-funnel";
 import ReportAgentEvidence from "./ReportAgentEvidence";
 import ReportEvidenceTimeline from "./ReportEvidenceTimeline";
 import ApplicationSubmit from "./ApplicationSubmit";
@@ -111,6 +113,7 @@ export default function ReportDetail({ id, renderSelectedAction }: ReportProps) 
   return <AccessGate><ReportWorkspace key={`${user?.id}:${user?.role}:${id}`} id={id} renderSelectedAction={renderSelectedAction}/></AccessGate>;
 }
 function ReportWorkspace({ id, renderSelectedAction }: ReportProps) {
+  const explanation = useRef<HTMLDetailsElement>(null);
   const { user } = useAuth();
   const params = useSearchParams();
   const compareBase = params.get("compareBase") || "";
@@ -238,8 +241,11 @@ function ReportWorkspace({ id, renderSelectedAction }: ReportProps) {
     window.scrollBy({ top: delta, behavior: "instant" });
   }, [activeRequirementId]);
   const { report, error, reviewing, issues, needsSync } = state;
+  useEffect(() => {
+    if (student && report?.id === id) matchedReport(id, report.jobId, report.materials.map(item => item.id));
+  }, [student, report, id]);
   if (error) return <div className="space-y-3"><ErrorNotice message={error} retry={() => void session.load()} /><Link className="btn-secondary" href={back.href}>返回{back.label}</Link></div>;
-  if (!report) return <p className="py-12 text-center text-slate-500">正在加载报告…</p>;
+  if (!report) return <p role="status" className="py-12 text-center text-slate-500">正在加载报告…</p>;
   const projectMaterials = report.materials.filter(material => material.kind === "project");
   const canReview = student && report.items.some(item => item.evidenceId);
   const { supported, gaps } = evidenceWorkspace(report.items);
@@ -298,8 +304,14 @@ function ReportWorkspace({ id, renderSelectedAction }: ReportProps) {
     <div id="report-comparison" className="scroll-mt-24"><ReportComparisonPanel report={report} ownerId={user.id} initialBaseId={compareBase} origin={origin} revision={JSON.stringify(report.items.map(item => [item.confirmationStatus, item.confirmedAt, item.reviewerNote]))} /></div>
   </details> : null;
   return <div className={`review-workspace report-recording-layout report-desk layout-closeout applicant-report-workspace min-w-0 ${studentOverview ? styles.workspace : ""}`}>
-    <ReportSections header={<ReportPaperHeader report={report} backHref={back.href} backLabel={back.label} compact={narrowReading}
-      supportedCount={student ? supported.length : undefined} priority={student ? gaps[0] : undefined} />} sections={[
+    <ReportSections header={<><ReportPaperHeader report={report} backHref={back.href} backLabel={back.label} compact={narrowReading}
+      supportedCount={student ? supported.length : undefined} priority={student ? gaps[0] : undefined} />
+      {student && report.aiFallbackUsed && <p role="status" className="text-sm leading-6 text-slate-700">
+        本次未获得可用的 AI 解读，以下显示站内核对结果。
+      </p>}
+      {student && (report.analysisMode !== "ai_evidence" || report.aiFallbackUsed) &&
+        <ReportExplanation key={report.id} reportId={report.id} disclosure={explanation} blocked={reviewing !== null || needsSync} />}
+    </>} sections={[
       { id: "report-matching", label: "岗位对照", content: <>
     {referenceCount > 0 && <aside className="report-overview-notice rounded-xl border border-sky-200 bg-sky-50 p-4 text-sm leading-7 text-sky-950">含 {referenceCount} 条第三方参考，仅供技术参考，不计入个人评级。</aside>}
     <ReportEvidenceWorkspace key={`requirements-${report.id}`} report={report} overview={studentOverview} footer={comparison} selectedRequirementId={radarRequirementId} onRequirementChange={chooseRequirement} filter={filter} onFilterChange={changeFilter}
@@ -310,16 +322,16 @@ function ReportWorkspace({ id, renderSelectedAction }: ReportProps) {
       <ReportRequirementReading report={report} item={item} canOpenMaterial={user?.role === "student"} narrowReading={narrowReading} filter={filter} origin={origin}
         onMaterialOpen={() => updateReadingSelection(filter, item.requirementId, "replaceState")} />
       {student && radarRequirementId === item.requirementId && renderSelectedAction?.(report, item.requirementId)}
-      {hasSupplement && <EvidenceLink className="report-evidence-link report-supplement-link" targetId={`supplement-${item.requirementId}`}>查看这项的补证建议 →</EvidenceLink>}
+      {hasSupplement && <EvidenceLink className="report-evidence-link report-supplement-link" targetId={`supplement-${item.requirementId}`}>查看这项要补什么 →</EvidenceLink>}
       {(!student || !item.evidenceId) && <div id={`judgement-${item.requirementId}`} />}
     </article>;
     })}</ReportEvidenceWorkspace>
 
     <ReportAgentEvidence report={report} canGrow={user?.role === "student"} />
-    {!!report.visualClaims?.length && <section className="panel space-y-3"><h2 className="font-semibold">报告生成时的视觉记录</h2><p className="text-sm leading-6 text-slate-600">仅供核对，不计入评级。</p>{report.visualClaims.map(visual => <div key={visual.id} className="rounded-lg bg-slate-50 p-3 text-sm leading-6"><p>{visual.reviewStatus === "accepted" ? "本人已采纳描述" : visual.reviewStatus === "rejected" ? "本人已驳回描述" : "待本人核对"}</p>{visual.observations?.observations.map((item, index) => <p key={index}>{item.description} · 待核验：{item.needs_verification}</p>)}{user?.role === "student" && <Link className="text-brand-ink underline" href={`/materials/project/${visual.projectVersionId}?${materialContext}`}>查看原图与当前核对状态 →</Link>}</div>)}</section>}
+    {!!report.visualClaims?.length && <details className="panel report-visual-claims"><summary className="cursor-pointer font-semibold">报告生成时的视觉记录 <span className="font-normal text-slate-600">· 仅供核对，不计入评级</span></summary><div className="mt-3 space-y-3">{report.visualClaims.map(visual => <div key={visual.id} className="rounded-lg bg-slate-50 p-3 text-sm leading-6"><p>{visual.reviewStatus === "accepted" ? "本人已采纳描述" : visual.reviewStatus === "rejected" ? "本人已驳回描述" : "待本人核对"}</p>{visual.observations?.observations.map((item, index) => <p key={index}>{item.description} · 待核验：{item.needs_verification}</p>)}{user?.role === "student" && <Link className="text-brand-ink underline" href={`/materials/project/${visual.projectVersionId}?${materialContext}`}>查看原图与当前核对状态 →</Link>}</div>)}</div></details>}
     <details className={`${styles.auditDrawer} report-audit-drawer`} id="report-audit">
       <summary className={styles.auditSummary}>
-        <strong>{canReview ? "证据核对、时间线与 MCP 只读授权" : "证据时间线与 MCP 只读授权"}</strong>
+        <strong>{student ? "核验记录与高级选项" : "核验记录"}</strong>
       </summary>
       <div className={styles.auditBody}>
         {canReview && <section className={styles.auditReviews} aria-label="按岗位要求核对证据">
@@ -372,8 +384,17 @@ function ReportWorkspace({ id, renderSelectedAction }: ReportProps) {
         </li>)}</ul> : <p className="reading-copy">这份报告没有记录固定项目版本。</p>}
       </> },
       ...(user?.role === "student" ? [
-        { id: "report-supplement", label: "按需补证", content: <>
-          <h2 className="section-title">按需补证 · {supplementItems.length} 项</h2>
+        { id: "report-supplement", label: "补充项目证明", content: <>
+          <h2 className="section-title">补充项目证明 · {supplementItems.length} 项</h2>
+          {(report.analysisMode !== "ai_evidence" || report.aiFallbackUsed) && <button type="button"
+            className="action-link my-2" aria-controls="report-explanation" onClick={() => {
+              const panel = explanation.current;
+              if (!panel) return;
+              panel.open = true;
+              panel.querySelector("summary")?.focus({ preventScroll: true });
+              panel.scrollIntoView({ block: "center" });
+            }}>用 AI 解读缺口并给修改建议</button>}
+          {supplementItems.length > 0 && <p className="text-sm leading-6 text-slate-600">上传后可用新版重新核对。原报告和已投递的材料不会改变。</p>}
           <ReportCareerAdvice report={report} planId={params.get("careerPlan") ?? undefined} jobId={params.get("careerJob") ?? report.jobId} />
           {report.items.filter(item => !supplementItems.includes(item)).map(item =>
             <span key={item.requirementId} id={`growth-${item.requirementId}`} className="block scroll-mt-24" />)}

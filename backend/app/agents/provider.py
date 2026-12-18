@@ -43,7 +43,7 @@ class UsageRecord(NamedTuple):
     usage: ModelUsage
 
 
-EVIDENCE_PROMPT_VERSION = "evidence-trust-v33-plan-boundaries"
+EVIDENCE_PROMPT_VERSION = "evidence-trust-v34-plan-examples"
 # Feedback carrying this marker re-asks only for the requirements that failed
 # local validation; everything else in the batch is already accepted.
 SALVAGE_FEEDBACK_PREFIX = "局部返修："
@@ -362,7 +362,6 @@ def _plan_example_instructions() -> str:
     operators = "，".join(
         f"{operator}{'含' if inclusive else '不含'}相等"
         for operator, inclusive in BOUNDARY_EQUALITY.items()
-        if operator in {"<", "<=", ">", ">="}
     )
     return (
         f"task_plan的测试记录分列{labels}用例，每例写具体输入与预期并逐项对照原文条件："
@@ -372,12 +371,19 @@ def _plan_example_instructions() -> str:
         "与任一条件矛盾的预期必须改正；看不到条件或无法复算时注明待核对，"
         "只写验证步骤，不猜返回值。"
         "若有可引用的数值筛选或汇总实现，必须填task_plan.example对象，实测留空。"
-        "只给一组合法输入，省略steps和acceptance_checks，由系统复算生成。"
-        "结构{kind:normal|boundary,records:[{id:字符串,字段:值}],"
-        "rules:[{effect:include|error,when:[{field,operator,value}],error_type?}],"
-        "expected:{status:return,value},aggregate?:{field},invalid?:记录}。"
-        "原文的参数代入常量。when内条件同时成立，多条规则任一成立。"
-        "筛选value为按序命中的id数组；求和才填aggregate，value为总数。"
+        "主记录只给一组输入，省略steps和acceptance_checks，由系统复算生成。"
+        "结构{kind:normal|boundary|exception,records:[{id:非空唯一字符串,字段:值}],"
+        "rules:[{effect:include|exclude|error,when:[{field,operator,value}],error_type?}],"
+        "expected:{status:return,value}|{status:error,error_type},aggregate?:{field},invalid?:记录}。"
+        "原文的参数代入常量。同一when内条件同时成立。先判error，筛选规则只用include或只用exclude，不混用；"
+        "include保留任一命中项，exclude保留全部未命中项。"
+        "筛选value为按序命中的id数组，按记录原序不排序；id不得为空或重复，"
+        "重复业务字段须用不同id并把业务值放字段，否则省略example。"
+        "求和才填aggregate，value为总数。"
+        "主记录预期异常才用kind:exception和status:error，并在error规则写明与原文一致的error_type；"
+        "正常返回时可另用invalid记录单独按error规则测异常，不计入主返回。"
+        "每条样例写成可直接运行的完整调用，预期由原文条件手算复算；"
+        "实际运行回执、实测与差异留空待真实执行，不得写成已运行、已通过或已验证。"
         "不能表示时省略example，改写短步骤与核验点，每条限180字。"
     )
 
@@ -475,6 +481,15 @@ def evidence_analysis_messages(
     for context in contexts:
         personal_allowed = allowed_personal_citation_ids(context)
         payload = context.model_dump()
+        # A multi-requirement report repeats up to three citations per item.
+        # Drop only empty display metadata. Keep provenance, completion, source
+        # text and the explicit rating ceiling (including null) on every item.
+        if len(contexts) > 1:
+            for row in payload["evidence"]:
+                for key in ("unit_complete", "truncated_lines", "function_line_start",
+                            "function_line_end", "source_line_count"):
+                    if not row[key]:
+                        del row[key]
         proposal = _source_test_plan(context)
         if proposal:
             payload["local_test_citation"] = proposal[0]

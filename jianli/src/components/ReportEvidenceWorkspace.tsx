@@ -281,7 +281,7 @@ export function RequirementActionPanel({ report, item, continuousReading = false
     {showConclusion && !gapIsAction && <div className={actionable ? "report-current-gap" : undefined}><h4 className="text-base font-semibold text-slate-900">{supported ? "判断依据" : actionable ? "当前缺口" : "当前需核对"}</h4>
       {/[0-9a-f]{8}-[0-9a-f-]{27,}/i.test(conclusion) ? <details className="mt-2 text-sm"><summary className="cursor-pointer py-1 text-brand-ink">查看保存的缺口与材料定位原文</summary><p className="mt-2 whitespace-pre-wrap break-words leading-7 text-slate-700">{conclusion}</p></details> : <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-7 text-slate-700">{conclusion}</p>}
     </div>}
-    {!continuousReading && status === "unsupported" && <p className="text-sm leading-6 text-slate-700">规则暂未支持，请人工核对岗位要求和已保存材料。</p>}
+    {!continuousReading && status === "unsupported" && <p className="text-sm leading-6 text-slate-700">暂未自动识别，请人工核对岗位要求和已保存材料。</p>}
     {!report.aiFallbackUsed && item.aiStatus && !["validated", "not_used", "not_requested", "rules_only", "skipped"].includes(item.aiStatus) && <p className="text-sm leading-6 text-amber-900">本项保留规则判断，AI 解释未采用。</p>}
     {continuousReading && !item.evidenceList.length && <div id={sourceContextId} className="requirement-source-context min-w-0">{sourcePanel}</div>}
     {continuousReading && <div className="report-next-action">

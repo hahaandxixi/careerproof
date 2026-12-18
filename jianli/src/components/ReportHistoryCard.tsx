@@ -10,12 +10,15 @@ import { reportMaterialCount } from "./ReportMaterialVersions";
 import styles from "./ReportList.module.css";
 
 const VERDICT_TONES: { key: keyof Omit<VerdictCounts, "total">; tone: string; label: string }[] = [
-  { key: "supported", tone: "supported", label: "有证据支持" },
+  { key: "supported", tone: "supported", label: "材料里有依据" },
   { key: "partial", tone: "partial", label: "待补充" },
-  { key: "claimedOnly", tone: "claimed", label: "仅声明" },
+  { key: "claimedOnly", tone: "claimed", label: "简历写过" },
   { key: "gap", tone: "gap", label: "缺口" },
   { key: "unsupported", tone: "unsupported", label: "未覆盖" },
 ];
+
+const spokenLabel = (row: { tone: string; label: string }) =>
+  row.tone === "claimed" ? "简历写过，缺项目佐证" : row.label;
 
 /** One proportional evidence bar for a saved report, over its own requirement total. */
 export function ReportVerdictDistribution({ counts }: { counts: VerdictCounts }) {
@@ -23,12 +26,12 @@ export function ReportVerdictDistribution({ counts }: { counts: VerdictCounts })
     VERDICT_TONES.map(row => ({ tone: row.tone, label: row.label, count: counts[row.key] ?? 0 })), counts.total);
   if (!distribution) return null;
   const { rows, segments, total } = distribution;
-  const label = rows.map(row => `${row.label} ${row.count}`).join("，");
+  const label = rows.map(row => `${spokenLabel(row)} ${row.count}`).join("，");
   return <div className={`report-verdict-strip ${styles.verdicts ?? ""}`} data-total={total}>
     <div className="report-verdict-bar" role="img" aria-label={`证据分布：${label}，共 ${total} 项`}>
       {segments.map(row => <span key={row.tone} className="report-verdict-segment" data-tone={row.tone} style={{ width: `${Math.min(100, row.width)}%` }} />)}
     </div>
-    <p className="report-verdict-counts">{rows.map(row => <span key={row.tone} data-tone={row.tone}><i aria-hidden="true" className="report-verdict-dot" />{row.label} <strong>{row.count}</strong></span>)}<span data-tone="total">共 <strong>{total}</strong> 项</span></p>
+    <p className="report-verdict-counts">{rows.map(row => <span key={row.tone} data-tone={row.tone} title={spokenLabel(row)}><i aria-hidden="true" className="report-verdict-dot" />{row.label} <strong>{row.count}</strong></span>)}<span data-tone="total">共 <strong>{total}</strong> 项</span></p>
   </div>;
 }
 

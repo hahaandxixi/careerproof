@@ -126,6 +126,16 @@ function failedTask(overrides = {}) {
   };
 }
 
+test("a failed explanation returns to the saved source, never the query or a generic resubmit", () => {
+  const source = "ac532731-68c1-405e-aeb8-4d39292a4053";
+  const view = renderTask({ 0: failedTask({ explanationSourceReportId: source }) }, {}, "compareTo=other");
+  const tree = view.render();
+  assert.equal(nodes(tree).find(node => text(node) === "返回原报告" && node.props.href)?.props.href,
+    `/reports/${source}#report-explanation`);
+  assert.doesNotMatch(text(tree), /重试此任务/);
+  assert.deepEqual(view.calls, []);
+});
+
 test("retry first re-reads the backend; a completed task opens its saved result without retryTask", async () => {
   const completed = failedTask({ status: "completed", progress: 100, errorMessage: null, reportId: "report-saved" });
   const api = {

@@ -1,6 +1,7 @@
 import type { ApplicationView } from "./api/client";
 import type { ReportItem } from "./api/domain";
 import { VERDICT_LABELS } from "./verdict-display.js";
+export { REVIEW_VERDICT_LABELS as REVIEW_STATUS } from "./verdict-display.js";
 import { resolveSupportScale, supportMeasure, type SupportScale } from "./support-index.js";
 
 export type RadarDimension = ApplicationView["dimensions"][number];

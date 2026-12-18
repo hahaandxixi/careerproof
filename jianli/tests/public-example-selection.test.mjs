@@ -64,7 +64,9 @@ test("恢复任一格时只在该格显示选中标记，表旁同步人、要�
 test("筛选后按实际命中的人和要求显示，空结果不留旧选择", () => {
   const initial = { ...filters, candidateId: matrix.HEATMAP_DEMO[0].id, requirementId: "demo-python",
     focus: "demo-test", verdict: "supported_only" };
-  assert.match(status(renderMatrix(initial)), /唐同学 · 自动化测试 · 有证据支持 · 100/);
+  const selectedStatus = status(renderMatrix(initial));
+  assert.ok(selectedStatus.includes(`唐同学 · 自动化测试 · ${matrix.DEMO_LABELS.supported} · 100`), selectedStatus);
+  assert.match(selectedStatus, /预设数据，不含个人原文/);
   const empty = renderMatrix({ ...initial, verdict: "claimed_only" });
   assert.equal(cells(empty).length, 0);
   assert.equal(status(empty), "显示 0 位候选人");

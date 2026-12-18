@@ -1,16 +1,14 @@
 import Link from "next/link";
 import HomeWorkspace from "@/components/HomeWorkspace";
 import { Suspense } from "react";
-import HomeScenarioPreview from "@/components/HomeScenarioPreview";
 import PublicDemoEntryLink from "@/components/PublicDemoEntryLink";
 import EvidenceSnippet from "@/components/EvidenceSnippet";
 import JobDiscovery from "@/components/JobDiscovery";
-import { LAB_BENCHMARK_ANCHOR, PUBLIC_GUARD_DRILLS, PUBLIC_LAB_DIMENSIONS } from "@/lib/public-evidence-lab";
+import { PUBLIC_LAB_DIMENSIONS } from "@/lib/public-evidence-lab";
 import { VERDICT_LABELS } from "@/lib/verdict-display.js";
 import styles from "./Home.module.css";
+import { authEntry } from "@/lib/auth-return";
 
-const [hybridBenchmark, , latencyBenchmark, pdfBenchmark] = LAB_BENCHMARK_ANCHOR;
-const deploymentDrill = PUBLIC_GUARD_DRILLS.find(drill => drill.reasonCode === "deployment_outcome");
 const [exampleRequirement] = PUBLIC_LAB_DIMENSIONS;
 const exampleSource = exampleRequirement.hybrid;
 const exampleEvidence = {
@@ -25,12 +23,12 @@ export default function HomePage() {
   return <HomeWorkspace><div className={styles.landing}>
     <section className={styles.hero} aria-labelledby="home-title">
       <div className={styles.intro}>
-        <h1 id="home-title" className={styles.lead}><span>用作品说清</span><span>你会什么</span></h1>
-        <p className={styles.lede}>先看看你想投的岗位需要什么，再看看自己做过的项目里，有哪些能拿来举例。</p>
+        <h1 id="home-title" className={styles.lead}><span>用做过的项目</span><span>找合适的工作</span></h1>
+        <p className={styles.lede}>上传简历或项目，看看哪些岗位需要你会的技能。</p>
         <nav aria-label="工作入口" className={styles.entries}>
           <div className={styles.entryGroup}>
-            <Link href="/jobs" className={`btn ${styles.primary}`}>选个岗位 <span aria-hidden="true">→</span></Link>
-            <Link href="/demo" className={styles.secondary}>打开示例材料库</Link>
+            <Link data-match-start="true" href={authEntry("/login", "/portfolio?match=1")} className={`btn ${styles.primary}`}>上传材料，查看匹配岗位 <span aria-hidden="true">→</span></Link>
+            <Link href="/jobs" className={styles.secondary}>先看岗位</Link>
           </div>
           <p className={styles.enterpriseEntry}><Link href="/jobs/manage">企业岗位管理</Link></p>
         </nav>
@@ -38,15 +36,45 @@ export default function HomePage() {
       <section aria-labelledby="home-example-title" className={styles.paperStack}>
         <div className={styles.example}>
           <header className={styles.exampleHeader}>
-            <h2 id="home-example-title">订单接口</h2><span>公开样例</span>
+            <h2 id="home-example-title">从作品看岗位要求</h2><span>公开样例</span>
           </header>
-          <p className={styles.requirement}><strong>岗位要求</strong>用 Python 处理订单请求</p>
-          <span className={styles.verdict} data-verdict={exampleRequirement.verdict}>{VERDICT_LABELS[exampleRequirement.verdict]}</span>
-          <figure className={styles.figure}>
-            <figcaption>{exampleSource.filePath}</figcaption>
-            <EvidenceSnippet evidence={exampleEvidence} focusLines={exampleFocusLines} showContextNote={false} theme="dark" />
-          </figure>
-          <PublicDemoEntryLink id="home-example-compare" className={styles.exampleLink}>查看完整对照 <span aria-hidden="true">→</span></PublicDemoEntryLink>
+          <fieldset className={styles.examples}>
+            <legend className="sr-only">选择示例方向</legend>
+            <input className="sr-only" id="sample-data" name="home-example" type="radio" defaultChecked />
+            <label htmlFor="sample-data">数据分析</label>
+            <input className="sr-only" id="sample-ops" name="home-example" type="radio" />
+            <label htmlFor="sample-ops">用户运营</label>
+            <input className="sr-only" id="sample-dev" name="home-example" type="radio" />
+            <label htmlFor="sample-dev">开发</label>
+            <div className={styles.story} data-story="data">
+              <h3>活动漏斗分析</h3>
+              <dl>
+                <dt>岗位要求</dt><dd>清洗活动数据，比较点击率</dd>
+                <dt>作品里写了</dt><dd>按活动编号去重，曝光量缺失时单独标记，不把缺失值当成零。</dd>
+                <dt>可以补充</dt><dd>加一张点击率对比图，标出缺失的数据。</dd>
+              </dl>
+              <Link href="/demo?group=data" className={styles.exampleLink}>查看数据分析材料 <span aria-hidden="true">→</span></Link>
+            </div>
+            <div className={styles.story} data-story="ops">
+              <h3>七日读书活动方案</h3>
+              <dl>
+                <dt>岗位要求</dt><dd>策划用户活动，明确活动目标</dd>
+                <dt>作品里写了</dt><dd>活动为期七天，目标是让报名者完成三次读书打卡，预算为 200 元。</dd>
+                <dt>可以补充</dt><dd>如果活动已落地，附上打卡记录和完成情况。</dd>
+              </dl>
+              <Link href="/demo?group=product" className={styles.exampleLink}>查看产品与运营材料 <span aria-hidden="true">→</span></Link>
+            </div>
+            <div className={styles.story} data-story="dev">
+              <h3>订单接口</h3>
+              <p className={styles.requirement}><strong>岗位要求</strong>用 Python 处理订单请求</p>
+              <span className={styles.verdict} data-verdict={exampleRequirement.verdict}>{VERDICT_LABELS[exampleRequirement.verdict]}</span>
+              <figure className={styles.figure}>
+                <figcaption>{exampleSource.filePath}</figcaption>
+                <EvidenceSnippet evidence={exampleEvidence} focusLines={exampleFocusLines} showContextNote={false} theme="light" />
+              </figure>
+              <PublicDemoEntryLink id="home-example-compare" className={styles.exampleLink}>查看完整对照 <span aria-hidden="true">→</span></PublicDemoEntryLink>
+            </div>
+          </fieldset>
         </div>
       </section>
     </section>
@@ -54,19 +82,7 @@ export default function HomePage() {
     <Suspense fallback={<p role="status">正在读取岗位…</p>}><JobDiscovery compact preview /></Suspense>
 
     <aside className="home-boundary">
-      <details>
-        <summary>技术详情与分析边界</summary>
-        <ul className="home-benchmark-strip" aria-label="检索基准与技术约束">
-          <li>{hybridBenchmark.label} <strong>{hybridBenchmark.value}</strong></li>
-          <li>{latencyBenchmark.label} <strong>{latencyBenchmark.value}</strong></li>
-          <li>引用白名单守卫</li>
-          <li>{pdfBenchmark.value}</li>
-        </ul>
-        <div className={`home-hero-preview ${styles.drill}`}>
-          <HomeScenarioPreview dimensions={PUBLIC_LAB_DIMENSIONS} deploymentDrill={deploymentDrill} />
-        </div>
-        <p className={styles.boundaryNote}>AI 负责证据解释与逐项初评，本地规则负责检索边界、引用校验和评级上限；模型断链、限流、超时或输出未通过校验时会保留本地兜底报告。材料有证据支持不等于个人能力认证，未找到证据也不等于没有能力。</p>
-      </details>
+      <Link className="action-link" href="/demo/lab">了解匹配过程和判断依据 →</Link>
     </aside>
   </div></HomeWorkspace>;
 }

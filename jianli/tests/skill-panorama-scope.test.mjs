@@ -110,9 +110,9 @@ test("S35–S37: 12/13 reports, pending or failed last detail, then the same two
   assert.match(busy.progress, /正在读取/);
   assert.equal(selected.progress, "已统计 12 / 13 份报告");
   assert.match(selected.progressDetail, /要求记录数和占比都可能变化/);
-  assert.match(selected.scope, /SQL.*2 个岗位.*2\/2 条要求记录有证据支持.*旧报告 5 条/);
+  assert.match(selected.scope, /SQL.*2 个岗位.*当前报告共 2 条要求记录，其中 2 条项目里有依据.*旧报告 5 条/);
   assert.equal(last.sql, "100% · 2/2");
-  assert.match(last.scope, /SQL.*2 个岗位.*2\/2 条要求记录有证据支持.*旧报告 6 条/);
+  assert.match(last.scope, /SQL.*2 个岗位.*当前报告共 2 条要求记录，其中 2 条项目里有依据.*旧报告 6 条/);
   assert.match(last.card, /8 条要求记录.*2 个岗位/);
   assert.equal(last.progress, "已统计 13 / 13 份报告");
   assert.doesNotMatch(last.progressDetail, /未计入|正在读取/);
@@ -126,25 +126,25 @@ test("grouped skills count repeated jobs once, retain distinct same-title jobs a
   ]);
   const html = render(state, "sql", "supported");
   const view = snapshot(html);
-  assert.match(view.scope, /SQL.*2 个岗位.*1\/2 条要求记录有证据支持.*旧报告 1 条/);
-  assert.match(view.scope, /未评估 1 条/);
+  assert.match(view.scope, /SQL.*2 个岗位.*当前报告共 2 条要求记录，其中 1 条项目里有依据.*旧报告 1 条/);
+  assert.match(view.scope, /另有 1 条暂未自动识别或尚未核对/);
   assert.match(view.card, /4 条要求记录.*2 个岗位/);
   assert.equal(view.progress, "已统计 3 / 3 份报告");
-  assert.match(html, /规则暂未支持 1\/4 条/);
+  assert.match(html, /暂未自动识别 1\/4 条/);
   assert.doesNotMatch(html, /<svg/);
 });
 
 test("unassessed-only skills have no zero ratio, mixed records exclude unassessed items from the ratio", () => {
   const unknown = [item("SQL", "unsupported"), item("SQL", "not_evaluated", "index")];
   const only = render(complete([report("a", "one", unknown)]), null);
-  assert.match(only, /暂无已评估技能/);
+  assert.match(only, /暂无已核对技能/);
   assert.doesNotMatch(only, /0%|0\/2|查看依据：SQL/);
   const html = render(complete([report("a", "one", [
     ...unknown, item("SQL", "supported", "query"), item("Python", "gap"), item("Git", "gap"),
   ])]));
-  assert.match(html, /SQL，有证据支持 1\/1 条，未评估 2 条/);
-  assert.equal(snapshot(html).sql, "100% · 1/1 · 另有未评估");
-  assert.match(snapshot(html).scope, /1\/1 条要求记录有证据支持.*未评估 2 条/);
+  assert.match(html, /SQL，项目里有依据 1\/1 条，另有 2 条暂未自动识别或尚未核对/);
+  assert.equal(snapshot(html).sql, "100% · 1/1 · 另有未计入");
+  assert.match(snapshot(html).scope, /当前报告共 1 条要求记录，其中 1 条项目里有依据.*另有 2 条暂未自动识别或尚未核对/);
 });
 
 test("a failed next page keeps its known scope and a changed list never claims full coverage", () => {

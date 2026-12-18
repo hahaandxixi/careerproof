@@ -1,6 +1,7 @@
 "use client";
 
-import { displayMaterialTitle } from "@/lib/demo-display-identity.js";
+import { displayJobTitle, displayMaterialTitle } from "@/lib/demo-display-identity.js";
+import { parseOutcome, submittedMaterial, uploadOutcome } from "@/lib/matching-funnel";
 import Link from "next/link";
 import LoginLink from "@/components/LoginLink";
 import MaterialFileDropzone from "@/components/MaterialFileDropzone";
@@ -9,12 +10,11 @@ import GrowthUploadReturn from "@/components/GrowthUploadReturn";
 import ReportUploadReturn from "@/components/ReportUploadReturn";
 import PortfolioJobReturnBanner from "@/components/PortfolioJobReturnBanner";
 import MaterialUploadIntent from "@/components/MaterialUploadIntent";
-import WorkbenchTabs from "@/components/WorkbenchTabs";
-import { jobReturnQuery, safeJobTitle, safeReturnJob } from "@/lib/job-return.js";
+import { jobResumeReturnTarget, jobReturnHref, jobReturnQuery, latestReadyResumeVersion, materialMatchHref, safeJobTitle, safeReturnJob } from "@/lib/job-return.js";
 import ListPagination from "@/components/ListPagination";
 import OverflowMenu from "@/components/OverflowMenu";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/components/AuthProvider";
 import { ErrorNotice } from "@/components/AccessGate";
 import {
@@ -33,7 +33,7 @@ import {
 } from "@/lib/portfolio-upload";
 import styles from "./material-cards.module.css";
 
-interface UploadRecord {
+export interface UploadRecord {
   key: string;
   kind: "resume" | "project";
   title: string;
@@ -48,6 +48,14 @@ interface UploadRecord {
   progress: number;
   currentStep: string;
   errorMessage?: string;
+}
+
+interface PendingJobReturn {
+  userId: string;
+  jobId: string;
+  key: string;
+  projectVersionIds: string[];
+  versionId: string;
 }
 
 /** One selectable entry of the material list: an owned material, with or without a saved file. */
@@ -184,7 +192,7 @@ function MaterialDetailPane({ ownerId, item, history, title, previewQuery, repor
         </div>
         <h2 className={styles.detailTitle}>{title}</h2>
         <div className={styles.detailActions}>
-          {complete && item.kind === "project" && <Link className="btn" href={`/materials/project/${item.versionId}?${previewQuery(item.versionId)}`}
+          {complete && item.kind === "project" && <Link className="btn-secondary" href={`/materials/project/${item.versionId}?${previewQuery(item.versionId)}`}
             onNavigate={() => rememberProjectPreview(ownerId, item, title)}>查看内容</Link>}
           {onUploadVersion && <button type="button" className="btn-ghost" disabled={uploadDisabled} onClick={event => onUploadVersion(event.currentTarget)}>上传新版</button>}
           {!complete && item.taskId && <Suspense fallback={<Link className={failed ? "btn" : "btn-secondary"} href={`/tasks/${item.taskId}`}>{failed ? "查看原因 / 重试任务" : "查看处理记录"}</Link>}><JobReturnTaskLink taskId={item.taskId} failed={failed} /></Suspense>}
@@ -502,7 +510,7 @@ function renderMaterialSearchBox({ value, inputRef, onChange, onClear }: {
           <circle cx="11" cy="11" r="6.5" /><path d="m16 16 4 4" />
         </svg>
         <span className="sr-only">搜索材料</span>
-        <input ref={inputRef} type="search" className={styles.searchInput} placeholder="名称或文件名"
+        <input ref={inputRef} type="search" name="materialSearch" className={styles.searchInput} placeholder="名称或文件名"
           value={value} onChange={event => onChange(event.target.value)} />
       </label>
       {value && <button type="button" className="btn-quiet" onClick={onClear}>清除搜索</button>}
@@ -576,7 +584,9 @@ function renderMaterialListRows({ emptyRows, versionRows, selectedKey, uploadOpe
   );
 }
 
-function renderResumeUploadForm({ title, file, busy, error, onTitleChange, onFileChange, onError, onSubmit }: {
+function renderResumeUploadForm({ matching, returning, title, file, busy, error, onTitleChange, onFileChange, onError, onSubmit }: {
+  matching: boolean;
+  returning?: boolean;
   title: string;
   file: File | null;
   busy: boolean;
@@ -589,16 +599,17 @@ function renderResumeUploadForm({ title, file, busy, error, onTitleChange, onFil
   return (
     <form onSubmit={onSubmit} className="min-w-0">
       <div className="space-y-4">
-        <label className="block">
+        {!matching && !returning && <label className="block">
           <span className="text-sm font-medium text-slate-700">简历名称</span>
           <input
             required
             maxLength={200}
+            name="resumeTitle"
             value={title}
             onChange={(event) => onTitleChange(event.target.value)}
             className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm outline-none focus:border-brand-primary focus:ring-2 focus:ring-brand-halo"
           />
-        </label>
+        </label>}
         <MaterialFileDropzone id="resume-file" kind="resume" file={file} target={title.trim() || "新简历"} disabled={busy} error={error} onChange={onFileChange} onError={onError} />
       </div>
       <button
@@ -606,13 +617,14 @@ function renderResumeUploadForm({ title, file, busy, error, onTitleChange, onFil
         disabled={busy}
         className="mt-5 w-full rounded-lg bg-brand-primary px-4 py-2.5 text-sm font-medium text-white hover:bg-brand-hover disabled:opacity-60"
       >
-        {busy ? "正在上传…" : "上传并解析简历"}
+        {busy ? "正在上传…" : returning ? "上传简历并返回岗位" : matching ? "上传并查看匹配岗位" : "上传并解析简历"}
       </button>
     </form>
   );
 }
 
-function renderProjectUploadForm({ targetProject, activeAttempt, uploadTarget, targetReportVersions, projectBusy, deletingProjectId, attemptReady, attempt, projectName, projectDescription, projectRole, projectFile, projectError, onProjectNameChange, onProjectDescriptionChange, onProjectRoleChange, onProjectFileChange, onProjectError, onSubmit, onResetToAdd }: {
+function renderProjectUploadForm({ matching, targetProject, activeAttempt, uploadTarget, targetReportVersions, projectBusy, deletingProjectId, attemptReady, attempt, projectName, projectDescription, projectRole, projectFile, projectError, onProjectNameChange, onProjectDescriptionChange, onProjectRoleChange, onProjectFileChange, onProjectError, onSubmit, onResetToAdd }: {
+  matching: boolean;
   targetProject: ProjectView | null;
   activeAttempt: ProjectAttempt | null;
   uploadTarget: UploadRecord | null | undefined;
@@ -646,12 +658,13 @@ function renderProjectUploadForm({ targetProject, activeAttempt, uploadTarget, t
         </div>
       )}
       <div className="space-y-4">
-        {!targetProject && <>
+        {!targetProject && !matching && <>
         <label className="block">
           <span className="text-sm font-medium text-slate-700">项目名称</span>
           <input
             required
             maxLength={200}
+            name="projectName"
             value={projectName}
             disabled={projectBusy || !!activeAttempt}
             onChange={(event) => onProjectNameChange(event.target.value)}
@@ -664,6 +677,7 @@ function renderProjectUploadForm({ targetProject, activeAttempt, uploadTarget, t
           <textarea
             rows={2}
             maxLength={5000}
+            name="projectDescription"
             value={projectDescription}
             disabled={projectBusy || !!activeAttempt}
             onChange={(event) => onProjectDescriptionChange(event.target.value)}
@@ -672,19 +686,22 @@ function renderProjectUploadForm({ targetProject, activeAttempt, uploadTarget, t
           />
         </label>
         </>}
-        <MaterialFileDropzone id="project-file" kind="project" file={projectFile} target={targetProject ? displayMaterialTitle(targetProject.name, targetProject.id) : projectName.trim() || "新项目（请先填写名称）"} disabled={projectBusy} error={projectError} onChange={onProjectFileChange} onError={onProjectError} />
-        <fieldset className="rounded-lg border border-slate-200 p-3 text-sm">
+        <MaterialFileDropzone id="project-file" kind="project" file={projectFile}
+          target={targetProject ? displayMaterialTitle(targetProject.name, targetProject.id)
+            : projectName.trim() || (matching ? "新项目（使用文件名）" : "新项目（请先填写名称）")}
+          disabled={projectBusy} error={projectError} onChange={onProjectFileChange} onError={onProjectError} />
+        {!matching && <fieldset className="rounded-lg border border-slate-200 p-3 text-sm">
           <legend className="px-1 font-medium text-slate-700">材料归属</legend>
           <label className="flex items-start gap-2"><input type="radio" name="material-role" value="portfolio" checked={(activeAttempt?.materialRole ?? projectRole) === "portfolio"} disabled={projectBusy || !!activeAttempt || !!targetProject} onChange={() => onProjectRoleChange("portfolio")} /><span>个人作品</span></label>
           <label className="mt-2 flex items-start gap-2"><input type="radio" name="material-role" value="reference" checked={(activeAttempt?.materialRole ?? projectRole) === "reference"} disabled={projectBusy || !!activeAttempt || !!targetProject} onChange={() => onProjectRoleChange("reference")} /><span>参考资料</span></label>
-        </fieldset>
+        </fieldset>}
       </div>
       <button
         type="submit"
         disabled={projectBusy || !!deletingProjectId || !attemptReady || (!!attempt && !activeAttempt)}
         className="mt-5 w-full rounded-lg bg-brand-primary px-4 py-2.5 text-sm font-medium text-white hover:bg-brand-hover disabled:opacity-60"
       >
-        {projectBusy ? "正在上传…" : activeAttempt ? "重试上传" : uploadTarget ? "上传新版本" : "上传项目"}
+        {projectBusy ? "正在上传…" : activeAttempt ? "重试上传" : uploadTarget ? "上传新版本" : matching ? "上传并查看匹配岗位" : "上传项目"}
       </button>
     </form>
   );
@@ -709,10 +726,21 @@ export default function PortfolioPage() {
     return <p className="rounded-xl bg-amber-50 p-8 text-center text-amber-800">请使用求职者账号管理个人材料。</p>;
   }
   // Changing accounts unmounts all personal history, pending files and async page state.
-  return <PortfolioWorkspace key={user.id} userId={user.id} />;
+  return <Suspense fallback={<p role="status">正在打开材料…</p>}><PortfolioRoute userId={user.id} /></Suspense>;
 }
 
-function PortfolioWorkspace({ userId }: { userId: string }) {
+function PortfolioRoute({ userId }: { userId: string }) {
+  const query = useSearchParams();
+  const matching = query.get("match") === "1";
+  const router = useRouter();
+  return <PortfolioWorkspace key={userId + matching + (jobResumeReturnTarget(query)?.key ?? "")} userId={userId} matching={matching} router={router} />;
+}
+
+function PortfolioWorkspace({ userId, matching = false, router }: { userId: string; matching?: boolean; router?: ReturnType<typeof useRouter> | null }) {
+  const searchParams = useSearchParams();
+  const returnTarget = jobResumeReturnTarget(searchParams);
+  const returnTargetKey = returnTarget?.key ?? "";
+  const returnJobId = returnTarget?.jobId ?? "";
   const [resumeTitle, setResumeTitle] = useState("求职简历");
   const [resumeFile, setResumeFile] = useState<File | null>(null);
   const [projectName, setProjectName] = useState("");
@@ -733,9 +761,18 @@ function PortfolioWorkspace({ userId }: { userId: string }) {
   const [uploadOpen, setUploadOpen] = useState(false);
   const uploadOpener = useRef<HTMLButtonElement | null>(null);
   const addMaterialButton = useRef<HTMLButtonElement>(null);
-  const [uploadKind, setUploadKind] = useState<"resume" | "project" | null>(null);
+  const [uploadKind, setUploadKind] = useState<"resume" | "project" | null>(matching ? "resume" : null);
   const [recentUpload, setRecentUpload] = useState<UploadedMaterial | null>(null);
   const [reportMaterials, setReportMaterials] = useState<MatchReport["materials"]>();
+  const followUp = Boolean(searchParams.get("growthTask") || (
+    searchParams.get("sourceReport") && searchParams.get("sourceRequirement")
+  ));
+  const uploadResult = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!recentUpload || matching || !uploadResult.current) return;
+    uploadResult.current.scrollIntoView({ block: "start" });
+    uploadResult.current.focus({ preventScroll: true });
+  }, [recentUpload, matching]);
   const [deletingProjectId, setDeletingProjectId] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState("");
   const filter = useState<MaterialFilter>("all");
@@ -760,7 +797,7 @@ function PortfolioWorkspace({ userId }: { userId: string }) {
     const saved = readAttempt(window.sessionStorage, userId);
     attemptRef.current = saved;
     setAttempt(saved);
-    if (saved) {
+    if (saved && !matching) {
       setResumingUpload(true);
       setUploadKind("project"); setUploadOpen(true);
       setProjectName(saved.name);
@@ -768,7 +805,7 @@ function PortfolioWorkspace({ userId }: { userId: string }) {
       setProjectRole(saved.materialRole);
     }
     setAttemptReady(true);
-  }, [userId]);
+  }, [userId, matching]);
 
   const uploads = useMemo<UploadRecord[]>(() => [
     ...resumes.flatMap((resume) => resume.versions.map((version) => ({
@@ -805,6 +842,8 @@ function PortfolioWorkspace({ userId }: { userId: string }) {
   const uploadTarget = targetProject && newestUploads.find(item => item.kind === "project" && item.resourceId === targetProject.id);
   const targetReportVersions = uploadTarget ? reportVersions.get(`project:${uploadTarget.resourceId}`) : undefined;
   useActiveAnalysisTasks(uploads, loadHistory);
+  const [pendingJobReturn, setPendingJobReturn] = useState<PendingJobReturn | null>(null);
+  const jobReturnReplaced = useRef<string | null>(null);
 
   async function submitResume(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -821,16 +860,25 @@ function PortfolioWorkspace({ userId }: { userId: string }) {
       : newResumeAttempt(title, resumeFile);
     resumeAttempt.current = attempt;
     writeResumeAttempt(window.sessionStorage, userId, attempt);
+    const pendingReturn = returnTarget && !matching && historyLoaded && !historyError
+      && latestReadyResumeVersion(resumes) === null
+      ? { userId, jobId: returnTarget.jobId, key: returnTarget.key, projectVersionIds: [...returnTarget.projectVersionIds] }
+      : null;
     setResumeBusy(true);
+    const tracking = pendingReturn || followUp ? undefined : submittedMaterial("resume", attempt.requestId);
     try {
       const saved = await api.uploadResume(title, resumeFile, attempt.requestId);
+      uploadOutcome(tracking, saved.versionId);
       resumeAttempt.current = null;
       writeResumeAttempt(window.sessionStorage, userId, null);
       setRecentUpload({ kind: "resume", versionId: saved.versionId });
-      setNotice("简历已保存，可以在下方查看处理状态。");
+      setUploadOpen(false);
+      if (pendingReturn) setPendingJobReturn({ ...pendingReturn, versionId: saved.versionId });
+      setNotice("");
       await loadHistory();
       setResumeFile(null);
     } catch (reason) {
+      uploadOutcome(tracking, undefined, reason);
       setResumeError(errorMessage(reason));
     } finally {
       setResumeBusy(false);
@@ -854,22 +902,27 @@ function PortfolioWorkspace({ userId }: { userId: string }) {
     }
     projectSubmitting.current = true;
     setProjectBusy(true);
+    let tracking: string | undefined;
     try {
       const current = attemptRef.current ?? newProjectAttempt(projectName.trim(), projectDescription.trim(), selectedProject, projectRole);
+      if (!followUp) tracking = submittedMaterial("project", current.uploadRequestId);
       setResumingUpload(true);
       rememberAttempt(current);
       const saved = await submitProjectAttempt(api, current, projectFile, rememberAttempt);
+      uploadOutcome(tracking, saved.versionId);
       setRecentUpload({ kind: "project", versionId: saved.versionId });
+      setUploadOpen(false);
       rememberAttempt(null);
       setResumingUpload(false);
       setSelectedProject(null);
-      setNotice("项目文件已保存，可以在下方查看处理状态。");
+      setNotice("");
       setProjectName("");
       setProjectDescription("");
       setProjectRole("portfolio");
       setProjectFile(null);
       await loadHistory();
     } catch (reason) {
+      uploadOutcome(tracking, undefined, reason);
       setProjectError(errorMessage(reason));
       // Also reveal a project created before the ZIP request failed or its response was lost.
       await loadHistory();
@@ -947,9 +1000,104 @@ function PortfolioWorkspace({ userId }: { userId: string }) {
   const selectedProjectRecord = selectedItem?.kind === "project" ? projects.find(value => value.id === selectedItem.resourceId) : undefined;
   const locked = projectBusy || resumeBusy || !!deletingProjectId;
 
+  const uploaded = recentUpload && uploads.find(row => row.kind === recentUpload.kind && row.versionId === recentUpload.versionId);
+  const uploadedMatchHref = !matching && !followUp && uploaded?.status === "completed" ? materialMatchHref(uploaded.kind, uploaded.versionId) : null;
+  const pendingReturnVersion = pendingJobReturn && uploads.find(row => row.kind === "resume" && row.versionId === pendingJobReturn.versionId);
+  const pendingReturnReady = pendingReturnVersion?.status === "completed";
+  useEffect(() => {
+    if (!uploaded) return;
+    if (uploaded.status === "completed") parseOutcome(uploaded.versionId, true);
+    if (uploaded.status === "failed" || uploaded.status === "cancelled") parseOutcome(uploaded.versionId, false);
+  }, [uploaded]);
+  useEffect(() => {
+    if (!matching || !uploaded || uploaded.status !== "completed" || !router?.replace) return;
+    const query = new URLSearchParams({ match: "1", [uploaded.kind === "resume" ? "resumeVersionId" : "projectVersionId"]: uploaded.versionId });
+    router.replace(`/recommendations?${query}`);
+  }, [matching, uploaded, router]);
+  useEffect(() => {
+    if (!pendingJobReturn || !pendingReturnReady || !router?.replace || matching) return;
+    if (pendingJobReturn.userId !== userId) return;
+    if (!returnTargetKey || returnTargetKey !== pendingJobReturn.key || returnJobId !== pendingJobReturn.jobId) return;
+    if (jobReturnReplaced.current === pendingJobReturn.versionId) return;
+    jobReturnReplaced.current = pendingJobReturn.versionId;
+    router.replace(jobReturnHref(pendingJobReturn.jobId, pendingJobReturn.versionId, pendingJobReturn.projectVersionIds));
+  }, [matching, pendingJobReturn, pendingReturnReady, returnJobId, returnTargetKey, router, userId]);
+
+  const form = <section id="add-materials" className="material-upload-surface">
+          <div className="material-upload-heading">
+            <h2 id="upload-workspace-title" tabIndex={-1} className="scroll-mt-24 text-lg font-semibold">{uploadKind === "resume" ? "上传简历" : uploadKind === "project" ? (activeAttempt ? "继续上次上传" : uploadTarget ? "上传新版本" : "上传项目") : "添加材料"}</h2>
+            {!matching && <button type="button" className="btn-quiet" disabled={resumeBusy || projectBusy} onClick={closeUpload}>收起</button>}
+          </div>
+          {!targetProject && !activeAttempt && <div className="material-upload-kind-switch" role="group" aria-label="上传材料类型">
+            <button type="button" disabled={projectBusy || resumeBusy} aria-pressed={uploadKind === "resume"} onClick={() => { setUploadKind("resume"); setResumeError(""); }}>上传简历</button>
+            <button type="button" disabled={projectBusy || resumeBusy} aria-pressed={uploadKind === "project"} onClick={() => { setUploadKind("project"); setProjectError(""); }}>上传项目</button>
+          </div>}
+          {attempt && !activeAttempt && (!matching || uploadKind === "project") && <div className="mb-4">
+            <p className="text-sm text-slate-700">另有未完成的项目上传。请先继续或放弃该次上传，再提交其他项目。</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {matching ? <Link className="btn-secondary" href="/portfolio">回材料库继续</Link>
+                : <button type="button" className="btn-secondary" disabled={resumeBusy || projectBusy} onClick={() => openUpload("project", null, true)}>继续上次上传</button>}
+              <button type="button" className="btn-quiet" disabled={resumeBusy || projectBusy} onClick={discardUpload}>放弃恢复</button>
+            </div>
+          </div>}
+      <div className="max-w-3xl">
+        {uploadKind === "resume" && renderResumeUploadForm({
+            matching, title: resumeTitle, file: resumeFile, busy: resumeBusy, error: resumeError,
+            onTitleChange: setResumeTitle, onFileChange: setResumeFile, onError: setResumeError,
+            onSubmit: submitResume,
+          })}
+
+        {uploadKind === "project" && renderProjectUploadForm({
+            matching, targetProject, activeAttempt, uploadTarget, targetReportVersions, projectBusy,
+            deletingProjectId, attemptReady, attempt, projectName, projectDescription, projectRole,
+            projectFile, projectError, onProjectNameChange: setProjectName,
+            onProjectDescriptionChange: setProjectDescription, onProjectRoleChange: setProjectRole,
+            onProjectFileChange: file => {
+              if (matching) setProjectName(file ? file.name.replace(/\.[^.]+$/, "").trim().slice(0, 200) || "个人项目" : "");
+              setProjectFile(file);
+            }, onProjectError: setProjectError, onSubmit: submitProject,
+            onResetToAdd: () => openUpload(null),
+          })}
+      </div>
+
+      </section>;
+
+  // A first resume requested by a job has only one destination. Keep it
+  // separate from the library, including while a new version is being parsed.
+  const returnToJob = !matching && returnTarget && (pendingJobReturn || !latestReadyResumeVersion(resumes)) ? returnTarget : null;
+  if (matching || returnToJob) {
+    const failed = uploaded?.status === "failed" || uploaded?.status === "cancelled";
+    const jobTitle = returnToJob && displayJobTitle(returnToJob.jobTitle, returnToJob.jobId);
+    return <section className={styles.matchUpload} aria-labelledby="find-work-title">
+      <header>
+        <h1 id="find-work-title" className="page-title">{recentUpload ? failed ? "这份材料没能解析" : returnToJob ? "正在解析简历" : "正在匹配岗位" : returnToJob ? "补充简历" : "用你的材料找岗位"}</h1>
+        {returnToJob && !failed && <p>解析完成后会自动回到{jobTitle ? `「${jobTitle}」` : "原岗位"}，并选好这份简历。不会自动投递。</p>}
+        {!returnToJob && !recentUpload && <p>上传一份简历或自己的项目，解析后自动显示匹配岗位。投递前，企业看不到你的材料。</p>}
+      </header>
+      {!recentUpload && returnToJob ? <div className="material-upload-surface">
+        {historyError ? <ErrorNotice message={historyError} retry={() => void loadHistory(true)} />
+          : !historyLoaded ? <p role="status">正在读取材料…</p>
+          : renderResumeUploadForm({
+            matching: false, returning: true, title: resumeTitle, file: resumeFile, busy: resumeBusy, error: resumeError,
+            onTitleChange: setResumeTitle, onFileChange: setResumeFile, onError: setResumeError, onSubmit: submitResume,
+          })}
+      </div> : !recentUpload ? form : <div className="material-upload-surface">
+        {historyError ? <ErrorNotice message={historyError} retry={() => void loadHistory(true)} />
+          : !uploaded ? <p role="status">材料已上传，正在读取处理进度…</p>
+          : <div role={failed ? "alert" : "status"}>
+            <p className="mb-4 font-semibold">{uploaded.filename}</p>
+            {materialProgressFields(uploaded, uploaded.title)}
+          </div>}
+        {!failed && !historyError && uploaded?.status !== "completed" && <button type="button" className="action-link mt-4" onClick={() => void loadHistory(true)}>刷新进度</button>}
+        {failed && <button type="button" className="btn mt-4" onClick={() => { setPendingJobReturn(null); setRecentUpload(null); }}>换一份材料</button>}
+      </div>}
+      {returnToJob ? <Link href={jobReturnHref(returnToJob.jobId, null, returnToJob.projectVersionIds)} className="action-link">返回岗位</Link>
+        : <Link href="/portfolio" className="action-link">管理我的材料</Link>}
+    </section>;
+  }
+
   return (
     <div className="review-workspace material-workspace space-y-5">
-      <Suspense fallback={null}><GrowthUploadReturn uploaded={recentUpload} /></Suspense>
       <Suspense fallback={null}><PortfolioJobReturnBanner resumes={resumes} /></Suspense>
       <Suspense fallback={null}><MaterialUploadIntent projects={projects} resumes={resumes} ready={historyLoaded && attemptReady} onOpen={intent => {
         if ((intent.kind === "project" && attemptRef.current) || projectSubmitting.current || deletingProject.current || resumeBusy) return false;
@@ -967,14 +1115,23 @@ function PortfolioWorkspace({ userId }: { userId: string }) {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Link href="/demo" className="shrink-0 whitespace-nowrap text-sm font-medium text-brand-ink underline-offset-4 hover:underline">示例材料库</Link>
-          {hasCompletedMaterial && <Link href="/jobs" className="btn-ghost">选择岗位进行对照</Link>}
-          <button ref={addMaterialButton} type="button" className="btn" disabled={projectBusy || resumeBusy || !!deletingProjectId} onClick={event => openUpload(null, null, false, event.currentTarget)}>添加材料</button>
+          {hasCompletedMaterial && <Link href="/jobs" className="btn-ghost">浏览岗位</Link>}
+          <button data-match-start="true" ref={addMaterialButton} type="button" className={followUp || recentUpload || uploadOpen ? "btn-secondary" : "btn"} disabled={projectBusy || resumeBusy || !!deletingProjectId} onClick={event => openUpload(null, null, false, event.currentTarget)}>添加材料</button>
         </div>
       </header>
-      <WorkbenchTabs active="materials" materialHistory={historyLoaded ? { resumes, projects } : undefined} />
-
-
       {notice && <p role="status" className="rounded-xl bg-brand-surface p-3 text-sm text-brand-ink">{notice}</p>}
+      {(followUp || recentUpload) && <div ref={uploadResult} tabIndex={-1} className="scroll-mt-24">
+        <Suspense fallback={null}><GrowthUploadReturn uploaded={recentUpload} /></Suspense>
+        <Suspense fallback={null}><ReportUploadReturn uploaded={recentUpload} uploads={uploads} onMaterials={setReportMaterials} /></Suspense>
+        {!followUp && recentUpload && <div role="status" className="flex flex-wrap items-center gap-3 rounded-xl border border-brand-line bg-brand-surface p-3 text-sm text-brand-ink">
+          {uploadedMatchHref ? <>
+            <span className="min-w-0 flex-1">材料已解析，可以查看匹配岗位。</span>
+            <Link className="btn shrink-0" href={uploadedMatchHref}>查看该材料的匹配岗位</Link>
+          </> : uploaded?.status === "failed" || uploaded?.status === "cancelled"
+            ? "这份材料没能解析。请检查文件后重新上传。"
+            : "材料已保存，正在解析…"}
+        </div>}
+      </div>}
 
       <div className={styles.ledger}>
       <section className={styles.register} aria-labelledby="material-register-title">
@@ -1017,42 +1174,8 @@ function PortfolioWorkspace({ userId }: { userId: string }) {
           <p className={styles.emptyState}>暂无材料，请添加简历或项目。</p>
         )}
       </section>
-      <aside className={styles.aside} aria-label="补证上下文与材料上传">
-      <Suspense fallback={null}><ReportUploadReturn uploaded={recentUpload} uploads={uploads} onMaterials={setReportMaterials} /></Suspense>
-      {uploadOpen && <section id="add-materials" className="material-upload-surface">
-          <div className="material-upload-heading">
-            <h2 id="upload-workspace-title" tabIndex={-1} className="scroll-mt-24 text-lg font-semibold">{uploadKind === "resume" ? "上传简历" : uploadKind === "project" ? (activeAttempt ? "继续上次上传" : uploadTarget ? "上传新版本" : "上传项目") : "添加材料"}</h2>
-            <button type="button" className="btn-quiet" disabled={resumeBusy||projectBusy} onClick={closeUpload}>收起</button>
-          </div>
-          {!targetProject && !activeAttempt && <div className="material-upload-kind-switch" role="group" aria-label="上传材料类型">
-            <button type="button" disabled={projectBusy || resumeBusy} aria-pressed={uploadKind === "resume"} onClick={() => { setUploadKind("resume"); setResumeError(""); }}>上传简历</button>
-            <button type="button" disabled={projectBusy || resumeBusy} aria-pressed={uploadKind === "project"} onClick={() => { setUploadKind("project"); setProjectError(""); }}>上传项目</button>
-          </div>}
-          {attempt && !activeAttempt && <div className="mb-4">
-            <p className="text-sm text-slate-700">另有未完成的项目上传。请先继续或放弃该次上传，再提交其他项目。</p>
-            <div className="mt-2 flex flex-wrap gap-2">
-              <button type="button" className="btn-secondary" disabled={resumeBusy || projectBusy} onClick={() => openUpload("project", null, true)}>继续上次上传</button>
-              <button type="button" className="btn-quiet" disabled={resumeBusy || projectBusy} onClick={discardUpload}>放弃恢复</button>
-            </div>
-          </div>}
-      <div className="max-w-3xl">
-        {uploadKind === "resume" && renderResumeUploadForm({
-            title: resumeTitle, file: resumeFile, busy: resumeBusy, error: resumeError,
-            onTitleChange: setResumeTitle, onFileChange: setResumeFile, onError: setResumeError,
-            onSubmit: submitResume,
-          })}
-
-        {uploadKind === "project" && renderProjectUploadForm({
-            targetProject, activeAttempt, uploadTarget, targetReportVersions, projectBusy,
-            deletingProjectId, attemptReady, attempt, projectName, projectDescription, projectRole,
-            projectFile, projectError, onProjectNameChange: setProjectName,
-            onProjectDescriptionChange: setProjectDescription, onProjectRoleChange: setProjectRole,
-            onProjectFileChange: setProjectFile, onProjectError: setProjectError, onSubmit: submitProject,
-            onResetToAdd: () => openUpload(null),
-          })}
-      </div>
-
-      </section>}
+      <aside className={styles.aside} aria-label="材料上传与版本">
+      {uploadOpen && form}
       {selected && (selected.versioned
         ? <MaterialDetailPane key={selected.key} item={selected.item} history={selected.history} title={selected.title}
             ownerId={userId} previewQuery={previewQuery}

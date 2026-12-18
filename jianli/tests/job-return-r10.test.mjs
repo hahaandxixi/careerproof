@@ -52,6 +52,7 @@ test("a job id hint is validated before it is echoed into any link", () => {
 test("the return links keep the job, the title and the ready resume version", () => {
   const portfolio = new URL(jobReturn.portfolioJobReturnHref("job-python-backend", "Python 后端实习"), "https://x.invalid");
   assert.equal(portfolio.pathname, "/portfolio");
+  assert.equal(portfolio.searchParams.get("add"), "resume");
   assert.equal(portfolio.searchParams.get("returnJob"), "job-python-backend");
   assert.equal(portfolio.searchParams.get("jobTitle"), "Python 后端实习");
   assert.equal(jobReturn.jobReturnHref("job-python-backend", "resume-v9"), "/jobs/job-python-backend?resumeVersionId=resume-v9");
@@ -70,6 +71,71 @@ test("the newest parsed resume decides the return target", () => {
   ];
   assert.equal(jobReturn.latestReadyResumeVersion(resumes), "new");
   assert.equal(jobReturn.latestReadyResumeVersion([{ id: "c", versions: [{ id: "p", status: "running", versionNumber: 1, createdAt: "2026-12-06T00:00:00Z" }] }]), null);
+});
+
+test("selected project version ids survive the job hand-off and are sanitized", () => {
+  const portfolio = new URL(jobReturn.portfolioJobReturnHref("job-python-backend", "Python 后端实习", ["pv-1", "pv-2", "bad id", "javascript:alert(1)", "pv-1"]), "https://x.invalid");
+  assert.equal(portfolio.pathname, "/portfolio");
+  assert.equal(portfolio.searchParams.get("returnJob"), "job-python-backend");
+  assert.equal(portfolio.searchParams.get("add"), "resume");
+  assert.deepEqual(portfolio.searchParams.getAll("projectVersionId"), ["pv-1", "pv-2"]);
+  assert.deepEqual(jobReturn.safeProjectVersionIds(["pv-1", "pv-1", "../x", 12, "pv-2", "pv-2"]), ["pv-1", "pv-2"]);
+  assert.deepEqual(jobReturn.safeProjectVersionIds("pv-1"), ["pv-1"]);
+  assert.deepEqual(jobReturn.safeProjectVersionIds(undefined), []);
+  assert.equal(jobReturn.safeProjectVersionIds(Array.from({ length: 12 }, (_, index) => `pv-${index + 1}`)).length, 10);
+  const back = new URL(jobReturn.jobReturnHref("job-python-backend", "resume-v9", ["pv-1", "bad/id", "pv-2"]), "https://x.invalid");
+  assert.equal(back.pathname, "/jobs/job-python-backend");
+  assert.equal(back.searchParams.get("resumeVersionId"), "resume-v9");
+  assert.deepEqual(back.searchParams.getAll("projectVersionId"), ["pv-1", "pv-2"]);
+  assert.equal(jobReturn.jobReturnHref("job-python-backend", "../evil"), "/jobs/job-python-backend");
+});
+
+test("both upload hand-off links preserve the chosen project versions", () => {
+  for (const [props, label] of [
+    [{ compact: true }, "去上传简历"],
+    [{}, "上传第一份简历并回到此岗位"],
+  ]) {
+    const html = renderToStaticMarkup(React.createElement(Picker, {
+      resumes: [], selectedId: "", onChange: () => {}, returnJob: "job-python-backend", jobTitle: "Python 后端实习",
+      projectVersionIds: ["pv-1", "bad/id", "pv-2", "pv-1"], ...props,
+    }));
+    const anchor = new RegExp(`<a[^>]*href="([^"]+)"[^>]*>${label}</a>`).exec(html);
+    assert.ok(anchor, html);
+    const href = new URL(anchor[1].replaceAll("&amp;", "&"), "https://x.invalid");
+    assert.equal(href.pathname, "/portfolio");
+    assert.equal(href.searchParams.get("returnJob"), "job-python-backend");
+    assert.equal(href.searchParams.get("add"), "resume");
+    assert.deepEqual(href.searchParams.getAll("projectVersionId"), ["pv-1", "pv-2"]);
+  }
+});
+
+test("only an explicit job hand-off qualifies for the automatic resume return", () => {
+  const valid = jobReturn.jobResumeReturnTarget(new URLSearchParams(
+    "returnJob=job-python-backend&add=resume&jobTitle=Python+%E5%90%8E%E7%AB%AF&projectVersionId=pv-1&projectVersionId=../x&projectVersionId=pv-2",
+  ));
+  assert.deepEqual(valid, {
+    jobId: "job-python-backend", jobTitle: "Python 后端", projectVersionIds: ["pv-1", "pv-2"], key: "job-python-backend:pv-1,pv-2",
+  });
+  for (const query of [
+    "returnJob=job-python-backend",
+    "returnJob=job-python-backend&add=project",
+    "returnJob=..%2Fjobs&add=resume",
+    "returnJob=javascript%3Aalert(1)&add=resume",
+    "returnJob=job-python-backend&add=resume&sourceReport=report-1",
+    "returnJob=job-python-backend&add=resume&growthTask=task-1",
+    "returnJob=job-python-backend&add=resume&returnPlan=plan-1",
+    "returnJob=job-python-backend&add=resume&uploadedKind=resume",
+  ]) {
+    assert.equal(jobReturn.jobResumeReturnTarget(new URLSearchParams(query)), null, query);
+  }
+  assert.equal(jobReturn.jobResumeReturnTarget(null), null);
+});
+
+test("the library match CTA targets the route with the real uploaded version id", () => {
+  assert.equal(jobReturn.materialMatchHref("resume", "resume-v1"), "/recommendations?match=1&resumeVersionId=resume-v1");
+  assert.equal(jobReturn.materialMatchHref("project", "pv-1"), "/recommendations?match=1&projectVersionId=pv-1");
+  assert.equal(jobReturn.materialMatchHref("resume", "../evil"), null);
+  assert.equal(jobReturn.materialMatchHref("other", "pv-1"), null);
 });
 
 test("a job with no ready resume offers the upload-and-return CTA", () => {
@@ -133,6 +199,8 @@ test("the banner names the job and only links back once a parse finished", () =>
   const href = new URL(anchor[1].replaceAll("&amp;", "&"), "https://x.invalid");
   assert.equal(href.pathname, "/jobs/job-python-backend");
   assert.equal(href.searchParams.get("resumeVersionId"), "resume-v1");
+  const restored = renderBanner("returnJob=job-python-backend&projectVersionId=p-1&projectVersionId=p-2", ready);
+  assert.match(restored, /resumeVersionId=resume-v1&amp;projectVersionId=p-1&amp;projectVersionId=p-2/);
   assert.match(readyHtml, /class="btn"/, "回到岗位是深墨主按钮");
 });
 

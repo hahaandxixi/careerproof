@@ -1,0 +1,652 @@
+// P2-01 招聘台分页回归：服务端分页 + 全局筛选契约、按当前页轮询/回写、
+// 撤销或版本变化立即隐藏、可见性与陈旧响应保护。
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { setImmediate as nextTurn } from "node:timers/promises";
+import { transform } from "sucrase";
+import * as identity from "../src/lib/demo-display-identity.js";
+import * as listPagination from "../src/lib/list-pagination.js";
+
+const require = createRequire(import.meta.url);
+const React = require("react");
+const runtime = require("react/jsx-runtime");
+
+function loadTs(file, bindings) {
+  const src = readFileSync(new URL("../src/" + file, import.meta.url), "utf8");
+  const { code } = transform(src, { transforms: ["typescript", "imports"] });
+  const mod = { exports: {} };
+  new Function("require", "module", "exports", code)(key => {
+    assert.ok(Object.hasOwn(bindings, key), "Unexpected dependency: " + key);
+    return bindings[key];
+  }, mod, mod.exports);
+  return mod.exports;
+}
+
+const desk = loadTs("lib/recruitment.ts", { "./demo-display-identity.js": identity });
+
+const entry = {
+  applicationId: "a1", candidateId: "s1", jobId: "j1", version: 1, name: "张桐",
+  jobTitle: "研发", reviewed: true, replyKind: null, replyText: null, rounds: [], archived: false,
+};
+const pageEntry = { ...entry, rounds: [{ roundNumber: 1, startsAt: "", location: "", status: "pending", scores: null }] };
+
+test("paged API sends page, page_size and global q/job_id to both scopes", async () => {
+  const requests = [];
+  let role = "hr";
+  let responder = () => null;
+  const session = { assertCurrent() {}, async confirmLiveSession() {} };
+  const client = {
+    bindApiSession: () => session,
+    ApiError: class ApiError extends Error { constructor(message, status) { super(message); this.status = status; } },
+    request: async (url, init) => {
+      requests.push([url, init]);
+      return responder(url);
+    },
+    api: { listEnterprises: async () => [{ role }] },
+  };
+  const api = loadTs("lib/recruitment-api.ts", { "./api/client": client, "./recruitment": desk });
+
+  responder = url => {
+    if (url.startsWith("/recruitment?scope=access")) {
+      return { versions: { a1: 4 }, total: 60, page: 3, page_size: 25 };
+    }
+    return {
+      items: [{ ...pageEntry, name: "演示学生", jobTitle: "研发" }],
+      total: 60, page: 2, page_size: 25,
+      jobs: [{ id: "j1", title: "研发" }],
+    };
+  };
+  const page = await api.readRecruitmentPage("hr", { page: 2, q: " 张 ", jobId: "j1" });
+  assert.equal(page.total, 60);
+  assert.equal(page.page, 2);
+  assert.equal(page.pageSize, 25);
+  assert.equal(page.entries.length, 1);
+  assert.equal(page.entries[0].rounds[0].roundNumber, 1);
+  assert.deepEqual(page.jobs, [{ id: "j1", title: "研发" }]);
+  const fullUrl = new URL(requests[0][0], "http://127.0.0.1");
+  assert.equal(fullUrl.pathname, "/recruitment");
+  assert.equal(fullUrl.searchParams.get("page"), "2");
+  assert.equal(fullUrl.searchParams.get("page_size"), "25");
+  assert.equal(fullUrl.searchParams.get("q"), "张");
+  assert.equal(fullUrl.searchParams.get("job_id"), "j1");
+  assert.equal(fullUrl.searchParams.get("scope"), null);
+  assert.equal(requests[0][1].cache, "no-store");
+  assert.ok(requests[0][1].signal instanceof AbortSignal);
+
+  const signal = new AbortController().signal;
+  const access = await api.recruitmentAccessPage("hr", { page: 3, q: "张", jobId: "j1" }, signal);
+  assert.deepEqual(access, { versions: { a1: 4 }, total: 60, page: 3, pageSize: 25 });
+  const accessUrl = new URL(requests[1][0], "http://127.0.0.1");
+  assert.equal(accessUrl.pathname, "/recruitment");
+  assert.equal(accessUrl.searchParams.get("scope"), "access");
+  assert.equal(accessUrl.searchParams.get("page"), "3");
+  assert.equal(accessUrl.searchParams.get("page_size"), "25");
+  assert.equal(accessUrl.searchParams.get("q"), "张");
+  assert.equal(accessUrl.searchParams.get("job_id"), "j1");
+
+  responder = () => ({ items: [], total: 0, page: 1, page_size: 25 });
+  role = "owner";
+  const before = requests.length;
+  assert.equal(await api.readRecruitmentPage("hr", { page: 1 }), null);
+  assert.equal(requests.length, before, "non-HR members never read the roster");
+  role = "hr";
+  await assert.rejects(api.readRecruitmentPage("hr", { page: 2 }), /分页信息已变化/);
+  responder = () => ({ items: [], total: 0, page: 1, page_size: 25, jobs: "bad" });
+  await assert.rejects(api.readRecruitmentPage("hr", { page: 1 }), /岗位列表/);
+  responder = () => ({ versions: { a1: "1" }, total: 1, page: 1, page_size: 25 });
+  await assert.rejects(api.recruitmentAccessPage("hr", { page: 1 }, signal), /响应无效/);
+});
+
+test("post-mutation view/reply refresh is bounded to the requested page and filters", async () => {
+  const requests = [];
+  const fresh = { ...entry, version: 5, jobId: "j1", candidateId: "s1" };
+  const session = { assertCurrent() {}, async confirmLiveSession() {} };
+  let application = {
+    id: entry.applicationId, jobId: entry.jobId, candidateId: entry.candidateId,
+    status: "viewed", workflowVersion: 4, transferredToHr: true,
+  };
+  const client = {
+    bindApiSession: () => session,
+    ApiError: class ApiError extends Error { constructor(message, status) { super(message); this.status = status; } },
+    request: async (url, init) => {
+      requests.push([url, init]);
+      if (url.startsWith("/recruitment")) {
+        return { items: [fresh], total: 60, page: 2, page_size: 25, jobs: [{ id: "j1", title: "研发" }] };
+      }
+      return {};
+    },
+    api: {
+      listEnterprises: async () => [{ role: "hr" }],
+      openApplication: async () => application,
+      replyApplication: async () => {
+        application = { ...application, status: "replied", replyKind: "continue", replyText: "已核对", workflowVersion: 5 };
+        return application;
+      },
+    },
+  };
+  const api = loadTs("lib/recruitment-api.ts", { "./api/client": client, "./recruitment": desk });
+  const query = { page: 2, q: "张", jobId: "j1" };
+  const opened = await api.updateRecruitment("hr", entry, { kind: "view" }, query);
+  assert.equal(opened.entry.version, 5);
+  assert.equal(opened.page.page, 2);
+  assert.equal(opened.page.total, 60);
+  const rosterReads = requests.filter(([url]) => url.startsWith("/recruitment"));
+  assert.equal(rosterReads.length, 1);
+  const url = new URL(rosterReads[0][0], "http://127.0.0.1");
+  assert.equal(url.searchParams.get("page"), "2");
+  assert.equal(url.searchParams.get("page_size"), "25");
+  assert.equal(url.searchParams.get("q"), "张");
+  assert.equal(url.searchParams.get("job_id"), "j1");
+
+  const replied = await api.updateRecruitment("hr", fresh, { kind: "reply", replyKind: "continue", text: "已核对" }, query);
+  assert.equal(replied.application.status, "replied");
+  assert.equal(requests.filter(([path]) => path.startsWith("/recruitment")).length, 2);
+
+  const missing = await (async () => {
+    client.request = async (rosterUrl, init) => {
+      requests.push([rosterUrl, init]);
+      return { items: [], total: 60, page: 2, page_size: 25 };
+    };
+    application = { ...application, workflowVersion: 6 };
+    return api.updateRecruitment("hr", fresh, { kind: "view" }, query).catch(reason => reason);
+  })();
+  assert.ok(missing instanceof api.RecruitmentRefreshError);
+  assert.match(missing.message, /刷新名单/);
+});
+
+test("page identity and revocation helpers do not invent or hide changes", () => {
+  const access = { versions: { a1: 1, a2: 1 }, total: 30, page: 1, pageSize: 25 };
+  const rows = [entry, { ...entry, applicationId: "a2", candidateId: "s2" }];
+  assert.equal(desk.rosterPageMatches(rows, { total: 30, page: 1, pageSize: 25 }, access), true);
+  assert.equal(desk.rosterPageMatches(rows, { total: 30, page: 1, pageSize: 25 }, { ...access, total: 31 }), false);
+  assert.equal(desk.rosterPageMatches(rows, { total: 30, page: 1, pageSize: 25 }, { ...access, page: 2 }), false);
+  assert.equal(desk.rosterPageMatches(rows, { total: 30, page: 2, pageSize: 25 }, { ...access, page: 2 }), true);
+  assert.equal(desk.rosterPageMatches(rows, { total: 30, page: 1, pageSize: 25 }, { ...access, versions: { a1: 2, a2: 1 } }), false);
+  assert.equal(desk.rosterPageMatches(rows, { total: 30, page: 1, pageSize: 25 }, { ...access, versions: { a1: 1 } }), false);
+  assert.equal(desk.rosterPageRevoked(rows, { total: 30, page: 1, pageSize: 25 }, { ...access, total: 29 }), true);
+  assert.equal(desk.rosterPageRevoked(rows, { total: 30, page: 1, pageSize: 25 }, { ...access, versions: { a1: 1 } }), true);
+  assert.equal(desk.rosterPageRevoked(rows, { total: 30, page: 1, pageSize: 25 }, { ...access, versions: { a1: 2, a2: 1 } }), false);
+  assert.equal(desk.rosterPageRevoked(rows, { total: 30, page: 1, pageSize: 25 }, { ...access, total: 31, versions: { a1: 1, a2: 1, a3: 1 } }), false);
+});
+
+test("job options stay global from server jobs or fall back to loaded pages", () => {
+  const pageRows = [entry, { ...entry, applicationId: "a2", jobId: "j2", jobTitle: "设计" }];
+  assert.deepEqual(desk.mergeJobOptions([{ id: "j1", title: "研发" }, { id: "j2", title: "设计" }], [], pageRows), [
+    { id: "j1", title: "研发" }, { id: "j2", title: "设计" },
+  ]);
+  assert.deepEqual(desk.mergeJobOptions(undefined, [{ id: "j3", title: "运营" }], pageRows), [
+    { id: "j3", title: "运营" }, { id: "j1", title: "研发" }, { id: "j2", title: "设计" },
+  ]);
+  assert.deepEqual(
+    desk.mergeJobOptions([{ id: "80be904d-28a1-42e2-afa6-4d60858c0345", title: "旧标题" }], [], []),
+    [{ id: "80be904d-28a1-42e2-afa6-4d60858c0345", title: "Python 后端开发实习生" }],
+  );
+});
+
+// ---- Desk component harness -------------------------------------------------
+
+const source = readFileSync(new URL("../src/components/RecruitmentDesk.tsx", import.meta.url), "utf8");
+const componentCode = transform(`${source}\nexport { MemberDesk };`, {
+  transforms: ["typescript", "jsx", "imports"], jsxRuntime: "automatic", production: true,
+}).code;
+
+function createHarness(apiHandlers = {}) {
+  const calls = { read: [], access: [], update: [] };
+  const watchers = [];
+  const refreshGate = { createRefreshGate(run) { return { trigger() { run(); return true; }, reset() {} }; } };
+  const ApiError = class ApiError extends Error {
+    constructor(message, status) { super(message); this.status = status; }
+  };
+  const RecruitmentRefreshError = apiHandlers.RecruitmentRefreshError ?? class RecruitmentRefreshError extends Error {};
+  const Panels = props => runtime.jsx("button", {
+    type: "button",
+    "data-panels": props.entry.applicationId,
+    "data-application": props.application?.id ?? "",
+    onClick: () => void props.act({ kind: "view" }),
+  }, "查看授权报告");
+  const ErrorNotice = props => runtime.jsx("div", { "data-error": props.message, children: props.message });
+  const apiMock = {
+    readRecruitmentPage: (userId, query, signal) => {
+      calls.read.push({ userId, query, signal });
+      return apiHandlers.read ? apiHandlers.read(userId, query, signal) : Promise.resolve(null);
+    },
+    recruitmentAccessPage: (userId, query, signal) => {
+      calls.access.push({ userId, query, signal });
+      return apiHandlers.access ? apiHandlers.access(userId, query, signal) : Promise.resolve(null);
+    },
+    updateRecruitment: (userId, selected, action, query) => {
+      calls.update.push({ userId, selected, action, query });
+      return apiHandlers.update ? apiHandlers.update(userId, selected, action, query) : Promise.reject(new Error("unexpected update"));
+    },
+    RecruitmentRefreshError,
+    watchRecruitmentAccess: (read, accept, unavailable, options) => {
+      const watcher = { read, accept, unavailable, options, stopped: false };
+      watchers.push(watcher);
+      return () => { watcher.stopped = true; };
+    },
+  };
+  const modules = {
+    "@/lib/api/client": { ApiError },
+    "@/lib/list-pagination.js": listPagination,
+    "@/lib/refresh-gate": refreshGate,
+    "@/lib/recruitment": desk,
+    "@/lib/recruitment-api": apiMock,
+    "./AccessGate": { ErrorNotice },
+    "./AuthProvider": { useAuth: () => ({ user: { id: "hr-1" } }) },
+    "./RecruitmentDeskPanels": { __esModule: true, default: Panels },
+    "./RecruitmentDeskResults": { __esModule: true, default: () => null },
+    "./RecruitmentDesk.module.css": { __esModule: true, default: new Proxy({}, { get: (_, key) => String(key) }) },
+    react: null,
+    "react/jsx-runtime": runtime,
+    "next/link": { __esModule: true, default: ({ children, ...props }) => React.createElement("a", props, children) },
+  };
+
+  const cells = [];
+  const effects = [];
+  let cursor = 0;
+  let needsRender = false;
+  const same = (a, b) => a && b && a.length === b.length && a.every((value, index) => Object.is(value, b[index]));
+  const hooks = {
+    useState(initialValue) {
+      const cell = cells[cursor++] ??= { value: typeof initialValue === "function" ? initialValue() : initialValue };
+      return [cell.value, next => {
+        const value = typeof next === "function" ? next(cell.value) : next;
+        if (!Object.is(cell.value, value)) {
+          cell.value = value;
+          needsRender = true;
+        }
+      }];
+    },
+    useRef(initialValue) {
+      const index = cursor++;
+      return cells[index] ??= { current: initialValue };
+    },
+    useCallback(fn, deps) {
+      const index = cursor++;
+      if (!cells[index] || !same(cells[index].deps, deps)) cells[index] = { deps, value: fn };
+      return cells[index].value;
+    },
+    useEffect(fn, deps) {
+      const index = cursor++;
+      if (!cells[index] || !same(cells[index].deps, deps)) {
+        const cleanup = cells[index]?.cleanup;
+        cells[index] = { deps };
+        effects.push(() => {
+          cleanup?.();
+          cells[index].cleanup = fn();
+        });
+      }
+    },
+    useSyncExternalStore(_subscribe, getSnapshot) {
+      const index = cursor++;
+      const cell = cells[index] ??= { snapshot: getSnapshot() };
+      return cell.snapshot;
+    },
+  };
+  modules.react = hooks;
+  const mod = { exports: {} };
+  new Function("require", "module", "exports", componentCode)(key => {
+    assert.ok(Object.hasOwn(modules, key), "Unexpected component dependency: " + key);
+    return modules[key];
+  }, mod, mod.exports);
+
+  const render = () => { cursor = 0; return mod.exports.MemberDesk({ userId: "hr-1" }); };
+  const settle = async () => {
+    let tree;
+    for (let i = 0; i < 12; i++) {
+      needsRender = false;
+      tree = render();
+      const queued = effects.splice(0);
+      for (const fn of queued) fn();
+      await nextTurn();
+      if (!needsRender && effects.length === 0 && i >= 1) return tree;
+    }
+    return render();
+  };
+  const unmount = () => {
+    for (const cell of cells) cell?.cleanup?.();
+    effects.length = 0;
+  };
+  return { calls, watchers, Panels, render, settle, unmount };
+}
+
+function environment() {
+  const originalWindow = globalThis.window;
+  const originalDocument = globalThis.document;
+  const navigatorDescriptor = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  const listeners = { window: new Map(), document: new Map() };
+  const add = (map, type, fn) => { const set = map.get(type) ?? new Set(); map.set(type, set); set.add(fn); };
+  const remove = (map, type, fn) => { map.get(type)?.delete(fn); };
+  const timers = new Map();
+  let nextId = 1;
+  const windowMock = {
+    location: { hash: "" },
+    addEventListener: (type, fn) => add(listeners.window, type, fn),
+    removeEventListener: (type, fn) => remove(listeners.window, type, fn),
+    setTimeout: (fn, ms) => { const id = nextId++; timers.set(id, { fn, ms }); return id; },
+    clearTimeout: id => { timers.delete(id); },
+  };
+  const documentMock = {
+    visibilityState: "visible",
+    addEventListener: (type, fn) => add(listeners.document, type, fn),
+    removeEventListener: (type, fn) => remove(listeners.document, type, fn),
+    getElementById: () => null,
+  };
+  globalThis.window = windowMock;
+  globalThis.document = documentMock;
+  try {
+    Object.defineProperty(globalThis, "navigator", { configurable: true, value: { onLine: true } });
+  } catch {
+    // Node's navigator may already satisfy the onLine check.
+  }
+  const restore = () => {
+    globalThis.window = originalWindow;
+    globalThis.document = originalDocument;
+    try {
+      if (navigatorDescriptor) Object.defineProperty(globalThis, "navigator", navigatorDescriptor);
+      else delete globalThis.navigator;
+    } catch {
+      // Ignore non-configurable host navigator.
+    }
+  };
+  return {
+    windowMock,
+    documentMock,
+    restore,
+    dispatch(target, type, event = {}) {
+      for (const fn of [...(listeners[target].get(type) ?? [])]) fn(event);
+    },
+    runTimers(ms) {
+      for (const [id, timer] of [...timers]) {
+        if (timer.ms === ms) {
+          timers.delete(id);
+          timer.fn();
+        }
+      }
+    },
+    timerDelays() { return [...timers.values()].map(timer => timer.ms); },
+  };
+}
+
+const flat = node => !node || typeof node !== "object" ? [] : Array.isArray(node)
+  ? node.flatMap(flat)
+  : [node, ...React.Children.toArray(node.props?.children).flatMap(flat)];
+const text = node => typeof node === "string" || typeof node === "number"
+  ? String(node)
+  : Array.isArray(node)
+    ? node.map(text).join("")
+    : React.Children.toArray(node?.props?.children).map(text).join("");
+const button = (tree, label) => flat(tree).find(node => node.type === "button" && text(node) === label);
+const input = tree => flat(tree).find(node => node.type === "input" && node.props?.type === "search");
+const select = tree => flat(tree).find(node => node.type === "select");
+const panelsNode = (tree, Panels) => flat(tree).find(node => node.type === Panels);
+const errorMessage = tree => flat(tree)
+  .filter(node => typeof node.props?.message === "string" && typeof node.props?.retry === "function")
+  .map(node => node.props.message)
+  .join("");
+
+const makeEntry = (n, overrides = {}) => ({
+  applicationId: `a${n}`,
+  candidateId: `c${n}`,
+  jobId: "job-1",
+  version: 1,
+  name: `候选人${n}`,
+  jobTitle: "研发工程师",
+  archived: false,
+  finalResult: null,
+  rounds: [],
+  replyKind: null,
+  replyText: null,
+  reviewed: false,
+  ...overrides,
+});
+const jobs = [{ id: "job-1", title: "研发工程师" }, { id: "job-2", title: "设计实习生" }];
+const pageResult = (entries, { total = 30, page = 1, pageSize = 25, jobOptions = jobs } = {}) => ({
+  entries, total, page, pageSize, jobs: jobOptions,
+});
+const accessFor = (result) => ({
+  versions: Object.fromEntries(result.entries.map(item => [item.applicationId, item.version])),
+  total: result.total, page: result.page, pageSize: result.pageSize,
+});
+const deferred = () => {
+  let resolve;
+  let reject;
+  const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
+};
+
+test("desk pages at 25, binds next-page polling and keeps pager and keyboard buttons clear", async t => {
+  const env = environment();
+  const rows = Array.from({ length: 30 }, (_, index) => makeEntry(index + 1));
+  const resolvePage = query => {
+    const start = (query.page - 1) * 25;
+    return pageResult(rows.slice(start, start + 25), { total: 30, page: query.page });
+  };
+  const h = createHarness({
+    read: async (_userId, query) => resolvePage(query),
+    access: async (_userId, query) => accessFor(resolvePage(query)),
+  });
+  t.after(() => { h.unmount(); env.restore(); });
+
+  let tree = await h.settle();
+  assert.equal(h.calls.read.length, 1);
+  assert.deepEqual(h.calls.read[0].query, { page: 1, q: "", jobId: "" });
+  assert.equal(h.calls.read[0].userId, "hr-1");
+  assert.match(text(tree), /共 30 份投递 · 第 1 \/ 2 页 · 本页记录 1–25/);
+  assert.match(text(tree), /30 份投递/);
+  assert.equal(button(tree, "上一页").props.disabled, true);
+  assert.equal(button(tree, "下一页").props.disabled, false);
+  const nav = flat(tree).find(node => node.type === "nav" && node.props?.["aria-label"] === "招聘名单分页");
+  assert.ok(nav);
+  assert.ok(flat(tree).some(node => node.type === "button" && node.props?.["aria-pressed"] === true));
+  const links = flat(tree).filter(node => node.type === "a" && node.props?.href?.startsWith("#"));
+  assert.ok(links.length > 0, "keyboard hash navigation remains available");
+  assert.equal(h.watchers.length, 1);
+  assert.equal(h.watchers[0].stopped, false);
+  assert.equal(h.watchers[0].options.intervalMs, 700);
+  assert.equal(h.watchers[0].options.timeoutMs, 3_000);
+  const polled = await h.watchers[0].read(new AbortController().signal);
+  assert.equal(polled.page, 1);
+  assert.deepEqual(h.calls.access.at(-1).query, { page: 1, q: "", jobId: "" });
+
+  button(tree, "下一页").props.onClick();
+  tree = await h.settle();
+  assert.deepEqual(h.calls.read.at(-1).query, { page: 2, q: "", jobId: "" });
+  assert.deepEqual(h.calls.access.at(-1).query, { page: 2, q: "", jobId: "" });
+  assert.match(text(tree), /候选人26/);
+  assert.doesNotMatch(text(tree), /候选人1(?:\D|$)/);
+  assert.match(text(tree), /共 30 份投递 · 第 2 \/ 2 页 · 本页记录 26–30/);
+  assert.equal(button(tree, "上一页").props.disabled, false);
+  assert.equal(button(tree, "下一页").props.disabled, true);
+  assert.equal(h.watchers[0].stopped, true, "old page watcher is released");
+  assert.equal(h.watchers.at(-1).stopped, false);
+  assert.deepEqual(
+    await h.watchers.at(-1).read(new AbortController().signal),
+    { versions: { a26: 1, a27: 1, a28: 1, a29: 1, a30: 1 }, total: 30, page: 2, pageSize: 25 },
+  );
+  assert.deepEqual(h.calls.access.at(-1).query, { page: 2, q: "", jobId: "" });
+});
+
+test("global search and job filters use server params, reset to page one and keep jobs global", async t => {
+  const env = environment();
+  const baseRows = Array.from({ length: 30 }, (_, index) => makeEntry(index + 1));
+  const filtered = pageResult(
+    [makeEntry(99, { name: "李四", jobId: "job-2", jobTitle: "设计实习生" })],
+    { total: 40, page: 1 },
+  );
+  const searched = pageResult([makeEntry(77, { name: "王五" })], { total: 1, page: 1 });
+  let resolver = query => {
+    const start = (query.page - 1) * 25;
+    return pageResult(baseRows.slice(start, start + 25), { total: 30, page: query.page });
+  };
+  const h = createHarness({
+    read: async (_userId, query) => resolver(query),
+    access: async (_userId, query) => accessFor(resolver(query)),
+  });
+  t.after(() => { h.unmount(); env.restore(); });
+
+  let tree = await h.settle();
+  button(tree, "下一页").props.onClick();
+  tree = await h.settle();
+  assert.equal(h.calls.read.at(-1).query.page, 2);
+
+  resolver = query => ({ ...filtered, page: query.page });
+  input(tree).props.onChange({ target: { value: "张" } });
+  tree = await h.settle();
+  env.runTimers(300);
+  tree = await h.settle();
+  assert.deepEqual(h.calls.read.at(-1).query, { page: 1, q: "张", jobId: "" });
+  assert.match(text(tree), /李四/, "server results are displayed without client-side page filtering");
+  assert.match(text(tree), /共 40 份投递 · 第 1 \/ 2 页/);
+  await h.watchers.at(-1).read(new AbortController().signal);
+  assert.deepEqual(h.calls.access.at(-1).query, { page: 1, q: "张", jobId: "" });
+
+  select(tree).props.onChange({ target: { value: "job-2" } });
+  tree = await h.settle();
+  assert.deepEqual(h.calls.read.at(-1).query, { page: 1, q: "张", jobId: "job-2" });
+  assert.equal(select(tree).props.value, "job-2");
+  const labels = flat(select(tree)).filter(node => node.type === "option").map(node => text(node));
+  assert.deepEqual(labels, ["全部岗位", "研发工程师", "设计实习生"]);
+
+  resolver = query => {
+    const start = (query.page - 1) * 25;
+    return pageResult(baseRows.slice(start, start + 25), { total: 30, page: query.page });
+  };
+  button(tree, "清除筛选").props.onClick();
+  tree = await h.settle();
+  assert.deepEqual(h.calls.read.at(-1).query, { page: 1, q: "", jobId: "" });
+  assert.equal(input(tree).props.value, "");
+  assert.equal(select(tree).props.value, "");
+
+  resolver = () => searched;
+  input(tree).props.onChange({ target: { value: "王" } });
+  tree = await h.settle();
+  let prevented = false;
+  input(tree).props.onKeyDown({ key: "Enter", preventDefault() { prevented = true; } });
+  tree = await h.settle();
+  assert.equal(prevented, true);
+  assert.deepEqual(h.calls.read.at(-1).query, { page: 1, q: "王", jobId: "" });
+  assert.match(text(tree), /王五/);
+  assert.ok(!env.timerDelays().includes(300), "Enter applies search immediately without a pending debounce timer");
+});
+
+test("poll mismatch conceals immediately, refreshes the same page and preserves visibility", async t => {
+  const env = environment();
+  const rows = [makeEntry(1), makeEntry(2)];
+  const pageOne = pageResult(rows, { total: 30, page: 1 });
+  let readImpl = async () => pageOne;
+  let accessImpl = async () => accessFor(pageOne);
+  const h = createHarness({
+    read: (...args) => readImpl(...args),
+    access: (...args) => accessImpl(...args),
+  });
+  t.after(() => { h.unmount(); env.restore(); });
+
+  let tree = await h.settle();
+  assert.match(text(tree), /候选人1/);
+  assert.equal(h.watchers.length, 1);
+
+  const gate = deferred();
+  readImpl = () => gate.promise;
+  h.watchers[0].accept({
+    versions: { a1: 1 }, total: 30, page: 1, pageSize: 25,
+  });
+  tree = await h.settle();
+  assert.doesNotMatch(text(tree), /候选人1|候选人2/);
+  assert.match(text(tree), /正在核对权限和招聘名单/);
+  gate.resolve(pageOne);
+  tree = await h.settle();
+  assert.match(text(tree), /候选人1/);
+  assert.equal(h.watchers[0].stopped, true);
+  assert.equal(h.watchers.at(-1).stopped, false);
+
+  env.documentMock.visibilityState = "hidden";
+  env.dispatch("document", "visibilitychange");
+  tree = await h.settle();
+  assert.doesNotMatch(text(tree), /候选人1|候选人2/);
+  const readsWhileHidden = h.calls.read.length;
+  env.documentMock.visibilityState = "visible";
+  env.dispatch("document", "visibilitychange");
+  tree = await h.settle();
+  assert.match(text(tree), /候选人1/);
+  assert.equal(h.calls.read.length, readsWhileHidden + 1, "returning re-reads the current page only");
+  assert.deepEqual(h.calls.read.at(-1).query, { page: 1, q: "", jobId: "" });
+
+  const changedGate = deferred();
+  readImpl = () => changedGate.promise;
+  h.watchers.at(-1).accept({ versions: { a1: 2, a2: 1 }, total: 30, page: 1, pageSize: 25 });
+  tree = await h.settle();
+  assert.doesNotMatch(text(tree), /候选人1|候选人2/);
+  changedGate.resolve(pageOne);
+  tree = await h.settle();
+  assert.match(text(tree), /候选人1/);
+
+  h.watchers.at(-1).accept({ versions: { a1: 1, a2: 1 }, total: 30, page: 1, pageSize: 25 });
+  assert.match(text(await h.settle()), /候选人1/, "unchanged page is not concealed");
+
+  h.watchers.at(-1).unavailable();
+  tree = await h.settle();
+  assert.doesNotMatch(text(tree), /候选人1|候选人2/);
+  assert.match(errorMessage(tree), /当前授权已失效或无法确认/);
+});
+
+test("post-mutation refresh stays on the current page and filters; refresh errors clear data", async t => {
+  const env = environment();
+  const rows = Array.from({ length: 30 }, (_, index) => makeEntry(index + 1));
+  let resolver = query => {
+    const start = (query.page - 1) * 25;
+    return pageResult(rows.slice(start, start + 25), { total: 30, page: query.page });
+  };
+  const fresh = makeEntry(26, { version: 2, name: "候选人已更新", reviewed: true });
+  const application = {
+    id: fresh.applicationId, jobId: fresh.jobId, candidateId: fresh.candidateId,
+    status: "viewed", workflowVersion: 1, transferredToHr: true,
+  };
+  let updateImpl = async (_userId, _entry, _action, query) => ({
+    entry: fresh,
+    page: pageResult([fresh], { total: 30, page: query.page }),
+    application,
+  });
+  const RecruitmentRefreshError = class RecruitmentRefreshError extends Error {};
+  let updateError = null;
+  const h = createHarness({
+    read: async (_userId, query) => resolver(query),
+    access: async (_userId, query) => accessFor(resolver(query)),
+    update: (...args) => {
+      if (updateError) return Promise.reject(updateError);
+      return updateImpl(...args);
+    },
+    RecruitmentRefreshError,
+  });
+  t.after(() => { h.unmount(); env.restore(); });
+
+  let tree = await h.settle();
+  input(tree).props.onChange({ target: { value: "张" } });
+  tree = await h.settle();
+  input(tree).props.onKeyDown({ key: "Enter", preventDefault() {} });
+  tree = await h.settle();
+  button(tree, "下一页").props.onClick();
+  tree = await h.settle();
+  assert.deepEqual(h.calls.read.at(-1).query, { page: 2, q: "张", jobId: "" });
+  assert.deepEqual(h.calls.access.at(-1).query, { page: 2, q: "张", jobId: "" });
+
+  const beforeReads = h.calls.read.length;
+  const panels = panelsNode(tree, h.Panels);
+  assert.ok(panels);
+  panels.type(panels.props).props.onClick();
+  tree = await h.settle();
+  assert.equal(h.calls.update.length, 1);
+  assert.deepEqual(h.calls.update[0].query, { page: 2, q: "张", jobId: "" });
+  assert.equal(h.calls.read.length, beforeReads, "view refresh applies the page result without an unpaged roster pull");
+  assert.match(text(tree), /候选人已更新/);
+  assert.equal(panelsNode(tree, h.Panels).props.application?.id, fresh.applicationId);
+
+  updateError = new RecruitmentRefreshError("名单已变化，请重新读取。");
+  const refreshed = panelsNode(tree, h.Panels);
+  refreshed.type(refreshed.props).props.onClick();
+  tree = await h.settle();
+  assert.doesNotMatch(text(tree), /候选人已更新|候选人26/);
+  assert.match(errorMessage(tree), /名单已变化，请重新读取。/);
+});

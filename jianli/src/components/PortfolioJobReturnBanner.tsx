@@ -19,7 +19,7 @@ export default function PortfolioJobReturnBanner({ resumes }: { resumes: readonl
     <p className="leading-6 text-slate-700">正在为「{jobTitle}」准备材料：上传并解析完成后，可直接回到同一岗位生成报告。</p>
     {readyVersionId
       ? <div className="flex flex-wrap items-center gap-2">
-        <Link className="btn" href={jobReturnHref(returnJob, readyVersionId)}>回到「{jobTitle}」生成报告 →</Link>
+        <Link className="btn" href={jobReturnHref(returnJob, readyVersionId, query.getAll("projectVersionId"))}>回到「{jobTitle}」生成报告 →</Link>
         <span className="text-xs text-slate-600">将预选最新的已解析简历版本，回到岗位后请自行核对再生成。</span>
       </div>
       : <p role="status" className="text-slate-600">还没有解析完成的简历。上传后等这里出现回到岗位的按钮，再生成报告。</p>}

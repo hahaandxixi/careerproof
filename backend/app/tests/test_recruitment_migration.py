@@ -16,6 +16,7 @@ PREVIOUS = "0025_task_and_usage_indexes"
 RETIRED = "0026_owner_recovery"
 RECRUITMENT = "0026_recruitment"
 INVITATIONS = "0027_hr_invitations"
+FUNNEL = "0028_matching_funnel"
 
 
 def migration_config() -> Config:
@@ -47,9 +48,9 @@ def test_legacy_applications_get_no_implicit_hr_access():
 
 def test_legacy_marker_and_recruitment_are_on_one_path_from_base():
     scripts = ScriptDirectory.from_config(migration_config())
-    assert scripts.get_heads() == [INVITATIONS]
+    assert scripts.get_heads() == [FUNNEL]
     revisions = [script.revision for script in scripts.walk_revisions()]
-    assert revisions[:4] == [INVITATIONS, RECRUITMENT, RETIRED, PREVIOUS]
+    assert revisions[:5] == [FUNNEL, INVITATIONS, RECRUITMENT, RETIRED, PREVIOUS]
     assert revisions[-1] == "0001_initial"
     assert all(not (r.is_branch_point or r.is_merge_point) for r in scripts.walk_revisions())
 
@@ -140,7 +141,8 @@ def test_upgrade_from_legacy_or_new_installation_preserves_records(database, sta
     assert current() == start
     before = legacy_records(conn)
     command.upgrade(config, "head")
-    assert current() == INVITATIONS
+    assert current() == FUNNEL
+    assert conn.exec_driver_sql("SELECT count(*) FROM matching_funnel_journeys").scalar() == 0
     assert conn.exec_driver_sql("SELECT count(*) FROM hr_invitations").scalar() == 0
     assert legacy_records(conn) == before
     assert conn.exec_driver_sql(
@@ -163,6 +165,7 @@ def test_upgrade_from_legacy_or_new_installation_preserves_records(database, sta
     command.upgrade(config, "head")
     command.downgrade(config, PREVIOUS)
     assert current() == PREVIOUS
+    assert not sa.inspect(conn).has_table("matching_funnel_journeys")
     assert not sa.inspect(conn).has_table("hr_invitations")
     assert not sa.inspect(conn).has_table("hiring_rounds")
     assert all(
@@ -170,7 +173,7 @@ def test_upgrade_from_legacy_or_new_installation_preserves_records(database, sta
     )
     assert legacy_records(conn) == before
     command.upgrade(config, "head")
-    assert current() == INVITATIONS
+    assert current() == FUNNEL
     assert legacy_records(conn) == before
 
 
@@ -209,7 +212,7 @@ def test_upgrading_recruitment_to_invitations_preserves_grants_and_blocks_lossy_
     query = "SELECT * FROM applications ORDER BY id"
     applications = database.exec_driver_sql(query).all()
     command.upgrade(config, "head")
-    assert MigrationContext.configure(database).get_current_revision() == INVITATIONS
+    assert MigrationContext.configure(database).get_current_revision() == FUNNEL
     assert database.exec_driver_sql(query).all() == applications
     database.exec_driver_sql(
         "INSERT INTO hr_invitations "
@@ -217,6 +220,8 @@ def test_upgrading_recruitment_to_invitations_preserves_grants_and_blocks_lossy_
         "VALUES ('i','2026-11-05','2026-11-05','company','owner','reviewer','pending','2026-11-07')"
     )
     invitations = database.exec_driver_sql("SELECT * FROM hr_invitations").all()
+    command.downgrade(config, INVITATIONS)
+    assert database.exec_driver_sql("SELECT * FROM hr_invitations").all() == invitations
     with pytest.raises(RuntimeError, match="Preserve invitation history"):
         command.downgrade(config, PREVIOUS)
     assert MigrationContext.configure(database).get_current_revision() == INVITATIONS

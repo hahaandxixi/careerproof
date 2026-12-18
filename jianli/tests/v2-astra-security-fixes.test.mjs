@@ -259,6 +259,16 @@ function mountPicker(t, standalone) {
   };
 }
 
+test("uploadable non-text materials do not prompt the applicant to replace a valid file", async (t) => {
+  const select = mountPicker(t, false);
+  for (const [name, type] of [["作品.zip", "application/zip"], ["简历.pdf", "application/pdf"], ["作品.docx", ""]]) {
+    const html = await select(new File(["data"], name, { type }));
+    assert.match(html, /浏览器仅扫描 TXT 内容/);
+    assert.match(html, /自行检查/);
+    assert.doesNotMatch(html, /未发现风险|请选择 UTF|Trojan Source/);
+  }
+});
+
 for (const standalone of [true, false]) {
   test(`${standalone ? "standalone picker" : "selected material"} checks the declared MIME of a .txt file`, async (t) => {
     const select = mountPicker(t, standalone);

@@ -9,16 +9,28 @@ import type { JobSummary, NotificationItem } from "@/lib/api/domain";
 import { useAuth } from "./AuthProvider";
 import IdentityName from "./IdentityName";
 
+type Membership = { role: string };
 type SavedWork = {
-  notifications: NotificationItem[]; jobs: JobSummary[];
+  notifications: NotificationItem[]; jobs: JobSummary[]; memberships: Membership[];
 };
-const EMPTY: SavedWork = { notifications: [], jobs: [] };
+const EMPTY: SavedWork = { notifications: [], jobs: [], memberships: [] };
+
+function hasMembership(memberships: readonly Membership[] | undefined, role: string) {
+  return Array.isArray(memberships) && memberships.some(member => member?.role === role);
+}
 
 export default function HomeWorkspace({ children }: { children: React.ReactNode }) {
   const { user, status, reload } = useAuth();
   if (status === "loading") return <p role="status" className="panel text-slate-600">正在读取你的工作区…</p>;
   if (status === "error") return <div className="space-y-4"><div role="alert" className="surface-muted">暂时无法确认登录状态。<button className="btn-secondary btn-compact ml-2" onClick={() => void reload()}>重试连接</button></div>{children}</div>;
-  if (user?.role === "admin") return <section className="panel space-y-4"><h1 className="page-title">管理员工作区</h1><p className="text-sm text-slate-600">按当前账号权限查看岗位与报告。</p><div className="flex flex-wrap gap-3"><Link className="btn" href="/jobs">查看岗位</Link><Link className="btn-secondary" href="/reports">查看报告</Link></div></section>;
+  if (user?.role === "admin") return <section className="panel space-y-4">
+    <h1 className="page-title">管理员工作区</h1>
+    <div className="flex flex-wrap gap-3">
+      <Link className="btn" href="/admin/matching">求职转化</Link>
+      <Link className="btn-secondary" href="/jobs">查看岗位</Link>
+      <Link className="btn-secondary" href="/reports">查看报告</Link>
+    </div>
+  </section>;
   if (user?.role === "student") return <StudentHomeRedirect />;
   return user ? <SavedWorkspace key={user.id} user={user} /> : <>{children}</>;
 }
@@ -30,6 +42,7 @@ function StudentHomeRedirect() {
 }
 
 function SavedWorkspace({ user }: { user: CurrentUser }) {
+  const router = useRouter?.();
   const [work, setWork] = useState<SavedWork>(EMPTY);
   const [errors, setErrors] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
@@ -37,28 +50,55 @@ function SavedWorkspace({ user }: { user: CurrentUser }) {
   useEffect(() => {
     let active = true;
     setLoading(true); setErrors([]);
-    const requests: { key: keyof SavedWork; label: string; run: () => Promise<SavedWork[keyof SavedWork]> }[] = [
-      { key: "jobs", label: "我的岗位", run: async () => (await api.listJobs({ page: 1, pageSize: 3 }, true)).items },
-      { key: "notifications", label: "未读通知", run: async () => (await api.notifications(1, true, 3)).items },
-    ];
-    void Promise.allSettled(requests.map(request => request.run())).then(results => {
+    void (async () => {
+      const failures: string[] = [];
+      let memberships: Membership[] = [];
+      if (typeof api.listEnterprises === "function") {
+        try {
+          const list = await api.listEnterprises();
+          memberships = Array.isArray(list) ? list : [];
+        } catch (reason) {
+          failures.push(`企业成员身份读取失败：${errorMessage(reason)}`);
+        }
+      }
       if (!active) return;
-      const next = { ...EMPTY }; const failures: string[] = [];
+      // HR membership is re-verified on every load, never inferred from the
+      // account role alone. Unverified or failed reads keep the regular desk.
+      if (hasMembership(memberships, "hr")) {
+        setWork({ ...EMPTY, memberships });
+        setErrors(failures);
+        setLoading(false);
+        router?.replace("/recruitment");
+        return;
+      }
+      const requests: { key: keyof SavedWork; label: string; run: () => Promise<SavedWork[keyof SavedWork]> }[] = [
+        { key: "jobs", label: "我的岗位", run: async () => (await api.listJobs({ page: 1, pageSize: 3 }, true)).items },
+        { key: "notifications", label: "未读通知", run: async () => (await api.notifications(1, true, 3)).items },
+      ];
+      const results = await Promise.allSettled(requests.map(request => request.run()));
+      if (!active) return;
+      const next: SavedWork = { ...EMPTY, memberships };
       results.forEach((result, index) => {
         const { key, label } = requests[index];
         if (result.status === "fulfilled") Object.assign(next, { [key]: result.value });
         else failures.push(`${label}读取失败：${errorMessage(result.reason)}`);
       });
       setWork(next); setErrors(failures); setLoading(false);
-    });
+    })();
     return () => { active = false; };
-  }, [reload]);
+  }, [reload, router, user.id]);
+  const memberships = Array.isArray(work.memberships) ? work.memberships : [];
+  const isOwner = hasMembership(memberships, "owner");
+  if (hasMembership(memberships, "hr")) {
+    return <p role="status" className="panel text-sm text-slate-600">正在打开招聘工作台… <Link href="/recruitment">进入招聘工作台</Link></p>;
+  }
   const continueWork = <section className="workspace-sheet home-continue">
     <div className="workspace-toolbar workspace-row items-center">
       <div className="min-w-0"><h2 className="section-title">岗位管理</h2></div>
       <div className="flex flex-wrap items-center gap-2">
         <Link className="btn max-w-full text-left" href="/jobs/mine">查看岗位与授权投递 →</Link>
         <Link className="btn-secondary" href="/jobs/new">发布岗位</Link>
+        {isOwner && <Link className="btn-secondary" href="/hr-team">HR 成员与邀请</Link>}
       </div>
     </div>
   </section>;

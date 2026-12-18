@@ -96,10 +96,10 @@ function Support({ job }: { job: JobRecommendation }) {
   const unsupported = core.filter(row => row.ruleVerdict === "unsupported").length;
   const pending = core.filter(row => row.ruleVerdict === "not_evaluated").length;
   const detail = [
-    missing.length ? `${skills.length && missing.every(row => row.skill) ? skills.join("、") : missing.length + " 项"} 材料待补充` : "",
-    claimed ? `${claimed} 项仅简历声明` : "",
-    unsupported ? `${unsupported} 项规则暂未支持` : "",
-    pending ? `${pending} 项尚未评估` : "",
+    missing.length ? `${skills.length && missing.every(row => row.skill) ? skills.join("、") : missing.length + " 项"} 还需说明` : "",
+    claimed ? `${claimed} 项简历写过，缺项目佐证` : "",
+    unsupported ? `${unsupported} 项暂未自动识别` : "",
+    pending ? `${pending} 项尚未核对` : "",
   ].filter(Boolean).join(" · ");
   return <div>
     <div className={styles.countLine}>

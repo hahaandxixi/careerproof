@@ -44,7 +44,7 @@ from app.schemas.analysis import (
     RecommendationRequirement,
     ReportMaterial,
 )
-from app.services.analysis import _daily_ai_budget, record_interrupted_usage
+from app.services.budget.usage import _daily_ai_budget, record_interrupted_usage
 from app.services.recommendations import recommend_jobs
 from app.services.task_lifecycle import (
     claim_task,
@@ -852,6 +852,7 @@ async def create_career_plan(
                                 usage=provider.combined_usage(),
                                 snapshot={"version": PLAN_VERSION},
                                 current_step="职业规划请求已取消",
+                                session_factory=async_session_factory,
                             )
                     if provider.json_repair_count:
                         failure(

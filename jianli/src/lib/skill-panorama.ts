@@ -10,7 +10,7 @@ export const PANORAMA_STATUSES = ["supported", "claimed_only", "gap", "unsupport
 export type PanoramaStatus = typeof PANORAMA_STATUSES[number];
 export const PANORAMA_STATUS_LABELS: Record<PanoramaStatus, string> = {
   supported: VERDICT_LABELS.supported, claimed_only: VERDICT_LABELS.claimed_only,
-  gap: VERDICT_LABELS.gap, unsupported: VERDICT_LABELS.unsupported, unknown: "状态未知 / 未评估",
+  gap: VERDICT_LABELS.gap, unsupported: VERDICT_LABELS.unsupported, unknown: "暂无判断",
 };
 export type StatusCounts = Record<PanoramaStatus, number>;
 export const PANORAMA_FILTERS = ["all", "supported", "claimed_only", "gap"] as const;

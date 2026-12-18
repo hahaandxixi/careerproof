@@ -173,9 +173,9 @@ export function evidenceDistribution(shares: readonly EvidenceShare[], reportedT
 
 export function workbenchEvidenceDistribution(counts: VerdictCounts) {
   return evidenceDistribution([
-    { tone: "supported", label: "有证据支持", count: counts.supported },
-    { tone: "partial", label: "待补充", count: reportGapCount(counts) },
-    { tone: "uncovered", label: "未覆盖", count: counts.unsupported },
+    { tone: "supported", label: "材料里有依据", count: counts.supported },
+    { tone: "partial", label: "还需补充", count: reportGapCount(counts) },
+    { tone: "uncovered", label: "暂未自动识别", count: counts.unsupported },
   ], counts.total);
 }
 
@@ -194,7 +194,7 @@ export function recommendationCoverage(job: JobRecommendation) {
   const requirements = job.requirements ?? [];
   if (!requirements.length) {
     const summary = job.partialCount == null
-      ? `${job.supportedCount}/${job.requirementCount} 项有相关证据（未区分完整与部分支持）`
+      ? `${job.supportedCount}/${job.requirementCount} 项材料里有依据（未区分完整与部分支持）`
       : `已覆盖 ${job.supportedCount}/${job.requirementCount} 项要求`;
     return [summary, job.partialCount ? `${job.partialCount} 项部分支持` : "", displayFixtureText(job.gaps[0])]
       .filter(Boolean).join(" · ");
@@ -205,10 +205,12 @@ export function recommendationCoverage(job: JobRecommendation) {
   const supported = core.filter(requirement => requirement.ruleVerdict === "supported");
   const partial = core.filter(requirement => requirement.ruleVerdict === "partial");
   const missing = core.find(requirement => ["gap", "claimed_only"].includes(requirement.ruleVerdict));
-  const uncovered = core.some(requirement => requirement.ruleVerdict === "unsupported" || requirement.ruleVerdict === "not_evaluated");
+  const unsupported = core.some(requirement => requirement.ruleVerdict === "unsupported");
+  const pending = core.some(requirement => requirement.ruleVerdict === "not_evaluated");
+  const unchecked = [unsupported && "暂未自动识别", pending && "尚未核对"].filter(Boolean);
   const hint = missing
-    ? (missing.text ? `待补证据「${displayFixtureText(missing.text)}」` : "有要求待补证据")
-    : uncovered ? "有要求待人工核对" : "";
+    ? (missing.text ? `还需说明「${displayFixtureText(missing.text)}」` : "有要求还需说明")
+    : unchecked.length ? `有要求${unchecked.join("或")}` : "";
   return [`已覆盖 ${supported.length}/${core.length} 项核心要求`, partial.length ? `${partial.length} 项部分支持` : "", hint]
     .filter(Boolean).join(" · ");
 }

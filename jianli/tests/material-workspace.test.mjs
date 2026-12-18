@@ -6,6 +6,7 @@ import { createRequire } from "node:module";
 import * as upload from "../src/lib/portfolio-upload.ts";
 import * as contract from "../src/lib/material-upload.ts";
 import * as jobReturn from "../src/lib/job-return.js";
+import * as matchingFunnel from "../src/lib/matching-funnel.ts";
 
 const require = createRequire(import.meta.url);
 const { transform } = require("sucrase");
@@ -37,6 +38,7 @@ function workspace(file, kind, state = {}) {
     "next/link": { __esModule: true, default: props => runtime.jsx("a", props) },
     "next/navigation": { useSearchParams: () => new URLSearchParams() },
     "@/lib/job-return": jobReturn, "@/lib/job-return.js": jobReturn,
+    "@/lib/matching-funnel": matchingFunnel,
     "@/components/PortfolioJobReturnBanner": { __esModule: true, default: () => null },
     "@/components/GrowthUploadReturn": { __esModule: true, default: () => null },
     "@/components/ReportUploadReturn": { __esModule: true, default: () => null },
@@ -178,7 +180,7 @@ test("completed material promotes job comparison while empty and pending work re
   const version = status => ({id:"v",versionNumber:1,originalFilename:"service.zip",createdAt:"2026-11-05T00:00:00Z",status});
   for (const status of ["completed", "pending"]) {
     const value = workspace(null, null, {11:[{id:"p",name:"报名服务",versions:[version(status)]}],12:true,17:false,18:null});
-    const actions = nodes(value.tree).filter(node => node.props?.href === "/jobs").filter(node => node.props.children === "选择岗位进行对照");
+    const actions = nodes(value.tree).filter(node => node.props?.href === "/jobs").filter(node => node.props.children === "浏览岗位");
     assert.equal(actions.length, status === "completed" ? 1 : 0);
     if(actions.length) assert.equal(actions[0].props.href,"/jobs");
     const add=value.collect(value.tree,"button").find(node=>node.props.children==="添加材料");
@@ -186,5 +188,5 @@ test("completed material promotes job comparison while empty and pending work re
     assert.equal(value.calls.length,0);
   }
   const empty=workspace(null,null,{12:true,17:false,18:null});
-  assert.equal(nodes(empty.tree).filter(node => node.props?.href === "/jobs").filter(node=>node.props.children==="选择岗位进行对照").length,0);
+  assert.equal(nodes(empty.tree).filter(node => node.props?.href === "/jobs").filter(node=>node.props.children==="浏览岗位").length,0);
 });

@@ -22,10 +22,26 @@ from app.services.matching_materials import analyze_recommendation_materials, re
 from app.services.task_runner import run_isolated
 from app.tools.code_analyzer import canonical_skill
 from app.tools.evidence_levels import CANDIDATE_TYPES
-from app.tools.matcher import RequirementInput
+from app.tools.matcher import MatchItemResult, RequirementInput
 
 MAX_RECOMMENDATION_JOBS = 100
 logger = logging.getLogger(__name__)
+
+
+def material_rank(score: float, backed: list[MatchItemResult]) -> tuple[float, int, int]:
+    """Break numerical ties by distinct skills with actual project evidence."""
+    # Mathematically equal weighted averages can differ at the last binary
+    # digit. Only normalize the sort key; never round or rewrite a report.
+    skills = set()
+    complete = set()
+    for item in backed:
+        skill = (canonical_skill(item.skill) or item.skill.strip()).casefold()
+        if not skill:
+            continue
+        skills.add(skill)
+        if item.verdict == "supported":
+            complete.add(skill)
+    return round(score, 10), len(complete), len(skills)
 
 
 async def recommend_jobs(
@@ -117,7 +133,7 @@ async def recommend_jobs(
     for requirement in requirements:
         by_job[requirement.job_id].append(requirement)
 
-    ranked: list[tuple[float, JobRecommendationView]] = []
+    ranked: list[tuple[tuple[float, int, int], JobRecommendationView]] = []
     for job in jobs:
         job_requirements = by_job.get(job.id, [])
         items = [analyzed[item.id] for item in job_requirements if item.id in analyzed]
@@ -150,7 +166,7 @@ async def recommend_jobs(
         gaps = list(
             dict.fromkeys(
                 (
-                    f"{item.requirement_title}：当前仅见简历声明，缺少可定位项目证据"
+                    f"{item.requirement_title.rstrip('。；：: ')}（简历中提到，还缺作品示例）"
                     if item.verdict == "claimed_only" else item.requirement_title
                 )
                 for item in sorted(assessed, key=lambda row: row.verdict == "partial")
@@ -192,7 +208,7 @@ async def recommend_jobs(
             )
         ranked.append(
             (
-                ranking_score,
+                material_rank(ranking_score, backed),
                 JobRecommendationView(
                     job_id=job.id,
                     job_title=job.title,
@@ -234,7 +250,6 @@ async def recommend_jobs(
         key=lambda entry: (
             priority_order[entry[1].priority],
             entry[0],
-            entry[1].supported_count,
             entry[1].claimed_count,
             entry[1].job_title,
         ),

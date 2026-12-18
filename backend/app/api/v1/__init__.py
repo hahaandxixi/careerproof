@@ -10,10 +10,12 @@ from app.api.v1 import (
     health,
     interview,
     jobs,
+    matching_funnel,
     mcp_tools,
     notifications,
     portfolio,
     project_exploration,
+    report_explanation,
     users,
     visual,
 )
@@ -28,6 +30,8 @@ router.include_router(jobs.router, prefix="/jobs", tags=["jobs"])
 router.include_router(portfolio.router, tags=["portfolio"])
 router.include_router(project_exploration.router, tags=["analysis"])
 router.include_router(analysis.router, tags=["analysis"])
+router.include_router(report_explanation.router, tags=["analysis"])
+router.include_router(matching_funnel.router, tags=["matching-funnel"])
 router.include_router(interview.router, tags=["interview"])
 router.include_router(applications.router, tags=["applications"])
 router.include_router(evidence_growth.router, tags=["evidence-growth"])

@@ -135,7 +135,7 @@ export default function MaterialFileDropzone({
         {file && (
           <>
             <p>
-              {materialFileSize(file.size)} · {materialFileType(file)}
+              {materialFileSize(file.size)} · <span title={materialFileType(file)}>{file.name.split(".").pop()?.toUpperCase()}</span>
             </p>
             {/\.(pdf|png|jpe?g|webp|bmp)$/i.test(file.name) && (
               <p>图片及扫描件的文字识别结果需对照原图核对。</p>

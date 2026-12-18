@@ -284,8 +284,8 @@ test("report cards render a compact verdict distribution only when counts exist"
   const html = renderToStaticMarkup(React.createElement(ReportHistoryCard, {
     report: { ...report, verdictCounts: { supported: 3, partial: 2, claimedOnly: 1, gap: 0, unsupported: 0, total: 6 } },
   }));
-  assert.match(html, /role="img" aria-label="证据分布：有证据支持 3，待补充 2，仅声明 1，共 6 项"/);
-  assert.match(html, /有证据支持 <strong>3<\/strong>/);
+  assert.match(html, /role="img" aria-label="证据分布：材料里有依据 3，待补充 2，简历写过，缺项目佐证 1，共 6 项"/);
+  assert.match(html, /材料里有依据 <strong>3<\/strong>/);
   assert.match(html, /待补充 <strong>2<\/strong>/);
   assert.match(html, /data-tone="supported"/);
   assert.match(html, /data-tone="partial"/);

@@ -52,7 +52,7 @@ export default function ReportUploadReturn({ uploaded, uploads = [], onMaterials
     : uploadedVersion.status === "completed"
       ? {
         ready: true,
-        message: "本次上传已处理完成。",
+        message: "新版材料已解析。回到原岗位后，请核对材料再生成报告。",
         projectVersionIds: uploaded.kind === "project"
           ? uploads.filter(value => value.kind === "project" && value.resourceId === uploadedVersion.resourceId).map(value => value.versionId)
           : undefined,
@@ -61,7 +61,7 @@ export default function ReportUploadReturn({ uploaded, uploads = [], onMaterials
         ready: false,
         message: uploadedVersion.status === "failed" || uploadedVersion.status === "cancelled"
           ? "本次上传处理失败或已取消，暂不能重新分析。请先修正或重新上传。"
-          : "本次上传仍在处理中；处理完成后再回来确认版本。",
+          : "正在解析新版材料，完成后可回到原岗位核对。",
       };
   const reanalysisHref = uploaded && report && currentUploadState?.ready
     ? reportReanalysisHref(report, uploaded, currentUploadState.projectVersionIds
@@ -70,12 +70,12 @@ export default function ReportUploadReturn({ uploaded, uploads = [], onMaterials
     : null;
   // The existing growth-task return path keeps its original fixed-baseline contract.
   if (!context || growthTask) return null;
-  return <section className="material-followup space-y-3 text-sm" aria-label="补证材料上传与报告接续">
-    <h2 className="font-semibold text-slate-950">补证来自这份报告</h2>
-    {!current ? <p role="status">正在核对原报告的补证上下文…</p> : current.error ? <div role="alert"><p>原报告暂不可读取：{current.error}</p><button type="button" className="btn-secondary mt-2" onClick={() => setRevision(value => value + 1)}>重试读取原报告</button></div> : !item ? <p role="alert">原报告中未找到对应要求。请从报告重新进入；不会根据链接关联材料。</p> : <>
+  return <section className="material-followup space-y-3 text-sm" aria-label="补充项目证明">
+    <h2 className="font-semibold text-slate-950">要补充的岗位要求</h2>
+    {!current ? <p role="status">正在核对原报告…</p> : current.error ? <div role="alert"><p>原报告暂不可读取：{current.error}</p><button type="button" className="btn-secondary mt-2" onClick={() => setRevision(value => value + 1)}>重试读取原报告</button></div> : !item ? <p role="alert">原报告中未找到对应要求。请从报告重新进入，不会自动关联材料。</p> : <>
       <p className="break-words font-medium text-slate-900">{item.requirementTitle}</p>
       <p className="break-words text-slate-600">{displayJobTitle(report!.jobTitle, report!.jobId)}</p>
-      <p className="leading-6 text-slate-600">上传新版后，原报告仍引用当时的版本。</p>
+      <p className="leading-6 text-slate-600">原报告和已投递的材料保持不变。</p>
       {uploaded && <p role="status" className={`leading-6 ${currentUploadState?.ready ? "text-brand-ink" : "text-amber-900"}`}>{currentUploadState?.message || "正在核对本次上传状态…"}</p>}
       <div className="flex flex-wrap items-center gap-3">
         <Link className="action-link" href={`/reports/${reportId}#requirement-${requirementId}`}>返回原报告这项要求</Link>
@@ -83,7 +83,6 @@ export default function ReportUploadReturn({ uploaded, uploads = [], onMaterials
           ? <Link className="btn inline-flex min-h-11 items-center" href={reanalysisHref}>使用新版材料重新分析 →</Link>
           : <Link className="action-link" href={reportJobHref(report!, requirementId)}>到原岗位手动选择版本</Link>}
       </div>
-      <p className="text-xs leading-6 text-slate-600">{reanalysisHref ? "将预选本次上传版本，请在原岗位核对后主动分析。" : "在原岗位选择要使用的版本。"}原报告保留为对比基准。</p>
     </>}
   </section>;
 }

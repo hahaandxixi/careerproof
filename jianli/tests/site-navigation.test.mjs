@@ -19,9 +19,11 @@ function current(href) {
 
 test("求职者端五组入口使用现有工作台筛选和已完成练习，子页只匹配一项", () => {
   assert.deepEqual(siteNavigation("student").groups.map(group => group.title ?? group.links[0].label),
-    ["工作台", "岗位中心", "能力中心", "面试中心", "我的资产"]);
-  assert.deepEqual(hrefs("student"), ["/applications", "/jobs", "/recommendations", "/skills", "/reports", "/growth",
-    "/interview", "/interview?practiceStatus=completed", "/portfolio", "/applications?tab=tracking"]);
+    ["工作台", "我的材料", "岗位中心", "能力中心", "面试中心"]);
+  assert.deepEqual(hrefs("student"), ["/applications", "/portfolio", "/jobs", "/recommendations", "/applications?tab=tracking",
+    "/skills", "/reports", "/growth", "/interview", "/interview?practiceStatus=completed"]);
+  assert.equal(siteNavigation("student").groups[1].title, undefined);
+  assert.equal(current("/portfolio?match=1"), "/portfolio");
   for (const [url, active] of [
     ["/applications#workbench-reports", "/applications"], ["/applications?messages=1", "/applications"],
     ["/applications#application-abc01234-dead-beef-dada-abc01234abcd", "/applications?tab=tracking"],
@@ -39,7 +41,11 @@ test("岗位管理保留授权投递回程，只有企业 HR 会员具有六个�
   for (const scope of [undefined, enterpriseAccess([]), enterpriseAccess([{ role: "owner" }]), enterpriseAccess([{ role: "reviewer" }])]) {
     assert.deepEqual(hrefs("enterprise", scope), ["/", "/jobs/mine", "/jobs/new", "/jobs", "/notifications"]);
   }
-  assert.deepEqual(hrefs("admin", hr), ["/", "/jobs/mine", "/jobs/new", "/jobs", "/reports"]);
+  assert.deepEqual(hrefs("admin", hr), ["/", "/jobs/mine", "/jobs/new", "/jobs", "/reports", "/admin/matching"]);
+  const adminNavigation = siteNavigation("admin");
+  assert.deepEqual(adminNavigation.groups.map(group => group.title ?? group.links[0].label),
+    ["工作台", "岗位管理", "报告管理"]);
+  assert.equal(adminNavigation.groups.flatMap(group => group.links).find(link => link.href === "/admin/matching")?.label, "求职转化");
   assert.deepEqual(hrefs("student", hr), hrefs("student"));
   for (const url of ["/jobs/manage", "/jobs/id/edit", "/jobs/id/applications", "/jobs/id?manage="]) {
     assert.equal(current(url), "/jobs/mine");

@@ -14,9 +14,9 @@ function jobLabel(job: JobRecommendation) {
 // Legacy supportedCount may combine full and partial support.
 export function supportSummary(job: JobRecommendation) {
   const core = job.requirements?.slice(0, 5);
-  if (!core?.length) return job.assessedCount ? `已评估 ${job.assessedCount}/${job.requirementCount} 项要求` : "尚未评估";
+  if (!core?.length) return job.assessedCount ? `已核对 ${job.assessedCount}/${job.requirementCount} 项要求` : "尚未核对";
   const supported = core.filter(item => item.ruleVerdict === "supported").length;
-  return `${supported}/${core.length} 项${job.requirementCount > core.length ? "核心要求" : ""}有证据支持`;
+  return `项目里有依据 ${supported}/${core.length} 项${job.requirementCount > core.length ? "核心要求" : ""}`;
 }
 
 type Requirement = NonNullable<JobRecommendation["requirements"]>[number];
@@ -51,7 +51,7 @@ export function RecommendationComparison({ jobs, citations, heading }: {
   const needsMaterial = (item: Requirement) => ["partial", "gap"].includes(item.ruleVerdict);
   const incomplete = rows.filter(row => [...row.requirements.values()].some(items => items.some(needsMaterial)));
   const shared = rows.filter(common);
-  const visible = filter === "共有技能" ? shared : filter === "待补充" ? incomplete : rows;
+  const visible = filter === "共有技能" ? shared : filter === "还需说明" ? incomplete : rows;
   return <>
     <header className={styles.heading}>
       <div>
@@ -59,7 +59,7 @@ export function RecommendationComparison({ jobs, citations, heading }: {
         <p className={styles.meta}>{jobs.length} 个同名岗位 · {shared.length} 项共有技能</p>
       </div>
       <div className={styles.filters} role="group" aria-label="筛选要求">
-        {[["全部", rows.length], ["共有技能", shared.length], ["待补充", incomplete.length]].map(([label, count]) =>
+        {[["全部", rows.length], ["共有技能", shared.length], ["还需说明", incomplete.length]].map(([label, count]) =>
           <button type="button" key={label} aria-pressed={label === filter} onClick={() => setFilter(String(label))}>{label} {count}</button>)}
       </div>
     </header>
@@ -77,7 +77,7 @@ export function RecommendationComparison({ jobs, citations, heading }: {
             <th scope="row">{row.label}</th>
             {jobs.map(job => {
               const items = row.requirements.get(job.jobId);
-              const shown = filter === "待补充" ? items?.filter(needsMaterial) : items;
+              const shown = filter === "还需说明" ? items?.filter(needsMaterial) : items;
               return <td key={job.jobId}>{shown?.length ? shown.map((item, index) =>
                 <div key={index} className={styles.judgment}>
                   <Verdict item={item} /><p>{item.text}</p>
@@ -88,7 +88,7 @@ export function RecommendationComparison({ jobs, citations, heading }: {
       </table>
       {!visible.length && <p className={styles.feedback} role="status">本次推荐中没有符合筛选条件的要求。</p>}
     </div>
-    <p className={styles.meta}>{filter === "待补充" && "「—」表示已筛去其他判断。"}「明细未列」表示本次推荐里没有这项记录。</p>
+    <p className={styles.meta}>{filter === "还需说明" && "「—」表示已筛去其他判断。"}「明细未列」表示本次推荐里没有这项记录。</p>
   </>;
 }
 

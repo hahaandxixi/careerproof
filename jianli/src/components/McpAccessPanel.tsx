@@ -240,7 +240,7 @@ export default function McpAccessPanel({ reportId }: { reportId: string }) {
 
   return <details className="mcp-protocol-console" data-mcp-state={consoleState}>
     <summary className="mcp-console-summary">
-      <span className="mcp-console-summary-title">外部工具只读访问（可选）</span>
+      <span className="mcp-console-summary-title">外部工具只读连接（MCP）</span>
       <span className="mcp-console-telemetry">
         <span className="mcp-status-pill" data-mcp-pill={consoleState}>
           {consoleState === "active"

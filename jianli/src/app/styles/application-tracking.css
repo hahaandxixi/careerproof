@@ -62,6 +62,7 @@
 
 .application-workspace.student-job-workspace .application-record-detail .application-record {
   gap: 16px;
+  background: transparent;
 }
 
 .application-workspace.student-job-workspace .application-record-list {
@@ -90,7 +91,7 @@
 .application-workspace.student-job-workspace .application-record-summary.is-selected:hover {
   background: var(--bg-paper);
   border: 0;
-  box-shadow: none;
+  box-shadow: inset 3px 0 0 var(--ink-nav);
 }
 
 .application-workspace.student-job-workspace .application-record-summary:focus-visible {

@@ -18,7 +18,7 @@ def packet_path() -> Path:
     # Current-source offline regression input is separate from immutable live preflights.
     return (
         Path(__file__).parent
-        / "fixtures/current-20261216-boundaries/agent-offline-input.json"
+        / "fixtures/current-20261219-csv/agent-offline-input.json"
     )
 
 
@@ -127,7 +127,17 @@ def test_verified_plan_packet_only_refreshes_reviewed_sources():
     assert verified == previous
 
 
+def _boundaries_packet():
+    path = packet_path().parents[1] / "current-20261216-boundaries" / packet_path().name
+    raw = path.read_bytes().replace(b"\r\n", b"\n")
+    assert hashlib.sha256(raw).hexdigest() == (
+        "84d2808413b021320c05bf836b7c33d813ebb3ff3079f3b4333f47d82e3c23e8"
+    )
+    return json.loads(raw)
+
+
 def test_boundary_plans_refresh_only_prompt_and_affected_sources():
+    boundary = _boundaries_packet()
     prior = _verified_plans_packet()
     with pytest.raises(smoke.SmokeStopped, match="source changed"):
         smoke.check_agent_packet(prior)
@@ -142,13 +152,74 @@ def test_boundary_plans_refresh_only_prompt_and_affected_sources():
         "backend/app/tools/python_conditions.py",
         "backend/app/tools/python_numeric.py",
     ):
-        digest = hashlib.sha256((smoke.ROOT / source).read_bytes()).hexdigest()
+        digest = boundary["sourceHashes"][source]
         assert prior["sourceHashes"][source] != digest
         prior["sourceHashes"][source] = digest
     new_source = "backend/app/agents/plan_consistency.py"
     assert new_source not in prior["sourceHashes"]
-    source_bytes = (smoke.ROOT / new_source).read_bytes()
-    prior["sourceHashes"][new_source] = hashlib.sha256(source_bytes).hexdigest()
+    prior["sourceHashes"][new_source] = boundary["sourceHashes"][new_source]
+    assert boundary == prior
+
+
+def test_matching_packet_updates_only_reviewed_dependencies_and_prompt():
+    prior = _boundaries_packet()
+    with pytest.raises(smoke.SmokeStopped, match="source changed"):
+        smoke.check_agent_packet(prior)
+    prior["version"] = "agent-offline-regression-20261219-matching-v1"
+    prior["promptVersion"] = "evidence-trust-v34-plan-examples"
+    for source in (
+        "backend/app/agents/contracts.py",
+        "backend/app/agents/provider.py",
+        "backend/app/agents/evidence_workflow.py",
+        "backend/app/tools/requirement_conditions.py",
+        "backend/app/tools/python_conditions.py",
+        "backend/app/tools/sql_conditions.py",
+    ):
+        digest = _matching_packet()["sourceHashes"][source]
+        assert prior["sourceHashes"][source] != digest
+        prior["sourceHashes"][source] = digest
+    assert _matching_packet() == prior
+
+
+def _matching_packet():
+    path = packet_path().parents[1] / "current-20261219-matching" / packet_path().name
+    raw = path.read_bytes().replace(b"\r\n", b"\n")
+    assert hashlib.sha256(raw).hexdigest() == (
+        "3bb63a73753c3b40c6396e567cf3d030f291fc0437aaea10b94968d4e308b6d7"
+    )
+    return json.loads(raw)
+
+
+def test_budget_packet_refreshes_only_provider_without_reauthorizing_live_calls():
+    prior = _matching_packet()
+    with pytest.raises(smoke.SmokeStopped, match="source changed"):
+        smoke.check_agent_packet(prior)
+    prior["version"] = "agent-offline-regression-20261219-budget-v1"
+    source = "backend/app/agents/provider.py"
+    digest = hashlib.sha256((smoke.ROOT / source).read_bytes()).hexdigest()
+    assert prior["sourceHashes"][source] != digest
+    prior["sourceHashes"][source] = digest
+    assert _budget_packet() == prior
+
+
+def _budget_packet():
+    path = packet_path().parents[1] / "current-20261219-budget" / packet_path().name
+    raw = path.read_bytes().replace(b"\r\n", b"\n")
+    assert hashlib.sha256(raw).hexdigest() == (
+        "877507c6fb2bb6a5b53b8d26ab51ac2e5da52517c458a927ce8bbecdb582d6ad"
+    )
+    return json.loads(raw)
+
+
+def test_csv_packet_only_updates_filter_dependency_without_changing_calls():
+    prior = _budget_packet()
+    with pytest.raises(smoke.SmokeStopped, match="source changed"):
+        smoke.check_agent_packet(prior)
+    prior["version"] = "agent-offline-regression-20261219-csv-v1"
+    source = "backend/app/tools/python_conditions.py"
+    digest = hashlib.sha256((smoke.ROOT / source).read_bytes()).hexdigest()
+    assert prior["sourceHashes"][source] != digest
+    prior["sourceHashes"][source] = digest
     assert packet() == prior
 
 

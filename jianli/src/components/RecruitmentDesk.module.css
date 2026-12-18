@@ -23,6 +23,7 @@
 }
 .top, .person { padding-bottom: 16px; border-bottom: 1px solid var(--workbench-line); }
 .top { justify-content: space-between; }
+.topActions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .mobileNav { display: none; margin-bottom: 22px; }
 .mobileNav a { padding-block: 6px; color: var(--ink-muted); }
 .mobileNav [aria-current] { color: var(--ink-nav); font-weight: 700; border-bottom: 2px solid; }
@@ -30,6 +31,15 @@
 .filters label { width: clamp(180px, 25%, 320px); max-width: 100%; }
 .filters :is(select,input), .stack :is(textarea,input,select) { width: 100%; }
 .filters select { text-overflow: ellipsis; }
+.pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  margin-block: -6px 16px;
+}
+.pagerButtons { display: flex; flex-wrap: wrap; gap: 8px; }
 .muted, .roster :is(small,span), .person p, .ratings dt { color: var(--workbench-muted); }
 .empty { padding: 44px 16px; text-align: center; color: var(--workbench-muted); }
 .empty h2 { color: var(--workbench-ink); margin-bottom: 8px; }

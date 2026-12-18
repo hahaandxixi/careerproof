@@ -101,12 +101,27 @@ async def _authorize_matching_snapshot(
     if any(current.get(key) != frozen_snapshot.get(key) for key in (
         "job", "materials", "externalAiConsent", "jobId", "candidateId",
         "resumeVersionId", "projectVersionIds", "usePreviousReport", "previousReportId",
+        "explanationSourceReportId", "visualClaims",
     )):
         raise AppError("任务固定输入已被替换，禁止发送或保存AI结果", code=4096, status_code=409)
     if not await _materials_still_frozen(
         session, owner_id, frozen_snapshot.get("materials") or [],
     ):
         raise AppError("任务固定材料版本已失效", code=4096, status_code=409)
+
+
+def require_explanation_provider() -> None:
+    """The report dialog authorizes only DeepSeek, including after queuing."""
+    if (
+        not settings.ai_external_enabled
+        or settings.ai_provider != "deepseek"
+        or not settings.deepseek_api_key
+        or not settings.deepseek_api_key.get_secret_value().strip()
+    ):
+        raise AppError(
+            "AI 解读暂不可用。没有发送材料，你可以继续查看原报告。",
+            code=5032, status_code=503,
+        )
 
 
 def _configured_ai_identity() -> tuple[str, str | None]:
@@ -157,5 +172,7 @@ def analysis_cache_key(
             else None
         ),
     }
+    if snapshot.get("explanationSourceReportId"):
+        payload["explanationSourceReportId"] = snapshot["explanationSourceReportId"]
     serialized = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(serialized.encode("utf-8")).hexdigest()

@@ -13,7 +13,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-from datetime import UTC, datetime
 from pathlib import Path
 from time import time
 
@@ -26,12 +25,15 @@ def heartbeat_path() -> Path:
     return Path(settings.worker_heartbeat_path)
 
 
-def write_worker_heartbeat(*, now: float | None = None, rounds: int | None = None) -> None:
-    """Atomically stamp liveness. Never raises: a task loop must not die here."""
+def write_worker_heartbeat(
+    *, now: float | None = None, rounds: int | None = None, healthy: bool = True
+) -> None:
+    """Atomically stamp liveness and readiness. Never raises: a task loop must not die here."""
     path = heartbeat_path()
     payload: dict[str, object] = {
         "pid": os.getpid(),
         "updatedAt": time() if now is None else now,
+        "healthy": bool(healthy),
     }
     if rounds is not None:
         payload["rounds"] = rounds
@@ -52,33 +54,20 @@ def read_worker_heartbeat() -> dict | None:
     return payload if isinstance(payload, dict) else None
 
 
-def worker_heartbeat_age() -> float | None:
-    """Seconds since the worker's last round, or ``None`` when unreadable."""
-    payload = read_worker_heartbeat()
+def _fresh(payload: dict | None) -> bool:
     if payload is None:
-        return None
+        return False
     updated = payload.get("updatedAt")
     if isinstance(updated, bool) or not isinstance(updated, int | float):
-        return None
-    return max(0.0, time() - float(updated))
+        return False
+    return 0 <= time() - updated <= settings.worker_heartbeat_timeout_seconds
 
 
 def worker_is_alive() -> bool:
-    age = worker_heartbeat_age()
-    if age is None:
-        return False
-    return age <= settings.worker_heartbeat_timeout_seconds
+    return _fresh(read_worker_heartbeat())
 
 
-def fresh_running_heartbeat(value: datetime | None) -> bool:
-    """True when a RUNNING row heartbeat is recent enough to prove a worker.
-
-    The lease heartbeat already exists on ``analysis_tasks``; it is a second,
-    database-backed witness used when the marker file cannot be read (for
-    example an API pod that does not mount the worker's storage).
-    """
-    if value is None:
-        return False
-    stamp = value if value.tzinfo is not None else value.replace(tzinfo=UTC)
-    age = (datetime.now(UTC) - stamp).total_seconds()
-    return 0 <= age <= settings.worker_heartbeat_timeout_seconds
+def worker_is_healthy() -> bool:
+    """Check freshness and dispatch success from the same atomic snapshot."""
+    payload = read_worker_heartbeat()
+    return payload is not None and payload.get("healthy") is True and _fresh(payload)

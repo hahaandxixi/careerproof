@@ -34,7 +34,7 @@ async def _recommend(monkeypatch, rows):
         version_id = UUID(int=VERSION_ID.int + n)
         file_id = UUID(int=FILE_ID.int + n)
         path = f"{version_id}/service.py"
-        text = f"岗位要求 {n}"
+        text = f"岗位要求 {n}" + ("。" if n == 5 else "")
         requirements.append(
             SimpleNamespace(
                 id=requirement_id,
@@ -243,6 +243,6 @@ async def test_partial_items_cannot_hide_all_unsubstantiated_requirements(monkey
     (job,) = result["recommendations"]
     assert job["gaps"] == [
         "岗位要求 4",
-        "岗位要求 5：当前仅见简历声明，缺少可定位项目证据",
+        "岗位要求 5（简历中提到，还缺作品示例）",
         "岗位要求 1",
     ]

@@ -13,12 +13,13 @@ from app.agents.contracts import overclaim_flags
 from app.agents.evidence_workflow import _model_semaphore
 from app.agents.provider import OpenAICompatibleProvider, get_ai_provider
 from app.core.config import settings
+from app.core.database import async_session_factory
 from app.core.exceptions import AppError
 from app.models.analysis import AiUsageLog, AnalysisTask
 from app.models.enums import TaskStatus, UserRole
 from app.models.identity import User
 from app.schemas.jobs import JobDraftRequest, JobDraftRequirement, JobDraftResult
-from app.services.analysis import _daily_ai_budget, record_interrupted_usage
+from app.services.budget.usage import _daily_ai_budget, record_interrupted_usage
 
 
 class _DraftRequirement(BaseModel):
@@ -140,6 +141,7 @@ async def draft_job_requirements(
                     "published": False,
                 },
                 current_step="岗位要求拆解被取消",
+                session_factory=async_session_factory,
             )
     try:
         usage = provider.combined_usage()

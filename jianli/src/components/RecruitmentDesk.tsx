@@ -1,15 +1,19 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { ApiError, type ApplicationView } from "@/lib/api/client";
+import Link from "next/link";
+import { ApiError, api, type ApplicationView } from "@/lib/api/client";
+import { pageBounds } from "@/lib/list-pagination.js";
 import { createRefreshGate } from "@/lib/refresh-gate";
 import {
-  filterEntries, finalResultLabels, recruitmentStep, recruitmentSteps, roundStatus,
-  type RecruitmentEntry, type RecruitmentStep,
+  finalResultLabels, mergeJobOptions, recruitmentStep, recruitmentSteps,
+  rosterPageMatches, rosterPageRevoked, roundStatus,
+  type RecruitmentEntry, type RecruitmentJobOption, type RecruitmentPageInfo, type RecruitmentStep,
+  type RecruitmentViewQuery,
 } from "@/lib/recruitment";
 import {
-  readRecruitment, recruitmentAccess, RecruitmentRefreshError, updateRecruitment,
-  watchRecruitmentAccess, type RecruitmentAction,
+  readRecruitmentPage, recruitmentAccessPage, RecruitmentRefreshError, updateRecruitment,
+  watchRecruitmentAccess, type RecruitmentAction, type RecruitmentPageResult,
 } from "@/lib/recruitment-api";
 import { ErrorNotice } from "./AccessGate";
 import { useAuth } from "./AuthProvider";
@@ -18,22 +22,24 @@ import RecruitmentDeskResults from "./RecruitmentDeskResults";
 import styles from "./RecruitmentDesk.module.css";
 
 // A revocation must clear the desk within one second on a normal local
-// connection. Keep this a lightweight version check (never a full roster pull)
-// and leave the default 15s cadence available for other callers.
+// connection. Keep this a lightweight page-bounded version check (never a full
+// roster pull) and leave the default 15s cadence available for other callers.
 const ACCESS_POLL_INTERVAL_MS = 700;
 const ACCESS_POLL_TIMEOUT_MS = 3_000;
 const REFRESH_DEADLINE_MS = 12_000;
+const SEARCH_DEBOUNCE_MS = 300;
 const OFFLINE_TEXT = "网络连接已断开，已隐藏招聘数据；恢复连接后将重新核对权限。";
-
-function sameRoster(entries: RecruitmentEntry[], versions: Record<string, number>) {
-  const keys = Object.keys(versions);
-  return entries.length === keys.length &&
-    entries.every(entry => versions[entry.applicationId] === entry.version);
-}
 
 function watchStep(refresh: () => void) {
   window.addEventListener("hashchange", refresh);
   return () => window.removeEventListener("hashchange", refresh);
+}
+
+function pageSummary(value: RecruitmentPageInfo) {
+  const bounds = pageBounds(value);
+  const beyond = value.page > bounds.pages;
+  return `共 ${value.total} 份投递 · 第 ${value.page} / ${bounds.pages} 页 · 本页记录 ${bounds.start}–${bounds.end}`
+    + (beyond ? "（当前页已超出范围，请返回上一页）" : "");
 }
 
 function successText(action: RecruitmentAction) {
@@ -65,21 +71,37 @@ export default function RecruitmentDesk() {
 function MemberDesk({ userId }: { userId: string }) {
   const step = useSyncExternalStore<RecruitmentStep>(watchStep, () => recruitmentStep(window.location.hash), () => "preview");
   const [entries, setEntries] = useState<RecruitmentEntry[] | null>(null);
+  const [pagination, setPagination] = useState<RecruitmentPageInfo | null>(null);
+  const [jobOptions, setJobOptions] = useState<RecruitmentJobOption[]>([]);
+  const [view, setViewState] = useState<RecruitmentViewQuery>({ page: 1, q: "", jobId: "" });
+  const [queryInput, setQueryInput] = useState("");
   const [checking, setChecking] = useState(true);
+  const [canManageTeam, setCanManageTeam] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [busy, setBusy] = useState(false);
   const [picked, setPicked] = useState("");
-  const [jobId, setJobId] = useState("");
-  const [query, setQuery] = useState("");
   const [application, setApplication] = useState<ApplicationView | null>(null);
   const [notice, setNotice] = useState<{ id: string; error: boolean; text: string } | null>(null);
   const operation = useRef(0);
   const viewEpoch = useRef(0);
   const writeLock = useRef(false);
   const mounted = useRef(false);
+  const viewRef = useRef<RecruitmentViewQuery>(view);
   const refreshAbort = useRef<AbortController | null>(null);
   const pendingRefresh = useRef(false);
   const pendingMismatch = useRef(false);
+  const searchTimer = useRef<number | null>(null);
+
+  const updateView = useCallback((next: RecruitmentViewQuery) => {
+    viewRef.current = next;
+    setViewState(next);
+  }, []);
+
+  const applyPage = useCallback((page: RecruitmentPageResult) => {
+    setEntries(page.entries);
+    setPagination({ total: page.total, page: page.page, pageSize: page.pageSize });
+    setJobOptions(previous => mergeJobOptions(page.jobs, previous, page.entries));
+  }, []);
 
   const conceal = useCallback((error?: string) => {
     operation.current++;
@@ -89,20 +111,27 @@ function MemberDesk({ userId }: { userId: string }) {
     pendingRefresh.current = false;
     pendingMismatch.current = false;
     setEntries(null);
+    setPagination(null);
+    setJobOptions([]);
     setApplication(null);
     setNotice(null);
     setLoadError(error ?? "");
     setChecking(!error);
+    setCanManageTeam(false);
   }, []);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (requested?: RecruitmentViewQuery) => {
     if (!mounted.current || document.visibilityState === "hidden") return;
     if (typeof navigator !== "undefined" && navigator.onLine === false) return;
     if (writeLock.current) {
       pendingRefresh.current = true;
       return;
     }
-    if (refreshAbort.current) return;
+    if (refreshAbort.current) {
+      if (requested === undefined) return;
+      refreshAbort.current.abort();
+      refreshAbort.current = null;
+    }
     const ticket = ++operation.current;
     viewEpoch.current++;
     const controller = new AbortController();
@@ -111,39 +140,67 @@ function MemberDesk({ userId }: { userId: string }) {
     setChecking(true);
     setLoadError("");
     setNotice(null);
-    // Never leave an old roster mounted while authorization is being rechecked.
+    // Never leave an old roster page mounted while authorization is being rechecked.
     setEntries(null);
+    setPagination(null);
     try {
-      let rows: RecruitmentEntry[] | null = null;
-      let consistent = false;
-      for (let attempt = 0; attempt < 2; attempt++) {
-        rows = await readRecruitment(userId, controller.signal);
-        controller.signal.throwIfAborted();
+      let query = requested ?? viewRef.current;
+      let page: RecruitmentPageResult | null = null;
+      let loaded = false;
+      // Retry a changing snapshot once, and use a second bounded round only
+      // when the last visible page shrank and the view moved back to the new last page.
+      for (let round = 0; round < 2 && !loaded; round++) {
+        let consistent = false;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const candidate = await readRecruitmentPage(userId, query, controller.signal);
+          controller.signal.throwIfAborted();
+          if (ticket !== operation.current || !mounted.current) return;
+          if (!candidate) {
+            setApplication(null);
+            setPagination(null);
+            setJobOptions([]);
+            setLoadError("当前账号没有人力资源成员权限。");
+            return;
+          }
+          const access = await recruitmentAccessPage(userId, query, controller.signal);
+          controller.signal.throwIfAborted();
+          if (ticket !== operation.current || !mounted.current) return;
+          if (rosterPageMatches(candidate.entries, candidate, access)) {
+            page = candidate;
+            consistent = true;
+            break;
+          }
+        }
         if (ticket !== operation.current || !mounted.current) return;
-        if (!rows) {
+        if (!consistent || !page) {
           setApplication(null);
-          setLoadError("当前账号没有人力资源成员权限。");
+          setPagination(null);
+          setJobOptions([]);
+          setLoadError("招聘名单正在变化，请重新读取核对。");
           return;
         }
-        const versions = await recruitmentAccess(userId, controller.signal);
-        controller.signal.throwIfAborted();
-        if (ticket !== operation.current || !mounted.current) return;
-        if (sameRoster(rows, versions)) {
-          consistent = true;
-          break;
+        const pages = Math.max(1, Math.ceil(page.total / page.pageSize));
+        if (query.page > pages) {
+          query = { ...query, page: pages };
+          updateView(query);
+          page = null;
+          continue;
         }
+        loaded = true;
       }
       if (ticket !== operation.current || !mounted.current) return;
-      if (!consistent || !rows) {
+      if (!loaded || !page) {
         setApplication(null);
+        setPagination(null);
+        setJobOptions([]);
         setLoadError("招聘名单正在变化，请重新读取核对。");
         return;
       }
-      const loaded = rows;
-      setEntries(loaded);
-      // Never retain an opened snapshot after the application leaves the HR scope
+      applyPage(page);
+      const visible = page.entries;
+      // Never retain an opened snapshot after the application leaves the HR page
       // or its workflow version has moved on.
-      setApplication(previous => previous && loaded.some(row =>
+      setApplication(previous => previous && visible.some(row =>
         row.applicationId === previous.id && row.candidateId === previous.candidateId &&
         row.jobId === previous.jobId &&
         (previous.workflowVersion === undefined || row.version === previous.workflowVersion),
@@ -152,6 +209,8 @@ function MemberDesk({ userId }: { userId: string }) {
       if (ticket !== operation.current || !mounted.current) return;
       viewEpoch.current++;
       setEntries(null);
+      setPagination(null);
+      setJobOptions([]);
       setApplication(null);
       setLoadError(reason instanceof ApiError && [401, 403].includes(reason.status)
         ? "当前账号已无法访问招聘名单。" : "暂时无法读取招聘名单，请稍后重试。");
@@ -160,7 +219,7 @@ function MemberDesk({ userId }: { userId: string }) {
       if (refreshAbort.current === controller) refreshAbort.current = null;
       if (ticket === operation.current && mounted.current) setChecking(false);
     }
-  }, [userId]);
+  }, [userId, updateView, applyPage]);
 
   useEffect(() => {
     mounted.current = true;
@@ -200,6 +259,10 @@ function MemberDesk({ userId }: { userId: string }) {
       refreshAbort.current = null;
       pendingRefresh.current = false;
       pendingMismatch.current = false;
+      if (searchTimer.current !== null) {
+        window.clearTimeout(searchTimer.current);
+        searchTimer.current = null;
+      }
       gate.reset();
       window.removeEventListener("focus", restore);
       window.removeEventListener("pageshow", restore);
@@ -211,18 +274,19 @@ function MemberDesk({ userId }: { userId: string }) {
   }, [refresh, conceal]);
 
   useEffect(() => {
-    if (checking || !entries) return;
+    if (checking || !entries || !pagination) return;
     const epoch = viewEpoch.current;
     const rows = entries;
+    const snapshot = pagination;
+    const query: RecruitmentViewQuery = { page: snapshot.page, q: view.q, jobId: view.jobId };
     return watchRecruitmentAccess(
-      signal => recruitmentAccess(userId, signal),
-      versions => {
+      signal => recruitmentAccessPage(userId, query, signal),
+      access => {
         if (!mounted.current || epoch !== viewEpoch.current) return;
         if (document.visibilityState !== "visible") return;
         if (typeof navigator !== "undefined" && navigator.onLine === false) return;
-        if (sameRoster(rows, versions)) return;
-        const revoked = rows.some(row => versions[row.applicationId] === undefined) ||
-          Object.keys(versions).length < rows.length;
+        if (rosterPageMatches(rows, snapshot, access)) return;
+        const revoked = rosterPageRevoked(rows, snapshot, access);
         if (writeLock.current) {
           // A write in flight must not keep revoked data visible. A mere
           // version advance can be reconciled once the write settles.
@@ -230,7 +294,7 @@ function MemberDesk({ userId }: { userId: string }) {
           else pendingMismatch.current = true;
           return;
         }
-        // Drop the stale detail and roster immediately, then re-read a
+        // Drop the stale detail and roster page immediately, then re-read a
         // version-consistent snapshot before showing anything again.
         conceal();
         void refresh();
@@ -245,15 +309,120 @@ function MemberDesk({ userId }: { userId: string }) {
         immediate: false,
       },
     );
-  }, [checking, entries, userId, conceal, refresh]);
+  }, [checking, entries, pagination, view.q, view.jobId, userId, conceal, refresh]);
 
   useEffect(() => {
     document.getElementById(step)?.scrollIntoView({ block: "start" });
   }, [step]);
 
-  const jobs = new Map(entries?.map(entry => [entry.jobId, entry.jobTitle]));
-  const visible = filterEntries(entries ?? [], jobId, query);
+  useEffect(() => {
+    let active = true;
+    const read = () => {
+      const pending = typeof api?.listEnterprises === "function" ? api.listEnterprises() : null;
+      if (!pending) return;
+      void pending.then(list => {
+        if (!active) return;
+        setCanManageTeam(Array.isArray(list) && list.some(member =>
+          member !== null && typeof member === "object" && (member as { role?: unknown }).role === "owner"));
+      }, () => {
+        if (active) setCanManageTeam(false);
+      });
+    };
+    const readWhenVisible = () => {
+      if (document.visibilityState === "visible") read();
+    };
+    readWhenVisible();
+    document.addEventListener("visibilitychange", readWhenVisible);
+    window.addEventListener("focus", readWhenVisible);
+    return () => {
+      active = false;
+      document.removeEventListener("visibilitychange", readWhenVisible);
+      window.removeEventListener("focus", readWhenVisible);
+    };
+  }, [userId]);
+
+  function clearSearchTimer() {
+    if (searchTimer.current !== null) {
+      window.clearTimeout(searchTimer.current);
+      searchTimer.current = null;
+    }
+  }
+
+  function select(id = "") {
+    setPicked(id);
+    setApplication(null);
+    setNotice(null);
+  }
+
+  function changeView(next: RecruitmentViewQuery) {
+    const current = viewRef.current;
+    if (current.page === next.page && current.q === next.q && current.jobId === next.jobId) return;
+    select();
+    updateView(next);
+    void refresh(next);
+  }
+
+  function scheduleSearch(value: string) {
+    setQueryInput(value);
+    clearSearchTimer();
+    searchTimer.current = window.setTimeout(() => {
+      searchTimer.current = null;
+      if (!mounted.current) return;
+      const q = value.trim();
+      const current = viewRef.current;
+      if (q === current.q) return;
+      changeView({ ...current, q, page: 1 });
+    }, SEARCH_DEBOUNCE_MS);
+  }
+
+  function applySearchNow() {
+    clearSearchTimer();
+    const q = queryInput.trim();
+    const current = viewRef.current;
+    if (q === current.q) return;
+    changeView({ ...current, q, page: 1 });
+  }
+
+  function applyJobFilter(value: string) {
+    clearSearchTimer();
+    const current = viewRef.current;
+    changeView({ ...current, q: queryInput.trim(), jobId: value, page: 1 });
+  }
+
+  function clearFilters() {
+    clearSearchTimer();
+    setQueryInput("");
+    changeView({ page: 1, q: "", jobId: "" });
+  }
+
+  function navigate(targetPage: number) {
+    if (checking || busy || writeLock.current) return;
+    if (!Number.isInteger(targetPage) || targetPage < 1) return;
+    clearSearchTimer();
+    const current = viewRef.current;
+    const q = queryInput.trim();
+    if (q !== current.q) {
+      changeView({ ...current, q, page: 1 });
+      return;
+    }
+    changeView({ ...current, page: targetPage });
+  }
+
+  function refreshWithPendingFilters() {
+    clearSearchTimer();
+    const current = viewRef.current;
+    const q = queryInput.trim();
+    if (q !== current.q) {
+      changeView({ ...current, q, page: 1 });
+      return;
+    }
+    void refresh();
+  }
+
+  const activeFilters = Boolean(view.q || view.jobId);
+  const visible = entries ?? [];
   const selected = picked ? visible.find(item => item.applicationId === picked) : visible[0];
+  const bounds = pagination ? pageBounds(pagination) : null;
 
   async function act(action: RecruitmentAction) {
     if (!selected || busy || checking || writeLock.current) return;
@@ -261,12 +430,13 @@ function MemberDesk({ userId }: { userId: string }) {
     if (typeof navigator !== "undefined" && navigator.onLine === false) return;
     const ticket = ++operation.current;
     const id = selected.applicationId;
+    const query = viewRef.current;
     writeLock.current = true;
     pendingMismatch.current = false;
     setBusy(true);
     setNotice(null);
     try {
-      const result = await updateRecruitment(userId, selected, action);
+      const result = await updateRecruitment(userId, selected, action, query);
       if (ticket !== operation.current) return;
       if (result.file) {
         const url = URL.createObjectURL(result.file);
@@ -276,7 +446,13 @@ function MemberDesk({ userId }: { userId: string }) {
         anchor.click();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
       }
-      setEntries(rows => result.roster ?? rows?.map(row => row.applicationId === id ? result.entry : row) ?? null);
+      if (result.page) {
+        applyPage(result.page);
+      } else if (result.roster) {
+        setEntries(result.roster);
+      } else {
+        setEntries(rows => rows?.map(row => row.applicationId === id ? result.entry : row) ?? null);
+      }
       setApplication(result.application ?? null);
       setNotice({ id, error: false, text: successText(action) });
     } catch (reason) {
@@ -285,6 +461,8 @@ function MemberDesk({ userId }: { userId: string }) {
           (reason instanceof ApiError && [401, 403, 404, 410].includes(reason.status))) {
         viewEpoch.current++;
         setEntries(null);
+        setPagination(null);
+        setJobOptions([]);
         setApplication(null);
         setLoadError(reason instanceof RecruitmentRefreshError ? reason.message : failureText(reason));
       } else {
@@ -305,12 +483,6 @@ function MemberDesk({ userId }: { userId: string }) {
     }
   }
 
-  function select(id = "") {
-    setPicked(id);
-    setApplication(null);
-    setNotice(null);
-  }
-
   return (
     <section className={styles.desk} aria-labelledby={step}>
       <nav className={styles.mobileNav} aria-label="招聘步骤">
@@ -319,40 +491,72 @@ function MemberDesk({ userId }: { userId: string }) {
       </nav>
       <header className={styles.top}>
         <h1 id={step}>{recruitmentSteps[step]}</h1>
-        <button className="btn-secondary btn-compact" type="button" disabled={checking || busy} onClick={() => void refresh()}>
-          刷新名单
-        </button>
+        <div className={styles.topActions}>
+          <Link className="btn-secondary btn-compact" href="/jobs/mine">岗位管理</Link>
+          {canManageTeam && <a className="btn-secondary btn-compact" href="/hr-team">HR 成员与邀请</a>}
+          <button className="btn-secondary btn-compact" type="button" disabled={checking || busy}
+            onClick={refreshWithPendingFilters}>
+            刷新名单
+          </button>
+        </div>
       </header>
       {checking && <p role="status" className={styles.empty}>正在核对权限和招聘名单…</p>}
-      {loadError && <ErrorNotice message={loadError} retry={() => void refresh()} />}
-      {entries && !entries.length && !checking && (
+      {loadError && <ErrorNotice message={loadError} retry={() => refreshWithPendingFilters()} />}
+      {entries && !checking && !entries.length && !activeFilters && !(pagination?.total) && (
         <div className={styles.empty}>
           <h2>暂无可处理的投递</h2>
           <p>部门转交候选人后，仍在授权期内的投递会出现在这里。</p>
         </div>
       )}
-      {!!entries?.length && (
-        <div hidden={checking}>
+      {entries && !checking && (entries.length > 0 || activeFilters || (pagination?.total ?? 0) > 0) && (
+        <div>
           <div className={styles.filters}>
             <label>
               <span className="sr-only">筛选岗位</span>
-              <select className="field" value={jobId} disabled={busy} onChange={event => { setJobId(event.target.value); select(); }}>
+              <select className="field" value={view.jobId} disabled={busy}
+                onChange={event => applyJobFilter(event.target.value)}>
                 <option value="">全部岗位</option>
-                {jobId && !jobs.has(jobId) && <option value={jobId}>岗位已不在名单内</option>}
-                {[...jobs].map(([id, title]) => <option key={id} value={id}>{title}</option>)}
+                {view.jobId && !jobOptions.some(job => job.id === view.jobId) && (
+                  <option value={view.jobId}>岗位已不在名单内</option>
+                )}
+                {jobOptions.map(job => <option key={job.id} value={job.id}>{job.title}</option>)}
               </select>
             </label>
             <label>
               <span className="sr-only">搜索姓名或岗位</span>
-              <input type="search" className="field" placeholder="搜索姓名或岗位" value={query} disabled={busy}
-                onChange={event => { setQuery(event.target.value); select(); }} />
+              <input type="search" className="field" placeholder="搜索姓名或岗位" maxLength={200}
+                value={queryInput} disabled={busy}
+                onChange={event => scheduleSearch(event.target.value)}
+                onKeyDown={event => {
+                  if (event.key !== "Enter") return;
+                  event.preventDefault();
+                  applySearchNow();
+                }} />
             </label>
-            <span className={styles.muted} aria-live="polite">{visible.length} 份投递</span>
-            {(jobId || query) && <button type="button" className="btn-ghost" disabled={busy}
-              onClick={() => { setJobId(""); setQuery(""); select(); }}>清除筛选</button>}
+            {pagination && <span className={styles.muted} aria-live="polite">{pagination.total} 份投递</span>}
+            {(view.jobId || view.q || queryInput) && (
+              <button type="button" className="btn-ghost" disabled={busy} onClick={clearFilters}>清除筛选</button>
+            )}
           </div>
-          {!visible.length ? <p className={styles.empty} role="status">没有符合条件的投递。</p> : step === "results" ? (
-            <RecruitmentDeskResults key={JSON.stringify([jobId, query])} entries={visible} checking={checking} />
+          {pagination && bounds && (pagination.total > 0 || activeFilters) && (
+            <nav className={styles.pagination} aria-label="招聘名单分页">
+              <span className={styles.muted} aria-live="polite">{pageSummary(pagination)}</span>
+              <div className={styles.pagerButtons}>
+                <button type="button" className="btn-secondary btn-compact"
+                  disabled={busy || checking || !bounds.previous}
+                  onClick={() => navigate(pagination.page - 1)}>上一页</button>
+                <button type="button" className="btn-secondary btn-compact"
+                  disabled={busy || checking || !bounds.next}
+                  onClick={() => navigate(pagination.page + 1)}>下一页</button>
+              </div>
+            </nav>
+          )}
+          {!entries.length ? (
+            <p className={styles.empty} role="status">
+              {(pagination?.total ?? 0) > 0 ? "当前页已超出范围，请返回上一页。" : "没有符合条件的投递。"}
+            </p>
+          ) : step === "results" ? (
+            <RecruitmentDeskResults key={JSON.stringify([view.page, view.q, view.jobId])} entries={visible} checking={checking} />
           ) : (
             <div className={styles.workspace}>
               <ul aria-label="候选人名单" className={styles.roster}>

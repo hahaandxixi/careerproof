@@ -1347,6 +1347,28 @@ async def run_evidence_workflow(
                                     model_contexts, repaired_analysis,
                                     enforce_plan_completeness=True
                                 )
+                            except (
+                                TimeoutError,
+                                httpx.TimeoutException,
+                                httpx.NetworkError,
+                                httpx.HTTPStatusError,
+                            ) as repair_error:
+                                partial = _rebuild_partial_analysis(
+                                    model_contexts, analysis, result
+                                ) if settings.ai_local_fallback_enabled else None
+                                if partial is None:
+                                    raise
+                                repair_usage = _usage_since(
+                                    provider, repair_usage_before, repaired_analysis
+                                )
+                                if repair_usage is not None:
+                                    base_usage = _add_usage(base_usage, repair_usage)
+                                analysis = partial.model_copy(
+                                    update={"usage": base_usage}
+                                )
+                                partial_fallback = True
+                                partial_reason = _fallback_reason(repair_error)
+                                partial_stage = "repair"
                             except ValueError as repair_error:
                                 if _fallback_reason(repair_error) != "invalid_output_or_config":
                                     raise

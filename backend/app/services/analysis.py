@@ -5,11 +5,11 @@ import json
 import logging
 from contextlib import suppress
 from dataclasses import asdict, replace
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import exists, func, select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -47,7 +47,12 @@ from app.schemas.analysis import (
 )
 from app.schemas.common import PaginatedData
 from app.services.action_plan import build_action_plan
-from app.services.ai_budget import SharedBudgetService
+from app.services.budget.usage import (
+    _daily_ai_budget,  # noqa: F401
+    _log_interrupted_booking,  # noqa: F401
+    _shared_budget_display,
+    record_interrupted_usage,  # noqa: F401
+)
 from app.services.matching.ledger import (
     USAGE_LEDGER_TIMEOUT_SECONDS,  # noqa: F401
     _DurableMatchingLedger,
@@ -66,6 +71,7 @@ from app.services.matching.snapshot import (
     _configured_ai_identity,  # noqa: F401
     _materials_still_frozen,  # noqa: F401
     analysis_cache_key,
+    require_explanation_provider,
 )
 from app.services.matching_materials import analyze_materials, resolve_materials
 from app.services.report_presentation import project_report_item, project_report_summary
@@ -289,172 +295,14 @@ def _retrieval_step_detail(retrieval: dict) -> str:
     return "上下文核验失败，已保留规则报告"
 
 
-async def _daily_ai_budget(session: AsyncSession, user_id: UUID) -> tuple[bool, str | None, dict]:
-    # Serialize external calls for the same account so concurrent tasks cannot
-    # both pass the same daily budget snapshot before either usage row is saved.
-    # Serialize this user's model budget without blocking notification FK checks
-    # for the same recipient while a provider request is in flight.
-    await session.scalar(select(User.id).where(User.id == user_id).with_for_update(key_share=True))
-    local_now = datetime.now(timezone(timedelta(hours=8)))
-    start_utc = local_now.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(UTC)
-    row = (
-        await session.execute(
-            select(
-                # One ledger row per real model request since B-08; a task with
-                # several requests still counts as exactly one report.
-                func.count(func.distinct(AiUsageLog.analysis_task_id)),
-                func.coalesce(func.sum(AiUsageLog.input_tokens), 0),
-                func.coalesce(func.sum(AiUsageLog.output_tokens), 0),
-            )
-            .join(AnalysisTask, AnalysisTask.id == AiUsageLog.analysis_task_id)
-            .where(
-                AnalysisTask.created_by == user_id,
-                AiUsageLog.created_at >= start_utc,
-            )
-        )
-    ).one()
-    reservation_cutoff = max(
-        start_utc,
-        datetime.now(UTC)
-        - timedelta(seconds=max(int(settings.ai_workflow_timeout_seconds * 2), 600)),
-    )
-    active_visual_reservations = int(
-        await session.scalar(
-            select(func.count(AnalysisTask.id)).where(
-                AnalysisTask.created_by == user_id,
-                AnalysisTask.task_type == "visual_review",
-                AnalysisTask.status == TaskStatus.RUNNING,
-                AnalysisTask.created_at >= reservation_cutoff,
-                ~exists(
-                    select(AiUsageLog.id).where(
-                        AiUsageLog.analysis_task_id == AnalysisTask.id
-                    )
-                ),
-            )
-        )
-        or 0
-    )
-    report_count, input_tokens, output_tokens = map(int, row)
-    effective_report_count = report_count + active_visual_reservations
-    stats = {
-        "reportCount": effective_report_count,
-        "inputTokens": input_tokens,
-        "outputTokens": output_tokens,
-    }
-    if effective_report_count >= settings.ai_daily_report_limit:
-        return False, "daily_report_limit", stats
-    if (
-        input_tokens + settings.ai_per_report_input_token_limit
-        > settings.ai_daily_input_token_limit
-    ):
-        return False, "daily_input_token_limit", stats
-    if (
-        output_tokens + settings.ai_per_report_output_token_limit
-        > settings.ai_daily_output_token_limit
-    ):
-        return False, "daily_output_token_limit", stats
-    return True, None, stats
-
-
-def _log_interrupted_booking(booking: asyncio.Task) -> None:
-    if not booking.cancelled() and booking.exception():
-        # Category only: database errors can embed statement parameters.
-        logger.warning(
-            "ai_usage.interrupted_booking_failed",
-            extra={"db_error": type(booking.exception()).__name__},
-        )
-
-
-async def record_interrupted_usage(
-    *,
-    created_by: UUID,
-    task_type: str,
-    provider_name: str | None,
-    model: str | None,
-    usage: object | None,
-    snapshot: dict | None = None,
-    current_step: str = "请求已取消",
-) -> None:
-    """Best-effort usage ledger row for a cancelled synchronous AI call.
-
-    A cancelled request is unwound while its own session is still open, but that
-    session may hold a cancelled connection. The booking therefore runs in a
-    shielded task on an independent session: the provider has already been paid
-    for these tokens, so losing the row would under-count the daily budget.
-
-    Nothing is written when the provider reported no tokens, and no booking
-    failure may mask the cancellation the caller is re-raising.
-    """
-    if usage is None:
-        return
-    if not (usage.input_tokens or usage.output_tokens or usage.cache_hit_tokens):
-        return
-
-    async def _book() -> None:
-        async with async_session_factory() as session:
-            task = AnalysisTask(
-                created_by=created_by,
-                task_type=task_type,
-                status=TaskStatus.FAILED,
-                progress=100,
-                current_step=current_step,
-                completed_at=datetime.now(UTC),
-                input_snapshot={
-                    **(snapshot or {}),
-                    "interrupted": "request_cancelled",
-                    "usage": usage.model_dump(),
-                },
-            )
-            session.add(task)
-            await session.flush()
-            session.add(
-                AiUsageLog(
-                    analysis_task_id=task.id,
-                    model=model or "unknown",
-                    input_tokens=usage.input_tokens,
-                    output_tokens=usage.output_tokens,
-                    cache_hit_tokens=usage.cache_hit_tokens,
-                    latency_ms=usage.latency_ms,
-                    unit_price_snapshot={"provider": provider_name, "priceVerified": False},
-                )
-            )
-            await session.commit()
-
-    booking = asyncio.create_task(_book())
-    try:
-        await asyncio.shield(booking)
-    except asyncio.CancelledError:
-        # A second cancellation arrived while booking. Leave the shielded write
-        # running and re-raise: the caller's cancellation must never be swallowed.
-        booking.add_done_callback(_log_interrupted_booking)
-        raise
-    except Exception as exc:  # booking is auxiliary; never replace the original error
-        logger.warning(
-            "ai_usage.interrupted_booking_failed", extra={"db_error": type(exc).__name__},
-        )
-
-
-async def _shared_budget_display(session: AsyncSession, user_id: UUID) -> dict:
-    """Advisory snapshot; atomic physical-request admission makes the decision."""
-    budget = SharedBudgetService()
-    capacity = await budget.capacity(session, user_id, day=budget.today())
-    return {"reportCount": len(capacity.task_ids), "inputTokens": capacity.inputs,
-            "outputTokens": capacity.outputs, "admissionMode": "shared_daily_v1",
-            "tokenBasis": "capacity_actual_plus_unknown_bounds",
-            "knownInputTokens": capacity.known_inputs, "knownOutputTokens": capacity.known_outputs,
-            "heldInputBound": capacity.held_inputs, "heldOutputBound": capacity.held_outputs,
-            "adjustedInputCapacity": capacity.adjusted_inputs,
-            "adjustedOutputCapacity": capacity.adjusted_outputs,
-            "unknownReservationCount": capacity.unknown_count}
-
-
 class AnalysisService:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
         self.analysis = AnalysisRepository(session)
 
     async def create_match_task(
-        self, request: MatchCreate, current_user: User, *, commit: bool = True
+        self, request: MatchCreate, current_user: User, *, commit: bool = True,
+        explanation_source: MatchReport | None = None,
     ) -> TaskAccepted:
         await self.session.scalar(select(User).where(User.id == current_user.id).with_for_update())
         materials = await resolve_materials(self.session, request, current_user)
@@ -480,15 +328,28 @@ class AnalysisService:
                 )
             )
         )
+        snapshot = request.model_dump(mode="json", by_alias=True)
+        if explanation_source is not None:
+            snapshot["explanationSourceReportId"] = str(explanation_source.id)
+        if request.external_ai_consent and request.use_previous_report:
+            from app.services.report_history import select_history_report_id
+
+            snapshot["previousReportId"] = await select_history_report_id(
+                self.session, current_user.id, job.id, before=explanation_source
+            )
         for existing in pending:
-            if existing.task_type == "job_match" and all(
-                existing.input_snapshot.get(key) == value
-                for key, value in request.model_dump(mode="json", by_alias=True).items()
+            if existing.task_type != "job_match":
+                continue
+            if existing.input_snapshot.get("explanationSourceReportId") != snapshot.get(
+                "explanationSourceReportId"
+            ):
+                continue
+            if all(
+                existing.input_snapshot.get(key) == value for key, value in snapshot.items()
             ):
                 return TaskAccepted(task_id=existing.id, status=existing.status)
         if len(pending) >= 3:
             raise AppError("正在处理的任务较多，请等待完成后再提交", code=4290, status_code=429)
-        snapshot = request.model_dump(mode="json", by_alias=True)
         snapshot.update(
             {
                 "candidateId": str(current_user.id),
@@ -510,12 +371,6 @@ class AnalysisService:
                 "materials": materials.snapshots,
             }
         )
-        if request.external_ai_consent and request.use_previous_report:
-            from app.services.report_history import select_history_report_id
-
-            snapshot["previousReportId"] = await select_history_report_id(
-                self.session, current_user.id, job.id
-            )
         from app.services.visual_evidence import visual_attachments
 
         snapshot["visualClaims"] = await visual_attachments(
@@ -568,6 +423,8 @@ class AnalysisService:
         )
         if not original:
             raise AppError("分析任务不存在或无权访问", code=4041, status_code=404)
+        if (original.input_snapshot or {}).get("explanationSourceReportId"):
+            raise AppError("请回到原报告，重新确认发送范围后再解读。", code=4099, status_code=409)
         growth = await self.session.scalar(
             select(EvidenceGrowthTask.id).where(EvidenceGrowthTask.analysis_task_id == task_id)
         )
@@ -609,6 +466,9 @@ class AnalysisService:
             started_at=task.started_at,
             completed_at=task.completed_at,
             report_id=report.id if report else None,
+            explanation_source_report_id=(task.input_snapshot or {}).get(
+                "explanationSourceReportId"
+            ),
             result_id=task_result_id(task),
             match_preview=read_match_preview(task, steps, user.id),
             steps=[
@@ -925,6 +785,9 @@ async def execute_match_task(task_id: UUID) -> None:
 
             external_allowed = True
             external_skip_reason = None
+            explanation_only = bool(snapshot.get("explanationSourceReportId"))
+            if explanation_only:
+                require_explanation_provider()
             budget_stats = {"reportCount": 0, "inputTokens": 0, "outputTokens": 0}
             if settings.ai_external_enabled and settings.ai_provider != "mock":
                 if not snapshot.get("externalAiConsent", False):
@@ -977,6 +840,9 @@ async def execute_match_task(task_id: UUID) -> None:
             if workflow.analysis:
                 result = replace(result, summary=workflow.analysis.summary)
             await _authorize_matching_snapshot(session, task_id, task.created_by, token, snapshot)
+            # A supplementary explanation must never promote a rules-only
+            # duplicate over the original report and its review decisions.
+            no_explanation = explanation_only and not workflow.analysis
             await stage_match_preview(session, task, result, materials, workflow)
             if not await update_task_progress(
                 session,
@@ -984,7 +850,9 @@ async def execute_match_task(task_id: UUID) -> None:
                 token,
                 progress=85,
                 step=(
-                    "模型引用已校验，正在保存报告"
+                    "未获得有效的 AI 解读，正在保留原报告"
+                    if no_explanation
+                    else "模型引用已校验，正在保存报告"
                     if workflow.analysis
                     else (
                         "本报告 AI 输入用量不足，正在保存规则报告"
@@ -1098,25 +966,25 @@ async def execute_match_task(task_id: UUID) -> None:
                 await _authorize_matching_snapshot(
                     session, task_id, task.created_by, token, snapshot,
                 )
-            if not await finish_task(session, task_id, token, step="材料支持度报告已生成"):
+            if no_explanation:
+                reason = workflow.skipped_reason or workflow.fallback_reason
+                message = (
+                    "没有可供解读的项目片段。"
+                    if reason == "no_evidence"
+                    else "可用的 AI 额度不足。"
+                    if reason in {"usage_budget", "input_token_limit", "output_token_limit"}
+                    else "这次未能生成可核对的 AI 解读。"
+                )
+                finished = await finish_task(
+                    session, task_id, token, status=TaskStatus.FAILED, step="未生成 AI 解读",
+                    error_message=message + "已保留原报告，未新增报告。",
+                )
+            else:
+                finished = await finish_task(session, task_id, token, step="材料支持度报告已生成")
+            if not finished:
                 await session.rollback()
                 return
             await discard_match_preview(session, task_id)
-            report = MatchReport(
-                analysis_task_id=task_id,
-                job_id=UUID(snapshot["jobId"]),
-                candidate_ref=snapshot["candidateId"],
-                candidate_name=snapshot["candidateName"],
-                job_snapshot=snapshot["job"],
-                materials_snapshot=materials.snapshots,
-                analysis_metadata=analysis_metadata,
-                overall_score=result.overall_score,
-                summary=result.summary,
-                gaps=result.gaps,
-                claimed_only=result.claimed_only,
-            )
-            session.add(report)
-            await session.flush()
             if usage_record and durable_summary is None:
                 # Legacy accounting path only. Durable mode books each trusted
                 # physical request through its attempt service instead.
@@ -1135,6 +1003,24 @@ async def execute_match_task(task_id: UUID) -> None:
                         latency_ms=usage_record.latency_ms,
                     )
                 )
+            if no_explanation:
+                await session.commit()
+                return
+            report = MatchReport(
+                analysis_task_id=task_id,
+                job_id=UUID(snapshot["jobId"]),
+                candidate_ref=snapshot["candidateId"],
+                candidate_name=snapshot["candidateName"],
+                job_snapshot=snapshot["job"],
+                materials_snapshot=materials.snapshots,
+                analysis_metadata=analysis_metadata,
+                overall_score=result.overall_score,
+                summary=result.summary,
+                gaps=result.gaps,
+                claimed_only=result.claimed_only,
+            )
+            session.add(report)
+            await session.flush()
             file_map = {file["path"]: file for file in materials.files}
             # Acquire shared skill keys in a stable order across concurrent reports.
             skill_ids = {}

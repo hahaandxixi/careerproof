@@ -30,7 +30,7 @@ test('polygon grid uses current assessed counts and preserves unknown and review
  assert.equal(nodes.filter(n=>n.type==='circle'&&n.props.className==='radarZeroPoint').length,2);
  assert.equal(nodes.some(n=>n.type==='polygon'),true);
  const axes=nodes.filter(n=>n.type==='g'&&n.props.role==='button');assert.equal(axes.length,3);
- assert.match(axes[0].props['aria-label'],/Python，有证据支持 1\/1 条，未评估 1 条，需复核 1 条/);
+ assert.match(axes[0].props['aria-label'],/Python，项目里有依据 1\/1 条，另有 1 条暂未自动识别或尚未核对，需复核 1 条/);
  assert.ok(!axes.some(axis=>/^(SQL|Git)，/.test(axis.props['aria-label'])));
  const fastApi=axes.find(axis=>axis.props['aria-label'].startsWith('FastAPI，'));
  const focusFrame=f.nodes(fastApi).find(node=>node.props.className==='radarAxisFocus');
@@ -50,7 +50,7 @@ test('more than ten skills have explicit pages, and fewer than three do not inve
  const small=nodes.filter(n=>n.type==='button'&&typeof n.props['aria-pressed']==='boolean');
  assert.equal(small.length,2);
  assert.deepEqual(small.map(node=>node.props.children[0].props.children),skills.slice(10).map(skill=>skill.name));
- assert.ok(small.every(node=>node.props.children[1].props.children.join('').includes('100% · 有证据支持 1/1 条')));
+ assert.ok(small.every(node=>node.props.children[1].props.children.join('').includes('100% · 项目里有依据 1/1 条')));
  small[1].props.onClick();
  assert.equal(f.picked,skills[11].key);
 });
@@ -88,10 +88,10 @@ test('窄屏读数与当前雷达共用技能顺序、选中项、完整名称�
   assert.equal(f.picked, axisKey);
   const text = status.props.children.join('');
   if (name.props.children === longName) {
-   assert.match(text, /50% · 有证据支持 1\/2 条 · 未评估 1 条 · 需复核 1 条/);
+   assert.match(text, /50% · 项目里有依据 1\/2 条 · 另有 1 条暂未自动识别或尚未核对 · 需复核 1 条/);
   } else if (name.props.children === 'SQL') {
    assert.equal(button.props['aria-pressed'], true);
-   assert.match(text, /0% · 有证据支持 0\/1 条/);
+   assert.match(text, /0% · 项目里有依据 0\/1 条/);
   }
  }
  assert.deepEqual(buttons.map(n => n.props.children[0].props.children).sort(), [longName, 'Python', 'SQL'].sort());
@@ -127,7 +127,7 @@ test('a single assessed skill keeps the selected state and a true zero without a
  assert.ok(!nodes.some(node=>node.type==='svg'));
  const sql=nodes.find(node=>node.type==='button'&&node.props['aria-pressed']===true);
  assert.equal(sql.props.children[0].props.children,'SQL');
- assert.ok(sql.props.children[1].props.children.join('').includes('0% · 有证据支持 0/1 条'));
+ assert.ok(sql.props.children[1].props.children.join('').includes('0% · 项目里有依据 0/1 条'));
  sql.props.onClick();assert.equal(f.picked,'sql');
 });
 

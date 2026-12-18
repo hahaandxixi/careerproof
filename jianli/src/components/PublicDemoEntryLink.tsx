@@ -19,6 +19,10 @@ export default function PublicDemoEntryLink({id, className, children}: {id: stri
     const frame = requestAnimationFrame(() => {
       const details = link.current?.closest("details");
       if (details) details.open = true;
+      if (id === "home-example-compare") {
+        const developerSample = document.getElementById("sample-dev");
+        if (developerSample instanceof HTMLInputElement) developerSample.checked = true;
+      }
       link.current?.focus({preventScroll: true});
       window.scrollTo({top: saved.scrollY, behavior: "instant"});
     });

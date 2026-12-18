@@ -61,6 +61,8 @@ def test_committed_snapshot_excludes_private_and_worktree_content(repository, tm
         assert not saved["worktree_included"]
         assert not saved["git_history_included"]
         assert set(package.AGENT_FIXTURES) <= set(saved["files"])
+        for name in package.PACKAGED_SUPPORT_FILES:
+            assert archive.read(name) == b"synthetic committed content\n"
         assert "完整Git历史须通过原托管仓库" in archive.read("SOURCE_PACKAGE.md").decode()
 
 
@@ -142,6 +144,34 @@ def test_reviewer_guides_and_required_agent_fixtures_are_preserved():
     for name in package.REVIEW_DOCS | package.AGENT_FIXTURES:
         assert package.included(name)
         assert name in package.REQUIRED
+
+
+def test_explicit_test_support_is_preserved_without_directory_wide_expansion():
+    support = {
+        "Select-V1Build.ps1",
+        "contracts/openapi-3.1.json",
+        "jianli/biome-rules/no-hardcoded-colors.grit",
+        "jianli/scripts/e2e-chromium-v2-check.mjs",
+        "jianli/scripts/verify-apca-wcag-tokens.mjs",
+        "jianli/scripts/verify-openapi-contract.mjs",
+    }
+    assert support == package.PACKAGED_SUPPORT_FILES
+    assert support <= package.REQUIRED
+    for name in support:
+        assert package.included(name)
+    for name in (
+        "contracts/other.json",
+        "jianli/biome-rules/other.grit",
+        "jianli/scripts/e2e-desktop-verification.mjs",
+        "jianli/scripts/desktop-verification-server.mjs",
+    ):
+        assert not package.included(name)
+    for name in (
+        "Start-V1.ps1",
+        "scripts/v1-accepted-build.test.ps1",
+        "scripts/v1-profile-contract.test.ps1",
+    ):
+        assert package.included(name)
 
 
 @pytest.mark.parametrize("fixture", sorted(package.AGENT_FIXTURES))

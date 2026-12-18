@@ -1,5 +1,6 @@
 import * as evidenceCounts from "../src/lib/application-evidence-counts.ts";
-import { VERDICT_LABELS, APPLICATION_STATUS_LABELS, EVIDENCE_FILTERS, verdictLabel } from "../src/lib/verdict-display.js";
+import * as verdicts from "../src/lib/verdict-display.js";
+const { EVIDENCE_FILTERS } = verdicts;
 import * as supportIndex from "../src/lib/support-index.js";
 import * as heatmap from "../src/lib/heatmap-cell.js";
 import * as demoIdentity from "../src/lib/demo-display-identity.js";
@@ -94,7 +95,7 @@ function fixture(count=2,editRow=value=>value,options={}){
   "@/lib/heatmap-cell.js":heatmap,"@/lib/application-board-session":{createApplicationBoardSession,initialApplicationBoardState},"@/lib/refresh-gate":{createRefreshGate},
   "@/lib/application-board-history":boardHistory,"@/lib/read-retry-focus":{trackReadRetryFocus},
   "./ApplicationVerification":{default:stub("verification"),__esModule:true},"@/lib/skill-radar":radar,"@/lib/verification-reply-draft":verificationDraft,
-  "@/lib/verdict-display.js":{VERDICT_LABELS,APPLICATION_STATUS_LABELS,EVIDENCE_FILTERS,verdictLabel},
+  "@/lib/verdict-display.js":verdicts,
   "@/lib/source-label":sourceLabel,"react-dom":{createPortal:element=>element,flushSync:fn=>fn()},"@/lib/report-timestamp":reportTimestampModule};
  const loadComponent=name=>{
   const code=transform(readFileSync(new URL(`../src/components/${name}.tsx`,import.meta.url),"utf8"),{transforms:["typescript","jsx","imports"],jsxRuntime:"automatic",production:true}).code;

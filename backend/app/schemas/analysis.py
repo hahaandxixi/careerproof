@@ -226,6 +226,7 @@ class AnalysisTaskView(APIModel):
     started_at: datetime | None
     completed_at: datetime | None
     report_id: UUID | None = None
+    explanation_source_report_id: UUID | None = None
     # Async flows hand the client a business result handle on task.completed
     # (career plan id for POST /career-plans/async) instead of a report.
     result_id: UUID | None = None

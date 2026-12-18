@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useAuth } from "./AuthProvider";
 import NotificationLink from "./NotificationLink";
 import StudentAccountMenu from "./StudentAccountMenu";
@@ -10,33 +10,43 @@ import AccountMenu, { type AccountMoreLink } from "./AccountMenu";
 import LoginLink from "./LoginLink";
 import { errorMessage } from "@/lib/api/client";
 import { identityLabel } from "@/lib/demo-display-identity.js";
+import { currentSiteHref, studentCompactMore, studentCompactPrimary } from "@/lib/site-navigation";
 import QuickCommandPalette from "./QuickCommandPalette";
 import styles from "./SiteHeader.module.css";
 
-const discoveryLink = ["/jobs", "岗位发现"];
-const reportLink = ["/reports", "岗位报告"];
-const reviewLink = ["/jobs/mine", "企业对照"];
-const publishLink = ["/jobs/new", "发布岗位"];
-const publicLinks = [discoveryLink];
-const primaryByRole = {
-  student: [
-    ["/applications", "工作台"],
-    discoveryLink,
-    ["/skills", "技能全景"],
-    ["/interview", "模拟面试"],
-  ],
+const discoveryLink: readonly [string, string] = ["/jobs", "岗位发现"];
+const reportLink: readonly [string, string] = ["/reports", "岗位报告"];
+const reviewLink: readonly [string, string] = ["/jobs/mine", "企业对照"];
+const publishLink: readonly [string, string] = ["/jobs/new", "发布岗位"];
+const publicLinks: readonly (readonly [string, string])[] = [discoveryLink];
+const primaryByRole: Record<"student" | "enterprise" | "admin", readonly (readonly [string, string])[]> = {
+  student: studentCompactPrimary.map(link => [link.href, link.label] as const),
   enterprise: [reviewLink, discoveryLink, publishLink],
-  admin: [reportLink, reviewLink, discoveryLink, publishLink],
+  admin: [reportLink, ["/admin/matching", "求职转化"], reviewLink, discoveryLink, publishLink],
 };
-const otherByRole = {
-  student: [
-    ["/demo/enterprise-scenario", "企业对照示例"],
-  ],
+const otherByRole: Record<"student" | "enterprise" | "admin", readonly (readonly [string, string])[]> = {
+  student: [],
   enterprise: [["/hr-team", "HR 成员与邀请"]],
   // Admin renders no account capsule, so its extra destinations stay in the
   // primary row instead of disappearing with the retired hamburger menu.
   admin: [],
 };
+
+function subscribeToLocation(update: () => void) {
+  window.addEventListener("popstate", update);
+  window.addEventListener("hashchange", update);
+  const navigation = "navigation" in window && window.navigation instanceof EventTarget ? window.navigation : null;
+  navigation?.addEventListener("currententrychange", update);
+  return () => {
+    window.removeEventListener("popstate", update);
+    window.removeEventListener("hashchange", update);
+    navigation?.removeEventListener("currententrychange", update);
+  };
+}
+
+function useLocationSuffix() {
+  return useSyncExternalStore(subscribeToLocation, () => window.location.search + window.location.hash, () => "");
+}
 
 export default function SiteHeader({ workspaceTools, compactLinks = [] }: {
   workspaceTools?: ReactNode;
@@ -45,18 +55,21 @@ export default function SiteHeader({ workspaceTools, compactLinks = [] }: {
   const { user, status, logout, reload } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
-  const current = (href: string) => pathname === href ||
-    (href === "/applications" && /^\/(?:portfolio|materials|reports|recommendations)(?:\/|$)/.test(pathname)) ||
-    (href === "/jobs/mine" && /^\/jobs\/[^/]+\/(?:applications|edit)$/.test(pathname)) ||
-    (["/reports", "/applications", "/skills", "/interview"].includes(href) && pathname.startsWith(`${href}/`)) ||
-    (href === "/jobs" && ((user?.role !== "student" && pathname === "/recommendations") || /^\/jobs\/(?!new$|mine$|manage$)[^/]+$/.test(pathname))) ? "page" as const : undefined;
+  const locationSuffix = useLocationSuffix();
+  const hashAt = locationSuffix.indexOf("#");
+  const hash = hashAt === -1 ? "" : locationSuffix.slice(hashAt);
+  const search = locationSuffix.startsWith("?") ? locationSuffix.slice(1, hashAt === -1 ? undefined : hashAt) : "";
+  const currentHref = currentSiteHref(pathname, new URLSearchParams(search), hash);
+  const current = (href: string) => href === currentHref ? "page" as const : undefined;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const publicHome = pathname === "/" && !user;
-  const primaryLinks = user ? primaryByRole[user.role] : publicHome ? [discoveryLink, ["/demo", "示例材料库"]] : publicLinks;
-  const otherLinks = user ? otherByRole[user.role] : [];
-  const moreLinks = [...compactLinks, ...otherLinks.map(([href, label]) => ({ href, label, current: current(href) }))];
   const hasSidebar = Boolean(workspaceTools);
+  const primaryLinks = user ? primaryByRole[user.role] : publicHome ? [discoveryLink, ["/demo", "示例材料库"] as const] : publicLinks;
+  const otherLinks: readonly (readonly [string, string])[] = user ? otherByRole[user.role] : [];
+  const moreLinks: AccountMoreLink[] = user?.role === "student"
+    ? (hasSidebar ? [] : studentCompactMore.map(link => ({ href: link.href, label: link.label, current: current(link.href) })))
+    : [...compactLinks, ...otherLinks.map(([href, label]) => ({ href, label, current: current(href) }))];
   const header = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const element = header.current;
@@ -98,7 +111,7 @@ export default function SiteHeader({ workspaceTools, compactLinks = [] }: {
       cancelAnimationFrame(frame);
       observer.disconnect();
     };
-  }, [pathname, user?.role, hasSidebar]);
+  }, [currentHref, pathname, user?.role, hasSidebar]);
   async function handleLogout() {
     setBusy(true); setError("");
     try { await logout(); router.push("/"); router.refresh(); }

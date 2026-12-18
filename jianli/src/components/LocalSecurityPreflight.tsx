@@ -146,6 +146,12 @@ export default function LocalSecurityPreflight({
   const outcome = selection ? current?.outcome : summary;
   const result = typeof outcome === "object" ? outcome : undefined;
   const pending = file ? !current : result?.pending;
+  // A project archive or a PDF is a normal upload, not a broken text file.
+  if (selectedFile && !/\.txt$/i.test(selectedFile.name)) {
+    return <p role="status" className="text-sm leading-6 text-[color:var(--ink-secondary)]">
+      浏览器仅扫描 TXT 内容。上传前请自行检查这份材料里的隐私信息。
+    </p>;
+  }
   let status = "等待材料";
   if (binaryMime || outcome === "unsupported")
     status =
@@ -176,6 +182,7 @@ export default function LocalSecurityPreflight({
           选择本地文件
           <input
             type="file"
+            name="localCheck"
             className="sr-only"
             onChange={({ currentTarget }) => {
               const selected = currentTarget.files?.[0];

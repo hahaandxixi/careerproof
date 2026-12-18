@@ -1,5 +1,5 @@
 import type { ApplicationVerificationTask, MatchReport, ReportItem } from "./api/domain";
-import { verdictLabel } from "./verdict-display.js";
+import { reviewVerdictLabel as verdictLabel } from "./verdict-display.js";
 
 export function verificationReadingText(text: string): string {
   return text

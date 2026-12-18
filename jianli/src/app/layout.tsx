@@ -3,6 +3,7 @@ import Link from "next/link";
 import { AuthProvider } from "@/components/AuthProvider";
 import CommandBusProvider from "@/components/CommandBusProvider";
 import StudentMessages from "@/components/StudentMessages";
+import MatchingJourney from "@/components/MatchingJourney";
 import SiteSidebar from "@/components/SiteSidebar";
 import "./globals.css";
 import "./styles/tokens.css";
@@ -29,6 +30,7 @@ export default function RootLayout({
       <body>
         <Link href="#main-content" replace prefetch={false} className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-2 focus:z-50 focus:rounded-lg focus:bg-white focus:p-3 focus:text-brand-hover">跳到主要内容</Link>
         <AuthProvider>
+          <MatchingJourney />
           <CommandBusProvider>
             <SiteSidebar>
               <StudentMessages />

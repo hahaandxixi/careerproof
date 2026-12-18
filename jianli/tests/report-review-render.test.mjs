@@ -42,9 +42,10 @@ function fixture({writeError,readError,search="",hash="",differentStatus=false,m
  const api={getReport:async()=>{reads++;if(reads===2&&readError)throw readError;return report;},reviewEvidence:async(...args)=>{writes++;if(writeError)throw writeError;return args;},listProjects:async()=>[],listResumes:async()=>[]};
  const stub=()=>null;const radarProps=[],workspaceProps=[];const Radar=props=>{radarProps.push(props);return null;};const Workspace=props=>{workspaceProps.push(props);return React.createElement(React.Fragment,null,props.overview,props.children);};const modules={"./ReportRequirementHeatmap":{__esModule:true,default:Radar},"@/lib/evidence-anchor":{navigateEvidenceFragment:()=>{}},"next/navigation":{useSearchParams:()=>new URLSearchParams()},"@/lib/evidence-workspace":evidenceWorkspace,"@/lib/source-label":sourceLabels,"@/lib/demo-display-identity.js":demoPresentation,react:hooks,"react/jsx-runtime":jsx,"next/link":{__esModule:true,default:stub},"@/lib/api/client":{api,errorMessage:e=>e.message},"@/lib/report-review-session":{createReportReviewSession,initialReportReviewState},"./AuthProvider":{useAuth:()=>({user:{id:account,role}})},"./AccessGate":{__esModule:true,default:stub,ErrorNotice:stub},"@/lib/analysis-status":{sourceContextVerified:()=>true},"@/lib/report-display":{reportAiRatedCount:()=>0},"@/lib/agent-evidence":{agentProcessSummary:()=>""},"@/lib/report-workspace":workspace,"@/lib/material-report-link":materialReportLinks,"@/lib/heatmap-cell.js":{heatmapCellClass:()=>""},"@/lib/report-reader":reportReader};
  modules["@/lib/report-navigation"]=reportNavigation;
+ modules["@/lib/matching-funnel"]={matchedReport:()=>{}};
  modules["@/lib/report-timestamp"]=reportTimestampModule;
  modules["@/lib/report-follow-up"]={followUpCopyText:()=>""};
- for(const name of ["SourceCoverage","EvidenceAnchorRestore","ReportComparisonPanel","McpAccessPanel","ApplicationSubmit","ReportAgentEvidence","ReportEvidenceTimeline","ReportRequirementReading","ReportSections","ReportPaperHeader","ReportFollowUpActions","PracticeEntry","ReportCareerAdvice"])modules[`./${name}`]={__esModule:true,default:stub};
+ for(const name of ["SourceCoverage","EvidenceAnchorRestore","ReportComparisonPanel","McpAccessPanel","ApplicationSubmit","ReportAgentEvidence","ReportEvidenceTimeline","ReportExplanation","ReportRequirementReading","ReportSections","ReportPaperHeader","ReportFollowUpActions","PracticeEntry","ReportCareerAdvice"])modules[`./${name}`]={__esModule:true,default:stub};
  modules["./EvidenceLink"]=evidenceLinkModule.exports;
  modules["./ProjectFileReader"]={__esModule:true,default:({id})=>React.createElement("div",{"data-project-version":id})};
  modules["./ReportDetail.module.css"]={__esModule:true,default:{workspace:"workspace"}};
@@ -149,7 +150,7 @@ test("same-fragment report links ask the report shell to restore the exact targe
  const h=fixture({differentStatus:true});
  try {
   const tree=await h.settle();
-  const action=nodes(tree).find(node=>node.type===EvidenceLink && text(node)==="查看这项的补证建议 →");
+  const action=nodes(tree).find(node=>node.type===EvidenceLink && text(node)==="查看这项要补什么 →");
   const link=EvidenceLink(action.props);
   const revealed=[];
   let scrolled=0,focused=0,prevented=0;

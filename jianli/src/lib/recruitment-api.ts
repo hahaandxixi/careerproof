@@ -1,6 +1,8 @@
 import { api, ApiError, bindApiSession, request, type ApplicationView } from "./api/client";
 import {
-  canExportScores, displayEntry, finalResultOptions, type FinalResultKind, type RecruitmentEntry,
+  canExportScores, displayEntry, finalResultOptions, recruitmentPageSize,
+  type FinalResultKind, type RecruitmentAccessPageInfo, type RecruitmentEntry,
+  type RecruitmentJobOption, type RecruitmentPageInfo, type RecruitmentPageQuery,
 } from "./recruitment";
 
 export type RecruitmentAction =
@@ -14,6 +16,11 @@ export type RecruitmentAction =
 
 type AccessVersions = Record<string, number>;
 export type BoardAccess = { versions: AccessVersions; canTransfer: boolean };
+
+export interface RecruitmentPageResult extends RecruitmentPageInfo {
+  entries: RecruitmentEntry[];
+  jobs?: RecruitmentJobOption[];
+}
 
 type AccessWatchOptions = { intervalMs?: number; timeoutMs?: number; immediate?: boolean };
 
@@ -79,6 +86,77 @@ export async function boardAccess(userId: string, jobId: string, signal: AbortSi
   return data;
 }
 
+function pageQueryString(query: RecruitmentPageQuery, access: boolean) {
+  const pageSize = query.pageSize ?? recruitmentPageSize;
+  if (!Number.isInteger(query.page) || query.page < 1) throw new Error("无效的招聘名单页码。");
+  if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 100) {
+    throw new Error("无效的招聘名单分页大小。");
+  }
+  const params = new URLSearchParams();
+  if (access) params.set("scope", "access");
+  params.set("page", String(query.page));
+  params.set("page_size", String(pageSize));
+  const text = query.q?.trim();
+  if (text) params.set("q", text);
+  const jobId = query.jobId?.trim();
+  if (jobId) params.set("job_id", jobId);
+  return { search: params.toString(), page: query.page, pageSize };
+}
+
+function parsePageInfo(data: Record<string, unknown>, requested: { page: number; pageSize: number }) {
+  const { total, page, page_size: pageSize } = data;
+  if (typeof total !== "number" || !Number.isInteger(total) || total < 0 ||
+      typeof page !== "number" || !Number.isInteger(page) || page !== requested.page ||
+      typeof pageSize !== "number" || pageSize !== requested.pageSize) {
+    throw new Error("招聘名单分页信息已变化，请重新读取。");
+  }
+  return { total, page, pageSize: requested.pageSize };
+}
+
+function parseRecruitmentPage(
+  data: unknown,
+  requested: { page: number; pageSize: number },
+): RecruitmentPageResult {
+  if (!data || typeof data !== "object") throw new Error("招聘名单响应无效，请重新读取。");
+  const value = data as Record<string, unknown>;
+  if (!Array.isArray(value.items)) throw new Error("招聘名单响应无效，请重新读取。");
+  const info = parsePageInfo(value, requested);
+  if (value.items.length > info.pageSize) throw new Error("招聘名单响应无效，请重新读取。");
+  let jobs: RecruitmentJobOption[] | undefined;
+  if (value.jobs !== undefined) {
+    if (!Array.isArray(value.jobs)) throw new Error("招聘岗位列表响应无效，请重新读取。");
+    jobs = value.jobs.map(item => {
+      if (!item || typeof item !== "object") throw new Error("招聘岗位列表响应无效，请重新读取。");
+      const job = item as { id?: unknown; title?: unknown };
+      if (typeof job.id !== "string" || typeof job.title !== "string") {
+        throw new Error("招聘岗位列表响应无效，请重新读取。");
+      }
+      return { id: job.id, title: job.title };
+    });
+  }
+  return { entries: (value.items as RecruitmentEntry[]).map(displayEntry), ...info, jobs };
+}
+
+function parseAccessPage(
+  data: unknown,
+  requested: { page: number; pageSize: number },
+): RecruitmentAccessPageInfo {
+  if (!data || typeof data !== "object") throw new Error("招聘名单响应无效，请重新读取。");
+  const value = data as Record<string, unknown>;
+  const info = parsePageInfo(value, requested);
+  if (!value.versions || typeof value.versions !== "object" || Array.isArray(value.versions)) {
+    throw new Error("招聘名单响应无效，请重新读取。");
+  }
+  const versions: Record<string, number> = {};
+  for (const [id, version] of Object.entries(value.versions as Record<string, unknown>)) {
+    if (typeof version !== "number" || !Number.isFinite(version)) {
+      throw new Error("招聘名单响应无效，请重新读取。");
+    }
+    versions[id] = version;
+  }
+  return { versions, ...info };
+}
+
 export async function readRecruitment(userId: string, signal?: AbortSignal) {
   const session = bindApiSession(userId, "enterprise");
   signal?.throwIfAborted();
@@ -96,6 +174,28 @@ export async function readRecruitment(userId: string, signal?: AbortSignal) {
   return data.items.map(displayEntry);
 }
 
+export async function readRecruitmentPage(
+  userId: string,
+  query: RecruitmentPageQuery,
+  signal?: AbortSignal,
+): Promise<RecruitmentPageResult | null> {
+  const session = bindApiSession(userId, "enterprise");
+  signal?.throwIfAborted();
+  const timeout = AbortSignal.timeout(20_000);
+  const merged = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  const memberships = await api.listEnterprises();
+  session.assertCurrent();
+  signal?.throwIfAborted();
+  if (!memberships.some(member => member.role === "hr")) return null;
+  const { search, page, pageSize } = pageQueryString(query, false);
+  const data = await request<unknown>(`/recruitment?${search}`, {
+    signal: merged, cache: "no-store",
+  }, true, "json", session);
+  session.assertCurrent();
+  signal?.throwIfAborted();
+  return parseRecruitmentPage(data, { page, pageSize });
+}
+
 export async function recruitmentAccess(userId: string, signal: AbortSignal) {
   const session = bindApiSession(userId, "enterprise");
   const data = await request<{ versions: Record<string, number> }>("/recruitment?scope=access",
@@ -104,10 +204,35 @@ export async function recruitmentAccess(userId: string, signal: AbortSignal) {
   return data.versions;
 }
 
+export async function recruitmentAccessPage(
+  userId: string,
+  query: RecruitmentPageQuery,
+  signal: AbortSignal,
+): Promise<RecruitmentAccessPageInfo> {
+  const session = bindApiSession(userId, "enterprise");
+  signal.throwIfAborted();
+  const { search, page, pageSize } = pageQueryString(query, true);
+  const data = await request<unknown>(`/recruitment?${search}`,
+    { signal, cache: "no-store" }, true, "json", session);
+  session.assertCurrent();
+  signal.throwIfAborted();
+  return parseAccessPage(data, { page, pageSize });
+}
+
 export class RecruitmentRefreshError extends Error {}
 
-export async function updateRecruitment(userId: string, entry: RecruitmentEntry, action: RecruitmentAction):
-Promise<{ entry: RecruitmentEntry; roster?: RecruitmentEntry[]; application?: ApplicationView; file?: Blob }> {
+export async function updateRecruitment(
+  userId: string,
+  entry: RecruitmentEntry,
+  action: RecruitmentAction,
+  query?: RecruitmentPageQuery,
+): Promise<{
+  entry: RecruitmentEntry;
+  roster?: RecruitmentEntry[];
+  page?: RecruitmentPageResult;
+  application?: ApplicationView;
+  file?: Blob;
+}> {
   const session = bindApiSession(userId, "enterprise");
   const id = encodeURIComponent(entry.applicationId);
   const mismatch = () => new ApiError("投递或授权已变更，请重新读取名单。", 403);
@@ -136,6 +261,14 @@ Promise<{ entry: RecruitmentEntry; roster?: RecruitmentEntry[]; application?: Ap
     // ApplicationView has no HR scores or archive flag. Never attach its new
     // workflowVersion to earlier HR data, even after a successful reply.
     try {
+      if (query) {
+        const freshPage = await readRecruitmentPage(userId, query);
+        session.assertCurrent();
+        const fresh = freshPage?.entries.find(row => row.applicationId === entry.applicationId);
+        if (!freshPage || !fresh || fresh.jobId !== entry.jobId || fresh.candidateId !== entry.candidateId ||
+            fresh.version < application.workflowVersion) throw mismatch();
+        return { entry: fresh, page: freshPage, application };
+      }
       const roster = await readRecruitment(userId);
       session.assertCurrent();
       const fresh = roster?.find(row => row.applicationId === entry.applicationId);
