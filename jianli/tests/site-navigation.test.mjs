@@ -19,12 +19,16 @@ function current(href) {
   return currentSiteHref(url.pathname, url.searchParams, url.hash);
 }
 
-test("求职者端五组入口使用现有工作台筛选和已完成练习，子页只匹配一项", () => {
-  assert.deepEqual(siteNavigation("student").groups.map(group => group.title ?? group.links[0].label),
-    ["工作台", "我的材料", "岗位中心", "能力中心", "面试中心"]);
-  assert.deepEqual(hrefs("student"), ["/applications", "/portfolio", "/jobs", "/recommendations", "/applications?tab=tracking",
+test("求职者投递记录紧跟我的材料独立展示，子页只匹配一项", () => {
+  const groups = siteNavigation("student").groups;
+  assert.deepEqual(groups.map(group => group.title ?? group.links[0].label),
+    ["工作台", "我的材料", "投递记录", "岗位中心", "能力中心", "面试中心"]);
+  assert.deepEqual(hrefs("student"), ["/applications", "/portfolio", "/applications?tab=tracking", "/jobs", "/recommendations",
     "/skills", "/reports", "/growth", "/interview", "/interview?practiceStatus=completed"]);
-  assert.equal(siteNavigation("student").groups[1].title, undefined);
+  assert.equal(groups[1].title, undefined);
+  assert.equal(groups[2].title, undefined);
+  assert.deepEqual(groups[2].links.map(link => link.label), ["投递记录"]);
+  assert.deepEqual(groups[3].links.map(link => link.label), ["岗位发现", "推荐岗位"]);
   assert.equal(current("/portfolio?match=1"), "/portfolio");
   for (const [url, active] of [
     ["/applications#workbench-reports", "/applications"], ["/applications?messages=1", "/applications"],
@@ -124,7 +128,11 @@ test("父菜单默认关闭，链接从键盘移除，工作台仍可直接进�
     assert.ok(trigger, group.title);
     assert.ok(html.includes('id="' + trigger[1] + '" inert=""'));
   }
-  assert.ok(html.indexOf('href="/applications"') < html.indexOf('aria-label="岗位中心"'));
+  const tracking = 'href="/applications?tab=tracking"';
+  assert.equal(html.split(tracking).length, 2);
+  assert.ok(html.indexOf('href="/applications"') < html.indexOf('href="/portfolio"'));
+  assert.ok(html.indexOf('href="/portfolio"') < html.indexOf(tracking));
+  assert.ok(html.indexOf(tracking) < html.indexOf('aria-label="岗位中心"'));
 });
 
 function sidebarText(node) {

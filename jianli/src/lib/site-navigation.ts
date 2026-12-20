@@ -25,7 +25,8 @@ const practiceHistory: SiteLink = { href: completedPractice, label: "练习记�
 const studentGroups: SiteGroup[] = [
   { links: [workbench] },
   { links: [portfolio] },
-  { title: "岗位中心", links: [discovery, recommendations, tracking] },
+  { links: [tracking] },
+  { title: "岗位中心", links: [discovery, recommendations] },
   { title: "能力中心", links: [skills, reports, growth] },
   { title: "面试中心", links: [interview, practiceHistory] },
 ];

@@ -22,9 +22,9 @@ const entry = {
 };
 
 test("HR navigation separates the new queue from legacy recruitment steps and keeps deep links", () => {
-  assert.equal(nav.siteNavigation("student").groups.length, 5);
-  const list = role => nav.siteNavigation("enterprise", nav.enterpriseAccess([{ role }]))
-    .groups.flatMap(g => g.links).filter(item => item.href.startsWith("/recruitment"));
+  const recruitmentLinks = menu => menu.groups.flatMap(g => g.links).filter(item => item.href.startsWith("/recruitment"));
+  const list = role => recruitmentLinks(nav.siteNavigation("enterprise", nav.enterpriseAccess([{ role }])));
+  assert.deepEqual(recruitmentLinks(nav.siteNavigation("student")), []);
   assert.deepEqual(list("owner"), []);
   assert.deepEqual(list("reviewer"), []);
   const hrLinks = list("hr");
