@@ -97,7 +97,7 @@ test("仅展示本投递且候选人可见的状态，并去掉同轮旧记录�
   assert.deepEqual(visible.map(request => request.id), ["new"]);
 
   const html = renderList(visible);
-  assert.match(html, /已面试 0 次/);
+  assert.doesNotMatch(html, /已面试|已完成 0 轮/);
   assert.match(html, /二面/);
   assert.match(html, /已邀请 · 无需回复/);
   assert.match(html, /在线/);
@@ -129,7 +129,7 @@ test("不同方式与时长文案简洁，旧 confirmed 兼容为只读邀请，
     assert.match(html, /30 分钟/);
     assert.match(html, /二楼会议室/);
     assert.match(html, /已邀请/);
-    assert.match(html, /已面试 0 次/);
+    assert.doesNotMatch(html, /已面试|已完成 0 轮/);
     assert.doesNotMatch(html, /<button|<form|确认参加|申请改期|<input/);
   }
 
@@ -153,17 +153,17 @@ test("不同方式与时长文案简洁，旧 confirmed 兼容为只读邀请，
   const completed = renderList([fixture({ status: "completed" })]);
   assert.match(completed, /已完成/);
   assert.match(completed, /一面/);
-  assert.match(completed, /已面试 1 次/);
+  assert.match(completed, /已完成 1 轮/);
   assert.doesNotMatch(completed, /<button|<form|确认参加|申请改期|线上会议链接|请提前十分钟上线/);
 
   assert.equal(renderList([fixture({ status: "queued", roundNumber: 1 })]), "");
 });
 
-test("已面试次数只计正式提交完成的轮次，并按一面、二面等展示轮次", () => {
+test("已完成轮数只计正式提交完成的轮次，并按一面、二面等展示轮次", () => {
   const first = fixture({ id: "r1", roundNumber: 1, status: "completed", startsAt: "2026-12-18T02:00:00Z" });
   const secondInvited = fixture({ id: "r2", roundNumber: 2, status: "invited", startsAt: "2026-12-21T02:00:00Z" });
   const oneDone = renderList([first, secondInvited]);
-  assert.match(oneDone, /已面试 1 次/);
+  assert.match(oneDone, /已完成 1 轮/);
   assert.match(oneDone, /一面/);
   assert.match(oneDone, /二面/);
   assert.match(oneDone, /已完成/);
@@ -171,7 +171,7 @@ test("已面试次数只计正式提交完成的轮次，并按一面、二面�
 
   const secondCompleted = fixture({ id: "r2", roundNumber: 2, status: "completed", startsAt: "2026-12-21T02:00:00Z" });
   const twoDone = renderList([first, secondCompleted]);
-  assert.match(twoDone, /已面试 2 次/);
+  assert.match(twoDone, /已完成 2 轮/);
   assert.match(twoDone, /一面/);
   assert.match(twoDone, /二面/);
 
@@ -214,7 +214,7 @@ test("409 与失效响应不宣称成功，旧版面试在没有对应请求时�
       { roundNumber: 2, startsAt: "2026-12-18T02:30:00Z", location: "复试会议室", status: "submitted" },
     ],
   });
-  assert.match(deduped, /已面试 2 次/);
+  assert.match(deduped, /已完成 2 轮/);
   assert.match(deduped, /一面/);
   assert.doesNotMatch(deduped, /二面/);
 
@@ -224,6 +224,6 @@ test("409 与失效响应不宣称成功，旧版面试在没有对应请求时�
   }));
   assert.match(card, /一面.*已完成/);
   assert.doesNotMatch(card, /原会议室/);
-  assert.match(card, /已面试 1 次/);
+  assert.match(card, /已完成 1 轮/);
   assert.doesNotMatch(card, /正在读取|确认参加面试|申请改期/);
 });

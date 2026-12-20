@@ -1,7 +1,7 @@
 "use client";
 
 import { useStarted } from "./InterviewRatings";
-import { interviewName } from "@/lib/interview-rounds";
+import { interviewName, ratingStage } from "@/lib/interview-rounds";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   actRequest,
@@ -46,8 +46,11 @@ function formatLabel(format: MeetingRequest["format"]) {
   return FORMAT_LABELS[format] ?? "面试";
 }
 
-function statusLabel(status: RequestState) {
-  return STATUS_LABELS[status] ?? status;
+function statusLabel(request: MeetingRequest, started: boolean) {
+  if (started && (request.status === "invited" || request.status === "confirmed") && request.ratings) {
+    return ratingStage(request.ratings);
+  }
+  return STATUS_LABELS[request.status] ?? request.status;
 }
 
 function localDateTimeInput(date: Date) {
@@ -270,7 +273,7 @@ function RequestDetail({ request, userId, hrStaff, busy, onAct }: DetailProps) {
           <div className={styles.badges}>
             {request.urgent && <span className={styles.urgentBadge}>加急</span>}
             {request.overdue && <span className={styles.overdueBadge}>超时 24 小时</span>}
-            <span className="status-chip">{statusLabel(request.status)}</span>
+            <span className="status-chip">{statusLabel(request, started)}</span>
           </div>
         </header>
         {request.overdue && <p className={styles.warning} role="note">已超时：超过 24 小时未处理，请尽快认领。</p>}
@@ -295,7 +298,7 @@ function RequestDetail({ request, userId, hrStaff, busy, onAct }: DetailProps) {
         <div className={styles.badges}>
           {request.urgent && <span className={styles.urgentBadge}>加急</span>}
           {request.overdue && <span className={styles.overdueBadge}>超时 24 小时</span>}
-          <span className="status-chip">{statusLabel(request.status)}</span>
+          <span className="status-chip">{statusLabel(request, started)}</span>
         </div>
       </header>
       {request.overdue && <p className={styles.warning} role="note">已超时：超过 24 小时未处理，请尽快安排。</p>}
@@ -546,6 +549,7 @@ function RequestCard({ request, selected, onSelect, busy }: {
   busy: boolean;
 }) {
   const queued = request.status === "queued";
+  const started = useStarted(request.startsAt);
   const name = queued ? "待认领候选人" : request.candidateName?.trim() || "候选人";
   return (
     <li>
@@ -557,7 +561,7 @@ function RequestCard({ request, selected, onSelect, busy }: {
         </span>
         <span>{request.jobTitle} · {interviewName(request.roundNumber)}</span>
         <small>
-          {statusLabel(request.status)}
+          {statusLabel(request, started)}
           {!queued && request.assigneeName ? ` · ${request.assigneeName}` : ""}
           {request.overdue ? " · 超过 24 小时未处理" : ""}
         </small>

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { claimReview, reviewTickets, transferReview, type ReviewTicket } from "@/lib/departments";
 import { listRequests, staff, type MeetingRequest, type StaffMember } from "@/lib/scheduling";
-import { completedCount, interviewName } from "@/lib/interview-rounds";
+import { completedCount, completedLabel, interviewName, ratingStage } from "@/lib/interview-rounds";
 import type { Workspace } from "@/lib/workspace";
 import styles from "./ReviewQueue.module.css";
 
@@ -179,7 +179,7 @@ function interviewHint(request: MeetingRequest | null, now: number): {
       }
       const startsAt = timestamp(request.startsAt);
       return startsAt > 0 && startsAt <= now
-        ? { label: "待评分", detail: "面试结束后填写评分。", action: "填写评分" }
+        ? { label: ratingStage(request.ratings), detail: "面试结束后填写评分。", action: "填写评分" }
         : { label: "已邀请", detail: formatTime(request.startsAt) || "面试时间待安排", action: null };
     }
     case "reschedule":
@@ -432,7 +432,7 @@ export default function ReviewQueue({
     if (tab !== "rating") return ticket.state === tab;
     if (ticket.state !== "mine" || !progress || progress === "error") return false;
     const activeRound = progress.get(ticket.applicationId)?.request;
-    return interviewHint(activeRound ?? null, Date.now()).label === "待评分";
+    return interviewHint(activeRound ?? null, Date.now()).action === "填写评分";
   });
 
   useEffect(() => {
@@ -718,8 +718,10 @@ export default function ReviewQueue({
                       {mine && (
                         <td>
                           {state && hint ? <>
-                            <strong>{state.request && `${interviewName(state.request.roundNumber)} · `}{hint.label}</strong>
-                            {state.completed > 0 && <span className={styles.meta}>已面试 {state.completed} 次</span>}
+                            {state.request?.status === "completed" ? <strong>{completedLabel(state.completed)}</strong> : <>
+                              <strong>{state.request && `${interviewName(state.request.roundNumber)} · `}{hint.label}</strong>
+                              {state.completed > 0 && <span className={styles.meta}>{completedLabel(state.completed)}</span>}
+                            </>}
                             {hint.detail && !hint.action && <span className={styles.meta}>{hint.detail}</span>}
                           </> : progress === "error" ? "请进入投递查看" : "正在读取…"}
                         </td>
@@ -739,7 +741,7 @@ export default function ReviewQueue({
                         ) : (
                           <div className={styles.actions}>
                             {hint?.action && (
-                              <a className="btn btn-compact" href={ticketHref(ticket, hint.label === "待评分")}>{hint.action}</a>
+                              <a className="btn btn-compact" href={ticketHref(ticket, hint.action === "填写评分")}>{hint.action}</a>
                             )}
                             <a className="btn-secondary btn-compact" href={ticketHref(ticket)}>查看投递</a>
                             {peers.length > 0 && <button

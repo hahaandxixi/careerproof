@@ -25,7 +25,7 @@ function loadTs(file, bindings) {
   return mod.exports;
 }
 
-const desk = loadTs("lib/recruitment.ts", { "./demo-display-identity.js": identity });
+const desk = loadTs("lib/recruitment.ts", { "./demo-display-identity.js": identity, "./interview-rounds.ts": interviewRounds });
 
 const entry = {
   applicationId: "a1", candidateId: "s1", jobId: "j1", version: 1, name: "张桐",

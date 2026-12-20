@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listRequests, type MeetingRequest } from "@/lib/scheduling";
-import { completedCount, interviewName } from "@/lib/interview-rounds";
+import { completedCount, completedLabel, interviewName } from "@/lib/interview-rounds";
 import ApplicationAppointments, { type AppointmentView } from "./ApplicationAppointments";
 
 const appointmentTime = new Intl.DateTimeFormat("zh-CN", {
@@ -139,9 +139,8 @@ export function CandidateMeetingList({
 }: MeetingListProps) {
   const visible = requests.filter(request => isCandidateVisibleStatus(request.status));
   const legacy = legacyAppointmentsWithoutMeetingRequests(legacyAppointments, visible);
-  const completed = completedCount([...visible, ...legacy]);
+  const summary = completedLabel(completedCount([...visible, ...legacy]));
   const hasRows = visible.length > 0;
-  const showSummary = hasRows || legacy.length > 0;
 
   return <>
     {notice && <div role={notice.kind === "error" ? "alert" : "status"}
@@ -149,7 +148,7 @@ export function CandidateMeetingList({
       <span>{notice.text}</span>
       {notice.refresh && <button type="button" className="btn-secondary btn-compact" onClick={() => onRefresh?.()}>刷新安排</button>}
     </div>}
-    {showSummary && <p className="mt-2 text-brand-secondary">已面试 {completed} 次</p>}
+    {summary && <p className="mt-2 text-brand-secondary">{summary}</p>}
     {hasRows && <ol role="list" className="mt-2 divide-y divide-brand-line">
       {visible.map(request => {
         const cancelled = isCancelledLike(request, withdrawn);

@@ -15,7 +15,7 @@ import {
   type RequestState,
   type StaffMember,
 } from "@/lib/scheduling";
-import { interviewName, completedCount } from "@/lib/interview-rounds";
+import { interviewName, completedCount, completedLabel } from "@/lib/interview-rounds";
 import styles from "./ReviewInterview.module.css";
 
 export type RequestDialogDraft = {
@@ -1143,7 +1143,7 @@ export default function ReviewInterview({
             ) : canScore ? (
               <>
                 <p className={styles.help}>
-                  每项 0–100 分。提交后计入面试次数。
+                  每项 0–100 分。提交后计入已完成轮数。
                 </p>
                 <div className={styles.scoreGrid}>
                   {SCORE_METRICS.map((label, index) => (
@@ -1373,7 +1373,7 @@ export default function ReviewInterview({
               <div className={styles.summaryHead}>
                 <div className={styles.summaryCopy}>
                   <h3 className={styles.progressTitle}>面试记录</h3>
-                  <p className={styles.summaryCount} aria-label="已面试次数">已面试 {completedInterviews} 次</p>
+                  {completedInterviews > 0 && <p className={styles.summaryCount} aria-label="已完成轮数">{completedLabel(completedInterviews)}</p>}
                 </div>
                 {!activeRequest && (
                   <button

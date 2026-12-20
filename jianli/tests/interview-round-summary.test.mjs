@@ -179,19 +179,40 @@ function editor(meeting, side) {
   }));
 }
 
-test("技术部按投递数据起评，缺项留空；HR 四项均为 60，旧草稿保留原分", () => {
+test("新评分不继承材料分和旧版 HR 默认值，缺一项不能提交", () => {
   const meeting = dualRound();
-  const tech = editor(meeting, "technical");
-  assert.match(tech, /aria-label="Python面试分"[^>]*value="15"/);
-  assert.match(tech, /aria-label="SQL面试分"[^>]*value=""/);
-  assert.doesNotMatch(tech, /协作面试分/);
-  const hr = editor(meeting, "hr");
-  assert.equal(hr.match(/value="60"/g)?.length, 4);
-  assert.doesNotMatch(hr, /Python面试分/);
+  meeting.ratings.technical.axes.push({ label: "pytest", base: 100 }, { label: "Git", base: 0 });
+  for (const side of ["technical", "hr"]) {
+    const html = editor(meeting, side);
+    assert.equal(html.match(/aria-label="[^"]+面试分"[^>]*value=""/g)?.length, 4);
+    assert.doesNotMatch(html, /起点|起评|60 分|value="(?:15|60|100|0)"/);
+    assert.match(html, /disabled=""[^>]*>提交评分/);
+    assert.doesNotMatch(html, side === "technical" ? /协作面试分/ : /Python面试分/);
+  }
+});
+
+test("只恢复本人的手填草稿，0、60 和空项各自保留", () => {
+  const meeting = dualRound();
+  Object.assign(meeting.ratings.hr, { status: "draft", scores: [0, null, 60, 100] });
+  const draft = editor(meeting, "hr");
+  assert.match(draft, /草稿已保存/);
+  assert.match(draft, /value="0".*value="".*value="60".*value="100"/s);
+  assert.match(draft, /disabled=""[^>]*>提交评分/);
+  meeting.ratings.hr.scores[1] = 80;
+  assert.doesNotMatch(editor(meeting, "hr"), /disabled=""[^>]*>提交评分/);
   const old = editor({ ...meeting, ratings: null, scores: [0, 100, null, 62] }, "technical");
   assert.match(old, /四项评分草稿/);
   assert.match(old, /value="0"/);
   assert.doesNotMatch(old, /面试意见/);
+});
+
+test("未来的面试在分轮对比中仍为待面试", () => {
+  const round = { ...dualRound(), startsAt: "2099-12-20T03:00:00Z", status: "pending" };
+  const records = [{ applicationId: "a1", rounds: [round], name: "周宁", jobTitle: "后端" }];
+  const entries = comparisonRows(records, new Set(["a1"]), 1);
+  const rendered = text(renderToStaticMarkup(Comparison({ entries, roundNumber: 1 })));
+  assert.match(rendered, /待面试/);
+  assert.doesNotMatch(rendered, /等待评分|待评分/);
 });
 
 test("单方提交不会进入分轮对比，双方提交后保留 0 分并隐藏意见", () => {
@@ -201,13 +222,18 @@ test("单方提交不会进入分轮对比，双方提交后保留 0 分并隐�
   const records = [{ applicationId: "a1", rounds: [round], name: "周宁", jobTitle: "后端" }];
   const list = () => comparisonRows(records, new Set(["a1"]), 1);
   assert.equal(list()[0].ratings, undefined);
+  assert.equal(list()[0].stage, "待 HR 评分");
+  const waiting = text(renderToStaticMarkup(Comparison({ entries: list(), roundNumber: 1 })));
+  assert.match(waiting, /待 HR 评分/);
+  assert.doesNotMatch(waiting, /SQL 93|部门意见/);
   assert.match(text(editor(meeting, "technical")), /等待HR评分/);
   round.status = "submitted";
   assert.equal(list()[0].ratings, undefined);
   Object.assign(meeting.ratings.hr, { status: "submitted", scores: [60, 70, 90, 100], note: "内部意见" });
   const comparison = text(renderToStaticMarkup(Comparison({ entries: list(), roundNumber: 1 })));
-  assert.match(comparison, /Python 15 → 0/);
-  assert.match(comparison, /SQL — → 93/);
-  assert.match(comparison, /责任 60 → 100/);
+  assert.match(comparison, /Python 0/);
+  assert.match(comparison, /SQL 93/);
+  assert.match(comparison, /责任 100/);
+  assert.doesNotMatch(comparison, /起点|15 →|60 →/);
   assert.doesNotMatch(comparison, /内部意见|部门意见|缺少评分/);
 });

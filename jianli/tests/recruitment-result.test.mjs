@@ -23,7 +23,7 @@ function load(file, deps = {}) {
   }, mod, mod.exports);
   return mod.exports;
 }
-const desk = load("lib/recruitment.ts", { "./demo-display-identity.js": identity });
+const desk = load("lib/recruitment.ts", { "./demo-display-identity.js": identity, "./interview-rounds.ts": interviewRounds });
 const labels = load("lib/application-display.ts");
 const resultEditor = load("components/RecruitmentDeskFinalResult.tsx", { "@/lib/recruitment": desk });
 const { default: Panels, scheduleAction } = load("components/RecruitmentDeskPanels.tsx", {
@@ -80,17 +80,17 @@ test("HR 从候选人详情打开本人约面或结果，未到时间显示待�
   const html = render("preview", item);
   assert.ok(html.includes('href="/recruitment?applicationId=app-2#schedule"'));
   assert.ok(!html.includes('href="/recruitment?applicationId=app-2#results"'));
-  assert.match(html, /已面试 0 次/);
+  assert.doesNotMatch(html, /已面试|已完成 0 轮/);
   const second = render("preview", { ...item, rounds: [submitted, { ...pending, roundNumber: 2 }] });
   assert.ok(second.includes('href="/recruitment?applicationId=app-2#results"'));
-  assert.match(second, /已面试 1 次.*一面.*已提交.*二面.*待面试/s);
-  assert.match(render("preview", { ...item, archived: true, rounds: [submitted, { ...submitted, roundNumber: 2 }] }), /已面试 2 次/);
+  assert.match(second, /已完成 1 轮.*一面.*已提交.*二面.*待面试/s);
+  assert.match(render("preview", { ...item, archived: true, rounds: [submitted, { ...submitted, roundNumber: 2 }] }), /已完成 2 轮/);
   assert.match(html, /待面试/);
   assert.doesNotMatch(html, /待评分/);
   const start = Date.parse(pending.startsAt);
   assert.equal(scheduleAction(item, [], start - 1), "查看面试安排");
   assert.equal(scheduleAction(item, [], start), null);
-  assert.equal(desk.roundLabel(pending, start), "待评分");
+  assert.equal(interviewRounds.roundLabel(pending, start), "待评分");
 });
 
 test("已提前评分时说明归档后果，避免引导到暂不可用的结果操作", () => {
@@ -248,4 +248,39 @@ test("确认仅发送本次投递版本、结果和明确确认，拒绝跨投�
     response = { ...entry, version: 28, finalResult: closed, ...bad };
     await assert.rejects(send(), api.RecruitmentRefreshError);
   }
+});
+
+
+test("双方交齐才累计轮数，区分一面待评、单方已交、二面待评和取消", () => {
+  const { rosterProgress } = interviewRounds;
+  const ratings = (technical, hr) => ({ technical: { status: technical }, hr: { status: hr } });
+  const first = { ...submitted, status: "pending", scores: null, ratings: ratings("pending", "pending") };
+  const start = Date.parse(first.startsAt);
+  assert.equal(rosterProgress([]), "尚未预约");
+  assert.equal(rosterProgress([first], start - 1), "一面 · 待面试");
+  assert.equal(rosterProgress([first], start), "一面 · 待评分");
+  const preview = rounds => render("preview", { ...entry, teamReview: true, rounds });
+  assert.match(preview([first]), /一面 · 待评分/);
+  for (const [tech, hr, expected] of [
+    ["draft", "draft", "待评分"], ["submitted", "draft", "待 HR 评分"], ["pending", "submitted", "待技术部评分"],
+  ]) {
+    const round = { ...first, status: "draft", ratings: ratings(tech, hr) };
+    assert.equal(rosterProgress([round], start), "一面 · " + expected);
+    const html = preview([round]);
+    assert.ok(html.includes("一面 · " + expected));
+    assert.doesNotMatch(html, /已面试|已完成 \d+ 轮/);
+  }
+  const done = { ...submitted, ratings: ratings("submitted", "submitted") };
+  const oneSide = { ...done, ratings: ratings("submitted", "pending") };
+  assert.equal(rosterProgress([oneSide]), "一面 · 待 HR 评分");
+  assert.equal(interviewRounds.completedCount([oneSide]), 0);
+  // 同岗候选人侧栏只收到轮次与预约状态，不会获取任何人的草稿。
+  const publicRound = { roundNumber: 1, startsAt: at, status: "pending" };
+  assert.equal(rosterProgress([publicRound], start), "一面 · 待评分");
+  assert.equal(rosterProgress([{ ...publicRound, status: "submitted" }]), "已完成 1 轮");
+  assert.equal(rosterProgress([done]), "已完成 1 轮");
+  assert.equal(rosterProgress([done, done]), "已完成 1 轮");
+  assert.equal(rosterProgress([done, { ...first, roundNumber: 2 }], start), "二面 · 待评分 · 已完成 1 轮");
+  assert.equal(rosterProgress([done, cancelled]), "二面 · 已取消 · 已完成 1 轮");
+  assert.equal(rosterProgress([done, { ...done, roundNumber: 2 }]), "已完成 2 轮");
 });

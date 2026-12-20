@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
 import type { ApplicationView } from "@/lib/api/client";
 import type { MatchReport } from "@/lib/api/domain";
-import { completedCount, interviewName } from "@/lib/interview-rounds";
+import { completedCount, completedLabel, interviewName, ratingStage } from "@/lib/interview-rounds";
 import { scoreLabels } from "@/lib/recruitment";
 import type { MeetingRequest } from "@/lib/scheduling";
 import { CandidateProfile, CandidateRail, JobPortrait, MaterialEvidence } from "./TechnicalEvidence";
@@ -15,7 +15,7 @@ import styles from "./TechnicalReview.module.css";
 function History({ rounds }: { rounds: MeetingRequest[] }) {
   return <section className={styles.panel} id="technical-history">
     <div className={styles.header}><h2>面试评分</h2>
-      {!!rounds.length && <span>已面试 {completedCount(rounds)} 次</span>}
+      {!!rounds.length && <span>{completedLabel(completedCount(rounds))}</span>}
     </div>
     {!rounds.length && <p className={styles.empty}>暂无已提交的评分</p>}
     {rounds.map((row, i) => <details key={row.id} open={i === rounds.length - 1} className={styles.history}>
@@ -40,8 +40,9 @@ export default function TechnicalReview({ application, report, disabled, onRefre
   const nextRound = (completed.at(-1)?.roundNumber ?? 0) + 1;
   const scoring = !!(current?.ratings || current?.scores) && started && !application.finalResult;
   const waiting = current?.ratings?.technical.status === "submitted";
-  const state = application.finalResult ? "已结束" : scoring ? waiting ? "待 HR 评分" : "待评分"
-    : current?.startsAt ? "已安排面试" : current ? "已转交 HR" : completed.length ? "已评分" : "待核验";
+  const state = application.finalResult ? "已结束" : scoring && current
+    ? `${interviewName(current.roundNumber)} · ${ratingStage(current.ratings)}`
+    : current?.startsAt ? "已安排面试" : current ? "已转交 HR" : completedLabel(completedCount(completed)) ?? "待核验";
   useEffect(() => {
     if (scoring && window.location.hash === "#technical-score") {
       document.getElementById("technical-score")?.scrollIntoView({ block: "start" });
@@ -59,7 +60,7 @@ export default function TechnicalReview({ application, report, disabled, onRefre
   }
   const handoff = rows && !application.finalResult && <TechnicalHandoff
     key={current ? current.id + current.status : nextRound}
-    application={application} disabled={disabled} current={current} nextRound={nextRound}
+    application={application} disabled={disabled} current={current} nextRound={nextRound} scoring={scoring}
     onChange={() => update(current ? "面试安排已更新。" : "已转交 HR，等待发送面试邀请。")} />;
   const target = scoring ? "technical-score" : current ? "technical-handoff" : completed.length ? "technical-history" : "technical-evidence";
   const action = scoring ? waiting ? "查看评分" : "填写技术评分" : current ? "面试安排" : completed.length ? "查看评分" : "核验与转交";
@@ -75,7 +76,7 @@ export default function TechnicalReview({ application, report, disabled, onRefre
       <div className={styles.main}>
         <div className={styles.profile}>
           <CandidateProfile application={application} report={report} state={state}/>
-          <JobPortrait axes={axes} onChoose={showEvidence} partial={application.partialShare} />
+          {rows && !scoring && <JobPortrait axes={axes} onChoose={showEvidence} partial={application.partialShare} />}
         </div>
         {application.requirementComparison?.status === "changed" &&
           <p role="status">岗位要求后来有变动，这里按投递时的要求核验。</p>}
@@ -85,7 +86,8 @@ export default function TechnicalReview({ application, report, disabled, onRefre
         {notice && <p role="status" className={styles.saved}>{notice}</p>}
         <div className={scoring ? styles.scoring : styles.stack} id="technical-score">
           <div className={styles.panel}>
-            <MaterialEvidence axes={axes} application={application} report={report} scoring={scoring} onChoose={setChosen} chosen={chosen} />
+            <MaterialEvidence key={current?.id ?? "review"} axes={axes} application={application} report={report}
+              scoring={scoring} onChoose={setChosen} chosen={chosen} />
             <section id="technical-handoff">
               {!current && completed.length > 0 && handoff ? <details className={styles.again}>
                 <summary>请 HR 安排{interviewName(nextRound)}</summary>{handoff}

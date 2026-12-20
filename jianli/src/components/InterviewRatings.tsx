@@ -55,15 +55,14 @@ export function RatingResults({ ratings, compact = false, previous }: {
       const earlier = previous?.[role];
       return <section key={role} aria-label={titles[role] + "评分"}>
         <div className={styles.heading}><strong>{titles[role]} · {role === "technical" ? "岗位要求" : "软性能力"}</strong>
-          {card.status === "submitted" && <span>{earlier ? "上轮 → 本轮" : "起点 → 面试分"}</span>}
+          {card.status === "submitted" && <span>{earlier ? "上轮 → 本轮" : "面试分 / 100"}</span>}
         </div>
         {card.status !== "submitted" ? <p>待提交</p> : <>
           <dl>{card.axes.map((axis, i) => {
-            const prior = earlier ? earlier.scores?.[i] : axis.base;
             const value = card.scores?.[i];
             return <div key={axis.requirementId ?? axis.label} className={styles.resultLine}>
               <dt title={axis.title}>{axis.label}</dt>
-              <dd><span>{prior ?? "—"} → </span><b>{value ?? "—"}</b></dd>
+              <dd>{earlier && <span>{earlier.scores?.[i] ?? "—"} → </span>}<b>{value ?? "—"}</b></dd>
             </div>;
           })}</dl>
           {card.note && !compact && <p className={styles.note}>{card.note}</p>}
@@ -98,7 +97,11 @@ export default function InterviewRatings({ meeting, side, busy, onSaved, onEvide
   const source = JSON.stringify([meeting.id, side, meeting.startsAt, meeting.interviewerId, meeting.assigneeHrId,
     card.status, card.scores, card.note]);
   const edit = draft?.applicationId === meeting.applicationId && draft.source === source ? draft : null;
-  const values = edit?.values ?? card.axes.map((axis, i) => String((card.scores ? card.scores[i] : axis.base) ?? ""));
+  // Only an explicit edit or this interviewer's saved score can fill an input.
+  const values = edit?.values ?? card.axes.map((_, i) => String(card.scores?.[i] ?? ""));
+  const scores = values.map(value => value === "" ? null : Number(value));
+  const missing = scores.filter(score => score === null).length;
+  const invalid = scores.findIndex(score => score !== null && (!Number.isInteger(score) || score < 0 || score > 100));
   const note = edit?.note ?? card.note;
   const [confirming, setConfirming] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -112,19 +115,14 @@ export default function InterviewRatings({ meeting, side, busy, onSaved, onEvide
   </div>;
   if (!started) return <p className={styles.muted}>面试后可填写{titles[side]}评分。</p>;
   const locked = busy || saving;
+  const canSubmit = scores.length > 0 && !missing && invalid < 0;
   function change(next: { values: string[]; note: string }) {
     setConfirming(false);
     setError("");
     setDraft({ applicationId: meeting.applicationId, source, ...next });
   }
   async function save(submit: boolean) {
-    if (locked) return;
-    const scores = values.map(value => value === "" ? null : Number(value));
-    const invalid = scores.findIndex(value => value === null ? submit : !Number.isInteger(value) || value < 0 || value > 100);
-    if (invalid >= 0) {
-      setError(`请填写「${card.axes[invalid].label}」的面试分，范围为 0 至 100 的整数。`);
-      return;
-    }
+    if (locked || invalid >= 0 || (submit && !canSubmit)) return;
     if (submit && !confirming) { setConfirming(true); setError(""); return; }
     setSaving(true);
     setError("");
@@ -150,16 +148,16 @@ export default function InterviewRatings({ meeting, side, busy, onSaved, onEvide
       <h3>{titles[side]}评分 · {interviewName(meeting.roundNumber)}</h3>
       {saved ? <span role="status">草稿已保存</span> : edit && <span role="status">尚未保存</span>}
     </div>
-    <p className={styles.muted}>{historical ? "本轮沿用已保存的四项评分草稿。" : side === "hr" ? "每项从 60 分开始，可按面试表现调整。" : "起点取自本次投递。没有依据的项目请面试后填写。"}</p>
+    {historical && <p className={styles.muted}>本轮沿用已保存的四项评分草稿。</p>}
     <div className={styles.grid}>
-      <div className={styles.columns}><span>评分项</span><span>起点</span><span>面试分 / 100</span></div>
+      <div className={styles.columns}><span>评分项</span><span>面试分 / 100</span></div>
       {card.axes.map((axis, i) => <div className={styles.columns} key={axis.requirementId ?? axis.label}>
         {axis.requirementId && onEvidence
           ? <button type="button" className={styles.evidence} title={axis.title}
               onClick={() => onEvidence(axis.requirementId!)}>{axis.label}</button>
           : <span>{axis.label}</span>}
-        <span>{axis.base ?? "—"}</span>
         <input aria-label={axis.label + "面试分"} type="number" min="0" max="100" step="1"
+          autoComplete="off" aria-required="true" aria-invalid={invalid === i}
           disabled={locked} value={values[i]} placeholder="待填"
           onChange={event => change({ values: values.map((v, j) => i === j ? event.target.value : v), note })} />
       </div>)}
@@ -168,12 +166,14 @@ export default function InterviewRatings({ meeting, side, busy, onSaved, onEvide
       <textarea value={note} rows={2} maxLength={1000} disabled={locked}
         onChange={event => change({ values, note: event.target.value })} />
     </label>}
+    {invalid >= 0 && <p role="alert" className={styles.error}>「{card.axes[invalid].label}」请填 0 到 100 的整数。</p>}
     {error && <p role="alert" className={styles.error}>{error}</p>}
     {confirming && <p role="status">提交后本方分数将锁定，另一方可查看。求职者看不到评分。</p>}
     <div className={styles.actions}>
+      <span aria-live="polite" className={styles.count}>{invalid >= 0 ? "请检查分数" : missing ? `待填 ${missing} 项` : "已填齐"}</span>
       {confirming ? <button type="button" className="btn-secondary" disabled={locked} onClick={() => setConfirming(false)}>再检查</button>
-        : <button type="button" className="btn-secondary" disabled={locked} onClick={() => void save(false)}>保存草稿</button>}
-      <button type="button" className="btn" disabled={locked} onClick={() => void save(true)}>
+        : <button type="button" className="btn-secondary" disabled={locked || invalid >= 0} onClick={() => void save(false)}>保存草稿</button>}
+      <button type="button" className="btn" disabled={locked || !canSubmit} onClick={() => void save(true)}>
         {confirming ? "确认提交评分" : "提交评分"}
       </button>
     </div>

@@ -7,7 +7,7 @@ import { pageBounds } from "@/lib/list-pagination.js";
 import { createRefreshGate } from "@/lib/refresh-gate";
 import {
   finalResultLabels, mergeJobOptions, recruitmentStep, recruitmentSteps,
-  rosterPageMatches, rosterPageRevoked, roundLabel,
+  rosterPageMatches, rosterPageRevoked,
   type RecruitmentEntry, type RecruitmentJobOption, type RecruitmentPageInfo, type RecruitmentStep,
   type RecruitmentViewQuery,
 } from "@/lib/recruitment";
@@ -15,7 +15,7 @@ import {
   readRecruitmentPage, recruitmentAccessPage, RecruitmentRefreshError, updateRecruitment,
   watchRecruitmentAccess, type RecruitmentAction, type RecruitmentPageResult,
 } from "@/lib/recruitment-api";
-import { completedCount, interviewName } from "@/lib/interview-rounds";
+import { rosterProgress } from "@/lib/interview-rounds";
 import { readWorkspace, saveWorkspace } from "@/lib/workspace";
 import { ErrorNotice } from "./AccessGate";
 import { useAuth } from "./AuthProvider";
@@ -629,7 +629,6 @@ function MemberDesk({ userId }: { userId: string }) {
               {showDirectory && <p className={styles.muted}>点击姓名查看本次授权的材料，系统会记录查看。{picked && "原投递不在当前页，请重新选择。"}</p>}
               {!view.applicationId && <ul aria-label="候选人名单" className={styles.roster}>
                 {visible.map(item => {
-                  const round = item.rounds.at(-1);
                   return (
                     <li key={item.applicationId}>
                       <button type="button" disabled={busy} aria-pressed={selected?.applicationId === item.applicationId}
@@ -640,9 +639,8 @@ function MemberDesk({ userId }: { userId: string }) {
                         <strong>{item.name}</strong>
                         <span>{item.jobTitle}</span>
                         <small>
-                          {round && `已面试 ${completedCount(item.rounds)} 次 · `}
                           {item.archived ? "已归档" : item.finalResult ? finalResultLabels[item.finalResult.kind]
-                            : round ? `${interviewName(round.roundNumber)}${roundLabel(round)}` : "尚未预约"}
+                            : rosterProgress(item.rounds)}
                         </small>
                       </button>
                     </li>

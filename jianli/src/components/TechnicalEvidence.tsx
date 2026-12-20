@@ -2,6 +2,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { api, type ApplicationView } from "@/lib/api/client";
 import type { MatchReport, ReportItem } from "@/lib/api/domain";
+import { rosterProgress } from "@/lib/interview-rounds";
 import type { TechnicalAxis } from "@/lib/scheduling";
 import { displayJobTitle, displayMaterialTitle, identityLabel } from "@/lib/demo-display-identity.js";
 import EvidenceSnippet from "./EvidenceSnippet";
@@ -12,6 +13,12 @@ type Axes = { axes: TechnicalAxis[]; onChoose: (id: string) => void };
 const nameOf = (row: ApplicationView) => identityLabel(row.candidateName, row.candidateId);
 const jobOf = (row: ApplicationView) => displayJobTitle(row.jobTitle, row.jobId);
 const dayOf = (value: string) => new Date(value).toLocaleDateString("zh-CN", { month: "long", day: "numeric" });
+
+function candidateState(row: ApplicationView) {
+  if (row.finalResult) return "已结束";
+  if (row.appointments?.length) return rosterProgress(row.appointments);
+  return row.transferredToHr ? "已转交 HR" : "待核验";
+}
 
 export function CandidateRail({ application, state }: Pick<Props, "application"> & { state: string }) {
   const [people, setPeople] = useState<ApplicationView[]>([]);
@@ -42,8 +49,7 @@ export function CandidateRail({ application, state }: Pick<Props, "application">
       {[application, ...people].map(row =>
         <a key={row.id} aria-current={row.id === application.id ? "page" : undefined}
           href={`/jobs/${row.jobId}/applications?applicationId=${row.id}#application-${row.id}`}>
-          <div><strong>{nameOf(row)}</strong><span>{row.id === application.id ? state : row.finalResult ? "已结束" :
-            row.appointments?.at(-1)?.status === "submitted" ? "已评分" : row.transferredToHr ? "已转交 HR" : "待核验"}</span></div>
+          <div><strong>{nameOf(row)}</strong><span>{row.id === application.id ? state : candidateState(row)}</span></div>
           <p>{jobOf(row)}</p>
           <p>{dayOf(row.createdAt)}投递 · {row.sharedMaterialIds?.length ?? 0} 份材料</p>
         </a>)}
@@ -106,11 +112,11 @@ function Radar({ axes }: Pick<Axes, "axes">) {
   </svg>;
 }
 
-export function JobPortrait({ axes, onChoose, partial }: Axes & { partial?: boolean }) {
+export function JobPortrait({ axes, onChoose, partial, embedded }: Axes & { partial?: boolean; embedded?: boolean }) {
   const plot = axes.length >= 3 && axes.length <= 8 && axes.some(a => a.base !== null)
     && axes.every(a => a.label.replace(/[^\x00-\xff]/g, "xx").length <= 11);
-  return <section className={styles.panel}>
-    <div className={styles.header}><h2>岗位画像</h2><span>{axes.length} 项岗位要求</span></div>
+  return <section className={embedded ? styles.chart : styles.panel}>
+    {!embedded && <div className={styles.header}><h2>岗位画像</h2><span>{axes.length} 项岗位要求</span></div>}
     {plot && <Radar axes={axes} />}
     <ul className={plot ? styles.scale : styles.bars}>
       {axes.map(axis => <li key={axis.requirementId}><button type="button" title={axis.title} onClick={() => onChoose(axis.requirementId)}>
@@ -118,7 +124,7 @@ export function JobPortrait({ axes, onChoose, partial }: Axes & { partial?: bool
         <b>{axis.base ?? "—"}</b>
       </button></li>)}
     </ul>
-    <p className={styles.caption}>{partial ? "只授权了部分材料，不显示材料分。" : "投递材料分 · 满分 100"}{!partial && axes.some(a => a.base === null) && "　— 表示无材料分"}</p>
+    <p className={styles.caption}>{partial ? "只授权了部分材料，不显示材料分。" : "材料参考分 · 满分 100"}{!partial && axes.some(a => a.base === null) && "　— 表示无材料分"}</p>
   </section>;
 }
 
@@ -155,15 +161,21 @@ export function MaterialEvidence({ axes, onChoose, application, report, chosen, 
     </details>
     {!!links.length && <p>片段中提到的仓库　{links.map(name =>
       <a className="action-link" key={name} target="_blank" rel="noreferrer" href={"https://github.com/" + name}>{name} ↗ </a>)}</p>}
+    {scoring && <details className={styles.reference}>
+      <summary>材料参考分</summary>
+      <p>只反映投递时的材料，不计入面试分。</p>
+      <JobPortrait axes={axes} onChoose={onChoose} partial={application.partialShare} embedded />
+      {axis && item && axis.base !== null && <p>{axis.label} · {item.finalScore} ÷ 65 × 100，取整为 {axis.base} 分
+        {item.verdict === "claimed_only" && " · 仅简历声明"}</p>}
+    </details>}
     <div className={styles.tabs} role="group" aria-label="按岗位要求核验">
       {axes.map(a => <button type="button" key={a.requirementId} aria-pressed={axis === a}
         onClick={() => onChoose(a.requirementId)}>{a.label}</button>)}
     </div>
     {axis && <div key={axis.requirementId} className={styles.proof}>
       <h3>{axis.title}</h3>
-      <p>{axis.base === null ? "本项没有可用的材料分。" : `材料起点 ${axis.base} / 100${item?.verdict === "claimed_only" ? " · 仅简历声明" : ""}`}</p>
-      {axis.base !== null && item && <details className={styles.formula}><summary>分数依据</summary>
-        <p>投递时的支持度 {item.finalScore} ÷ 65 × 100，取整为 {axis.base} 分。只用作面试评分起点。</p>
+      {!scoring && axis.base !== null && item && <details className={styles.formula}><summary>材料分依据</summary>
+        <p>材料支持度 {item.finalScore} ÷ 65 × 100，取整为 {axis.base} 分{item.verdict === "claimed_only" && " · 仅简历声明"}。不计入面试分。</p>
       </details>}
       {!references.length ? <p className={styles.noSource}>这项要求没有可查看的项目片段。</p> :
         references.map((source, i) => <details key={i} className={styles.source} open={scoring && i === Math.max(0, firstSource) || undefined}>

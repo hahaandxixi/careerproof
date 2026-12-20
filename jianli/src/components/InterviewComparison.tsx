@@ -9,6 +9,7 @@ export type InterviewComparisonEntry = {
   name: string;
   jobTitle: string;
   status: "not_scheduled" | "pending" | "draft" | "submitted" | "cancelled";
+  stage: string;
   scores: number[] | null;
   ratings?: TeamRatings | null;
 };
@@ -18,20 +19,12 @@ type InterviewComparisonProps = {
   roundNumber: number;
 };
 
-const statusLabels: Record<InterviewComparisonEntry["status"], string> = {
-  not_scheduled: "尚未安排",
-  pending: "等待评分",
-  draft: "评分中",
-  submitted: "已提交",
-  cancelled: "已取消",
-};
-
 function ScoreCell({ entry }: { entry: InterviewComparisonEntry }) {
   switch (entry.status) {
     case "not_scheduled":
       return <p className={styles.stateNote}>尚未安排面试，暂无评分。</p>;
     case "pending":
-      return <p className={styles.stateNote}>面试已安排，等待评分提交。</p>;
+      return <p className={styles.stateNote}>暂无已提交的评分。</p>;
     case "draft":
       return (
         <p className={styles.stateNote} data-tone="draft">
@@ -145,7 +138,7 @@ export default function InterviewComparison({
                     <td className={styles.jobCell}>
                       <span className={styles.jobTitle}>{entry.jobTitle}</span>
                       <span className={styles.chip} data-status={entry.status}>
-                        {statusLabels[entry.status]}
+                        {entry.stage}
                       </span>
                     </td>
                     <td className={styles.scoreCell}>

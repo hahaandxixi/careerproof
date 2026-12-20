@@ -408,7 +408,7 @@ test("同岗位待办逐行展示，面试进度按本人的投递和岗位匹�
   tree = await h.settle();
   assert.deepEqual(reads, [[]], "多行进度只读一次");
   const [first, second] = rows(tree);
-  assert.match(text(first), /二面 · 待评分.*已面试 1 次.*填写评分/);
+  assert.match(text(first), /二面 · 待评分.*已完成 1 轮.*填写评分/);
   assert.doesNotMatch(text(first), /三面|补充可约时间/);
   assert.match(text(second), /一面 · 待补充时间.*补充可约时间/);
   assert.ok(flat(first).find(node => node.type === "a").props.href.includes(tickets[2].applicationId));

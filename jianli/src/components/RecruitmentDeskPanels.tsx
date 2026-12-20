@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { listRequests, type MeetingRequest } from "@/lib/scheduling";
 import InterviewRatings, { RatingResults, useMeetings, type RatingBuffer } from "./InterviewRatings";
-import { completedCount, interviewName } from "@/lib/interview-rounds";
+import { completedCount, completedLabel, interviewName, roundLabel } from "@/lib/interview-rounds";
 import type { ApplicationView } from "@/lib/api/client";
 import { APPLICATION_REPLY_TEXT, applicationReplyText } from "@/lib/application-display";
 import {
   archiveStep, canExportScores, editableRound, localDateTime, readAppointment, readScores, readyToArchive,
-  roundLabel, scoreLabels, submittedScores,
+  scoreLabels, submittedScores,
   type InterviewRound, type RecruitmentEntry, type RecruitmentStep,
 } from "@/lib/recruitment";
 import type { RecruitmentAction } from "@/lib/recruitment-api";
@@ -49,19 +49,19 @@ function RatingList({ scores }: { scores: number[] }) {
 }
 
 export function RoundHistory({ entry, showScores = false, now = Date.now() }: { entry: RecruitmentEntry; showScores?: boolean; now?: number }) {
-  if (!entry.rounds.length) return <p className={styles.muted}>{entry.finalResult ? "已面试 0 次" : "已面试 0 次 · 尚未预约面试"}</p>;
+  if (!entry.rounds.length) return <p className={styles.muted}>{entry.finalResult ? "未安排面试" : "尚未预约面试"}</p>;
+  const summary = completedLabel(completedCount(entry.rounds));
   return (
     <>
-      <h3>已面试 {completedCount(entry.rounds)} 次</h3>
+      {summary && <h3>{summary}</h3>}
       <ol className={styles.history} aria-label="历轮面试">
         {entry.rounds.map(round => {
           const scores = showScores && submittedScores(round);
           return (
             <li key={round.roundNumber}>
               <div className={styles.line}>
-                <strong>{interviewName(round.roundNumber)}</strong>
+                <strong>{interviewName(round.roundNumber)} · {roundLabel(round, now)}</strong>
                 <AppointmentInfo round={round} />
-                <span className="status-chip">{roundLabel(round, now)}</span>
               </div>
               {scores && <RatingList scores={scores} />}
               {showScores && round.ratings && round.status === "submitted" &&

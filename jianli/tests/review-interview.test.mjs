@@ -393,7 +393,7 @@ test("loads only this application's requests, shows review facts and polls only 
   const summary = h.text(progress);
   assert.match(summary, /邀请已发出/);
   assert.doesNotMatch(summary, /待确认|等待.*确认|求职者已确认/);
-  assert.match(summary, /已面试 0 次/);
+  assert.doesNotMatch(summary, /已面试|已完成 0 轮/);
   assert.match(summary, /二面/);
   assert.match(summary, /二面/);
   assert.match(summary, /HR 一/);
@@ -712,7 +712,7 @@ test("time update and reschedule actions validate new slots and send the current
     },
   });
   let tree = await h.settle();
-  assert.match(h.text(h.byLabel("已面试次数", tree)), /已面试 0 次/);
+  assert.doesNotMatch(h.text(tree), /已面试|已完成 0 轮/);
   assert.ok(h.nodes(tree).some(node => node.type === "summary" && text(node) === "背景详情"));
   assert.ok(h.nodes(tree).some(node => node.type === "summary" && text(node) === "补充时间 / 取消约面"));
   h.click("补充可约时间");
@@ -816,7 +816,7 @@ test("cancel requires confirmation and sends a versioned cancel action", async (
   assert.deepEqual(action.body, { version: 4, action: "cancel" });
   assert.match(h.text(tree), /本轮约面已取消。/);
   assert.match(h.text(tree), /已取消/);
-  assert.match(h.text(h.byLabel("已面试次数", tree)), /已面试 0 次/);
+  assert.doesNotMatch(h.text(tree), /已面试|已完成 0 轮/);
   assert.ok(h.button("通知 HR 约二面", tree));
   h.unmount();
 });
@@ -932,7 +932,7 @@ test("completed requests show retained scores without edit controls", async () =
   assert.equal(withScores.nodes(tree).some(node => node.type === "input" && node.props.type === "number"), false);
   assert.equal(withScores.nodes(tree).some(node =>
     node.type === "button" && ["保存草稿", "提交评分"].includes(text(node))), false);
-  assert.match(withScores.text(tree), /已面试 1 次/);
+  assert.match(withScores.text(tree), /已完成 1 轮/);
   assert.match(withScores.text(tree), /已完成/);
   assert.match(withScores.text(tree), /二面/);
   assert.doesNotMatch(withScores.text(tree), /已提交 · 已完成/);
@@ -954,7 +954,7 @@ test("completed requests show retained scores without edit controls", async () =
   });
   tree = await empty.settle();
   assert.match(empty.text(tree), /本轮已完成，暂无评分记录。/);
-  assert.match(empty.text(empty.byLabel("已面试次数", tree)), /已面试 1 次/);
+  assert.match(empty.text(empty.byLabel("已完成轮数", tree)), /已完成 1 轮/);
   assert.equal(empty.byLabel("已提交评分", tree), undefined);
   empty.unmount();
 });
@@ -1177,7 +1177,7 @@ test("invited requests can be scored after the agreed start without confirmation
   const progressText = h.text(h.byLabel("约面进度", tree));
   assert.match(progressText, /邀请已发出/);
   assert.doesNotMatch(progressText, /待确认|等待.*确认|求职者已确认/);
-  assert.match(progressText, /已面试 0 次/);
+  assert.doesNotMatch(progressText, /已面试|已完成 0 轮/);
   assert.match(progressText, /一面/);
 
   const scoreInputs = () => {
@@ -1204,7 +1204,7 @@ test("invited requests can be scored after the agreed start without confirmation
     scores: [0, 0, 0, 0],
     submit: false,
   });
-  assert.match(h.text(h.byLabel("已面试次数", tree)), /已面试 0 次/);
+  assert.doesNotMatch(h.text(tree), /已面试|已完成 0 轮/);
   assert.ok(h.button("提交评分", tree));
 
   h.click("提交评分");
@@ -1217,7 +1217,7 @@ test("invited requests can be scored after the agreed start without confirmation
     scores: [0, 0, 0, 0],
     submit: true,
   });
-  assert.match(h.text(h.byLabel("已面试次数", tree)), /已面试 1 次/);
+  assert.match(h.text(h.byLabel("已完成轮数", tree)), /已完成 1 轮/);
   const saved = h.text(h.byLabel("已提交评分", tree));
   assert.match(saved, /底层软素质：0/);
   assert.match(saved, /心理成熟度与稳定性：0/);
@@ -1272,7 +1272,7 @@ test("completed first round directly notifies HR for the second round with the n
     },
   });
   let tree = await h.settle();
-  assert.match(h.text(h.byLabel("已面试次数", tree)), /已面试 1 次/);
+  assert.match(h.text(h.byLabel("已完成轮数", tree)), /已完成 1 轮/);
   const historyText = h.text(h.byLabel("轮次历史", tree));
   assert.match(historyText, /一面/);
   assert.match(historyText, /已完成/);
@@ -1351,7 +1351,7 @@ test("a cancelled round can be rebooked with the same round number and history k
     },
   });
   let tree = await h.settle();
-  assert.match(h.text(h.byLabel("已面试次数", tree)), /已面试 1 次/);
+  assert.match(h.text(h.byLabel("已完成轮数", tree)), /已完成 1 轮/);
   const historyText = h.text(h.byLabel("轮次历史", tree));
   assert.match(historyText, /一面/);
   assert.match(historyText, /二面/);

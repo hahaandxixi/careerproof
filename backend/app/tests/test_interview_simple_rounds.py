@@ -91,7 +91,12 @@ async def test_invited_without_confirm_start_gate_and_two_round_preservation(
 
         await _set_slot_start(factory, aid, datetime.now(UTC) - timedelta(minutes=5))
         cards = invited["ratings"]
-        assert [axis["base"] for axis in cards["hr"]["axes"]] == [60] * 4
+        assert [axis["base"] for axis in cards["hr"]["axes"]] == [None] * 4
+        for role in ("technical", "hr"):
+            assert cards[role]["scores"] is None
+        for client, marks in ((reviewer, [None]), (hr, [None] * 4), (hr, [0, 60, None, 100])):
+            blank = await _act(client, request_id, version, "score", scores=marks, submit=True)
+            assert blank.status_code == 422
         assert cards["technical"]["axes"] == opened["technicalAxes"]
         assert [axis["base"] for axis in opened["technicalAxes"]] == [None]
         assert (
@@ -174,6 +179,8 @@ async def test_invited_without_confirm_start_gate_and_two_round_preservation(
         visible = next(r for r in await _requests(reviewer) if r["roundNumber"] == 2)
         assert visible["ratings"]["hr"]["scores"] is None
         assert visible["ratings"]["hr"]["note"] == ""
+        assert [a["base"] for a in draft2["ratings"]["hr"]["axes"]] == [None] * 4
+        # An interviewer can explicitly enter 60 even though no default is supplied.
         soft2, final2 = [60] * 4, [90]
         one = await _act_ok(hr, second["id"], draft2["version"], "score",
                             scores=soft2, submit=True)
@@ -222,13 +229,13 @@ async def test_invited_without_confirm_start_gate_and_two_round_preservation(
         exported = await hr.post(download, json=args)
         assert exported.status_code == 200, exported.text
         rows = list(csv.reader(exported.content.decode("utf-8-sig").splitlines()))
-        assert rows[0][3:7] == ["评分方", "评分项", "起点", "面试分"]
+        assert rows[0][3:7] == ["评分方", "评分项", "材料参考分", "面试分"]
         assert len(rows) == 11
         for number, tech, soft in [(1, final1, soft1), (2, final2, soft2)]:
             group = [row for row in rows[1:] if row[2] == str(number)]
             assert [int(row[6]) for row in group if row[3] == "用人部门"] == tech
             assert [int(row[6]) for row in group if row[3] == "HR"] == soft
-            assert [row[5] for row in group if row[3] == "HR"] == ["60"] * 4
+            assert [row[5] for row in group if row[3] == "HR"] == [""] * 4
     finally:
         clients = [reviewer, student, outsider]
         if hr is not None:

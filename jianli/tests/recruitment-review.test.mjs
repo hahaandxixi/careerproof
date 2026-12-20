@@ -22,7 +22,7 @@ function load(file, deps) {
   return mod.exports;
 }
 
-const desk = load("lib/recruitment.ts", { "./demo-display-identity.js": identity });
+const desk = load("lib/recruitment.ts", { "./demo-display-identity.js": identity, "./interview-rounds.ts": interviewRounds });
 const review = load("lib/recruitment-review.ts", { "./recruitment": desk });
 const round = {
   roundNumber: 1, startsAt: "2099-01-15T02:00:00Z", location: "东楼会议室",

@@ -40,7 +40,7 @@ def technical_axes(snapshot):
 
 def _axes(item, role):
     if role == "hr":
-        return [{"label": label, "base": 60} for label in HR_AXES]
+        return [{"label": label, "base": None} for label in HR_AXES]
     return technical_axes(item.report_snapshot)
 
 
@@ -57,6 +57,9 @@ def rating_view(item, slot, viewer_id=None):
         card = (slot.assessments or {}).get(role)
         if card and (card["status"] == "submitted" or card["actorId"] == str(viewer_id)):
             result[role] = {key: card[key] for key in ("status", "axes", "scores", "note")}
+            # Preserve recorded scores, but don't send the former HR default as evidence.
+            if role == "hr":
+                result[role]["axes"] = [{**axis, "base": None} for axis in card["axes"]]
         else:
             result[role] = {
                 "status": "pending", "axes": _axes(item, role), "scores": None, "note": "",

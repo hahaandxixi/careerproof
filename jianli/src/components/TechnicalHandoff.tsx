@@ -3,15 +3,15 @@
 import { useState, type FormEvent } from "react";
 import { actRequest, createRequest, type MeetingRequest, type RequestForm } from "@/lib/scheduling";
 import { errorMessage, type ApplicationView } from "@/lib/api/client";
-import { interviewName } from "@/lib/interview-rounds";
+import { interviewName, ratingStage } from "@/lib/interview-rounds";
 import styles from "./TechnicalReview.module.css";
 
 const modes = { video: "视频面试", onsite: "现场面试", phone: "电话面试" } as const;
 const when = (value: string) => Number.isFinite(Date.parse(value))
   ? new Date(value).toLocaleString("zh-CN", { dateStyle: "medium", timeStyle: "short", hour12: false }) : value;
 
-export function InterviewProgress({ row }: { row: MeetingRequest }) {
-  const status = {
+function InterviewProgress({ row, scoring }: { row: MeetingRequest; scoring: boolean }) {
+  const status = scoring ? ratingStage(row.ratings) : {
     queued: "已转交，等待 HR 认领", claimed: "已转交 HR，等待发送邀请", needs_update: "HR 请你补充时间",
     invited: "已邀请", confirmed: "求职者已确认", reschedule: "等待 HR 改期",
     completed: "已评分", cancelled: "已取消", revoked: "已撤回",
@@ -29,12 +29,13 @@ export function InterviewProgress({ row }: { row: MeetingRequest }) {
 type Props = {
   application: ApplicationView;
   current?: MeetingRequest;
+  scoring: boolean;
   nextRound: number;
   disabled: boolean;
   onChange: () => void;
 };
 
-export default function TechnicalHandoff({ application, current, nextRound, disabled, onChange }: Props) {
+export default function TechnicalHandoff({ application, current, nextRound, scoring, disabled, onChange }: Props) {
   const [note, setNote] = useState("");
   const [format, setFormat] = useState<RequestForm["format"]>("video");
   const [duration, setDuration] = useState(45);
@@ -90,7 +91,7 @@ export default function TechnicalHandoff({ application, current, nextRound, disa
       onClick={() => setTimes([...times, ""])}>＋ 添加时间</button>}
   </div>;
   if (current) return <div className={styles.handoff}>
-    <InterviewProgress row={current} />
+    <InterviewProgress row={current} scoring={scoring} />
     {!submitted && <details open={needsTime || undefined}>
       <summary>{needsTime ? "补充时间" : invited ? "改期或取消" : "取消约面"}</summary>
       {(needsTime || invited) && <form onSubmit={send}>

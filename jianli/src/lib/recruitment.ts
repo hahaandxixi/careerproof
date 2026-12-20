@@ -1,4 +1,5 @@
 import type { TeamRatings } from "./scheduling";
+import { roundLabel } from "./interview-rounds.ts";
 import { displayJobTitle, identityLabel } from "./demo-display-identity.js";
 
 export const recruitmentSteps = {
@@ -17,9 +18,6 @@ export function recruitmentStep(hash: string): RecruitmentStep {
 }
 
 export const scoreLabels = ["底层软素质", "心理成熟度与稳定性", "学习与适应潜力", "成果与价值契合"] as const;
-export const roundStatus = {
-  pending: "待评分", draft: "评分草稿", submitted: "已提交", cancelled: "已取消",
-} as const;
 
 export const finalResultLabels = {
   passed: "面试通过",
@@ -33,19 +31,9 @@ export interface InterviewRound {
   roundNumber: number;
   startsAt: string;
   location: string;
-  status: keyof typeof roundStatus;
+  status: "pending" | "draft" | "submitted" | "cancelled";
   scores: (number | null)[] | null;
   ratings?: TeamRatings | null;
-}
-
-export function roundLabel(round: InterviewRound, now = Date.now()) {
-  if (round.status === "pending" && Date.parse(round.startsAt) > now) return "待面试";
-  if (round.ratings && round.status === "draft") {
-    if (round.ratings.hr.status === "submitted") return "待用人部门评分";
-    if (round.ratings.technical.status === "submitted") return "待 HR 评分";
-    return "评分中";
-  }
-  return roundStatus[round.status];
 }
 
 export interface RecruitmentEntry {
@@ -183,6 +171,7 @@ export function comparisonRows(entries: RecruitmentEntry[], selected: ReadonlySe
       name: item.name,
       jobTitle: item.jobTitle,
       status: round?.status ?? ("not_scheduled" as const),
+      stage: round ? roundLabel(round) : "尚未安排",
       scores: submittedScores(round),
       ...(validTeamRatings(round) ? { ratings: round?.ratings } : {}),
     };

@@ -503,7 +503,7 @@ class RecruitmentService:
         writer = csv.writer(output, quoting=csv.QUOTE_ALL)
         dual = any(r.assessments and r.status == "submitted" for r in rounds)
         legacy_columns = ["底层软素质", "心理成熟度与稳定性", "学习与适应潜力", "成果与价值契合"]
-        columns = ["评分方", "评分项", "起点", "面试分"] if dual else legacy_columns
+        columns = ["评分方", "评分项", "材料参考分", "面试分"] if dual else legacy_columns
         writer.writerow(["姓名", "岗位", "轮次", *columns, "归档时间（UTC）"])
         for entry in rounds:
             if entry.enterprise_id != job.enterprise_id or entry.status != "submitted":
@@ -515,7 +515,8 @@ class RecruitmentService:
                     card = entry.assessments[role]
                     for axis, score in zip(card["axes"], card["scores"], strict=True):
                         writer.writerow([
-                            *prefix, name, _csv_text(axis["label"]), axis["base"], score, archived,
+                            *prefix, name, _csv_text(axis["label"]),
+                            axis["base"] if role == "technical" else None, score, archived,
                         ])
             elif dual:
                 for label, score in zip(legacy_columns, entry.scores, strict=True):

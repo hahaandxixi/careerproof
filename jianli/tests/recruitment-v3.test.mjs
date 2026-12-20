@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { transform } from "sucrase";
-import * as identity from "../src/lib/demo-display-identity.js";
+import * as desk from "../src/lib/recruitment.ts";
 import * as notifications from "../src/lib/notification-session.ts";
 
 function load(name, bindings) {
@@ -16,7 +16,6 @@ function load(name, bindings) {
   return mod.exports;
 }
 const nav = load("site-navigation", { "./notification-session": notifications });
-const desk = load("recruitment", { "./demo-display-identity.js": identity });
 const entry = {
   applicationId: "a", candidateId: "s", jobId: "j", version: 1, name: "张桐",
   jobTitle: "研发", reviewed: true, replyKind: null, replyText: null, rounds: [], archived: false,
