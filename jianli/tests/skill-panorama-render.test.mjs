@@ -157,7 +157,7 @@ test("selected skill presents only the active saved record source, with its exac
   const pythonHtml=render({selected:"python",state:current});
   assert.match(pythonHtml,/python\.py/);assert.match(pythonHtml,/python source/);assert.match(pythonHtml,/\/reports\/p\?from=[^\"]+#requirement-a/);
   const sqlHtml=render({selected:"sql",state:current});
-  assert.doesNotMatch(sqlHtml,/python source|python\.py/);assert.match(sqlHtml,/暂无此项要求的可定位引用/);assert.match(sqlHtml,/\/reports\/s\?from=[^\"]+#requirement-b/);
+  assert.doesNotMatch(sqlHtml,/python source|python\.py/);assert.match(sqlHtml,/还没找到对应的材料，可以补充一个具体例子/);assert.match(sqlHtml,/\/reports\/s\?from=[^\"]+#requirement-b/);
 });
 
 const citation = (overrides = {}) => ({
@@ -462,13 +462,17 @@ test("status filter keeps skills with a matching record and shows hit count agai
   const supported = report("s", [item("a", "Python", "supported")], 1, { jobId: "job-s" });
   const claimed = report("c", [item("b", "Python", "claimed_only")], 2, { jobId: "job-c" });
   const filtered = render({ selected: "python", filter: "claimed_only", state: { ...state, reports: [supported, claimed], summaries: [supported, claimed], total: 2, hasMore: false } });
-  assert.match(filtered, /简历写过，缺项目佐证 <span>1/);
+  assert.match(filtered, /项目经验 <span>1/);
+  assert.match(filtered, /简历里提到了这些技能。可以举个例子，说说你在哪个项目里用过、做了什么。/);
+  assert.match(filtered, /原报告 · 简历里提到过/);
+  assert.doesNotMatch(filtered, /缺项目佐证|缺项目经验|可定位引用/);
   assert.doesNotMatch(filtered, /命中 1 条/);
-  assert.match(filtered, /aria-label="材料里有依据 1\/2 条 · 简历写过，缺项目佐证 1\/2 条"/);
+  assert.match(filtered, /aria-label="材料里有依据 1\/2 条 · 简历里提到过 1\/2 条"/);
   assert.doesNotMatch(filtered, /Original requirement a/);
   assert.match(filtered, /Original requirement b/);
   const none = render({ selected: "python", filter: "gap", state: { ...state, reports: [supported, claimed], summaries: [supported, claimed], total: 2, hasMore: false } });
-  assert.match(none, /当前筛选下没有可查看的记录/);
+  assert.doesNotMatch(none, /简历里提到了这些技能/);
+  assert.match(none, /这个分类下还没有记录/);
 });
 test("unclassified requirements retain original unknown state, never invent a skill label", () => {
   const html = render({ selected: "" });
@@ -492,7 +496,7 @@ test("status filters own their color keys and only recorded extra statuses retai
   assert.match(keys, /data-status="unknown"/);
   assert.doesNotMatch(keys, /data-status="(?:supported|claimed_only|gap)"/);
   assert.doesNotMatch(mixed, /<button[^>]*><i class="statusDot" data-status="(?:unsupported|unknown)"/);
-  assert.match(mixed, /aria-label="材料里有依据 1\/6 条 · 简历写过，缺项目佐证 2\/6 条 · 材料待补充 1\/6 条 · 暂未自动识别 1\/6 条 · 暂无判断 1\/6 条"/);
+  assert.match(mixed, /aria-label="材料里有依据 1\/6 条 · 简历里提到过 2\/6 条 · 材料待补充 1\/6 条 · 暂未自动识别 1\/6 条 · 暂无判断 1\/6 条"/);
 
   const gapOnly = render({ state: stateFor(["gap"]) });
   assert.match(gapOnly, /class="statusCounts" role="img" aria-label="材料待补充 1\/1 条"><span aria-hidden="true"><i class="metricDot" data-status="gap"><\/i><strong>1<\/strong> 还需说明<\/span><\/span>/);
@@ -516,7 +520,7 @@ test("loading and failed reads do not masquerade as empty skills", () => {
   assert.match(detailError, /仅重试失败详情/);
   assert.doesNotMatch(detailError, /已读取报告中暂无|还没有已保存报告|技能记录概览/);
   const recovered = render({ state: { ...detail, reports:[saved] } });
-  assert.match(recovered, /已读取报告中暂无技能或要求记录/);
+  assert.match(recovered, /这几份报告里还没有技能或岗位要求/);
   assert.doesNotMatch(recovered, /报告详情暂不可用/);
 });
 test("empty account has one useful next action without an ornamental canvas", () => {
@@ -620,7 +624,7 @@ test("rereading keeps the filter and waits for a matching detail before selectin
   ]);
   const first = await h.arrive("first");
   assert.equal(first.selected, null, "the first detail does not match the retained gap filter");
-  assert.match(render(first), /当前筛选没有匹配的要求记录/);
+  assert.match(render(first), /暂时没有符合条件的要求/);
   const later = await h.arrive("later");
   assert.equal(later.selected, "sql");
   assert.match(render(later), /aria-pressed="true"><i class="statusDot" data-status="gap"/);
@@ -651,7 +655,7 @@ test("rereading with no matching records finishes without a selection", async t 
   const last = await h.arrive("only");
   assert.equal(last.state.busy, false);
   assert.equal(last.selected, null);
-  assert.match(render(last), /当前筛选没有匹配的要求记录/);
+  assert.match(render(last), /暂时没有符合条件的要求/);
 });
 
 

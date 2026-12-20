@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { skillJobCount, skillRecordMeasure, type PanoramaSkill } from "@/lib/skill-panorama";
+import { skillJobCount, skillRecordMeasure, type PanoramaSkill, type SkillJobMeasure } from "@/lib/skill-panorama";
 import styles from "./SkillPanorama.module.css";
 
 const RING_LEVELS = [25, 50, 75, 100];
@@ -36,15 +36,30 @@ function radarCaption(name: string) {
 const measureOf = (skill: PanoramaSkill) => skill.jobMeasure
   ?? { ...skillRecordMeasure(skill), jobs: skillJobCount(skill.contexts), omitted: 0 };
 
+function scopeText({ total, supported }: SkillJobMeasure) {
+  return supported
+    ? `${total} 项要求中，有 ${supported} 项能从项目材料里看出来`
+    : `${total} 项要求还需要对照项目材料看看`;
+}
+
+function pendingText({ unassessed, review }: SkillJobMeasure, separator: string) {
+  return (unassessed ? `${separator}另有 ${unassessed} 项还没识别或核对` : "")
+    + (review ? `${separator}需复核 ${review} 条` : "");
+}
+
+function historyText({ omitted }: SkillJobMeasure, separator: string) {
+  return omitted ? `${separator}旧报告另有 ${omitted} 条，不计入占比` : "";
+}
+
 export function SkillRecordScope({ skill }: { skill?: PanoramaSkill }) {
   const measure = skill && measureOf(skill);
   return <details className={styles.radarHelp}>
     <summary style={{ overflowWrap: "anywhere" }}>统计范围 · {skill && measure && measure.ratio !== null
-      ? <>{skill.name} 涉及 {measure.jobs} 个岗位；当前报告共 {measure.total} 条要求记录，其中 {measure.supported} 条项目里有依据
-        {measure.unassessed > 0 && ` · 另有 ${measure.unassessed} 条暂未自动识别或尚未核对`}
-        {measure.omitted > 0 && ` · 旧报告 ${measure.omitted} 条仅在证据中保留`}</>
-      : "项目里有依据的记录数 / 该技能当前报告的要求记录数"}</summary>
-    <p>每个岗位只取一份当前报告，优先采用明确标记为最新的报告，缺少标记时取已读取的最新一份。明确标注为历史的报告不参与当前统计。只合并大小写、全半角、空格差异和已收录的别名。同名岗位分别统计。同一要求只计一次，同一技能的多条要求分别计数。分母排除暂无判断和暂未自动识别的记录。筛选不改变分母，没有已核对记录时不显示占比。分组卡片保留历次报告的记录，可查看原版依据。</p>
+      ? `${skill.name} · ${measure.jobs} 个岗位 · ${scopeText(measure)}${pendingText(measure, " · ")}${historyText(measure, " · ")}`
+      : "项目材料能说明哪些岗位要求？"}</summary>
+    <p>这个比例只看项目材料能说明多少项岗位要求，不给你的能力打分。还没识别或核对的要求不算在内。切换筛选不会改变占比。</p>
+    <p>每个岗位优先看标为“最新”的报告。没有标记，就看已加载的最新一份。旧报告可以在「查看依据」里找到。</p>
+    <p>同名岗位分开算。同一项要求只算一次，同一技能有多项要求就分别算。技能名只合并已知别名和大小写、全半角、空格上的差别。</p>
   </details>;
 }
 
@@ -91,7 +106,7 @@ export default function SkillOverviewRadar({ skills, selected, onSelect, onBrows
   });
   const padding = Math.ceil(Math.max(8, ...axes.map(({ left, right }) => Math.max(4 - left, right - 496))));
   return <section className={styles.radar} aria-label="技能记录概览">
-    <div className={styles.radarHeading}><h2>技能记录概览</h2>
+    <div className={styles.radarHeading}><h2>技能概览</h2>
       {pages > 1 && <div className={styles.radarPages}><button type="button" className="btn-secondary btn-compact" disabled={currentPage === 0} onClick={() => browseGroup(currentPage - 1)}>上一组</button><span>{currentPage + 1} / {pages} 组</span><button type="button" className="btn-secondary btn-compact" disabled={currentPage + 1 >= pages} onClick={() => browseGroup(currentPage + 1)}>下一组</button></div>}
     </div>
     <SkillRecordScope skill={slice.find(({ skill }) => skill.key === selected)?.skill} />
@@ -114,11 +129,12 @@ export default function SkillOverviewRadar({ skills, selected, onSelect, onBrows
       {axes.map(({ skill, measure: m, ratio, x, y, anchor, caption, percentage, value, left, right, mark }) => {
         const active = skill.key === selected;
         const support = `项目里有依据 ${m.supported}/${m.total} 条`;
-        const history = m.omitted > 0 ? `，旧报告 ${m.omitted} 条仅在证据中保留` : "";
+        const pending = pendingText(m, "，");
+        const history = historyText(m, "，");
         return <g key={skill.key}>
-          <g role="button" tabIndex={0} aria-pressed={active} aria-label={`${skill.name}，${support}，另有 ${m.unassessed} 条暂未自动识别或尚未核对，需复核 ${m.review} 条，按各岗位当前报告统计${history}，选择技能`} onClick={() => onSelect(skill.key)} onKeyDown={event => { if(event.key==="Enter" || event.key===" "){event.preventDefault();onSelect(skill.key);} }} className={styles.radarAxis}>
+          <g role="button" tabIndex={0} aria-pressed={active} aria-label={`${skill.name}，${support}${pending}，按各岗位当前报告统计${history}，选择技能`} onClick={() => onSelect(skill.key)} onKeyDown={event => { if(event.key==="Enter" || event.key===" "){event.preventDefault();onSelect(skill.key);} }} className={styles.radarAxis}>
             <circle cx={mark.x} cy={mark.y} r={active ? 6.5 : 4.5} className={ratio === 0 ? styles.radarZeroPoint : styles.radarPoint}/>
-            <title>{`${skill.name} · ${percentage} · 当前报告共 ${m.total} 条要求记录，其中 ${m.supported} 条项目里有依据，另有 ${m.unassessed} 条暂未自动识别或尚未核对，需复核 ${m.review} 条${history}`}</title>
+            <title>{`${skill.name} · ${percentage} · ${scopeText(m)}${pending}${history}`}</title>
             <rect x={left} y={y-18} width={right-left} height="39" rx="6" className={styles.radarAxisFrame}/>
             <rect x={left-2} y={y-20} width={right-left+4} height="43" rx="8" className={styles.radarAxisFocus} aria-hidden="true"/>
             <text x={x} y={y-4} textAnchor={anchor} className={styles.radarLabel}>{caption}</text>
@@ -134,9 +150,7 @@ export default function SkillOverviewRadar({ skills, selected, onSelect, onBrows
           aria-pressed={skill.key === selected} onClick={() => onSelect(skill.key)}>
           <span className={styles.skillName}>{skill.name}</span>
           <span className="text-sm tabular-nums">{Math.round(ratio * 100)}% · 项目里有依据 {measure.supported}/{measure.total} 条
-            {measure.unassessed > 0 && ` · 另有 ${measure.unassessed} 条暂未自动识别或尚未核对`}
-            {measure.review > 0 && ` · 需复核 ${measure.review} 条`}
-            {measure.omitted > 0 && ` · 旧报告 ${measure.omitted} 条${visible.length ? "仅在证据中保留" : "另存"}`}
+            {pendingText(measure, " · ")}{historyText(measure, " · ")}
           </span>
         </button>
       </li>)}

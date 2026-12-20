@@ -106,7 +106,8 @@ test("owned surfaces use the new copy and keep chart labels concise", () => {
   assert.match(panorama, /项目里有依据/);
   assert.match(panorama, /claimed_only: "简历写过"/);
   assert.match(panorama, /unsupported: "未识别"/);
-  assert.match(panorama, /简历写过，缺项目佐证/);
+  assert.doesNotMatch(panorama, /缺项目佐证|缺项目经验|可定位引用/);
+  assert.match(panorama, /说说你在哪个项目里用过、做了什么/);
   assert.match(panorama, /第三方参考，不计评级/);
   assert.match(source("components/ProjectExploration.tsx"), /参考材料与图片不计入/);
 });

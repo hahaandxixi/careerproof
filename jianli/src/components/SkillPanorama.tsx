@@ -182,8 +182,8 @@ function SelectedContext({ context, origin, report, restoredSource }: { context:
       {notices.size > 0 && <div id="skill-evidence-limits" className={styles.sourceNotices}>
         {[...notices].map(note => <p key={note}>{note}</p>)}
       </div>}
-    </div> : <p className={styles.contextNoSource}>{item.verdict === "unsupported" ? "暂未自动识别，请人工核对岗位要求与材料。" : item.verdict === "claimed_only" ? "暂无此项要求的可定位引用，简历写过，缺项目佐证。" : item.verdict === "gap" ? "暂无此项要求的可定位引用，还需说明。" : "暂无此项要求的可定位引用。"}</p>}
-    <Link className={styles.reportLink} {...reportLink(`requirement-${item.requirementId}`)}>核对原报告这项要求 <span aria-hidden="true">↗</span></Link>
+    </div> : <p className={styles.contextNoSource}>{item.verdict === "unsupported" ? "系统还没识别出来，可以对照岗位要求看看你提交的材料。" : item.verdict === "claimed_only" ? "简历里提到了这项技能。可以写写你在项目里是怎么用的。" : item.verdict === "gap" ? "还没找到对应的材料，可以补充一个具体例子。" : "还没找到这项要求对应的原文。"}</p>}
+    <Link className={styles.reportLink} {...reportLink(`requirement-${item.requirementId}`)}>回到报告看这项要求 <span aria-hidden="true">↗</span></Link>
   </section>;
 }
 
@@ -251,7 +251,7 @@ function JobSkillComparison({ jobs, skills, unclassified }: {
       : "从 " + jobs.length + " 个岗位中任选两个，查看共同与不同的要求"}</span></summary>
     {expanded && <>
       <div className={styles.jobPickers}>{selectJob("A", left)}{selectJob("B", right)}</div>
-      <p>每个岗位取一份当前报告。同一技能的不同名称合并展示，各岗位的要求和证据分别判断。</p>
+      <p>每个岗位只看一份当前报告。同一项技能放在一起看，具体要求和材料按岗位分开。</p>
       <div aria-live="polite">
         {!shared.length && <p>两份报告未发现共同标注的技能。</p>}
         {missing > 0 && <p>{missing} 条要求未标注技能，未参与对照。</p>}
@@ -268,7 +268,7 @@ function SkillContextRecords({ reports, contexts, skillKey, filter, restoredKey,
   const groups = groupContextsByJob(contexts);
   const picked = contexts.find(context => context.key === (choices[skillKey] ?? restoredKey));
   const active = picked ?? groups[0]?.contexts[0];
-  if (!active) return <p className={styles.contextNoSource}>当前筛选下没有可查看的记录。</p>;
+  if (!active) return <p className={styles.contextNoSource}>这个分类下还没有记录。</p>;
   const history = groups.find(group => group.jobId === active.jobId)!.contexts.filter(context => context.key !== active.key);
   const labels = jobLabels([...new Map(reports.map(report => [report.jobId, report])).values()]);
   const choose = (key: string) => setChoices(previous => ({ ...previous, [skillKey]: key }));
@@ -320,7 +320,7 @@ function reportLoadStatus({ total, busy, listError }: PanoramaState, loaded: num
   if (total === 0) return null;
   return <details className={styles.loadDetails}>
     <summary>已统计 {loaded} / {total} 份报告{busy && " · 正在读取…"}</summary>
-    <p>{loaded < total && `还有 ${total - loaded} 份未计入。`}只统计已读取详情的报告。加载更多报告后，要求记录数和占比都可能变化。</p>
+    <p>{loaded < total && `还有 ${total - loaded} 份未计入。`}这里只算已加载的报告。加载更多后，要求数量和占比可能会变。</p>
   </details>;
 }
 
@@ -425,7 +425,7 @@ export function SkillPanoramaView({ state, selected, filter = "all", restoredKey
     {failed > 0 && <details className={styles.failures}><summary>{failed} 份报告详情暂不可用，已读取内容仍保留</summary><ul>{state.summaries.filter(report => state.failures[report.id]).map(report => <li key={report.id}>{displayJobTitle(report.jobTitle, report.jobId)} · {new Date(report.createdAt).toLocaleString("zh-CN")}：{state.failures[report.id]}</li>)}</ul>
       <button className="btn-secondary" disabled={state.busy} onClick={retryFailed}>仅重试失败详情</button></details>}
     <JobSkillComparison jobs={landscape.currentReports} skills={landscape.skills} unclassified={landscape.unclassified} />
-    {empty ? <section className={styles.empty}><p className={styles.eyebrow}>从第一份报告开始</p><h2>还没有已保存报告</h2><p>选择岗位，用已有材料生成报告后，这里会整理报告中明确记录的技能。</p><Link href="/jobs" className="btn">选择岗位</Link></section> : !!reports.length && <div className={styles.layout} data-grouped-overview={useGroupedOverview || undefined}>
+    {empty ? <section className={styles.empty}><p className={styles.eyebrow}>从第一份报告开始</p><h2>还没有已保存报告</h2><p>选个岗位，用已有材料生成报告，就能在这里看到报告里提到的技能。</p><Link href="/jobs" className="btn">选择岗位</Link></section> : !!reports.length && <div className={styles.layout} data-grouped-overview={useGroupedOverview || undefined}>
       <section className={styles.canvas} aria-label="技能记录统计" aria-busy={state.busy}>
         <div className={styles.statusToolbar}>
           <div className={styles.filters} role="group" aria-label="按原报告状态筛选">
@@ -435,6 +435,9 @@ export function SkillPanoramaView({ state, selected, filter = "all", restoredKey
               {PANORAMA_FILTER_LABELS[value]} <span>{filterCount(value)}</span>
             </button>)}
           </div>
+          {filter === "claimed_only" && landscape.counts.claimed_only > 0 && (
+            <p className={styles.filterHint} role="status">简历里提到了这些技能。可以举个例子，说说你在哪个项目里用过、做了什么。</p>
+          )}
           {otherStatuses.length > 0 && <ul className={styles.statusKeys} aria-label="原报告状态图例">
             {otherStatuses.map(status => <li key={status}><i className={styles.statusDot} data-status={status} aria-hidden="true" />{PANORAMA_STATUS_LABELS[status]}</li>)}
           </ul>}
@@ -476,7 +479,7 @@ export function SkillPanoramaView({ state, selected, filter = "all", restoredKey
                     </span>
                   </span>
                   <span className={styles.skillFooter}>
-                    <span>{value.jobMeasure?.omitted ? "含历史 · " : ""}{measure.total} 条要求记录 · {skillJobCount(value.contexts)} 个岗位</span>
+                    <span>{value.jobMeasure?.omitted ? "含历史 · " : ""}{measure.total} 项要求 · {skillJobCount(value.contexts)} 个岗位</span>
                     {measure.review > 0 && <span className={styles.reviewMark}>需复核 {measure.review} 条</span>}
                   </span>
                 </button>
@@ -489,10 +492,10 @@ export function SkillPanoramaView({ state, selected, filter = "all", restoredKey
           <button type="button" aria-pressed={selected === ""} onClick={() => onSelect("")}>未标注技能的要求 <strong>{unclassifiedMatched}</strong></button>
           {evidenceButton("", "未标注技能的要求")}
         </div>}
-        {!landscape.contextCount && !state.busy && <p className={styles.noRecords}>已读取报告中暂无技能或要求记录。</p>}
+        {!landscape.contextCount && !state.busy && <p className={styles.noRecords}>这几份报告里还没有技能或岗位要求。</p>}
         {!!landscape.contextCount && !visibleSkills.length && !unclassifiedMatched && <p className={styles.noRecords}>
           {filter === "all" ? <>已读取报告中暂无已核对技能。<Link href="/reports" className="btn-secondary btn-compact">查看原报告</Link></>
-            : <>当前筛选没有匹配的要求记录。<button type="button" className="btn-secondary btn-compact" onClick={() => onFilterChange?.("all")}>清除筛选</button></>}
+            : <>暂时没有符合条件的要求。<button type="button" className="btn-secondary btn-compact" onClick={() => onFilterChange?.("all")}>清除筛选</button></>}
         </p>}
       </section>
       <dialog ref={dialog} id="skill-evidence-drawer" className={`job-workspace-drawer ${styles.evidenceDrawer}`}
