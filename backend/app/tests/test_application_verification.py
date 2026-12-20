@@ -23,7 +23,7 @@ from app.services.analysis import AnalysisService
 from app.services.task_runner import FastAPIBackgroundTaskRunner
 from app.tests.submission_helpers import application_payload
 from app.tests.test_applications_api import close, setup
-from app.tests.test_jobs_api import register
+from app.tests.test_jobs_api import organization, register, seed_member
 from app.tests.test_real_matching import matching_db  # noqa: F401
 
 SYNTHETIC_KEY = "sk-synthetic-verification-key-000001"
@@ -236,6 +236,7 @@ async def test_consent_enterprise_scope_and_authorized_snapshot_required(case):
     assert (await case.hr.post(
         case.path, json={"externalAiConsent": False}
     )).status_code == 422
+    await organization(case.outsider, "其他企业")
     for client in (case.student, case.outsider):
         assert (await client.post(
             case.path, json={"externalAiConsent": True}
@@ -305,6 +306,7 @@ async def test_previous_comparison_rechecks_verification_after_base(
                 membership = await service.session.scalar(select(EnterpriseMembership).where(
                     EnterpriseMembership.enterprise_id == UUID(case.job["enterpriseId"]),
                     EnterpriseMembership.user_id == user.id,
+                    EnterpriseMembership.role == MembershipRole.REVIEWER,
                 ))
                 membership.is_active = False
             else:
@@ -592,7 +594,7 @@ async def test_creator_cache_and_task_reads_are_isolated_within_same_enterprise(
     try:
         user = await register(coworker, "verification-coworker@example.com")
         async with case.factory() as session:
-            session.add(EnterpriseMembership(
+            await seed_member(session, EnterpriseMembership(
                 enterprise_id=UUID(case.job["enterpriseId"]),
                 user_id=UUID(user["id"]),
                 role=MembershipRole.HR,
@@ -670,6 +672,9 @@ async def test_different_application_cannot_reuse_or_read_another_task(case):
                 ))
             await session.commit()
             report_id = report.id
+        from app.tests.test_applications_api import claim_submissions
+
+        claim_submissions(second, case.hr, case.job["id"])
         submitted = await second.post(
             "/api/v1/applications", json=await application_payload(second, report_id)
         )

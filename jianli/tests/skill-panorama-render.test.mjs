@@ -533,7 +533,7 @@ test("workspace remount key isolates accounts; admin, logout and unresolved auth
 });
 test("normal authentication return path supports skills only for student", () => {
   assert.equal(safeReturnPath("/skills"), "/skills"); assert.equal(roleReturnPath("/skills", "student"), "/skills");
-  assert.equal(roleReturnPath("/skills", "admin"), "/jobs"); assert.equal(roleReturnPath("/skills", "enterprise"), "/jobs/mine");
+  assert.equal(roleReturnPath("/skills", "admin"), "/jobs"); assert.equal(roleReturnPath("/skills", "enterprise"), "/");
 });
 test("known fixture skills use the same job and fixed-material aliases with a visible disclosure",()=>{
  const saved=report("saved",[item("sql","SQL","claimed_only")],1,{

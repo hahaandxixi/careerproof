@@ -45,9 +45,8 @@ const jobs: SiteGroup = { title: "岗位管理", links: [
   discovery,
 ] };
 const recruitment: SiteGroup = { title: "招聘管理", links: [
+  { href: "/recruitment", label: "待约面", icon: "calendar" },
   { href: "/recruitment#preview", label: "候选人预览", icon: "people" },
-  { href: "/recruitment#schedule", label: "面试预约", icon: "calendar" },
-  { href: "/recruitment#score", label: "面试评分", icon: "score" },
   { href: "/recruitment#results", label: "面试结果", icon: "results" },
   { href: "/recruitment#feedback", label: "反馈与汇报", icon: "feedback" },
   { href: "/recruitment#archive", label: "材料归档", icon: "archive" },
@@ -55,8 +54,8 @@ const recruitment: SiteGroup = { title: "招聘管理", links: [
 const notifications: SiteGroup = { links: [{ href: "/notifications", label: "通知", icon: "bell" }] };
 
 export function enterpriseAccess(memberships: readonly Pick<Enterprise, "role">[]) {
-  if (memberships.some(member => member.role === "hr")) return "hr";
-  if (memberships.some(member => member.role === "owner")) return "owner";
+  const identity = memberships.length === 1 ? memberships[0].role : null;
+  if (identity === "hr" || identity === "reviewer" || identity === "owner") return identity;
   return "member";
 }
 
@@ -69,10 +68,12 @@ export function siteNavigation(role: UserRole, access?: ReturnType<typeof enterp
       { href: "/admin/matching", label: "求职转化", icon: "chart" },
     ] }] satisfies SiteGroup[],
   };
-  return {
-    label: access === "hr" ? "企业端 · HR" : access === "owner" ? "企业端 · 用人部门" : "企业端",
-    groups: access === "hr" ? [dashboard, recruitment, jobs, notifications] : [dashboard, jobs, notifications],
-  };
+  const team: SiteGroup = { links: [{ href: "/hr-team", label: "团队成员与分工", icon: "people" }] };
+  const review: SiteGroup = { links: [{ href: "/jobs/mine", label: "负责的岗位", icon: "briefcase" }] };
+  if (access === "hr") return { label: "HR", groups: [recruitment, jobs, notifications] };
+  if (access === "owner") return { label: "企业管理员", groups: [team] };
+  if (access === "reviewer") return { label: "用人部门", groups: [dashboard, review, notifications] };
+  return { label: "企业空间", groups: [dashboard] };
 }
 
 /** Match the same tab filters and deep links that the destination pages read. */

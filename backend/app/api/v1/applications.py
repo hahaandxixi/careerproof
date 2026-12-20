@@ -61,11 +61,12 @@ async def recruitment(
     page_size: int = Query(default=25, ge=1, le=100),
     q: str | None = Query(default=None, max_length=200),
     job_id: UUID | None = Query(default=None),
+    application_id: UUID | None = Query(default=None),
 ):
     response.headers["Cache-Control"] = "private, no-store"
     return success(await RecruitmentService(session).roster(
         user, access_only=scope == "access", page=page, page_size=page_size,
-        q=q, job_id=job_id,
+        q=q, job_id=job_id, application_id=application_id,
     ))
 
 
@@ -162,10 +163,10 @@ async def candidates(
 @router.get("/jobs/{job_id}/applications/access", response_model=ApiResponse[dict])
 async def candidate_access(
     job_id: UUID, response: Response, user: User = Depends(get_current_user),
-    session: AsyncSession = Depends(get_session),
+    session: AsyncSession = Depends(get_session), application_id: UUID | None = None,
 ):
     response.headers["Cache-Control"] = "private, no-store"
-    return success(await ApplicationService(session).candidate_access(job_id, user))
+    return success(await ApplicationService(session).candidate_access(job_id, user, application_id))
 
 
 @router.get("/jobs/{job_id}/applications/evidence-counts", response_model=ApiResponse[dict])

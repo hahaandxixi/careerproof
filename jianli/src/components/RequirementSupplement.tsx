@@ -11,7 +11,7 @@ import SupplementPlanDetails from "./SupplementPlanDetails";
 export function RequirementSupplementTarget({ report, item, projectVersionId }: {
   report: MatchReport; item: ReportItem; projectVersionId?: string;
 }) {
-  const guidance = followUpGuidance(report, item);
+  const guidance = followUpGuidance(report, item, true);
   const { gap, action, plan, text } = guidance;
   const focus = gap === plan?.deliverable ? "" : gap;
   const copyText = followUpCopyText(report, item, guidance);

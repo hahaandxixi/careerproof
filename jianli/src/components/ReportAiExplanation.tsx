@@ -12,7 +12,7 @@ import ReportNarrative from "./ReportNarrative";
 type SourceOpenDetail = { requirementId?: string; locationId?: string };
 
 /** Project the accepted, saved explanation; never infer a new model result. */
-export default function ReportAiExplanation({ report, item, showAdditionalSources = true }: { report: MatchReport; item: ReportItem; showAdditionalSources?: boolean }) {
+export default function ReportAiExplanation({ report, item, applicant = false, showAdditionalSources = true }: { report: MatchReport; item: ReportItem; applicant?: boolean; showAdditionalSources?: boolean }) {
   const [openSource, setOpenSource] = useState("");
   useEffect(() => {
     const onOpen = (event: Event) => {
@@ -22,7 +22,7 @@ export default function ReportAiExplanation({ report, item, showAdditionalSource
     window.addEventListener("careerproof:source-open", onOpen);
     return () => window.removeEventListener("careerproof:source-open", onOpen);
   }, [item.requirementId]);
-  const explanation = adoptedReportExplanation(report, item);
+  const explanation = adoptedReportExplanation(report, item, applicant);
   if (!explanation) return null;
   const invalid = invalidNarrativeCitations(item);
   const unsent = unsentRuleSources(item);

@@ -57,40 +57,19 @@ const { default: AiExplanation } = await load("components/ReportAiExplanation.ts
 const { default: SourcePanel } = await load("components/ReportSourcePanel.tsx");
 const { default: PaperHeader } = await load("components/ReportPaperHeader.tsx");
 
-test("student recheck uses only the saved selection as hints and keeps old reports separate", () => {
+test("student masthead contains the job and return link without a hidden report summary", () => {
   const report = {
     id: "base-r", jobId: "role-a", candidateName: "林舟", jobTitle: "数据工程",
     createdAt: "2026-10-29T11:52:33Z", analysisMode: "rules",
-    items: ["evidence-v4", "evidence-v5", "evidence-v6", null].map(formulaVersion => ({ formulaVersion })),
-    materials: [
-      { kind: "project", id: "work", materialRole: "portfolio" },
-      { kind: "project", id: "sample", materialRole: "reference" },
-      { kind: "resume", id: "cv" },
-    ],
+    items: [{ formulaVersion: "evidence-v4" }],
+    materials: [{ kind: "project", id: "work", title: "校园报名", materialRole: "portfolio" }],
   };
   const snapshot = structuredClone(report);
-  const render = value => renderToStaticMarkup(React.createElement(PaperHeader, { report: value, supportedCount: 1 }));
-  const html = render(report);
-  assert.match(html, /生成于 .*:\d\d:\d\d/);
-  assert.match(html, /按项记录.*v4（旧版）.*v5（旧版）.*v6.*未记录/);
-  assert.match(html, /项目作品 1 份 · 第三方参考 1 份 · 简历 1 份/);
-  const [headline, details] = html.split(/<details[^>]*><summary[^>]*>报告信息<\/summary>/);
-  assert.match(headline, /我的报告.*求职者端.*数据工程/);
-  assert.match(details, /含旧版规则/);
-  assert.doesNotMatch(headline, /项材料里有依据|含旧版规则/);
-  assert.doesNotMatch(headline, /生成于|打开已有报告|当时要求|检索|evidence-v|项目作品|新报告|复查/);
-  assert.match(details, /可能打开已有报告.*原投递不变.*分享新版须重新授权.*新报告仅自己可见/);
-  assert.doesNotMatch(html, /<details[^>]* open/);
-  assert.match(html, /href="\/jobs\/role-a\?compareTo=base-r&amp;resumeVersionId=cv&amp;projectVersionId=work&amp;projectVersionId=sample#job-match"/);
-  assert.match(html, /href="#report-comparison"/);
-  assert.doesNotMatch(html, /externalAiConsent|shareConsent|新材料已授权/);
-  const old = render({ ...report, createdAt: null, items: [{}], materials: [], retrievalSummary: { mode: "lexical_only", steps: [] } });
-  assert.match(old, /生成时间未记录.*规则 未记录.*检索方式未记录.*材料版本未记录/);
-  assert.doesNotMatch(old, /Invalid Date|evidence-v6|projectVersionId=|resumeVersionId=|关键词检索|词法引擎|data-retrieval-mode/);
-  assert.match(html, /检索方式未记录/);
-  const lexical = render({ ...report, retrievalSummary: { mode: "lexical_only", steps: [{ status: "completed" }] } });
-  assert.match(lexical, /data-retrieval-mode="lexical_only".*关键词检索/);
-  assert.doesNotMatch(lexical, /检索方式未记录/);
+  for (const compact of [true, false]) {
+    const html = renderToStaticMarkup(React.createElement(PaperHeader, { report, student: true, compact }));
+    assert.match(html, /href="\/reports".*我的报告.*求职者端.*<h1[^>]*>数据工程<\/h1>/);
+    assert.doesNotMatch(html, /<details|报告信息|校园报名|林舟|生成于|检索|旧版规则|建议先补充|复查|对比同岗位|新报告仅自己可见/);
+  }
   assert.deepEqual(report, snapshot);
 });
 
@@ -697,7 +676,7 @@ async function mountApplicantReport(t, suffix = "") {
     "./ReportDetail.module.css": {}, "./ReportRequirementReading.module.css": {},
   };
   for (const name of ["AccessGate", "ApplicationSubmit", "EvidenceLink", "McpAccessPanel", "PracticeEntry", "ProjectFileReader", "ReportAgentEvidence",
-    "ReportAiExplanation", "ReportCareerAdvice", "ReportComparisonPanel", "ReportEvidenceTimeline", "ReportExplanation", "ReportPaperHeader", "ReportSections", "ReportSourcePanel"]) {
+    "ReportAiExplanation", "ReportCareerAdvice", "ReportComparisonPanel", "ReportEvidenceTimeline", "ReportPaperHeader", "ReportSections", "ReportSourcePanel"]) {
     modules[`./${name}`] = { __esModule: true, default: () => null };
   }
   for (const name of ["ReportScope", "ReportRequirementReader", "ReportEvidenceWorkspace", "ReportRequirementReading", "ReportRequirementHeatmap", "ReportDetail"]) {
@@ -1228,7 +1207,7 @@ test("dense radar captions fit in separate boxes and facts stay available outsid
   }
 });
 
-test("a student sees one actionable gap by priority, never a disputed or unsupported item", () => {
+test("gaps retain their order and stay out of the student masthead", () => {
   const report = { candidateName: "林知远", jobTitle: "后端开发", createdAt: "2026-12-12T10:00:00Z",
     analysisMode:"rules", materials:[], items:[
       { ...items[0], verdict:"unsupported", weight:9 },
@@ -1238,11 +1217,10 @@ test("a student sees one actionable gap by priority, never a disputed or unsuppo
   const before = JSON.stringify(report);
   const {gaps} = evidenceWorkspace.evidenceWorkspace(report.items);
   const header = props => renderToStaticMarkup(React.createElement(PaperHeader,{report, ...props}));
-  const student = header({supportedCount:0, priority:gaps[0]});
-  assert.match(student, /建议先补充.*href="#requirement-tests"[^>]*>行为测试<\/a>/);
-  assert.equal(student.match(/href="#requirement-/g)?.length,1);
-  assert.doesNotMatch(header({priority:gaps[0]}), /建议先补充|href="#requirement-/);
-  assert.doesNotMatch(header({supportedCount:0}), /建议先补充|href="#requirement-/);
+  assert.equal(gaps[0].requirementId, "tests");
+  assert.equal(gaps.some(entry => entry.requirementId === "disputed"), false);
+  assert.doesNotMatch(header({student:true}), /建议先补充|href="#requirement-|报告信息/);
+  assert.doesNotMatch(header({}), /建议先补充|href="#requirement-/);
   assert.equal(JSON.stringify(report), before);
 });
 
@@ -1264,8 +1242,9 @@ test("shared report header keeps identity, fallback and both fixed versions acce
   assert.ok(!html.includes("模型耗时"));
   const compact = renderToStaticMarkup(React.createElement(PaperHeader, { report, compact: true }));
   assert.match(compact, /<h1[^>]*>后端开发<\/h1>.*AI 分析未完成.*href="\/reports".*<details><summary>岗位匹配报告<\/summary>.*林舟.*本次材料 2 份.*库存服务 · 第 2 版/s);
-  const student = renderToStaticMarkup(React.createElement(PaperHeader, { report, supportedCount: 1 }));
-  assert.match(student, /库存服务 v1 · 共 2 份材料.*报告信息.*AI 分析未完成/s);
+  const student = renderToStaticMarkup(React.createElement(PaperHeader, { report, student: true }));
+  assert.match(student, /我的报告.*求职者端.*后端开发/s);
+  assert.doesNotMatch(student, /报告信息|AI 分析未完成|库存服务|林舟|<details/);
   assert.doesNotMatch(student, /report-coverage-badge/);
   assert.doesNotMatch(student, /看每项要求的依据|建议先补充/);
   assert.equal(JSON.stringify(report), before);

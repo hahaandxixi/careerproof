@@ -121,9 +121,11 @@ test("only allowed employer tools make enterprise the initial registration role"
 
 test("role defaults cannot land a student in enterprise tools or enterprise in private material work", () => {
   assert.equal(roleReturnPath("/jobs/abc/applications", "student"), "/portfolio");
-  assert.equal(roleReturnPath("/growth/abc", "enterprise"), "/jobs/mine");
-  assert.equal(roleReturnPath("/reports/abc", "enterprise"), "/jobs/mine");
-  assert.equal(roleReturnPath("/tasks/abc", "enterprise"), "/jobs/mine");
+  // Enterprise starts at the home shell, then the real workspace chooses from verified memberships.
+  assert.equal(roleReturnPath(null, "enterprise"), "/");
+  assert.equal(roleReturnPath("/growth/abc", "enterprise"), "/");
+  assert.equal(roleReturnPath("/reports/abc", "enterprise"), "/");
+  assert.equal(roleReturnPath("/tasks/abc", "enterprise"), "/");
   assert.equal(roleReturnPath(null, "admin"), "/jobs");
   assert.equal(roleReturnPath("/jobs/abc?resumeVersionId=v1", "student"), "/jobs/abc?resumeVersionId=v1");
 });

@@ -70,6 +70,24 @@
   transition: transform 160ms ease, box-shadow 160ms ease, background-color 160ms ease;
 }
 .roster strong { font-size: 16px; }
+.directory .roster { margin: 1rem 0 0; padding: 0; gap: 0; background: var(--paper-bg); border-block: 1px solid var(--ink-line); }
+.directory .roster li + li { border-top: 1px solid var(--ink-line); }
+.directory .roster button {
+  display: grid;
+  grid-template-columns: minmax(8rem, 1fr) minmax(10rem, 2fr) minmax(8rem, 1fr);
+  align-items: center;
+  gap: 1rem;
+  border: 0;
+  border-radius: 0;
+  padding: 1rem 1.25rem;
+  background: transparent;
+  box-shadow: none;
+  overflow-wrap: anywhere;
+}
+.directory .roster button small { font-size: .9375rem; }
+@container desk (width < 520px) {
+  .directory .roster button { grid-template-columns: 1fr; gap: .35rem; }
+}
 .roster small { font-size: 13px; }
 .roster button[aria-pressed="true"] {
   border-color: var(--workbench-line);

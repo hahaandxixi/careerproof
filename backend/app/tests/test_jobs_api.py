@@ -17,6 +17,7 @@ from app.models.analysis import AnalysisTask, MatchReport
 from app.models.enums import MembershipRole, TaskStatus, UserRole
 from app.models.identity import EnterpriseMembership, User
 from app.models.recruitment import Job
+from app.services.identity_keys import bind_key
 from app.services.job_drafting import validate_draft
 
 
@@ -66,13 +67,101 @@ async def register(client, email, role="enterprise"):
         },
     )
     assert response.status_code == 201, response.text
-    return response.json()["data"]["user"]
+    data = response.json()["data"]
+    if role == "enterprise":
+        client.test_login = {"email": email, "password": "jobs-test-password",
+                             "identityKey": data["identityKey"]}
+    return data["user"]
 
 
-async def organization(client, name="真实组织"):
+async def admin_organization(client, name="真实组织"):
     response = await client.post("/api/v1/enterprises", json={"name": name})
     assert response.status_code == 201, response.text
     return response.json()["data"]
+
+
+def use_role(client, org, role):
+    client.headers.update({"X-Enterprise-Id": org["id"], "X-Enterprise-Role": role})
+
+
+async def seed_member(session, membership):
+    """Bind the testing account's registration key to the first grant, as enrollment does."""
+    session.add(membership)
+    return await bind_key(session, membership)
+
+
+async def add_role(client, org, role):
+    """Move a fixture to one role. Never create overlapping active memberships."""
+    from app.models.identity import EnterpriseDepartment
+
+    user = (await client.get("/api/v1/users/me")).json()["data"]
+    uid = user["id"]
+    replacement = None
+    eid = UUID(org["id"])
+    app = client._transport.app
+    async for session in app.dependency_overrides[get_session]():
+        member = await session.scalar(select(EnterpriseMembership).where(
+            EnterpriseMembership.enterprise_id == eid,
+            EnterpriseMembership.user_id == UUID(uid), EnterpriseMembership.is_active,
+        ))
+        if member and member.role != MembershipRole(role):
+            member.is_active = False
+            await session.flush()
+            member = None
+        if member is None:
+            member = EnterpriseMembership(
+                enterprise_id=eid, user_id=UUID(uid), role=MembershipRole(role),
+            )
+            replacement = await seed_member(session, member)
+        if role == "reviewer":
+            dept = await session.scalar(select(EnterpriseDepartment).where(
+                EnterpriseDepartment.enterprise_id == eid, EnterpriseDepartment.name == "技术部",
+            ))
+            if not dept:
+                dept = EnterpriseDepartment(enterprise_id=eid, name="技术部")
+                session.add(dept)
+                await session.flush()
+            member.department_id = dept.id
+            for job in await session.scalars(select(Job).where(Job.enterprise_id == eid)):
+                job.department_id = dept.id
+        await session.commit()
+    if replacement:
+        logged_in = await client.post("/api/v1/auth/login", json={
+            "email": user["email"], "password": "jobs-test-password", "identityKey": replacement,
+        })
+        assert logged_in.status_code == 200
+    client.active_test_key = replacement or client.test_login["identityKey"]
+    use_role(client, org, role)
+    return uid
+
+
+async def organization(client, name="真实组织"):
+    """The creator keeps administration and a different person publishes the job."""
+    async with AsyncClient(
+        transport=ASGITransport(app=client._transport.app), base_url="http://test"
+    ) as owner:
+        await register(owner, f"org-{uuid4().hex}@example.com")
+        org = await admin_organization(owner, name)
+        client.test_admin_login = owner.test_login
+    await add_role(client, org, "hr")
+    return org
+
+
+async def sign_in(client, key=None):
+    data = {**client.test_login}
+    if key:
+        data["identityKey"] = key
+    response = await client.post("/api/v1/auth/login", json=data)
+    assert response.status_code == 200
+    assert "identityKey" not in response.json()["data"]
+
+
+async def login_as_test_admin(client):
+    # Use the actual owner credential. Changing a reviewer header must not grant access.
+    response = await client.post("/api/v1/auth/login", json=client.test_admin_login)
+    assert response.status_code == 200
+    client.headers.pop("X-Enterprise-Id", None)
+    client.headers.pop("X-Enterprise-Role", None)
 
 
 async def test_ai_job_draft_requires_confirmation_and_preserves_exact_source(jobs_db, monkeypatch):
@@ -175,7 +264,8 @@ async def test_owner_creation_public_filters_and_private_drafts(jobs_db):
         await register(owner, "owner@example.com")
         org = await organization(owner)
         assert org["role"] == "owner" and org["isVerified"] is False
-        assert (await owner.get("/api/v1/enterprises/me")).json()["data"] == [org]
+        identities = (await owner.get("/api/v1/enterprises/me")).json()["data"]
+        assert [(row["id"], row["role"]) for row in identities] == [(org["id"], "hr")]
         published = await owner.post("/api/v1/jobs", json=job_payload(org))
         assert published.status_code == 201, published.text
         assert published.json()["data"]["companyName"] == org["name"]
@@ -281,11 +371,11 @@ async def test_cross_enterprise_student_reviewer_and_inactive_are_denied(jobs_db
         async with AsyncClient(transport=transport, base_url="http://test") as outsider:
             user = await register(outsider, "outsider@example.com")
             assert (await outsider.post("/api/v1/jobs", json=job_payload(org))).status_code == 403
-            assert (await outsider.get(f"/api/v1/jobs/{draft['id']}")).status_code == 404
+            assert (await outsider.get(f"/api/v1/jobs/{draft['id']}")).status_code == 403
             assert (
                 await outsider.patch(f"/api/v1/jobs/{draft['id']}", json={"status": "published"})
-            ).status_code == 404
-            assert (await outsider.get("/api/v1/jobs/mine")).json()["data"]["total"] == 0
+            ).status_code == 403
+            assert (await outsider.get("/api/v1/jobs/mine")).status_code == 403
             async with factory() as session:
                 membership = EnterpriseMembership(
                     enterprise_id=UUID(org["id"]),
@@ -293,7 +383,7 @@ async def test_cross_enterprise_student_reviewer_and_inactive_are_denied(jobs_db
                     role=MembershipRole.REVIEWER,
                     is_active=True,
                 )
-                session.add(membership)
+                await seed_member(session, membership)
                 await session.commit()
                 membership_id = membership.id
             assert (await outsider.post("/api/v1/jobs", json=job_payload(org))).status_code == 403
@@ -302,7 +392,7 @@ async def test_cross_enterprise_student_reviewer_and_inactive_are_denied(jobs_db
                 membership.role = MembershipRole.HR
                 membership.is_active = False
                 await session.commit()
-            assert (await outsider.post("/api/v1/jobs", json=job_payload(org))).status_code == 403
+            assert (await outsider.post("/api/v1/jobs", json=job_payload(org))).status_code == 401
             async with factory() as session:
                 membership = await session.get(EnterpriseMembership, membership_id)
                 membership.is_active = True

@@ -22,18 +22,34 @@ const entry = {
   jobTitle: "研发", reviewed: true, replyKind: null, replyText: null, rounds: [], archived: false,
 };
 
-test("role-specific navigation maps all six recruitment steps and existing deep links", () => {
+test("HR navigation separates the new queue from legacy recruitment steps and keeps deep links", () => {
   assert.equal(nav.siteNavigation("student").groups.length, 5);
   const list = role => nav.siteNavigation("enterprise", nav.enterpriseAccess([{ role }]))
     .groups.flatMap(g => g.links).filter(item => item.href.startsWith("/recruitment"));
   assert.deepEqual(list("owner"), []);
   assert.deepEqual(list("reviewer"), []);
-  assert.equal(list("hr").length, 6);
-  for (const { label, href } of list("hr")) {
+  const hrLinks = list("hr");
+  assert.deepEqual(hrLinks.map(item => item.href), [
+    "/recruitment",
+    "/recruitment#preview",
+    "/recruitment#results",
+    "/recruitment#feedback",
+    "/recruitment#archive",
+  ]);
+  const queueLink = hrLinks[0];
+  assert.equal(queueLink.label, "待约面");
+  assert.equal(nav.currentSiteHref("/recruitment", new URLSearchParams(), ""), queueLink.href);
+  const legacyLinks = hrLinks.filter(item => item.href.includes("#"));
+  assert.equal(legacyLinks.length, 4);
+  for (const { label, href } of legacyLinks) {
     const hash = href.slice(href.indexOf("#"));
     assert.equal(desk.recruitmentSteps[desk.recruitmentStep(hash)], label);
     assert.equal(nav.currentSiteHref("/recruitment", new URLSearchParams(), hash), href);
   }
+  assert.equal(desk.recruitmentStep("#schedule"), "schedule");
+  assert.equal(desk.recruitmentSteps[desk.recruitmentStep("#schedule")], "面试预约");
+  assert.equal(desk.recruitmentStep("#score"), "score");
+  assert.equal(desk.recruitmentSteps[desk.recruitmentStep("#score")], "面试评分");
   assert.equal(desk.recruitmentStep("#constructor"), "preview");
   assert.equal(nav.currentSiteHref("/applications", new URLSearchParams("page=2"), ""), notifications.TRACKING_HREF);
   assert.equal(nav.currentSiteHref("/jobs/j/applications", new URLSearchParams(), ""), "/jobs/mine");

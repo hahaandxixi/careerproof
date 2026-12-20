@@ -36,7 +36,7 @@ registerHooks({
     return nextResolve(specifier, context);
   },
   load(url, context, nextLoad) {
-    if (["/ReportList.module.css", "/CandidateOverview.module.css", "/VerificationPrintPreview.module.css", "/ApplicantWorkbench.module.css"].some(file => url.endsWith(file))) return { format: "module", source: "export default {}", shortCircuit: true };
+    if (url.endsWith(".css")) return { format: "module", source: "export default {}", shortCircuit: true };
     if (url.endsWith(".ts") || url.endsWith(".tsx")) {
       const out = transform(readFileSync(fileURLToPath(url), "utf8"), {
         transforms: ["typescript", "jsx"], jsxRuntime: "automatic", production: false, filePath: url,
@@ -164,6 +164,21 @@ test("nearby cell evidence stays in the selected application's frozen requiremen
   assert.match(fixed, /合成甲 · 投递时固定报告.*容量限制.*报名项目.*第12–17行.*raise CapacityError.*data-test="active-radar"/s);
   assert.equal((fixed.match(/raise CapacityError/g) ?? []).length, 1);
   assert.doesNotMatch(fixed, /DO_NOT_LEAK|查看报告与回复/);
+  const reviewed = {
+    ...item, verdict: "partial", evidenceList: [
+      ...item.evidenceList, { ...item.evidenceList[0], citationId: "R1-E2", snippet: "return count" },
+    ],
+  };
+  const department = { ...application, canTransfer: true, report: { ...application.report, items: [reviewed] } };
+  const page = render(React.createElement(ApplicationFixedReport, { application: department, requirementId: "r-a" },
+    React.createElement("button", null, "核对下一项")));
+  assert.match(page, /后端开发.*容量限制.*部分支持.*报名项目.*第12–17行.*raise CapacityError.*其他证据（1）.*return count.*核对下一项/s);
+  assert.doesNotMatch(page, /报告时间、材料版本与判断范围|材料待补充|判断依据|容量不足时拒绝报名|DO_NOT_LEAK/);
+  const noSource = { ...department, report: { ...department.report, items: [{ ...reviewed, verdict: "gap", evidenceList: [] }] } };
+  const emptyPage = render(React.createElement(ApplicationFixedReport, { application: noSource, requirementId: "r-a" }));
+  assert.match(emptyPage, /容量限制.*待补.*暂无可定位的项目片段/s);
+  assert.doesNotMatch(emptyPage, /判断依据|其他证据|容量不足时拒绝报名/);
+  assert.match(fixed, /报告时间、材料版本与判断范围.*判断依据.*容量不足时拒绝报名/s);
   const controlled = render(React.createElement(SelectedRequirementEvidence, { application, requirementId: "r-a", onOpenReport() {} }));
   assert.match(controlled, /<button[^>]*>查看合成甲的报告与回复<\/button>/);
   assert.doesNotMatch(controlled, /href="#selected-application-report"/);
@@ -590,7 +605,7 @@ test("the comparison stage bar stays inside the pair heading with its own readin
       const switcher = stage.type(stage.props);
       assert.equal(switcher.props["aria-label"], "对照阶段");
       const buttons = Array.from(pairElements(switcher)).filter(node => node.type === "button");
-      assert.deepEqual(buttons.map(node => [node.props.children, node.props["aria-pressed"]]), [["HR 初筛", true], ["技术核验", false]]);
+      assert.deepEqual(buttons.map(node => [node.props.children, node.props["aria-pressed"]]), [["候选人概览", true], ["技术核验", false]]);
       control = buttons[1];
       return tree;
     }

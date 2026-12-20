@@ -148,7 +148,7 @@ def test_reviewer_guides_and_required_agent_fixtures_are_preserved():
 
 def test_explicit_test_support_is_preserved_without_directory_wide_expansion():
     support = {
-        "Select-V1Build.ps1",
+        "Start-Local.cmd", "Stop-Local.cmd", "scripts/Initialize-Examples.ps1",
         "contracts/openapi-3.1.json",
         "jianli/biome-rules/no-hardcoded-colors.grit",
         "jianli/scripts/e2e-chromium-v2-check.mjs",
@@ -167,10 +167,11 @@ def test_explicit_test_support_is_preserved_without_directory_wide_expansion():
     ):
         assert not package.included(name)
     for name in (
-        "Start-V1.ps1",
-        "scripts/v1-accepted-build.test.ps1",
-        "scripts/v1-profile-contract.test.ps1",
+        "Start-V1.ps1", "Start-V1.cmd", "Select-V1Build.ps1",
+        "Start-Demo.ps1", "Start-Demo.cmd", "Stop-Demo.cmd",
     ):
+        assert not package.included(name)
+    for name in ("Start-Local.ps1", "Stop-Local.ps1", "scripts/local-runtime.ps1"):
         assert package.included(name)
 
 

@@ -7,8 +7,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.analysis import AnalysisTask, MatchReport
 from app.models.enums import MembershipRole
-from app.models.identity import Enterprise, EnterpriseMembership
+from app.models.identity import Enterprise
 from app.models.recruitment import Job, JobRequirement, Skill
+from app.services.application_scope import department_jobs, memberships
 from app.tools.fixture_provenance import fixture_job_ids, retired_demo_job_ids
 from app.tools.technical_careers import discovery_conditions, keyword_condition
 
@@ -43,7 +44,10 @@ class JobRepository:
     ) -> tuple[list[tuple[Job, int]], int, int]:
         conditions = []
         if manager_id is not None:
-            conditions.append(Job.enterprise_id.in_(self.managed_enterprise_ids(manager_id)))
+            conditions.append(or_(
+                Job.enterprise_id.in_(self.managed_enterprise_ids(manager_id)),
+                department_jobs(manager_id),
+            ))
             conditions.append(Job.id.not_in(fixture_job_ids()))
             conditions.append(Job.id.not_in(retired_demo_job_ids()))
         elif not include_all:
@@ -115,11 +119,7 @@ class JobRepository:
 
     @staticmethod
     def managed_enterprise_ids(user_id: UUID):
-        return select(EnterpriseMembership.enterprise_id).where(
-            EnterpriseMembership.user_id == user_id,
-            EnterpriseMembership.is_active.is_(True),
-            EnterpriseMembership.role.in_([MembershipRole.OWNER, MembershipRole.HR]),
-        )
+        return memberships(user_id, MembershipRole.HR)
 
     async def managed_enterprise(
         self, enterprise_id: UUID | None, user_id: UUID

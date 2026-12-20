@@ -39,7 +39,7 @@ from app.core.exceptions import AppError
 from app.models.ai_budget import AiBudgetCutover
 from app.models.analysis import AgentStep, AiUsageLog, AnalysisTask
 from app.models.audit import AuditLog
-from app.models.enums import TaskStatus, UserRole
+from app.models.enums import MembershipRole, TaskStatus, UserRole
 from app.models.identity import User
 from app.models.recruitment import Application, Job, JobRequirement
 from app.schemas.application_verification import (
@@ -234,7 +234,15 @@ def _verification_input(report_snapshot: dict, job_context: dict) -> dict:
     }
 
 
-async def _authorized(session, application_id, user_id, *, lock=False):
+async def _authorized(
+    session,
+    application_id,
+    user_id,
+    *,
+    lock=False,
+    expected_role: MembershipRole | None = None,
+    expected_enterprise_id: UUID | None = None,
+):
     # populate_existing is essential after budget/semaphore waits in the same session.
     query = select(Application).where(Application.id == application_id)
     if lock:
@@ -259,9 +267,12 @@ async def _authorized(session, application_id, user_id, *, lock=False):
         or not item.report_snapshot
         or item.status == "withdrawn"
         or not job
-        or (job is not None and is_fixture_job(job))
-        or not await access_role(session, item, job, user)
+        or is_fixture_job(job)
+        or (expected_enterprise_id is not None and job.enterprise_id != expected_enterprise_id)
     ):
+        raise AppError("投递不存在或无权访问", code=4049, status_code=404)
+    role = await access_role(session, item, job, user, expected_role=expected_role)
+    if not role:
         raise AppError("投递不存在或无权访问", code=4049, status_code=404)
     if item.report_snapshot.get("partialShare"):
         raise AppError("部分材料授权不提供完整报告的 AI 核验", code=4096, status_code=409)
@@ -287,14 +298,39 @@ async def _authorized(session, application_id, user_id, *, lock=False):
             for req in requirements
         ],
     }
-    return item, context
+    return item, context, role, job.enterprise_id
 
 
-def _binding(item, context, user_id):
+def _stored_grant(snapshot: dict) -> tuple[UUID, MembershipRole]:
+    try:
+        enterprise_id = UUID(snapshot["enterpriseId"])
+        role = MembershipRole(snapshot["accessRole"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise AppError("核验任务依据已变化，请重新生成", code=4096, status_code=409) from exc
+    if role not in (MembershipRole.HR, MembershipRole.REVIEWER):
+        raise AppError("核验任务依据已变化，请重新生成", code=4096, status_code=409)
+    return enterprise_id, role
+
+
+async def _recheck_grant(session, item, user_id, enterprise_id, expected_role):
+    user = await session.scalar(
+        select(User).where(User.id == user_id).execution_options(populate_existing=True)
+    )
+    job = await session.scalar(
+        select(Job).where(Job.id == item.job_id).execution_options(populate_existing=True)
+    )
+    if not job or job.enterprise_id != enterprise_id:
+        return None
+    return await access_role(session, item, job, user, expected_role=expected_role)
+
+
+def _binding(item, context, user_id, role, enterprise_id):
     provider, model = _identity()
     source_hash = _digest({"report": item.report_snapshot, "job": context})
     scope = {
         "createdBy": str(user_id),
+        "enterpriseId": str(enterprise_id),
+        "accessRole": role.value,
         "applicationId": str(item.id),
         "jobId": str(item.job_id),
         "snapshotHash": source_hash,
@@ -312,11 +348,26 @@ async def ensure_verification_task_access(session, task, user):
     if task.created_by != user.id or task.task_type != TASK_TYPE:
         raise AppError("分析任务不存在或无权访问", code=4041, status_code=404)
     try:
-        application_id = UUID(task.input_snapshot["applicationId"])
-        item, context = await _authorized(session, application_id, user.id, lock=True)
-        if _binding(item, context, user.id)["cacheKey"] != task.input_snapshot.get("cacheKey"):
+        saved = task.input_snapshot or {}
+        application_id = UUID(saved["applicationId"])
+        expected_enterprise_id, expected_role = _stored_grant(saved)
+        # Keep the locked read path observable for existing lock tests; then
+        # explicitly recheck the persisted enterprise and role grant.
+        item, context, _role, _enterprise_id = await _authorized(
+            session, application_id, user.id, lock=True
+        )
+        if not await _recheck_grant(
+            session, item, user.id, expected_enterprise_id, expected_role
+        ):
+            raise AppError("投递不存在或无权访问", code=4049, status_code=404)
+        if (
+            _binding(item, context, user.id, expected_role, expected_enterprise_id)["cacheKey"]
+            != saved.get("cacheKey")
+        ):
             raise ValueError("Snapshot changed")
         return item
+    except AppError:
+        raise
     except (KeyError, TypeError, ValueError) as exc:
         raise AppError("核验任务依据已变化，请重新生成", code=4096, status_code=409) from exc
 
@@ -343,8 +394,10 @@ class ApplicationVerificationService:
             raise AppError("请确认将本次授权片段发送给模型", code=4224, status_code=422)
         # Serialize double clicks/cache misses for this creator; never include other HR caches.
         await self.session.scalar(select(User.id).where(User.id == user.id).with_for_update())
-        item, context = await _authorized(self.session, application_id, user.id, lock=True)
-        binding = _binding(item, context, user.id)
+        item, context, role, enterprise_id = await _authorized(
+            self.session, application_id, user.id, lock=True
+        )
+        binding = _binding(item, context, user.id, role, enterprise_id)
         existing = await self._latest(binding)
         if existing and (
             existing.status in {TaskStatus.PENDING, TaskStatus.RUNNING}
@@ -417,8 +470,10 @@ class ApplicationVerificationService:
     async def latest(self, application_id: UUID, user):
         # A short read lock keeps withdrawal from committing between this check
         # and selecting/assembling the saved result. Request cleanup releases it.
-        item, context = await _authorized(self.session, application_id, user.id, lock=True)
-        task = await self._latest(_binding(item, context, user.id))
+        item, context, role, enterprise_id = await _authorized(
+            self.session, application_id, user.id, lock=True
+        )
+        task = await self._latest(_binding(item, context, user.id, role, enterprise_id))
         return await self._budget_view(task, item.report_snapshot) if task else None
 
     async def get(self, application_id: UUID, task_id: UUID, user):
@@ -609,13 +664,18 @@ async def _execute_claimed_verification(session, task_id, token, session_factory
     try:
         if task.task_type != TASK_TYPE or not saved.get("externalAiConsent"):
             raise ValueError("Invalid verification task")
+        expected_enterprise_id, expected_role = _stored_grant(saved)
         async with asyncio.timeout(settings.ai_workflow_timeout_seconds), _model_semaphore():
             budget = await _shared_budget_display(session, task.created_by)
             saved["dailyBudget"] = budget
-            item, context = await _authorized(
-                session, UUID(saved["applicationId"]), task.created_by
+            item, context, role, enterprise_id = await _authorized(
+                session, UUID(saved["applicationId"]), task.created_by,
+                expected_role=expected_role, expected_enterprise_id=expected_enterprise_id,
             )
-            if _binding(item, context, task.created_by)["cacheKey"] != saved["cacheKey"]:
+            if (
+                _binding(item, context, task.created_by, role, enterprise_id)["cacheKey"]
+                != saved["cacheKey"]
+            ):
                 failure = "snapshot_changed"
             else:
                 # Budget checking locks the creator row. Keep the authorized
@@ -630,10 +690,17 @@ async def _execute_claimed_verification(session, task_id, token, session_factory
                     raise ValueError("External provider unavailable")
                 provider = candidate
                 async def authorize_attempt(attempt_session):
-                    current_item, current_context = await _authorized(
-                        attempt_session, UUID(saved["applicationId"]), task.created_by, lock=True
+                    current_item, current_context, current_role, current_enterprise = (
+                        await _authorized(
+                            attempt_session, UUID(saved["applicationId"]), task.created_by,
+                            lock=True, expected_role=expected_role,
+                            expected_enterprise_id=expected_enterprise_id,
+                        )
                     )
-                    current = _binding(current_item, current_context, task.created_by)
+                    current = _binding(
+                        current_item, current_context, task.created_by,
+                        current_role, current_enterprise,
+                    )
                     if current["cacheKey"] != saved["cacheKey"]:
                         raise AppError("固定投递快照已变化", code=4096, status_code=409)
 
@@ -690,10 +757,15 @@ async def _execute_claimed_verification(session, task_id, token, session_factory
     # Fresh read and a short finalization lock serialize the saved result
     # against withdrawal, never block withdrawal during the model call.
     try:
-        item, context = await _authorized(
-            session, UUID(saved["applicationId"]), task.created_by, lock=True
+        expected_enterprise_id, expected_role = _stored_grant(saved)
+        item, context, role, enterprise_id = await _authorized(
+            session, UUID(saved["applicationId"]), task.created_by, lock=True,
+            expected_role=expected_role, expected_enterprise_id=expected_enterprise_id,
         )
-        if _binding(item, context, task.created_by)["cacheKey"] != saved.get("cacheKey"):
+        if (
+            _binding(item, context, task.created_by, role, enterprise_id)["cacheKey"]
+            != saved.get("cacheKey")
+        ):
             failure = "snapshot_changed"
             analysis = None
     except AppError:

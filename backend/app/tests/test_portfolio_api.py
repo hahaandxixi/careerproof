@@ -19,7 +19,15 @@ from app.core.database import Base, get_session
 from app.main import create_app
 from app.models.analysis import AnalysisTask
 from app.models.audit import AuditLog
-from app.models.identity import RefreshToken, StudentProfile, User
+from app.models.identity import (
+    Enterprise,
+    EnterpriseDepartment,
+    EnterpriseLoginKey,
+    EnterpriseMembership,
+    RefreshToken,
+    StudentProfile,
+    User,
+)
 from app.models.login_limit import LoginLimit
 from app.models.portfolio import (
     Project,
@@ -56,6 +64,10 @@ async def app_database(tmp_path, monkeypatch):
         model.__table__
         for model in (
             User,
+            Enterprise,
+            EnterpriseDepartment,
+            EnterpriseMembership,
+            EnterpriseLoginKey,
             RefreshToken,
             LoginLimit,
             StudentProfile,

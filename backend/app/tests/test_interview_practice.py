@@ -456,6 +456,54 @@ async def test_first_question_reports_provider_setup_failure(
         assert list(await session.scalars(select(AiUsageLog))) == []
 
 
+@pytest.mark.parametrize("kind", ["covered", "missing", "inconsistent"])
+@pytest.mark.parametrize("count", [4, 5, 12])
+def test_feedback_accepts_distinct_points_within_total_budget(kind, count):
+    question_text = "请说明报名时的输入校验和边界处理"
+    answer_text = "先检查输入格式"
+    raw = feedback([])
+    raw["findings"] = [
+        {
+            "kind": kind,
+            "point": f"报名条件{i}",
+            "text": f"报名处理要点{i}",
+            **({"questionQuote": question_text} if kind == "missing" else {}),
+            **({"basisId": "R3-E1", "answerQuote": answer_text} if kind == "inconsistent" else {}),
+        }
+        for i in range(count)
+    ]
+    saved = practice.validate_feedback(
+        raw, allowed_citations={"R3-E1"}, allowed_knowledge=set(), has_evidence=True,
+        question=question_text, answer=answer_text, previous_issues=[],
+    )
+    assert saved[kind] == [row["text"] for row in raw["findings"]]
+    assert len(saved["issueRecords"]) == (0 if kind == "covered" else count)
+    if kind == "inconsistent":
+        assert [row["reason"] for row in saved["conflictDetails"]] == saved[kind]
+
+
+def test_feedback_validates_late_findings_instead_of_truncating():
+    options = dict(
+        allowed_citations={"R3-E1"}, allowed_knowledge=set(), has_evidence=True,
+        answer="先检查输入格式", question="请说明报名时的输入校验和边界处理", previous_issues=[],
+    )
+    raw = feedback([f"要点{i}" for i in range(5)])
+    raw["findings"][-1].update(kind="inconsistent", basisId="R3-E2", answerQuote=options["answer"])
+    with pytest.raises(practice.PracticeOutputError, match="冲突依据"):
+        practice.validate_feedback(raw, **options)
+    raw["findings"][-1].update(basisId="R3-E1", answerQuote="编造的回答片段")
+    with pytest.raises(practice.PracticeOutputError, match="本轮回答"):
+        practice.validate_feedback(raw, **options)
+    raw["findings"][-1].update(kind="missing", questionQuote="题目没有提到这件事")
+    with pytest.raises(practice.PracticeOutputError, match="本轮题目"):
+        practice.validate_feedback(raw, **options)
+    raw["findings"][-1].update(kind="covered", point="要点0")
+    with pytest.raises(practice.PracticeOutputError, match="同一问点"):
+        practice.validate_feedback(raw, **options)
+    with pytest.raises(practice.PracticeOutputError, match="12"):
+        practice.validate_feedback(feedback([f"要点{i}" for i in range(13)]), **options)
+
+
 async def test_duplicate_submit_and_retry_never_double_call(practice_db, monkeypatch):
     app, factory = practice_db
     student = await client_for(app, factory)
@@ -506,6 +554,11 @@ async def test_duplicate_submit_and_retry_never_double_call(practice_db, monkeyp
     ("failed_output", "notice", "diagnostic"),
     [
         (TimeoutError(), "超时", "stage=provider reason=TimeoutError"),
+        (
+            feedback([f"要点{i}" for i in range(13)]),
+            "12",
+            "stage=output_validation reason=点评要点超过 12 条",
+        ),
         (ValueError("private-provider-detail"), "未通过校验", "stage=provider reason=ValueError"),
         (
             feedback(["断言范围"], missing=["断言范围"]),
@@ -534,7 +587,7 @@ async def test_ai_failure_keeps_answer_and_retry_completes(
         [
             question("这条断言覆盖了哪些输入？", ["R3-E1"], [knowledge_id]),
             failed_output,
-            feedback(["回答了断言范围"], ["R3-E1"], [knowledge_id]),
+            feedback([f"断言范围{i}" for i in range(5)], ["R3-E1"], [knowledge_id]),
             feedback(["追问回答"], [], [knowledge_id]),
         ],
     )
@@ -563,6 +616,11 @@ async def test_ai_failure_keeps_answer_and_retry_completes(
     retried = await student.post(f"/api/v1/interview-sessions/{opened['id']}/turns/0/retry")
     assert retried.status_code == 200
     assert retried.json()["data"]["turns"][0]["state"] == "feedback"
+    refreshed = (await student.get(f"/api/v1/interview-sessions/{opened['id']}")).json()["data"]
+    assert refreshed["turns"][0]["answerText"] == turn["answerText"]
+    assert refreshed["turns"][0]["feedback"]["covered"] == [f"断言范围{i}" for i in range(5)]
+    assert refreshed["turns"][1]["state"] == "question"
+    assert refreshed["failureReason"] is None
 
 
 async def test_other_student_cannot_read_or_continue(practice_db, monkeypatch):

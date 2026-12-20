@@ -8,6 +8,7 @@ from app.models.identity import StudentProfile, User
 from app.models.recruitment import Application, ApplicationEvent, JobRequirement
 from app.services.application_evidence_counts import application_evidence_counts
 from app.tests.test_applications_api import close, setup
+from app.tests.test_jobs_api import organization
 
 
 async def test_counts_use_every_filtered_authorized_application_without_opening_reports(
@@ -22,6 +23,8 @@ async def test_counts_use_every_filtered_authorized_application_without_opening_
     path = f"/api/v1/jobs/{job_id}/applications"
     try:
         async with factory() as session:
+            from app.models.recruitment import Job
+            reviewer = (await session.get(Job, job_id)).reviewer_id
             requirement = await session.scalar(
                 select(JobRequirement).where(JobRequirement.job_id == job_id)
             )
@@ -54,6 +57,7 @@ async def test_counts_use_every_filtered_authorized_application_without_opening_
                     "evidenceList": [{"snippet": "PRIVATE_SNAPSHOT_SNIPPET"}],
                 }
                 arguments = dict(
+                    assigned_reviewer_id=reviewer,
                     job_id=job_id,
                     student_id=profile.id,
                     report_id=UUID(str(report_id)),
@@ -106,6 +110,7 @@ async def test_counts_use_every_filtered_authorized_application_without_opening_
         assert all(
             not any(value["buckets"].values()) for value in empty.json()["data"]["requirements"]
         )
+        await organization(outsider, "其他企业")
         assert (await outsider.get(f"{path}/evidence-counts")).status_code == 404
         assert (await student.get(f"{path}/evidence-counts")).status_code == 404
         async with factory() as session:

@@ -1,14 +1,22 @@
-param(
-    [Parameter(Mandatory)][string]$PythonPath,
-    [Parameter(Mandatory)][string]$RunCreatedAt,
-    [switch]$Reseed
-)
+# Optional data import into the already running site. Never starts a second site.
+param([switch]$Reseed)
 
 $ErrorActionPreference = 'Stop'
-$projectRoot = $PSScriptRoot
+$projectRoot = Split-Path -Parent $PSScriptRoot
 $backendRoot = Join-Path $projectRoot 'backend'
 . (Join-Path $projectRoot 'scripts\local-runtime.ps1')
 $envPath = Join-Path $backendRoot '.env'
+$statePath = Join-Path $backendRoot '.tmp\local-run\processes.json'
+$run = Read-LocalRunManifest $statePath
+if (!$run) { throw 'Start the site with Start-Local.cmd before importing examples.' }
+Assert-LocalReusableManifest $run $statePath
+if ($run.backendVenv -notmatch '^\.venv(?:-[a-z0-9-]+)?$' -or
+    $run.configHash -ne (Get-LocalConfigDigest $envPath) -or
+    @(Get-ValidatedLocalProcesses $run $statePath).Count -ne 2) {
+    throw 'Start the current site with its original settings before importing examples.'
+}
+$PythonPath = Join-Path $backendRoot "$($run.backendVenv)\Scripts\python.exe"
+$RunCreatedAt = $run.createdAt
 $seedMarker = Join-Path $backendRoot '.tmp\local-run\demo-ready.json'
 $credentialsPath = Join-Path $backendRoot '.tmp\demo-credentials.json'
 function New-RandomHex([int]$ByteCount) {
@@ -54,12 +62,6 @@ function Get-DemoSeedKey {
 
 if ((Get-EffectiveLocalEnvValue $envPath 'APP_ENV') -cne 'development') {
     throw 'Demo accounts may only be seeded with effective APP_ENV=development.'
-}
-Write-Output 'Saved reports and local rules work without an API key. Preview reports at http://127.0.0.1:3000/demo/enterprise-scenario.'
-if ((Get-LocalEnvValue $envPath 'AI_EXTERNAL_ENABLED') -ne 'true' -or
-    (Get-LocalEnvValue $envPath 'AI_PROVIDER') -ne 'deepseek' -or
-    [string]::IsNullOrWhiteSpace((Get-LocalEnvValue $envPath 'DEEPSEEK_API_KEY'))) {
-    Write-Output 'For new AI reports on your own materials, set DEEPSEEK_API_KEY, AI_PROVIDER=deepseek and AI_EXTERNAL_ENABLED=true in backend/.env.'
 }
 Ensure-DemoCredentials
 $seedKey = Get-DemoSeedKey

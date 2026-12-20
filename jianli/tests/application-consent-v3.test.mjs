@@ -78,7 +78,7 @@ test("项目证据只以引用片段出现，唯一可下载的是固定简历�
   assert.match(html, /不含完整项目内容/);
   assert.match(html, /仅这版简历原文件可下载，项目与参考资料不可下载/);
   assert.match(html, /企业须先查看本次报告，才可下载这版简历原文件/);
-  assert.match(html, /用人部门先查看本次投递.*转交后，同企业的 HR 才能查看/);
+  assert.match(html, /该企业的 HR 和负责本次核验的用人部门同事可以查看以下内容。面试邀请由 HR 发出/);
   assert.match(html, /未完成的面试安排会取消/);
 });
 

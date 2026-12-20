@@ -1,5 +1,5 @@
 // Navigation is an allowlist; APIs remain the authority for each saved resource.
-const ENTERPRISE_ONLY = /^(?:\/jobs\/(?:(?:new|mine|manage)|[^/]+\/(?:applications|edit))|\/recruitment)$/;
+const ENTERPRISE_ONLY = /^(?:\/jobs\/(?:(?:new|mine|manage)|[^/]+\/(?:applications|edit))|\/recruitment|\/hr-team)$/;
 
 function hasMembership(memberships: unknown, role: string): boolean {
   return Array.isArray(memberships) &&
@@ -13,7 +13,7 @@ export function safeReturnPath(raw: string | null | undefined): string | null {
     const url = new URL(raw, "https://careerproof.invalid");
     if (url.origin !== "https://careerproof.invalid" || /%|\\/.test(url.pathname)) return null;
     if (url.pathname === "/admin/matching") return url.pathname;
-    if (!/^\/(?:$|demo$|skills$|interview(?:\/[a-zA-Z0-9-]+)?$|portfolio$|recommendations$|applications$|notifications$|recruitment$|jobs(?:\/(?:[a-zA-Z0-9-]+)(?:\/(?:applications|edit))?)?$|reports(?:\/[a-zA-Z0-9-]+)?$|growth(?:\/[a-zA-Z0-9-]+)?$|tasks\/[a-zA-Z0-9-]+$|materials\/(?:resume|project)\/[a-zA-Z0-9-]+$)/.test(url.pathname)) return null;
+    if (!/^\/(?:$|demo$|skills$|interview(?:\/[a-zA-Z0-9-]+)?$|portfolio$|recommendations$|applications$|notifications$|recruitment$|hr-team$|jobs(?:\/(?:[a-zA-Z0-9-]+)(?:\/(?:applications|edit))?)?$|reports(?:\/[a-zA-Z0-9-]+)?$|growth(?:\/[a-zA-Z0-9-]+)?$|tasks\/[a-zA-Z0-9-]+$|materials\/(?:resume|project)\/[a-zA-Z0-9-]+$)/.test(url.pathname)) return null;
     return `${url.pathname}${url.search}${url.hash}`;
   } catch { return null; }
 }
@@ -25,11 +25,12 @@ export function authEntry(path: "/login" | "/register", returnTo: string | null 
 
 export function roleReturnPath(raw: string | null | undefined, role: string): string {
   const target = safeReturnPath(raw);
-  const fallback = role === "student" ? "/portfolio" : role === "enterprise" ? "/jobs/mine" : "/jobs";
+  const fallback = role === "student" ? "/portfolio" : role === "enterprise" ? "/" : "/jobs";
   if (!target) return fallback;
   const path = new URL(target, "https://careerproof.invalid").pathname;
   const enterpriseOnly = ENTERPRISE_ONLY.test(path);
   if (path === "/admin/matching" && role !== "admin") return fallback;
+  if (path === "/hr-team" && role !== "enterprise") return fallback;
   const studentOnly = /^\/(portfolio|recommendations|applications|growth|reports|tasks)(\/|$)|^\/materials\//.test(path);
   if ((enterpriseOnly && role === "student") || (studentOnly && role === "enterprise") || ((path === "/skills" || /^\/interview(?:\/|$)/.test(path)) && role !== "student")) return fallback;
   if (path === "/recruitment" && role !== "enterprise") return fallback;
@@ -57,16 +58,18 @@ export async function checkedReturnPath(raw: string | null | undefined, role: st
   const requested = safeReturnPath(raw);
   const explicit = requested !== null && target === requested;
   const explicitRecruitment = explicit && target.split(/[?#]/)[0] === "/recruitment";
-  if (role === "enterprise" && typeof api.listEnterprises === "function" && (!explicit || explicitRecruitment)) {
+  // Enterprise login always lands on its dashboard, which reads active grants.
+  // A recruitment deep link is only safe for one active HR grant; mixed
+  // memberships must choose a workspace first instead of assuming any HR grant.
+  if (role === "enterprise" && explicitRecruitment) {
+    if (typeof api.listEnterprises !== "function") return "/";
     try {
       const memberships = await api.listEnterprises();
-      const isHr = hasMembership(memberships, "hr");
-      if (!explicit && isHr) return "/recruitment";
-      if (!requested && hasMembership(memberships, "owner")) return "/";
-      if (explicitRecruitment && !isHr) return roleReturnPath(null, role);
+      const singleHr = Array.isArray(memberships) && memberships.length === 1 && hasMembership(memberships, "hr");
+      if (!singleHr) return "/";
     } catch {
-      // An unavailable membership read cannot revoke a role. Keep the
-      // recoverable destination instead of guessing the account's access.
+      // An unavailable membership read cannot revoke an explicit role grant.
+      // Keep the recoverable destination instead of guessing the account's access.
     }
   }
   const parts = new URL(target, "https://careerproof.invalid").pathname.split("/").filter(Boolean);

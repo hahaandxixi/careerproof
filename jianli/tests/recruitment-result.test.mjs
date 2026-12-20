@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import * as interviewRounds from "../src/lib/interview-rounds.ts";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
@@ -26,6 +27,7 @@ const desk = load("lib/recruitment.ts", { "./demo-display-identity.js": identity
 const labels = load("lib/application-display.ts");
 const resultEditor = load("components/RecruitmentDeskFinalResult.tsx", { "@/lib/recruitment": desk });
 const Panels = load("components/RecruitmentDeskPanels.tsx", {
+  "@/lib/interview-rounds": interviewRounds,
   "@/lib/recruitment": desk,
   "@/lib/recruitment-review": load("lib/recruitment-review.ts", { "./recruitment": desk }),
   "@/lib/application-display": labels,
@@ -46,6 +48,22 @@ const closed = { kind: "closed_without_interview", at };
 const passed = { kind: "passed", at };
 const render = (step, item, busy = false) =>
   renderToStaticMarkup(React.createElement(Panels, { entry: item, step, application: null, busy, act() {} }));
+
+test("HR 从候选人详情打开本人约面或结果，未到时间显示待面试", () => {
+  const pending = { ...submitted, status: "pending", startsAt: "2099-01-01T08:00:00Z", scores: null };
+  const item = { ...entry, teamReview: true, applicationId: "app-2", rounds: [pending] };
+  const html = render("preview", item);
+  assert.ok(html.includes('href="/recruitment?applicationId=app-2#schedule"'));
+  assert.ok(!html.includes('href="/recruitment?applicationId=app-2#results"'));
+  assert.match(html, /已面试 0 次/);
+  const second = render("preview", { ...item, rounds: [submitted, { ...pending, roundNumber: 2 }] });
+  assert.ok(second.includes('href="/recruitment?applicationId=app-2#results"'));
+  assert.match(second, /已面试 1 次.*一面.*已提交.*二面.*待面试/s);
+  assert.match(render("preview", { ...item, archived: true, rounds: [submitted, { ...submitted, roundNumber: 2 }] }), /已面试 2 次/);
+  assert.match(html, /待面试/);
+  assert.doesNotMatch(html, /待评分/);
+  assert.equal(desk.roundLabel(pending, Date.parse(pending.startsAt)), "待评分");
+});
 
 test("已提前评分时说明归档后果，避免引导到暂不可用的结果操作", () => {
   const item = { ...entry, rounds: [submitted], replyKind: "continue", replyText: "已收到" };

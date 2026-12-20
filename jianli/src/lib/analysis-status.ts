@@ -56,8 +56,13 @@ function suggestedGapKind(gap: string): GrowthPlan["gapKind"] {
 }
 
 export function validatedGrowthAdvice(report: MatchReport, item: ReportItem): GrowthAdviceDraft | null {
-  if (report.aiFallbackUsed || !sourceContextVerified(report.evidenceContextVersion)
-    || item.aiStatus !== "validated"
+  if (report.aiFallbackUsed || !sourceContextVerified(report.evidenceContextVersion)) return null;
+  return validatedItemAdvice(item);
+}
+
+/** Field checks shared by fully validated reports and verified, individually retained items. */
+export function validatedItemAdvice(item: ReportItem): GrowthAdviceDraft | null {
+  if (item.aiStatus !== "validated"
     || item.aiSuggestionRedundant
     || item.confirmationStatus === "rejected"
     || item.confirmationStatus === "corrected") return null;

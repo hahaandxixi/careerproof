@@ -39,7 +39,7 @@ HISTORICAL_EVAL_OUTPUTS = {
 }
 # Explicit unpacked-source test/launcher dependencies; never directory-wide includes.
 PACKAGED_SUPPORT_FILES = {
-    "Select-V1Build.ps1",
+    "Start-Local.cmd", "Stop-Local.cmd", "scripts/Initialize-Examples.ps1",
     "contracts/openapi-3.1.json",
     "jianli/biome-rules/no-hardcoded-colors.grit",
     "jianli/scripts/e2e-chromium-v2-check.mjs",
@@ -87,9 +87,8 @@ def included(name: str) -> bool:
         return True
     if len(path.parts) == 1:
         return name in {"README.md", "THIRD_PARTY_NOTICES.md", ".gitignore",
-                        ".gitattributes", "LICENSE", "LICENSE.md", "COPYING"} or (
-            name.startswith(("Start-", "Stop-")) and path.suffix in {".ps1", ".cmd"}
-        )
+                        ".gitattributes", "LICENSE", "LICENSE.md", "COPYING",
+                        "Start-Local.ps1", "Stop-Local.ps1"}
     if path.parts[0] in {"backend", "demo", "scripts"}:
         return True
     if path.parts[:2] == (".github", "workflows") and path.suffix in {".yml", ".yaml"}:

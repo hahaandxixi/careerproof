@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from app.models.enums import MembershipRole, UserRole
 from app.models.identity import Enterprise, EnterpriseMembership, User
 from app.models.recruitment import Job, JobRequirement
+from app.services.identity_keys import bind_key
 
 ROOT = Path(__file__).resolve().parents[2]
 SCENARIOS = ROOT / "demo" / "market-scenarios.json"
@@ -271,12 +272,12 @@ async def seed_scenarios(session, owner_id, *, scenario_keys=None):
         target = Enterprise(name=payload["companyName"], description=payload["notice"])
         session.add(target)
         await session.flush()
-        session.add(
-            EnterpriseMembership(
-                enterprise_id=target.id, user_id=owner_id, role=MembershipRole.OWNER, is_active=True
-            )
+        membership = EnterpriseMembership(
+            enterprise_id=target.id, user_id=owner_id, role=MembershipRole.OWNER, is_active=True
         )
-        await session.flush()
+        session.add(membership)
+        if await bind_key(session, membership) is not None:
+            raise ValueError("Use an unassigned example account to create the example company")
     else:
         target = targets[0]
     legacy_id = legacy[0].id if legacy and scenario_keys is None else None

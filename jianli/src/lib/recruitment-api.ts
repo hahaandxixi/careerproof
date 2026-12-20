@@ -78,9 +78,10 @@ export function watchRecruitmentAccess<T>(
   };
 }
 
-export async function boardAccess(userId: string, jobId: string, signal: AbortSignal) {
+export async function boardAccess(userId: string, jobId: string, signal: AbortSignal, applicationId?: string) {
   const session = bindApiSession(userId, "enterprise");
-  const data = await request<BoardAccess>(`/jobs/${encodeURIComponent(jobId)}/applications/access`,
+  const query = applicationId ? "?application_id=" + encodeURIComponent(applicationId) : "";
+  const data = await request<BoardAccess>(`/jobs/${encodeURIComponent(jobId)}/applications/access` + query,
     { signal, cache: "no-store" }, true, "json", session);
   session.assertCurrent();
   return data;
@@ -100,6 +101,7 @@ function pageQueryString(query: RecruitmentPageQuery, access: boolean) {
   if (text) params.set("q", text);
   const jobId = query.jobId?.trim();
   if (jobId) params.set("job_id", jobId);
+  if (query.applicationId) params.set("application_id", query.applicationId);
   return { search: params.toString(), page: query.page, pageSize };
 }
 
@@ -257,7 +259,8 @@ export async function updateRecruitment(
     session.assertCurrent();
     if (application.id !== entry.applicationId || application.jobId !== entry.jobId ||
         application.candidateId !== entry.candidateId || application.status === "withdrawn") throw mismatch();
-    if (application.workflowVersion === undefined || application.transferredToHr !== true) throw mismatch();
+    if (application.workflowVersion === undefined ||
+        (application.consentVersion !== "application-team-v3" && application.transferredToHr !== true)) throw mismatch();
     // ApplicationView has no HR scores or archive flag. Never attach its new
     // workflowVersion to earlier HR data, even after a successful reply.
     try {

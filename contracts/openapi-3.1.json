@@ -313,7 +313,7 @@
         "title": "ApiResponse[CareerPlanResult]",
         "type": "object"
       },
-      "ApiResponse_EnterpriseView_": {
+      "ApiResponse_EnterpriseEnrollment_": {
         "properties": {
           "code": {
             "default": 0,
@@ -321,7 +321,7 @@
             "type": "integer"
           },
           "data": {
-            "$ref": "#/components/schemas/EnterpriseView"
+            "$ref": "#/components/schemas/EnterpriseEnrollment"
           },
           "message": {
             "default": "success",
@@ -336,7 +336,7 @@
         "required": [
           "data"
         ],
-        "title": "ApiResponse[EnterpriseView]",
+        "title": "ApiResponse[EnterpriseEnrollment]",
         "type": "object"
       },
       "ApiResponse_GrowthTaskPage_": {
@@ -571,6 +571,58 @@
           "data"
         ],
         "title": "ApiResponse[JobView]",
+        "type": "object"
+      },
+      "ApiResponse_JoinCodeIssued_": {
+        "properties": {
+          "code": {
+            "default": 0,
+            "title": "Code",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/JoinCodeIssued"
+          },
+          "message": {
+            "default": "success",
+            "title": "Message",
+            "type": "string"
+          },
+          "requestId": {
+            "title": "Requestid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "ApiResponse[JoinCodeIssued]",
+        "type": "object"
+      },
+      "ApiResponse_JoinCodeView_": {
+        "properties": {
+          "code": {
+            "default": 0,
+            "title": "Code",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/JoinCodeView"
+          },
+          "message": {
+            "default": "success",
+            "title": "Message",
+            "type": "string"
+          },
+          "requestId": {
+            "title": "Requestid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "ApiResponse[JoinCodeView]",
         "type": "object"
       },
       "ApiResponse_MatchItemView_": {
@@ -857,6 +909,32 @@
           "data"
         ],
         "title": "ApiResponse[RefreshData]",
+        "type": "object"
+      },
+      "ApiResponse_RegistrationData_": {
+        "properties": {
+          "code": {
+            "default": 0,
+            "title": "Code",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/RegistrationData"
+          },
+          "message": {
+            "default": "success",
+            "title": "Message",
+            "type": "string"
+          },
+          "requestId": {
+            "title": "Requestid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "ApiResponse[RegistrationData]",
         "type": "object"
       },
       "ApiResponse_ReportComparison_": {
@@ -1257,6 +1335,36 @@
         "title": "ApiResponse[dict[str, Any]]",
         "type": "object"
       },
+      "ApiResponse_list_EnterpriseStaffMember__": {
+        "properties": {
+          "code": {
+            "default": 0,
+            "title": "Code",
+            "type": "integer"
+          },
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/EnterpriseStaffMember"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "message": {
+            "default": "success",
+            "title": "Message",
+            "type": "string"
+          },
+          "requestId": {
+            "title": "Requestid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "ApiResponse[list[EnterpriseStaffMember]]",
+        "type": "object"
+      },
       "ApiResponse_list_EnterpriseView__": {
         "properties": {
           "code": {
@@ -1285,6 +1393,36 @@
           "data"
         ],
         "title": "ApiResponse[list[EnterpriseView]]",
+        "type": "object"
+      },
+      "ApiResponse_list_JoinCodeView__": {
+        "properties": {
+          "code": {
+            "default": 0,
+            "title": "Code",
+            "type": "integer"
+          },
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/JoinCodeView"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "message": {
+            "default": "success",
+            "title": "Message",
+            "type": "string"
+          },
+          "requestId": {
+            "title": "Requestid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "ApiResponse[list[JoinCodeView]]",
         "type": "object"
       },
       "ApiResponse_list_KnowledgeSearchResult__": {
@@ -1476,6 +1614,11 @@
             "title": "Expectedreviewrevision",
             "type": "integer"
           },
+          "includeHr": {
+            "default": false,
+            "title": "Includehr",
+            "type": "boolean"
+          },
           "reportId": {
             "format": "uuid",
             "title": "Reportid",
@@ -1551,6 +1694,47 @@
           "externalAiConsent"
         ],
         "title": "ApplicationVerificationRequest",
+        "type": "object"
+      },
+      "AssignmentEdit": {
+        "additionalProperties": false,
+        "properties": {
+          "departmentId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Departmentid"
+          },
+          "hrId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hrid"
+          },
+          "version": {
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "departmentId",
+          "hrId"
+        ],
+        "title": "AssignmentEdit",
         "type": "object"
       },
       "AuthData": {
@@ -2086,6 +2270,21 @@
           "rejectedClaim"
         ],
         "title": "CareerValidationIssue",
+        "type": "object"
+      },
+      "Claim": {
+        "additionalProperties": false,
+        "properties": {
+          "version": {
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "title": "Claim",
         "type": "object"
       },
       "CodeEvidenceView": {
@@ -2718,8 +2917,168 @@
         "title": "EnterpriseCreate",
         "type": "object"
       },
+      "EnterpriseEnrollment": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "departmentId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Departmentid"
+          },
+          "departmentName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Departmentname"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "identityKey": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Identitykey"
+          },
+          "isVerified": {
+            "title": "Isverified",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/MembershipRole"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "code",
+          "description",
+          "isVerified",
+          "role"
+        ],
+        "title": "EnterpriseEnrollment",
+        "type": "object"
+      },
+      "EnterpriseResolveRequest": {
+        "properties": {
+          "code": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "EnterpriseResolveRequest",
+        "type": "object"
+      },
+      "EnterpriseStaffMember": {
+        "properties": {
+          "departmentId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Departmentid"
+          },
+          "departmentName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Departmentname"
+          },
+          "displayName": {
+            "title": "Displayname",
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/MembershipRole"
+          },
+          "userId": {
+            "format": "uuid",
+            "title": "Userid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "userId",
+          "displayName",
+          "role"
+        ],
+        "title": "EnterpriseStaffMember",
+        "type": "object"
+      },
       "EnterpriseView": {
         "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "departmentId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Departmentid"
+          },
+          "departmentName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Departmentname"
+          },
           "description": {
             "title": "Description",
             "type": "string"
@@ -2744,6 +3103,7 @@
         "required": [
           "id",
           "name",
+          "code",
           "description",
           "isVerified",
           "role"
@@ -3096,40 +3456,6 @@
           "timestamp"
         ],
         "title": "HealthData",
-        "type": "object"
-      },
-      "HrDecisionRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "decision": {
-            "enum": [
-              "accept",
-              "decline",
-              "cancel"
-            ],
-            "title": "Decision",
-            "type": "string"
-          }
-        },
-        "required": [
-          "decision"
-        ],
-        "title": "HrDecisionRequest",
-        "type": "object"
-      },
-      "HrInviteRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "userId": {
-            "format": "uuid",
-            "title": "Userid",
-            "type": "string"
-          }
-        },
-        "required": [
-          "userId"
-        ],
-        "title": "HrInviteRequest",
         "type": "object"
       },
       "InterviewAnswerRequest": {
@@ -4498,6 +4824,237 @@
         "title": "JobView",
         "type": "object"
       },
+      "JoinCodeCreateRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "departmentName": {
+            "anyOf": [
+              {
+                "maxLength": 60,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Departmentname"
+          },
+          "maxUses": {
+            "default": 20,
+            "maximum": 500.0,
+            "minimum": 1.0,
+            "title": "Maxuses",
+            "type": "integer"
+          },
+          "role": {
+            "enum": [
+              "hr",
+              "reviewer"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "validHours": {
+            "default": 24,
+            "maximum": 168.0,
+            "minimum": 1.0,
+            "title": "Validhours",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "role"
+        ],
+        "title": "JoinCodeCreateRequest",
+        "type": "object"
+      },
+      "JoinCodeIssued": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "departmentId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Departmentid"
+          },
+          "departmentName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Departmentname"
+          },
+          "expiresAt": {
+            "title": "Expiresat",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "maxUses": {
+            "title": "Maxuses",
+            "type": "integer"
+          },
+          "revokedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revokedat"
+          },
+          "role": {
+            "enum": [
+              "hr",
+              "reviewer"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "expired",
+              "revoked",
+              "full"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "usedCount": {
+            "title": "Usedcount",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "role",
+          "usedCount",
+          "maxUses",
+          "expiresAt",
+          "status",
+          "code"
+        ],
+        "title": "JoinCodeIssued",
+        "type": "object"
+      },
+      "JoinCodeView": {
+        "properties": {
+          "departmentId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Departmentid"
+          },
+          "departmentName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Departmentname"
+          },
+          "expiresAt": {
+            "title": "Expiresat",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "maxUses": {
+            "title": "Maxuses",
+            "type": "integer"
+          },
+          "revokedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revokedat"
+          },
+          "role": {
+            "enum": [
+              "hr",
+              "reviewer"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "expired",
+              "revoked",
+              "full"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "usedCount": {
+            "title": "Usedcount",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "role",
+          "usedCount",
+          "maxUses",
+          "expiresAt",
+          "status"
+        ],
+        "title": "JoinCodeView",
+        "type": "object"
+      },
+      "JoinRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "JoinRequest",
+        "type": "object"
+      },
       "KnowledgeSearchResult": {
         "properties": {
           "content": {
@@ -4540,6 +5097,18 @@
             "format": "email",
             "title": "Email",
             "type": "string"
+          },
+          "identityKey": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Identitykey"
           },
           "password": {
             "maxLength": 128,
@@ -7237,6 +7806,62 @@
         "title": "RegisterRequest",
         "type": "object"
       },
+      "RegistrationData": {
+        "properties": {
+          "accessTokenExpiresIn": {
+            "title": "Accesstokenexpiresin",
+            "type": "integer"
+          },
+          "identityKey": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Identitykey"
+          },
+          "user": {
+            "$ref": "#/components/schemas/UserView"
+          }
+        },
+        "required": [
+          "user",
+          "accessTokenExpiresIn"
+        ],
+        "title": "RegistrationData",
+        "type": "object"
+      },
+      "RejoinRequest": {
+        "properties": {
+          "code": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Code",
+            "type": "string"
+          },
+          "email": {
+            "format": "email",
+            "title": "Email",
+            "type": "string"
+          },
+          "password": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Password",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "password",
+          "code"
+        ],
+        "title": "RejoinRequest",
+        "type": "object"
+      },
       "ReplyReference": {
         "properties": {
           "citationIds": {
@@ -7435,6 +8060,217 @@
           "contentHash"
         ],
         "title": "ReportMaterial",
+        "type": "object"
+      },
+      "RequestAction": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "claim",
+              "release",
+              "reassign",
+              "ask_update",
+              "update",
+              "invite",
+              "confirm",
+              "reschedule",
+              "cancel",
+              "score"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "candidateMessage": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidatemessage"
+          },
+          "feedback": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Feedback"
+          },
+          "hrId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hrid"
+          },
+          "location": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location"
+          },
+          "preferredSlots": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preferredslots"
+          },
+          "scores": {
+            "anyOf": [
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "maximum": 100.0,
+                      "minimum": 0.0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "maxItems": 4,
+                "minItems": 4,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scores"
+          },
+          "startsAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Startsat"
+          },
+          "submit": {
+            "default": false,
+            "title": "Submit",
+            "type": "boolean"
+          },
+          "version": {
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "action"
+        ],
+        "title": "RequestAction",
+        "type": "object"
+      },
+      "RequestForm": {
+        "additionalProperties": false,
+        "properties": {
+          "durationMin": {
+            "maximum": 180.0,
+            "minimum": 15.0,
+            "title": "Durationmin",
+            "type": "integer"
+          },
+          "focusEvidenceIds": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Focusevidenceids",
+            "type": "array"
+          },
+          "format": {
+            "enum": [
+              "video",
+              "onsite",
+              "phone"
+            ],
+            "title": "Format",
+            "type": "string"
+          },
+          "hrId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hrid"
+          },
+          "internalNote": {
+            "default": "",
+            "maxLength": 4000,
+            "title": "Internalnote",
+            "type": "string"
+          },
+          "preferredSlots": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Preferredslots",
+            "type": "array"
+          },
+          "roundNumber": {
+            "minimum": 1.0,
+            "title": "Roundnumber",
+            "type": "integer"
+          },
+          "urgent": {
+            "default": false,
+            "title": "Urgent",
+            "type": "boolean"
+          },
+          "version": {
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "roundNumber",
+          "format",
+          "durationMin"
+        ],
+        "title": "RequestForm",
         "type": "object"
       },
       "ResolvedPracticeIssue": {
@@ -7663,6 +8499,11 @@
             "title": "Expectedreviewrevision",
             "type": "integer"
           },
+          "includeHr": {
+            "default": false,
+            "title": "Includehr",
+            "type": "boolean"
+          },
           "reportId": {
             "format": "uuid",
             "title": "Reportid",
@@ -7861,6 +8702,27 @@
           "openWorldHint"
         ],
         "title": "ToolAnnotations",
+        "type": "object"
+      },
+      "Transfer": {
+        "additionalProperties": false,
+        "properties": {
+          "reviewerId": {
+            "format": "uuid",
+            "title": "Reviewerid",
+            "type": "string"
+          },
+          "version": {
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "reviewerId"
+        ],
+        "title": "Transfer",
         "type": "object"
       },
       "UserRole": {
@@ -9135,6 +9997,64 @@
         ]
       }
     },
+    "/api/v1/applications/{application_id}/interview-requests": {
+      "post": {
+        "operationId": "create_interview_request_api_v1_applications__application_id__interview_requests_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "application_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Application Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RequestForm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_dict_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Interview Request",
+        "tags": [
+          "interview-requests"
+        ]
+      }
+    },
     "/api/v1/applications/{application_id}/reply": {
       "post": {
         "operationId": "reply_api_v1_applications__application_id__reply_post",
@@ -9836,7 +10756,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiResponse_AuthData_"
+                  "$ref": "#/components/schemas/ApiResponse_RegistrationData_"
                 }
               }
             },
@@ -9854,6 +10774,48 @@
           }
         },
         "summary": "Register",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/rejoin": {
+      "post": {
+        "description": "Re-enroll after suspension with a fresh join code. Never issue a login session.",
+        "operationId": "rejoin_api_v1_auth_rejoin_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RejoinRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_EnterpriseEnrollment_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rejoin",
         "tags": [
           "auth"
         ]
@@ -10084,7 +11046,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiResponse_EnterpriseView_"
+                  "$ref": "#/components/schemas/ApiResponse_EnterpriseEnrollment_"
                 }
               }
             },
@@ -10112,51 +11074,19 @@
         ]
       }
     },
-    "/api/v1/enterprises/hr-invitations/{invitation_id}/decision": {
-      "post": {
-        "operationId": "decide_hr_invitation_api_v1_enterprises_hr_invitations__invitation_id__decision_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "invitation_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Invitation Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HrDecisionRequest"
-              }
-            }
-          },
-          "required": true
-        },
+    "/api/v1/enterprises/departments": {
+      "get": {
+        "operationId": "departments_api_v1_enterprises_departments_get",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiResponse_dict_"
+                  "$ref": "#/components/schemas/ApiResponse_list_dict__"
                 }
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "security": [
@@ -10164,7 +11094,7 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Decide Hr Invitation",
+        "summary": "Departments",
         "tags": [
           "enterprises"
         ]
@@ -10196,6 +11126,170 @@
         ]
       }
     },
+    "/api/v1/enterprises/join": {
+      "post": {
+        "operationId": "join_team_api_v1_enterprises_join_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JoinRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_EnterpriseEnrollment_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Join Team",
+        "tags": [
+          "enterprises"
+        ]
+      }
+    },
+    "/api/v1/enterprises/join-codes": {
+      "get": {
+        "operationId": "list_join_codes_api_v1_enterprises_join_codes_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_list_JoinCodeView__"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Join Codes",
+        "tags": [
+          "enterprises"
+        ]
+      },
+      "post": {
+        "operationId": "issue_join_code_api_v1_enterprises_join_codes_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JoinCodeCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_JoinCodeIssued_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Issue Join Code",
+        "tags": [
+          "enterprises"
+        ]
+      }
+    },
+    "/api/v1/enterprises/join-codes/{code_id}/revoke": {
+      "post": {
+        "operationId": "revoke_join_code_api_v1_enterprises_join_codes__code_id__revoke_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Code Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_JoinCodeView_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Revoke Join Code",
+        "tags": [
+          "enterprises"
+        ]
+      }
+    },
     "/api/v1/enterprises/me": {
       "get": {
         "operationId": "my_enterprises_api_v1_enterprises_me_get",
@@ -10222,26 +11316,14 @@
         ]
       }
     },
-    "/api/v1/enterprises/{enterprise_id}/hr-invitations": {
+    "/api/v1/enterprises/resolve": {
       "post": {
-        "operationId": "invite_hr_api_v1_enterprises__enterprise_id__hr_invitations_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "enterprise_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Enterprise Id",
-              "type": "string"
-            }
-          }
-        ],
+        "operationId": "resolve_enterprise_api_v1_enterprises_resolve_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/HrInviteRequest"
+                "$ref": "#/components/schemas/EnterpriseResolveRequest"
               }
             }
           },
@@ -10252,7 +11334,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiResponse_dict_"
+                  "$ref": "#/components/schemas/ApiResponse_list_EnterpriseView__"
                 }
               }
             },
@@ -10274,7 +11356,7 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Invite Hr",
+        "summary": "Resolve Enterprise",
         "tags": [
           "enterprises"
         ]
@@ -10333,6 +11415,54 @@
           }
         ],
         "summary": "Deactivate Hr",
+        "tags": [
+          "enterprises"
+        ]
+      }
+    },
+    "/api/v1/enterprises/{enterprise_id}/staff": {
+      "get": {
+        "operationId": "enterprise_staff_api_v1_enterprises__enterprise_id__staff_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "enterprise_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Enterprise Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_list_EnterpriseStaffMember__"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Enterprise Staff",
         "tags": [
           "enterprises"
         ]
@@ -10733,6 +11863,193 @@
         "summary": "Health",
         "tags": [
           "health"
+        ]
+      }
+    },
+    "/api/v1/interview-requests": {
+      "get": {
+        "operationId": "list_interview_requests_api_v1_interview_requests_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "applicationId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Applicationid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_list_dict__"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Interview Requests",
+        "tags": [
+          "interview-requests"
+        ]
+      }
+    },
+    "/api/v1/interview-requests/stats": {
+      "get": {
+        "operationId": "interview_request_stats_api_v1_interview_requests_stats_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_dict_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Interview Request Stats",
+        "tags": [
+          "interview-requests"
+        ]
+      }
+    },
+    "/api/v1/interview-requests/{request_id}": {
+      "get": {
+        "operationId": "get_interview_request_api_v1_interview_requests__request_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Request Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_dict_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Interview Request",
+        "tags": [
+          "interview-requests"
+        ]
+      }
+    },
+    "/api/v1/interview-requests/{request_id}/actions": {
+      "post": {
+        "operationId": "act_on_interview_request_api_v1_interview_requests__request_id__actions_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Request Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RequestAction"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_Union_dict__NoneType__"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Act On Interview Request",
+        "tags": [
+          "interview-requests"
         ]
       }
     },
@@ -11809,6 +13126,23 @@
               "format": "uuid",
               "title": "Job Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "application_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Application Id"
             }
           }
         ],
@@ -14713,6 +16047,23 @@
               ],
               "title": "Job Id"
             }
+          },
+          {
+            "in": "query",
+            "name": "application_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Application Id"
+            }
           }
         ],
         "responses": {
@@ -15073,6 +16424,232 @@
         "summary": "Get Workbench Summary",
         "tags": [
           "analysis"
+        ]
+      }
+    },
+    "/api/v1/workspace/jobs": {
+      "get": {
+        "operationId": "jobs_api_v1_workspace_jobs_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_list_dict__"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Jobs",
+        "tags": [
+          "enterprises"
+        ]
+      }
+    },
+    "/api/v1/workspace/jobs/{job_id}": {
+      "put": {
+        "operationId": "assign_api_v1_workspace_jobs__job_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssignmentEdit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_dict_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Assign",
+        "tags": [
+          "enterprises"
+        ]
+      }
+    },
+    "/api/v1/workspace/reviews": {
+      "get": {
+        "operationId": "reviews_api_v1_workspace_reviews_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_list_dict__"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Reviews",
+        "tags": [
+          "enterprises"
+        ]
+      }
+    },
+    "/api/v1/workspace/reviews/{application_id}/claim": {
+      "post": {
+        "operationId": "claim_api_v1_workspace_reviews__application_id__claim_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "application_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Application Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Claim"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_dict_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Claim",
+        "tags": [
+          "enterprises"
+        ]
+      }
+    },
+    "/api/v1/workspace/reviews/{application_id}/transfer": {
+      "post": {
+        "operationId": "transfer_api_v1_workspace_reviews__application_id__transfer_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "application_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Application Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Transfer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_dict_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Transfer",
+        "tags": [
+          "enterprises"
         ]
       }
     }

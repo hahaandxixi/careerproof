@@ -1,3 +1,4 @@
+import * as interviewRounds from "../src/lib/interview-rounds.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -53,7 +54,8 @@ test("交接只发送版本与操作，缺失或不匹配的写入回执无法�
 const source = readFileSync(new URL("../src/components/ApplicationAppointments.tsx", import.meta.url), "utf8");
 const { code } = transform(source, { transforms: ["typescript", "jsx", "imports"], jsxRuntime: "automatic", production: true });
 const component = { exports: {} };
-new Function("require", "module", "exports", code)(createRequire(import.meta.url), component, component.exports);
+const require = createRequire(import.meta.url);
+new Function("require", "module", "exports", code)(id => id === "@/lib/interview-rounds" ? interviewRounds : require(id), component, component.exports);
 const render = (appointments, withdrawn = false) => renderToStaticMarkup(component.exports.default({ appointments, withdrawn }));
 
 test("投递详情按真实轮次展示面试时间和有效地点，隐藏内部评分和草稿状态", () => {
@@ -63,7 +65,7 @@ test("投递详情按真实轮次展示面试时间和有效地点，隐藏内�
       { ...active, roundNumber: 1, status: "submitted", score: 98, feedback: "内部评语" },
       { ...active, status },
     ]);
-    assert.match(html, /第 1 轮面试.*已完成.*第 2 轮面试.*已安排/);
+    assert.match(html, /一面.*已完成.*二面.*已安排/);
     assert.match(html, /北京时间.*2026年12月17日.*10:30/);
     assert.equal(html.match(/二楼会议室/g)?.length, 1);
     assert.doesNotMatch(html, /内部评语|98|草稿|draft|pending/);

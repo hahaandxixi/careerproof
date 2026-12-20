@@ -20,7 +20,7 @@ from app.main import create_app
 from app.models.identity import EnterpriseMembership, User
 from app.models.recruitment import Job, JobRequirement
 from app.repositories.jobs import JobRepository
-from app.tests.test_jobs_api import organization, register
+from app.tests.test_jobs_api import admin_organization, organization, register
 
 BACKEND = Path(__file__).resolve().parents[2]
 
@@ -186,6 +186,8 @@ async def test_another_enterprise_cannot_manage_and_closed_stays_hidden(jobs_db)
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as b:
         await register(b, "b-ent@example.com")
+        assert (await b.get(f"/api/v1/jobs/{closed}")).status_code == 403
+        await organization(b, "B 企业")
         assert (await b.get(f"/api/v1/jobs/{closed}")).status_code == 404
         mine = (await b.get("/api/v1/jobs/mine", params={"pageSize": 50})).json()["data"]
         assert str(closed) not in {row["id"] for row in mine["items"]}
@@ -217,9 +219,9 @@ async def test_import_plan_lists_evidence_and_apply_is_idempotent(jobs_db):
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         await register(client, "demo-ent@example.com")
-        org = await organization(client, payload["companyName"])
+        org = await admin_organization(client, payload["companyName"])
         creator = await owner_of(factory, org["id"])
-        old_org = await organization(client, importer.LEGACY_COMPANY)
+        old_org = await admin_organization(client, importer.LEGACY_COMPANY)
         legacy = await seed_job(factory, UUID(old_org["id"]), creator, title=legacy_titles[0])
     async with factory() as session:
         old = await session.get(Job, legacy)

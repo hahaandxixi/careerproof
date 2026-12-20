@@ -17,7 +17,7 @@ from app.models.identity import EnterpriseMembership, User
 from app.models.recruitment import Application, HiringRound, Job
 from app.services.recruitment import RecruitmentService
 from app.tests.test_applications_api import close, setup
-from app.tests.test_jobs_api import organization, register
+from app.tests.test_jobs_api import admin_organization, register, seed_member
 from app.tests.test_real_matching import matching_db  # noqa: F401 - opt-in PG fixture
 from app.tests.test_z57_pagination import source_scope
 
@@ -26,7 +26,7 @@ async def _hr_member(app, factory, enterprise_id, email):
     client = AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
     user = await register(client, email)
     async with factory() as session:
-        session.add(
+        await seed_member(session,
             EnterpriseMembership(
                 enterprise_id=UUID(enterprise_id),
                 user_id=UUID(user["id"]),
@@ -116,7 +116,7 @@ async def _exercise_roster(jobs_db, tmp_path, monkeypatch):
     )
     hr = await _hr_member(jobs_db[0], factory, job["enterpriseId"], "hr-roster@example.com")
     try:
-        other_org = await organization(outsider, "其他合成企业")
+        other_org = await admin_organization(outsider, "其他合成企业")
         # Existing role gates stay enforced on the single canonical route.
         assert (await student.get("/api/v1/recruitment?page=1")).status_code == 403
         assert (await outsider.get("/api/v1/recruitment?page=1&scope=access")).status_code == 403
@@ -323,6 +323,73 @@ async def _exercise_roster(jobs_db, tmp_path, monkeypatch):
         assert empty_combined["total"] == 0 and empty_combined["items"] == []
         assert_global_jobs(empty_combined)
 
+        # Exact application_id deep-links a row that sits on page 2 of the full list.
+        deep_id = ordered[2]
+        deep_row = next(row for row in visible if row["id"] == deep_id)
+        deep = await _params(
+            hr, "/recruitment", page=1, page_size=2, application_id=deep_id
+        )
+        assert set(deep) == {"items", "jobs", "total", "page", "page_size"}
+        assert deep["total"] == 1 and deep["page"] == 1 and deep["page_size"] == 2
+        assert ids_of(deep) == [deep_id]
+        assert_global_jobs(deep)
+        deep_access = await _params(
+            hr, "/recruitment", scope="access", page=1, page_size=2,
+            application_id=deep_id,
+        )
+        assert deep_access == {
+            "versions": {deep_id: legacy_access["versions"][deep_id]},
+            "total": 1,
+            "page": 1,
+            "page_size": 2,
+        }
+        deep_legacy = await _params(hr, "/recruitment", application_id=deep_id)
+        assert set(deep_legacy) == {"items"}
+        assert ids_of(deep_legacy) == [deep_id]
+        deep_legacy_access = await _params(
+            hr, "/recruitment", scope="access", application_id=deep_id
+        )
+        assert deep_legacy_access == {
+            "versions": {deep_id: legacy_access["versions"][deep_id]}
+        }
+        other_visible = next(row for row in visible if row["id"] != deep_id)
+        deep_combined = await _params(
+            hr, "/recruitment", page=1, page_size=2, application_id=deep_id,
+            job_id=deep_row["job_id"], q=" 张桐 ",
+        )
+        assert deep_combined["total"] == 1 and ids_of(deep_combined) == [deep_id]
+        deep_mismatch = await _params(
+            hr, "/recruitment", page=1, application_id=deep_id,
+            job_id=other_visible["job_id"],
+        )
+        assert deep_mismatch["total"] == 0 and deep_mismatch["items"] == []
+        assert_global_jobs(deep_mismatch)
+        deep_mismatch_access = await _params(
+            hr, "/recruitment", scope="access", page=1, application_id=deep_id,
+            job_id=other_visible["job_id"],
+        )
+        assert deep_mismatch_access["versions"] == {}
+        assert deep_mismatch_access["total"] == 0
+        assert (
+            await student.get(
+                "/api/v1/recruitment", params={"page": 1, "application_id": deep_id}
+            )
+        ).status_code == 403
+        assert (
+            await outsider.get(
+                "/api/v1/recruitment",
+                params={"scope": "access", "page": 1, "application_id": deep_id},
+            )
+        ).status_code == 403
+        unknown = "00000000-0000-0000-0000-000000000000"
+        unknown_page = await _params(hr, "/recruitment", page=1, application_id=unknown)
+        assert unknown_page["total"] == 0 and unknown_page["items"] == []
+        assert_global_jobs(unknown_page)
+        unknown_access = await _params(
+            hr, "/recruitment", scope="access", page=1, application_id=unknown
+        )
+        assert unknown_access["versions"] == {} and unknown_access["total"] == 0
+
         for hidden in (
             row_by_title["Roster 岗位 5"],
             row_by_title["Roster 岗位 6"],
@@ -340,6 +407,25 @@ async def _exercise_roster(jobs_db, tmp_path, monkeypatch):
                 hr, "/recruitment", scope="access", page=1, job_id=hidden["job_id"]
             )
             assert filtered_access["versions"] == {} and filtered_access["total"] == 0
+            by_application = await _params(
+                hr, "/recruitment", page=1, page_size=2, application_id=hidden["id"]
+            )
+            assert by_application["total"] == 0 and by_application["items"] == []
+            assert_global_jobs(by_application)
+            by_application_access = await _params(
+                hr, "/recruitment", scope="access", page=1, page_size=2,
+                application_id=hidden["id"],
+            )
+            assert by_application_access["versions"] == {}
+            assert by_application_access["total"] == 0
+            assert (
+                await _params(hr, "/recruitment", application_id=hidden["id"])
+            )["items"] == []
+            assert (
+                await _params(
+                    hr, "/recruitment", scope="access", application_id=hidden["id"]
+                )
+            )["versions"] == {}
         secret = await _params(hr, "/recruitment", page=1, q="机密")
         assert secret["total"] == 0 and secret["items"] == []
         assert_global_jobs(secret)
@@ -356,6 +442,12 @@ async def _exercise_roster(jobs_db, tmp_path, monkeypatch):
         assert (
             await hr.get("/api/v1/recruitment", params={"page": 1, "job_id": "not-a-uuid"})
         ).status_code == 422
+        for bad_scope in ({}, {"scope": "access"}):
+            invalid_id = await hr.get(
+                "/api/v1/recruitment",
+                params={"page": 1, "application_id": "not-a-uuid", **bad_scope},
+            )
+            assert invalid_id.status_code == 422
         assert (
             await hr.get("/api/v1/recruitment", params={"page": 1_000_001})
         ).status_code == 422
@@ -399,10 +491,21 @@ async def _exercise_roster(jobs_db, tmp_path, monkeypatch):
                 .values(is_active=False)
             )
             await session.commit()
-        assert (await hr.get("/api/v1/recruitment?page=1")).status_code == 403
+        assert (await hr.get("/api/v1/recruitment?page=1")).status_code == 401
         alias = await hr.get("/api/v1/applications/recruitment?page=1")
-        assert alias.status_code in {404, 422}
-        assert (await hr.get("/api/v1/recruitment?scope=access&page=1")).status_code == 403
+        assert alias.status_code == 401
+        assert (await hr.get("/api/v1/recruitment?scope=access&page=1")).status_code == 401
+        assert (
+            await hr.get(
+                "/api/v1/recruitment", params={"page": 1, "application_id": deep_id}
+            )
+        ).status_code == 401
+        assert (
+            await hr.get(
+                "/api/v1/recruitment",
+                params={"scope": "access", "page": 1, "application_id": deep_id},
+            )
+        ).status_code == 401
     finally:
         await close(hr, owner, student, outsider)
 

@@ -15,8 +15,8 @@ export function supplementPlanLines(plan: FollowUpPlan) {
   ];
 }
 
-export function followUpGuidance(report: MatchReport, item: ReportItem) {
-  const { action, advice } = savedRequirementGuidance(report, item);
+export function followUpGuidance(report: MatchReport, item: ReportItem, applicant = false) {
+  const { action, advice } = savedRequirementGuidance(report, item, applicant);
   const gap = advice?.gap || item.evidenceLevelGap?.trim() || action?.evidenceGap?.trim() || requirementConclusion(item);
   const plan = advice?.taskPlan;
   const text = action ? distinctActionText(action, gap) : null;

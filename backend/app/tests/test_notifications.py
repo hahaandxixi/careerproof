@@ -3,12 +3,14 @@
 import pytest
 from sqlalchemy import event, func, select
 
+from app.models.enums import MembershipRole
 from app.models.identity import EnterpriseMembership
 from app.models.notification import Notification
 from app.models.recruitment import Application, ApplicationEvent
 from app.services.applications import ApplicationService
 from app.tests.submission_helpers import application_payload
 from app.tests.test_applications_api import close, setup
+from app.tests.test_jobs_api import login_as_test_admin, organization
 
 
 async def listing(client, suffix=""):
@@ -49,6 +51,8 @@ async def test_real_events_dedup_pagination_read_scope_and_revocation(
             "jobTitle",
             "companyName",
         }
+        assert (await other.get("/api/v1/notifications")).status_code == 403
+        await organization(other, "其他企业")
         assert (await listing(other))["total"] == 0
         nid = enterprise_notice["id"]
         for path, method in [(f"/{nid}/read", "post"), (f"/{nid}/target", "get")]:
@@ -181,12 +185,17 @@ async def test_membership_loss_rechecks_old_notice_without_leaking_details(
         nid = (await listing(hr))["items"][0]["id"]
         assert (await hr.get(f"/api/v1/notifications/{nid}/target")).status_code == 200
         async with factory() as session:
-            membership = await session.scalar(select(EnterpriseMembership))
+            membership = await session.scalar(select(EnterpriseMembership).where(
+                EnterpriseMembership.role == MembershipRole.REVIEWER
+            ))
             membership.is_active = False
             await session.commit()
-        lost_notice = (await listing(hr))["items"][0]
-        assert not lost_notice["accessible"]
-        assert not {"jobId", "jobTitle", "companyName"} & lost_notice.keys()
+        assert (await hr.get("/api/v1/notifications")).status_code == 401
+        hr.headers["X-Enterprise-Role"] = "owner"
+        assert (await hr.get("/api/v1/notifications")).status_code == 401
+        # Only a fresh login with the original administrator's key is accepted.
+        await login_as_test_admin(hr)
+        assert (await listing(hr))["items"] == []
         assert (await hr.get(f"/api/v1/notifications/{nid}/target")).status_code == 404
     finally:
         await close(hr, student, other)
@@ -234,6 +243,7 @@ async def test_authorized_target_detail_is_read_only_and_last_page_recovers(
             detail = await actor.get(f"/api/v1/applications/{aid}")
             assert detail.status_code == 200
             assert detail.json()["data"]["id"] == aid and "report" not in detail.json()["data"]
+        await organization(other, "其他企业")
         assert (await other.get(f"/api/v1/applications/{aid}")).status_code == 404
         async with factory() as session:
             assert await session.scalar(select(func.count()).select_from(ApplicationEvent)) == 1

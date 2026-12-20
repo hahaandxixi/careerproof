@@ -15,7 +15,7 @@ from sqlalchemy import select
 from app.core.config import settings
 from app.models.analysis import AnalysisTask, MatchItem, MatchReport
 from app.models.audit import AuditLog
-from app.models.enums import TaskStatus
+from app.models.enums import MembershipRole, TaskStatus
 from app.models.identity import EnterpriseMembership, StudentProfile, User
 from app.models.portfolio import Resume, ResumeVersion
 from app.models.recruitment import Application, ApplicationEvent, Job
@@ -34,7 +34,11 @@ from app.tests.test_real_matching import (
 jobs_db = shared_jobs.jobs_db
 
 
-async def setup(jobs_db, tmp_path, monkeypatch):
+async def setup(jobs_db, tmp_path, monkeypatch, *, claimed=True):
+    """By default, start reading tests with a real claim after each submission.
+
+    Tests of the unclaimed queue pass claimed=False and exercise both states.
+    """
     app, factory = jobs_db
     monkeypatch.setattr(settings, "storage_base_dir", tmp_path)
     enterprise = AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
@@ -45,9 +49,17 @@ async def setup(jobs_db, tmp_path, monkeypatch):
     await register(outsider, "other@example.com")
     org = await organization(enterprise)
     job = (await enterprise.post("/api/v1/jobs", json=job_payload(org))).json()["data"]
+    reviewer_id = await shared_jobs.add_role(enterprise, org, "reviewer")
     raw = "合成学生简历：Python".encode()
     (tmp_path / "resume.txt").write_bytes(raw)
     async with factory() as session:
+        # The shared applicant fixture has an assigned reviewer but no active HR.
+        publisher = await session.scalar(select(EnterpriseMembership).where(
+            EnterpriseMembership.enterprise_id == UUID(org["id"]),
+            EnterpriseMembership.role == MembershipRole.HR,
+        ))
+        await session.delete(publisher)
+        (await session.get(Job, UUID(job["id"]))).reviewer_id = UUID(reviewer_id)
         profile = await session.scalar(
             select(StudentProfile).where(StudentProfile.user_id == UUID(user["id"]))
         )
@@ -106,7 +118,33 @@ async def setup(jobs_db, tmp_path, monkeypatch):
             )
         )
         await session.commit()
+        if claimed:
+            claim_submissions(student, enterprise, job["id"])
         return enterprise, student, outsider, job, report.id, resume.id, raw, factory
+
+
+def claim_submissions(student, reviewer, job_id):
+    async def claim(response):
+        if (response.status_code != 201 or response.request.method != "POST"
+                or response.request.url.path not in (
+                    "/api/v1/applications", "/api/v1/applications/scoped"
+                )):
+            return
+        await response.aread()
+        item = response.json()["data"]
+        if item["jobId"] != job_id:
+            return
+        queue = await reviewer.get("/api/v1/workspace/reviews")
+        assert queue.status_code == 200, queue.text
+        ticket = next(row for row in queue.json()["data"] if row["applicationId"] == item["id"])
+        if ticket["state"] == "available":
+            claimed = await reviewer.post(
+                f"/api/v1/workspace/reviews/{item['id']}/claim",
+                json={"version": ticket["version"]},
+            )
+            assert claimed.status_code == 200, claimed.text
+
+    student.event_hooks["response"].append(claim)
 
 
 async def close(*clients):
@@ -186,7 +224,7 @@ async def test_explicit_consent_owner_scope_idempotency_and_snapshot(
         assert detail["candidateId"] == candidate_id
         assert "report" not in detail
         assert [event["type"] for event in detail["events"]] == ["submitted"]
-        assert (await other.get(f"/api/v1/applications/{aid}")).status_code == 404
+        assert (await other.get(f"/api/v1/applications/{aid}")).status_code == 403
         frozen_basis = created.json()["data"]["comparisonBasis"]
         assert len(frozen_basis) == 64
         assert (
@@ -194,8 +232,8 @@ async def test_explicit_consent_owner_scope_idempotency_and_snapshot(
                 "/api/v1/applications", json=await application_payload(student, rid)
             )
         ).json()["data"]["id"] == aid
-        assert (await other.get(f"/api/v1/jobs/{job['id']}/applications")).status_code == 404
-        assert (await other.post(f"/api/v1/applications/{aid}/view")).status_code == 404
+        assert (await other.get(f"/api/v1/jobs/{job['id']}/applications")).status_code == 403
+        assert (await other.post(f"/api/v1/applications/{aid}/view")).status_code == 403
         assert (await hr.get(f"/api/v1/match-reports/{rid}")).status_code == 404
         listed = (await hr.get(f"/api/v1/jobs/{job['id']}/applications")).json()["data"]["items"]
         assert listed[0]["candidateId"] == candidate_id
@@ -248,7 +286,7 @@ async def test_download_reply_and_withdraw_revoke_every_enterprise_path(
             )
             assert (unauthenticated.status_code, unauthenticated.json()["code"]) == (401, 4015)
         denied = await other.post(f"/api/v1/applications/{aid}/reply", json=payload)
-        assert (denied.status_code, denied.json()["code"]) == (404, 4049)
+        assert (denied.status_code, denied.json()["code"]) == (403, 4033)
         unopened = await hr.post(f"/api/v1/applications/{aid}/reply", json=payload)
         assert (unopened.status_code, unopened.json()["code"]) == (409, 4098)
         await hr.post(f"/api/v1/applications/{aid}/view")
@@ -494,8 +532,14 @@ async def test_updated_resume_and_same_named_sources_keep_reply_with_original_ap
     ):
         await register(hr, "frozen-source-hr@example.com")
         job = await create_job(hr)
+        reviewer = await shared_jobs.add_role(hr, {"id": job["enterpriseId"]}, "reviewer")
+        async with factory() as session:
+            (await session.get(Job, UUID(job["id"]))).reviewer_id = UUID(reviewer)
+            await session.commit()
         await register(first, "frozen-source-a@example.com", "student")
         await register(second, "frozen-source-b@example.com", "student")
+        for candidate in (first, second):
+            claim_submissions(candidate, hr, job["id"])
         old_resume, _, first_version = await upload_materials(first)
         old_report = await match_report(first, job, old_resume, first_version)
         different_code = source_archive(
@@ -725,7 +769,9 @@ async def test_closed_job_and_other_student_report_cannot_be_submitted(
                 "/api/v1/applications", json=await application_payload(student, rid)
             )
         ).status_code == 404
-        await hr.patch(f"/api/v1/jobs/{job['id']}", json={"status": "closed"})
+        await shared_jobs.add_role(hr, {"id": job["enterpriseId"]}, "hr")
+        closed = await hr.patch(f"/api/v1/jobs/{job['id']}", json={"status": "closed"})
+        assert closed.status_code == 200, closed.text
         assert (
             await student.post(
                 "/api/v1/applications", json=await application_payload(student, rid)
@@ -751,7 +797,8 @@ async def test_daily_limit_and_membership_revocation_fail_closed(jobs_db, tmp_pa
             for index in range(20):
                 prior_job = Job(
                     enterprise_id=current_job.enterprise_id,
-                    created_by=current_job.created_by,
+                    created_by=current_job.created_by, reviewer_id=current_job.reviewer_id,
+                    department_id=current_job.department_id,
                     title=f"合成限额岗位 {index}",
                     company_name=current_job.company_name,
                     status="published",
@@ -761,6 +808,7 @@ async def test_daily_limit_and_membership_revocation_fail_closed(jobs_db, tmp_pa
                 session.add(
                     Application(
                         job_id=prior_job.id,
+                        assigned_reviewer_id=current_job.reviewer_id,
                         student_id=student_profile_id,
                         report_id=rid,
                         report_snapshot={"summary": "合成限额记录"},
@@ -780,19 +828,24 @@ async def test_daily_limit_and_membership_revocation_fail_closed(jobs_db, tmp_pa
         async with factory() as session:
             membership = await session.scalar(
                 select(EnterpriseMembership).where(
-                    EnterpriseMembership.enterprise_id == current_job.enterprise_id
+                    EnterpriseMembership.enterprise_id == current_job.enterprise_id,
+                    EnterpriseMembership.role == MembershipRole.REVIEWER
                 )
             )
             membership.is_active = False
             await session.commit()
-        assert (await hr.get(f"/api/v1/jobs/{prior['jobId']}/applications")).status_code == 404
-        assert (await hr.post(f"/api/v1/applications/{aid}/view")).status_code == 404
-        assert (await hr.post(f"/api/v1/applications/{aid}/resume-download")).status_code == 404
+        # Stale selections are rejected even before looking up the resource.
+        assert (await hr.post(f"/api/v1/applications/{aid}/view")).status_code == 401
+        del hr.headers["X-Enterprise-Id"]
+        del hr.headers["X-Enterprise-Role"]
+        assert (await hr.get(f"/api/v1/jobs/{prior['jobId']}/applications")).status_code == 401
+        assert (await hr.post(f"/api/v1/applications/{aid}/view")).status_code == 401
+        assert (await hr.post(f"/api/v1/applications/{aid}/resume-download")).status_code == 401
         assert (
             await hr.post(
                 f"/api/v1/applications/{aid}/reply",
                 json={"kind": "continue", "text": "权限已撤销，不可发送"},
             )
-        ).status_code == 404
+        ).status_code == 401
     finally:
         await close(hr, student, other)

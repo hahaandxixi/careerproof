@@ -119,7 +119,7 @@ export type PairReadingMode = { view: PairView; sourceSide: number; singleSource
 
 export function PairReadingSwitch({view, busy, onSelect}:{view:PairView; busy:boolean; onSelect:(view:PairView)=>void}) {
   return <fieldset className="pair-reading-switch" aria-label="对照阶段">
-    <button type="button" aria-pressed={view==="screening"} onClick={()=>onSelect("screening")}>HR 初筛</button>
+    <button type="button" aria-pressed={view==="screening"} onClick={()=>onSelect("screening")}>候选人概览</button>
     <button type="button" aria-pressed={view==="verification"} disabled={busy} onClick={()=>onSelect("verification")}>技术核验</button>
   </fieldset>;
 }

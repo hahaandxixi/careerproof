@@ -165,7 +165,7 @@ export default function ApplicationSubmit({ report, blocked = false, onRefresh }
         ? <>生成于 <time dateTime={reportTime}>{new Date(reportTime).toLocaleString("zh-CN")}</time></> : "生成时间未记录"}</p></dd></div>
       <div className="applicant-consent-fact"><dt>可查看</dt><dd>
         <strong>{partial ? "仅共享选中材料及其可核对的引用片段" : "投递时固定的报告和代码引用片段"}</strong>
-        <p>用人部门先查看本次投递。转交后，同企业的 HR 才能查看相同范围的内容并安排面试。</p>
+        <p>该企业的 HR 和负责本次核验的用人部门同事可以查看以下内容。面试邀请由 HR 发出。</p>
         {materials.length > 0 && !jobUnavailable && !state.done && <fieldset className="my-3 space-y-2" disabled={state.busy || !synchronized || !recipientReady}>
           <legend className="font-medium text-brand-ink">选择授权材料 · 已选 {shared.length} / {materials.length} 份</legend>
           {materials.map((material, index) => <button key={index} type="button" aria-pressed={selected.has(material.id)}

@@ -38,13 +38,15 @@ async function fixture({ update, extract, existing = true }) {
   const rows = () => walk(tree).filter(node => node.type === "input" && node.props.placeholder?.includes("能用 Excel"));
   const descriptionInput = () => find("textarea", node => node.props.maxLength === 20000);
   const api = {
-    listEnterprises: async () => [{ id: job.enterpriseId, name: "测试企业", isVerified: false }],
+    listEnterprises: async () => [{ id: job.enterpriseId, name: "测试企业", isVerified: false, role: "hr" }],
     jobOptions: async () => ({ skills: [] }),
     getJob: async id => { assert.equal(id, job.id); return structuredClone(job); },
     createJob: async () => assert.fail("fixture does not create jobs"),
     draftJobRequirements: extract ?? (async () => assert.fail("unexpected model request")),
     updateJob: async (id, data) => { assert.equal(id, job.id); sent.push(structuredClone(data)); return update(data); },
   };
+  const user = { id: "synthetic-hr", role: "enterprise" };
+  const workspace = { id: job.enterpriseId, name: "测试企业", role: "hr", code: "SYNTHETIC" };
   const hooks = {
     useState(initial) {
       const position = cursor++;
@@ -67,6 +69,7 @@ async function fixture({ update, extract, existing = true }) {
     "next/navigation": { useRouter: () => ({ push: value => navigation.push(value), refresh() {} }) },
     "@/lib/api/client": { api, ApiError, errorMessage }, "@/lib/api/domain": domain,
     "@/lib/demo-display-identity.js": demoIdentity, "@/lib/job-draft": draft, "./AccessGate": { ErrorNotice: "test-error" },
+    "./AuthProvider": { useAuth: () => ({ user }) }, "@/lib/workspace": { readWorkspace: () => workspace },
   };
   const mod = { exports: {} };
   new Function("require", "module", "exports", "requestAnimationFrame", code)(

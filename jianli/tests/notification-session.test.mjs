@@ -5,7 +5,8 @@ test("notification destinations permit only authorized application pages", () =>
   const id = "b7095e9d-b1d7-4dc5-bb74-a9961eec999f";
   assert.ok(notificationHref(`/applications#application-${id}`));
   assert.ok(notificationHref(`/jobs/${id}/applications#application-${id}`));
-  for (const href of ["https://evil.example", "//evil.example", `/reports/${id}`, "/applications", `/applications#application-${id}?redirect=https://evil.example`]) assert.equal(notificationHref(href), false);
+  for (const href of ["/", `/recruitment?requestId=${id}`, `/recruitment?requestId=${id}#schedule`, `/recruitment?applicationId=${id}`]) assert.ok(notificationHref(href));
+  for (const href of [`/recruitment?applicationId=${id}&next=evil`, `/recruitment?requestId=${id}#evil`, "/recruitment?requestId=not-an-id", "https://evil.example", "//evil.example", `/reports/${id}`, "/applications", `/applications#application-${id}?redirect=https://evil.example`]) assert.equal(notificationHref(href), false);
 });
 
 test("notification target outside recent 100 is fetched with a scoped read", async()=>{

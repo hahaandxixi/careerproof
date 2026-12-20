@@ -1,0 +1,147 @@
+"""Department queue. No candidate identity or material leaves the queue endpoint."""
+
+from uuid import UUID
+
+from fastapi import APIRouter, Depends
+from pydantic import ConfigDict, Field
+from sqlalchemy import or_, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.dependencies import get_current_user
+from app.api.v1.workspace import no_store
+from app.core.database import get_session
+from app.core.exceptions import AppError
+from app.models.audit import AuditLog
+from app.models.enums import MembershipRole, UserRole
+from app.models.identity import EnterpriseDepartment as Department
+from app.models.identity import EnterpriseMembership as Member
+from app.models.identity import User
+from app.models.recruitment import Application, Job
+from app.schemas.common import APIModel, ApiResponse, success
+from app.services.application_scope import department_jobs, iso_utc
+from app.services.meeting_team import assign_review
+from app.services.workspace import lock_enterprise, require_workspace
+from app.tools.fixture_provenance import fixture_job_ids, retired_demo_job_ids
+
+router = APIRouter(prefix="/workspace/reviews", dependencies=[Depends(no_store)])
+
+
+class Claim(APIModel):
+    model_config = ConfigDict(extra="forbid")
+    version: int = Field(ge=1, strict=True)
+
+
+class Transfer(Claim):
+    reviewer_id: UUID
+
+
+def _conflict():
+    return AppError("这份投递已被处理，请刷新待办", code=4098, status_code=409)
+
+
+async def _department(session, user):
+    eid, role = await require_workspace(session, user)
+    if role != MembershipRole.REVIEWER:
+        raise AppError("请使用用人部门身份", code=4033, status_code=403)
+    return eid
+
+
+def _tickets(eid, uid, *columns):
+    return (
+        select(*columns)
+        .select_from(Application)
+        .join(Job, Application.job_id == Job.id)
+        .join(Department, Department.id == Job.department_id)
+        .where(
+            Department.enterprise_id == eid,
+            Job.enterprise_id == eid,
+            department_jobs(uid),
+            Job.id.not_in(fixture_job_ids()),
+            Job.id.not_in(retired_demo_job_ids()),
+            Application.consent_at.is_not(None),
+            Application.status != "withdrawn",
+            Application.hr_archived_at.is_(None),
+        )
+    )
+
+
+def _ticket(aid, jid, title, name, created, version, assignee):
+    return {
+        "applicationId": str(aid), "jobId": str(jid), "jobTitle": title,
+        "departmentName": name, "submittedAt": iso_utc(created), "version": version,
+        "state": "mine" if assignee else "available",
+    }
+
+
+@router.get("", response_model=ApiResponse[list[dict]])
+async def reviews(
+    user: User = Depends(get_current_user), session: AsyncSession = Depends(get_session),
+):
+    eid = await _department(session, user)
+    rows = await session.execute(_tickets(
+        eid, user.id, Application.id, Job.id, Job.title, Department.name, Application.created_at,
+        Application.version, Application.assigned_reviewer_id,
+    ).where(or_(
+        Application.assigned_reviewer_id.is_(None), Application.assigned_reviewer_id == user.id,
+    )).order_by(Application.created_at.desc(), Application.id))
+    return success([_ticket(*row) for row in rows])
+
+
+async def _move(session, user, aid, payload):
+    eid = await _department(session, user)
+    await lock_enterprise(session, eid)
+    row = (await session.execute(
+        _tickets(eid, user.id, Application, Job, Department.name)
+        .where(Application.id == aid).with_for_update(of=Application)
+    )).first()
+    if not row or not row[0].report_snapshot:
+        raise AppError("投递不存在或无权访问", code=4049, status_code=404)
+    item, job, department = row
+    transfer = isinstance(payload, Transfer)
+    previous = user.id if transfer else None
+    if transfer and item.assigned_reviewer_id != user.id:
+        raise AppError("只能转交自己负责的投递", code=4049, status_code=404)
+    if item.version != payload.version or item.assigned_reviewer_id != previous:
+        raise _conflict()
+    reviewer = payload.reviewer_id if transfer else user.id
+    if transfer and (reviewer == user.id or not await session.scalar(
+        select(Member.id).join(User, User.id == Member.user_id).where(
+            Member.enterprise_id == eid, Member.department_id == job.department_id,
+            Member.user_id == reviewer, Member.role == MembershipRole.REVIEWER,
+            Member.is_active, User.is_active, User.role == UserRole.ENTERPRISE,
+        )
+    )):
+        raise AppError("请选择本部门的其他在职同事", code=4098, status_code=409)
+    changed = await session.execute(update(Application).where(
+        Application.id == aid, Application.version == payload.version,
+        Application.assigned_reviewer_id == previous, Application.status != "withdrawn",
+    ).values(assigned_reviewer_id=reviewer))
+    if changed.rowcount != 1:
+        raise _conflict()
+    await assign_review(session, item, reviewer, user)
+    session.add(AuditLog(
+        actor_id=user.id, action="review.transfer" if transfer else "review.claim",
+        resource_type="application", resource_id=str(aid),
+        details={"departmentId": str(job.department_id), "reviewerId": str(reviewer)},
+    ))
+    result = {"transferred": True} if transfer else _ticket(
+        aid, job.id, job.title, department, item.created_at, item.version, reviewer,
+    )
+    await session.commit()
+    return success(result)
+
+
+@router.post("/{application_id}/claim", response_model=ApiResponse[dict])
+async def claim(
+    application_id: UUID, payload: Claim, user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    return await _move(session, user, application_id, payload)
+
+
+@router.post("/{application_id}/transfer", response_model=ApiResponse[dict])
+async def transfer(
+    application_id: UUID, payload: Transfer, user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    return await _move(session, user, application_id, payload)

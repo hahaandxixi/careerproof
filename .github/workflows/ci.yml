@@ -77,6 +77,10 @@ jobs:
         working-directory: backend
         run: ruff check .
 
+      - name: Check API contract
+        working-directory: backend
+        run: python scripts/export_openapi_contract.py --check
+
       # Scope: the full suite on SQLite. PostgreSQL-backed and local-ONNX
       # weight tests skip explicitly here; those skips are visible in the
       # uploaded JUnit and never counted as a passed PostgreSQL run.
@@ -112,7 +116,7 @@ jobs:
           if-no-files-found: warn
 
   backend-postgres:
-    name: backend-postgres (strict 26 modules, JUnit gate)
+    name: backend-postgres (strict 29 modules, JUnit gate)
     runs-on: ubuntu-latest
     timeout-minutes: 75
     services:
@@ -214,7 +218,7 @@ jobs:
           python -m alembic upgrade head
           python -m alembic check
 
-      # Strict set part 1: twenty-five modules on the dedicated cp_ci database.
+      # Strict set part 1: twenty-eight modules on the dedicated cp_ci database.
       - name: Run the strict PostgreSQL set on cp_ci
         working-directory: backend
         shell: bash
@@ -253,6 +257,9 @@ jobs:
             app/tests/test_retrieval_filtered_recall.py \
             app/tests/test_roster_page.py \
             app/tests/test_submission_revision_postgres.py \
+            app/tests/test_scheduling_postgres.py \
+            app/tests/test_department_race_postgres.py \
+            app/tests/test_workspace_migration.py \
             --basetemp=.tmp-ci-pg \
             --junitxml=.tmp-ci/junit-pg-strict.xml 2>&1 | tee .tmp-ci/pytest-pg-strict.log
 
@@ -273,7 +280,7 @@ jobs:
             --basetemp=.tmp-ci-pg-hardstop \
             --junitxml=.tmp-ci/junit-pg-hardstop.xml 2>&1 | tee .tmp-ci/pytest-pg-hardstop.log
 
-      # The gate reads the JUnit XML, never the pytest exit code: 26 modules
+      # The gate reads the JUnit XML, never the pytest exit code: 29 modules
       # present, zero failure/error/skipped, and all 8 hard-stop windows.
       - name: Enforce the JUnit gate on the strict set
         if: always()

@@ -1,7 +1,10 @@
 // Only server-authorized internal destinations may be opened.
 export function notificationHref(href: string) {
   const uuid = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
-  return new RegExp(`^(?:/applications|/jobs/${uuid}/applications)#application-${uuid}$`).test(href);
+  return new RegExp(`^(?:/applications|/jobs/${uuid}/applications)#application-${uuid}$`).test(href)
+    || href === "/"
+    || new RegExp(`^/recruitment[?]requestId=${uuid}(?:#schedule)?$`).test(href)
+    || new RegExp(`^/recruitment[?]applicationId=${uuid}$`).test(href);
 }
 export function notificationsChanged() {
   if (typeof window !== "undefined") window.dispatchEvent(new Event("notifications-changed"));

@@ -36,6 +36,11 @@ export interface InterviewRound {
   scores: (number | null)[] | null;
 }
 
+export function roundLabel(round: InterviewRound, now = Date.now()) {
+  if (round.status === "pending" && Date.parse(round.startsAt) > now) return "待面试";
+  return roundStatus[round.status];
+}
+
 export interface RecruitmentEntry {
   applicationId: string;
   candidateId: string;
@@ -44,6 +49,7 @@ export interface RecruitmentEntry {
   jobTitle: string;
   version: number;
   archived: boolean;
+  teamReview?: boolean;
   awaitingInterviewStart?: boolean;
   finalResult?: { kind: FinalResultKind; at: string } | null;
   rounds: InterviewRound[];
@@ -68,9 +74,11 @@ export interface RecruitmentPageQuery {
   pageSize?: number;
   q?: string;
   jobId?: string;
+  applicationId?: string;
 }
 
 export interface RecruitmentViewQuery {
+  applicationId?: string;
   page: number;
   q: string;
   jobId: string;

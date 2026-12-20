@@ -20,7 +20,7 @@ from app.tests.test_application_material_sharing import (  # noqa: F401
     test_scoped_entry_never_falls_back_to_whole_report,
 )
 from app.tests.test_applications_api import close, setup
-from app.tests.test_jobs_api import organization
+from app.tests.test_jobs_api import add_role, admin_organization
 from app.tests.test_recruitment_access import (  # noqa: F401 - rerun using the PG fixture
     test_board_access_is_job_bound_and_membership_sensitive,
     test_foreign_round_cannot_be_modified_or_count_towards_archive,
@@ -40,6 +40,7 @@ from app.tests.test_recruitment_v3 import (  # noqa: F401 - rerun using the PG f
     _check_room_bookings,
     _handoff,
     _hr_member,
+    _other_enterprise_scope,
     _recruitment_entry,
     _slot,
     _student_view,
@@ -133,7 +134,7 @@ async def test_double_result_confirmation_notifies_exactly_once(
         return await hiring.hr.post(hiring.path + "/result", json=body)
 
     winner, conflict = await _race(
-        monkeypatch, hiring.factory, submit, submit, table="applications"
+        monkeypatch, hiring.factory, submit, submit, table="enterprises"
     )
     assert winner.status_code == 200, winner.text
     assert conflict.status_code == 409, conflict.text
@@ -160,7 +161,8 @@ async def test_simultaneous_cross_company_booking_serializes_on_candidate(
 ):
     owner, student, outsider, job, rid, _, _, factory = await setup(jobs_db, tmp_path, monkeypatch)
     hr = await _hr_member(jobs_db[0], factory, job, "hr-original@example.com")
-    org = await organization(outsider, "另一组织")
+    org = await admin_organization(outsider, "另一组织")
+    reviewer = await add_role(outsider, org, "reviewer")
     second_hr = await _hr_member(
         jobs_db[0], factory, {"enterpriseId": org["id"]}, "hr-second@example.com"
     )
@@ -169,7 +171,7 @@ async def test_simultaneous_cross_company_booking_serializes_on_candidate(
         a = await _submit(student, rid)
         original = (await owner.post(f"/api/v1/applications/{a}/view")).json()["data"]
         await _handoff(owner, a, original["workflowVersion"], True)
-        other_scope = dict(scope, enterprise_id=UUID(org["id"]), company_name="另一组织")
+        other_scope = await _other_enterprise_scope(factory, scope, org, reviewer)
         row = await seed_owned_applications(factory, other_scope, count=1, statuses=["viewed"])
         b = row[0]["application_id"]
         await _handoff(outsider, b, (await _student_view(student, b))["workflowVersion"], True)
@@ -218,7 +220,7 @@ async def test_same_application_double_schedule_conflicts_on_version(
         return await c.hr.put(f"{c.path}/rounds/1", json=booking)
 
     winner, conflict = await _race(
-        monkeypatch, c.factory, schedule, schedule, table="applications"
+        monkeypatch, c.factory, schedule, schedule, table="enterprises"
     )
     assert winner.status_code == 200, winner.text
     assert conflict.status_code == 409, conflict.text
@@ -309,6 +311,9 @@ async def test_membership_revocation_serializes_with_result_confirmation(
             )
         )
     assert membership_id is not None
+    from app.tests.test_jobs_api import login_as_test_admin
+
+    await login_as_test_admin(c.owner)
     body = _decision(base)
 
     async def confirm():
@@ -317,12 +322,12 @@ async def test_membership_revocation_serializes_with_result_confirmation(
     async def deactivate():
         return await c.owner.post(
             f"/api/v1/enterprises/{enterprise_id}/hr-members/{membership_id}/deactivate",
-            json={},
+            headers={"X-Enterprise-Role": "owner", "X-Enterprise-Id": str(enterprise_id)}, json={},
         )
 
     pair = (deactivate, confirm) if first_action == "deactivate" else (confirm, deactivate)
     first_response, second_response = await _race(
-        monkeypatch, c.factory, pair[0], pair[1], table="enterprise_memberships"
+        monkeypatch, c.factory, pair[0], pair[1], table="enterprises"
     )
     if first_action == "deactivate":
         assert first_response.status_code == 200, first_response.text
@@ -335,4 +340,4 @@ async def test_membership_revocation_serializes_with_result_confirmation(
         assert (events, recipients, audits) == ([], [], [])
     else:
         assert len(events) == len(recipients) == len(audits) == 1
-    assert (await c.hr.get("/api/v1/recruitment")).status_code == 403
+    assert (await c.hr.get("/api/v1/recruitment")).status_code == 401

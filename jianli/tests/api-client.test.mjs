@@ -126,7 +126,7 @@ test("an account change after refresh confirmation still prevents replaying a wr
 
 test("application creation transmits the viewed review revision and consent in one request",async()=>{
  const original=globalThis.fetch;let calls=0;
- globalThis.fetch=async(url,init)=>{calls++;assert.ok(url.endsWith('/applications'));assert.equal(init.method,'POST');assert.deepEqual(JSON.parse(init.body),{reportId:'r',shareConsent:true,expectedReviewRevision:7});return envelope({id:'a'});};
+ globalThis.fetch=async(url,init)=>{calls++;assert.ok(url.endsWith('/applications'));assert.equal(init.method,'POST');assert.deepEqual(JSON.parse(init.body),{reportId:'r',shareConsent:true,includeHr:true,expectedReviewRevision:7});return envelope({id:'a'});};
  try{assert.deepEqual(await api.createApplication('r',7),{id:'a'});assert.equal(calls,1);}finally{globalThis.fetch=original;}
 });
 
@@ -136,7 +136,7 @@ test('submission posts the explicit material version allowlist unchanged', async
     assert.ok(url.endsWith('/applications/scoped'));
     assert.equal(init.method, 'POST');
     assert.deepEqual(JSON.parse(init.body), {
-      reportId: 'r', shareConsent: true, expectedReviewRevision: 7, sharedMaterialIds: ['project-only'],
+      reportId: 'r', shareConsent: true, includeHr: true, expectedReviewRevision: 7, sharedMaterialIds: ['project-only'],
     });
     return envelope({id:'a'});
   };

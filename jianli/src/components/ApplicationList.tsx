@@ -12,8 +12,8 @@ import { createApplicationListSession, type ApplicationListState } from "@/lib/a
 import { createRefreshGate } from "@/lib/refresh-gate";
 import { applicationNextAction, applicationStatusText } from "@/lib/application-display";
 import AccessGate from "./AccessGate";
-import ApplicationAppointments from "./ApplicationAppointments";
 import ApplicationReply from "./ApplicationReply";
+import CandidateMeeting from "./CandidateMeeting";
 import { useAuth } from "./AuthProvider";
 import EditorialPageHeader from "./EditorialPageHeader";
 import JobWorkspaceNextStep from "./JobWorkspaceNextStep";
@@ -22,6 +22,7 @@ import { isMaterialGap } from "@/lib/verdict-display.js";
 
 const EVENT_LABELS: Record<string, string> = {
   submitted: "授权投递", viewed: "企业查看", downloaded: "企业下载", replied: "企业回复", withdrawn: "撤回授权",
+  scheduled: "面试安排更新",
 };
 
 function shortDateTime(value: string) {
@@ -32,11 +33,12 @@ function shortDateTime(value: string) {
 
 // 传智杯44：单条投递卡片是无状态展示组件，突出岗位/公司/状态/企业回复/下一动作；
 // 状态和近期进度基于原事件；撤回、重新投递和报告链接使用既有入口。
-export function ApplicationItemCard({item, confirming, busy, reportOrigin, onRequestWithdraw, onConfirmWithdraw, onCancelWithdraw}: {
+export function ApplicationItemCard({item, confirming, busy, reportOrigin, onRefresh, onRequestWithdraw, onConfirmWithdraw, onCancelWithdraw}: {
   item: ApplicationView;
   confirming: boolean;
   busy: boolean;
   reportOrigin?: string;
+  onRefresh?: () => void;
   onRequestWithdraw(id: string): void;
   onConfirmWithdraw(id: string): void;
   onCancelWithdraw(): void;
@@ -49,8 +51,11 @@ export function ApplicationItemCard({item, confirming, busy, reportOrigin, onReq
   const stageTypes = withdrawn ? ["submitted", "viewed", "replied", "withdrawn"] : ["submitted", "viewed", "replied"];
   const stages = stageTypes.map(type => ({ type, event: datedEvents.find(event => event.type === type) }))
     .filter(stage => !withdrawn || stage.event || stage.type === "withdrawn");
-  const otherRecentEvents = item.events.filter(event => event.detail?.trim()).slice(-3)
-    .filter(event => !stages.some(stage => stage.event === event));
+  const lastSchedule = item.events.findLast(event => event.type.startsWith("scheduled:"));
+  const otherRecentEvents = item.events.filter(event =>
+    event.detail?.trim() && !stages.some(stage => stage.event === event)
+    && (!event.type.startsWith("scheduled:") || event === lastSchedule)
+  ).slice(-3);
   return <article id={`application-${item.id}`} className="workspace-row application-record" tabIndex={-1}>
     <div className="application-record-head">
       <div className="min-w-0"><h2 className="text-xl font-semibold break-words"><Link tabIndex={0} className="application-title-link text-brand-ink" href={jobHref}>{displayJobTitle(item.jobTitle, item.jobId)}</Link></h2><p className="mt-1 break-words text-sm text-slate-600">{displayJobCompany(item.companyName, item.jobId)}</p></div>
@@ -59,7 +64,7 @@ export function ApplicationItemCard({item, confirming, busy, reportOrigin, onReq
     {!item.finalResult && !item.replyText && !withdrawn && !item.appointments?.length && <p className="text-sm leading-6 text-slate-600"><span className="font-medium text-slate-700">下一步：</span>{applicationNextAction(item.status)}</p>}
     <ApplicationReply application={item}/>
     {item.partialShare && !withdrawn && <p className="application-share-summary">本次仅授权 {item.sharedMaterialIds?.length} 份材料 · {item.canDownloadResume ? "企业可下载本次授权的简历" : "未授权下载简历"} · 完整报告和评分未共享。</p>}
-    <ApplicationAppointments appointments={item.appointments} withdrawn={withdrawn} />
+    <CandidateMeeting applicationId={item.id} version={item.workflowVersion} withdrawn={withdrawn} closed={!!item.finalResult || confirming} onRefresh={onRefresh} legacyAppointments={item.appointments} />
     {!!item.replyReferences?.length && <div className="rounded-lg bg-slate-50 p-3 text-sm">
       <p className="font-medium">企业回复对应的原报告位置</p>
       <ul className="mt-2 space-y-2">{item.replyReferences.map(reference => {
@@ -96,7 +101,7 @@ export function ApplicationItemCard({item, confirming, busy, reportOrigin, onReq
       </ol>
       {otherRecentEvents.length > 0 && <ul className="application-event-recent" aria-label="其他近期投递事件" role="list">
         {otherRecentEvents.map((event, index) => <li key={index}>
-          {EVENT_LABELS[event.type] ?? "投递记录"}
+          {EVENT_LABELS[event.type.split(":")[0]] ?? "投递记录"}
           {Number.isFinite(Date.parse(event.at)) && <time dateTime={event.at} title={new Date(event.at).toLocaleString("zh-CN")}>{shortDateTime(event.at)}</time>}
         </li>)}
       </ul>}
@@ -346,6 +351,7 @@ function Workspace() {
             {detailOutsidePage && !busy && <p className="job-workspace-outside">当前详情不在本页的投递列表中。</p>}
             {detail?.item && <ApplicationItemCard key={detail.id} item={detail.item} confirming={revokeId === detail.id} busy={busy}
               reportOrigin={applicationWorkspaceHref(savedQuery, view, effectivePage, `application-${detail.id}`)}
+              onRefresh={refresh}
               onRequestWithdraw={setRevokeId} onCancelWithdraw={() => setRevokeId(null)}
               onConfirmWithdraw={async id => {
                 setRevokeId(null);

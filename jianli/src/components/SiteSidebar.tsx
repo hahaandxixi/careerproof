@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { readWorkspace } from "@/lib/workspace";
 import { api, type CurrentUser } from "@/lib/api/client";
 import { currentSiteHref, enterpriseAccess, siteNavigation, type SiteGroup, type SiteLink } from "@/lib/site-navigation";
 import { useAuth } from "./AuthProvider";
@@ -28,12 +29,15 @@ function subscribeToHash(update: () => void) {
 // Bind the result to this exact session read. A tab switch, failed refresh or
 // account change must never carry the previous user's HR links into the next one.
 function useMembership(subject: CurrentUser | null) {
-  const [result, setResult] = useState<{ subject: CurrentUser; access?: ReturnType<typeof enterpriseAccess> }>();
+  const [result, setResult] = useState<{ subject: CurrentUser; company?: string; access?: ReturnType<typeof enterpriseAccess> }>();
   useEffect(() => {
     if (!subject) return;
     let active = true;
-    void api.listEnterprises().then(enterpriseAccess).then(access => {
-      if (active) setResult({ subject, access });
+    void api.listEnterprises().then(rows => {
+      const saved = readWorkspace(subject.id);
+      const selected = rows.find(row => row.id === saved?.id && row.role === saved.role)
+        ?? (rows.length === 1 ? rows[0] : undefined);
+      if (active) setResult({ subject, access: enterpriseAccess(selected ? [selected] : []), company: selected?.name });
     }, () => {
       if (active) setResult({ subject });
     });
@@ -170,7 +174,9 @@ export default function SiteSidebar({ children }: { children: ReactNode }) {
             <path d={collapsed ? "M9 4v16m5-11 3 3-3 3" : "M9 4v16m8-11-3 3 3 3"} />
           </svg>
         </button>
+        {membership?.company && <span className="max-w-52 truncate" title={membership.company}>{membership.company}</span>}
         <span>{sidebar.label}</span>
+        {account?.role === "enterprise" && <Link className="text-sm underline-offset-4 hover:underline" href="/?switch=1">切换身份</Link>}
         {membership && !membership.access && <button type="button" onClick={() => void reload()}>重试读取企业身份</button>}
       </div> : undefined} />
       {children}

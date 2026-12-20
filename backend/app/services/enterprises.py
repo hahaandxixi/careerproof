@@ -1,51 +1,131 @@
+from uuid import UUID
+
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import AppError
 from app.models.enums import MembershipRole, UserRole
-from app.models.identity import Enterprise, EnterpriseMembership, User
-from app.schemas.enterprises import EnterpriseCreate, EnterpriseView
+from app.models.identity import (
+    Enterprise,
+    EnterpriseDepartment,
+    EnterpriseMembership,
+    User,
+    generate_enterprise_code,
+)
+from app.schemas.enterprises import (
+    EnterpriseCreate,
+    EnterpriseEnrollment,
+    EnterpriseStaffMember,
+    EnterpriseView,
+)
+from app.services.identity_keys import bind_key
+from app.services.workspace import current_workspace, require_workspace
+
+
+def _not_found():
+    return AppError("未找到可访问的企业", code=4049, status_code=404)
 
 
 class EnterpriseService:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
-    async def mine(self, user: User) -> list[EnterpriseView]:
-        rows = await self.session.execute(
-            select(Enterprise, EnterpriseMembership.role)
-            .join(EnterpriseMembership, EnterpriseMembership.enterprise_id == Enterprise.id)
-            .where(
-                EnterpriseMembership.user_id == user.id,
-                EnterpriseMembership.is_active.is_(True),
-            )
-            .order_by(Enterprise.created_at)
+    async def _list(self, user: User, code: str | None = None) -> list[EnterpriseView]:
+        m, d = EnterpriseMembership, EnterpriseDepartment
+        stmt = (
+            select(Enterprise, m.role, d.id, d.name)
+            .join(m, m.enterprise_id == Enterprise.id)
+            .outerjoin(d, (d.id == m.department_id) & (d.enterprise_id == m.enterprise_id))
+            .where(m.user_id == user.id, m.is_active.is_(True))
+            .order_by(Enterprise.created_at, Enterprise.id, m.created_at, m.id)
         )
-        return [self._view(enterprise, role) for enterprise, role in rows]
+        scope = current_workspace(user.id)
+        if scope:
+            stmt = stmt.where(m.enterprise_id == scope[0], m.role == scope[1])
+        if code is not None:
+            stmt = stmt.where(Enterprise.code == code)
+        return [self._view(*row) for row in await self.session.execute(stmt)]
 
-    async def create(self, request: EnterpriseCreate, user: User) -> EnterpriseView:
+    async def mine(self, user: User) -> list[EnterpriseView]:
+        return await self._list(user)
+
+    async def resolve(self, code: str, user: User) -> list[EnterpriseView]:
+        views = await self._list(user, code.strip().upper())
+        if not views:
+            raise _not_found()
+        return views
+
+    async def staff(self, enterprise_id: UUID, user: User) -> list[EnterpriseStaffMember]:
+        eid, role = await require_workspace(self.session, user)
+        if eid != enterprise_id:
+            raise _not_found()
+        m, d = EnterpriseMembership, EnterpriseDepartment
+        stmt = (
+            select(m.user_id, User.display_name, m.role, d.id, d.name)
+            .join(User, User.id == m.user_id)
+            .outerjoin(d, (d.id == m.department_id) & (d.enterprise_id == m.enterprise_id))
+            .where(
+                m.enterprise_id == eid, m.is_active.is_(True),
+                m.role.in_([MembershipRole.HR, MembershipRole.REVIEWER]),
+                User.is_active.is_(True), User.role == UserRole.ENTERPRISE,
+            )
+            .order_by(m.created_at, m.id)
+        )
+        if role == MembershipRole.REVIEWER:
+            mine = await self.session.scalar(select(m.department_id).where(
+                m.enterprise_id == eid, m.user_id == user.id, m.role == role, m.is_active.is_(True),
+            ))
+            if mine is None:
+                raise _not_found()
+            stmt = stmt.where((m.role == MembershipRole.HR) | (d.id == mine))
+        return [
+            EnterpriseStaffMember(
+                user_id=uid, display_name=name, role=identity,
+                department_id=did, department_name=department,
+            )
+            for uid, name, identity, did, department in await self.session.execute(stmt)
+        ]
+
+    async def create(self, request: EnterpriseCreate, user: User) -> EnterpriseEnrollment:
         if user.role not in {UserRole.ENTERPRISE, UserRole.ADMIN}:
             raise AppError("只有企业账号可以创建组织", code=4033, status_code=403)
-        enterprise = Enterprise(name=request.name, description=request.description)
-        self.session.add(enterprise)
-        await self.session.flush()
-        self.session.add(
-            EnterpriseMembership(
-                enterprise_id=enterprise.id,
-                user_id=user.id,
-                role=MembershipRole.OWNER,
-                is_active=True,
+        user_id = user.id
+        for _ in range(8):
+            enterprise = Enterprise(
+                name=request.name,
+                code=generate_enterprise_code(),
+                description=request.description,
             )
-        )
-        await self.session.commit()
-        return self._view(enterprise, MembershipRole.OWNER)
+            self.session.add(enterprise)
+            try:
+                await self.session.flush()
+                member = EnterpriseMembership(
+                    enterprise_id=enterprise.id,
+                    user_id=user_id,
+                    role=MembershipRole.OWNER,
+                    is_active=True,
+                )
+                self.session.add(member)
+                secret = await bind_key(self.session, member)
+                await self.session.commit()
+            except IntegrityError:
+                await self.session.rollback()
+                continue
+            return EnterpriseEnrollment(
+                **self._view(enterprise, MembershipRole.OWNER).model_dump(), identity_key=secret,
+            )
+        raise AppError("企业创建失败，请重试", code=4098, status_code=409)
 
     @staticmethod
-    def _view(enterprise: Enterprise, role: MembershipRole) -> EnterpriseView:
+    def _view(enterprise, role, department_id=None, department_name=None) -> EnterpriseView:
         return EnterpriseView(
             id=enterprise.id,
             name=enterprise.name,
+            code=enterprise.code,
             description=enterprise.description,
             is_verified=enterprise.is_verified,
             role=role,
+            department_id=department_id,
+            department_name=department_name,
         )

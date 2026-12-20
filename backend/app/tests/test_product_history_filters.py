@@ -168,6 +168,7 @@ async def test_report_history_search_is_owned_global_and_preserves_material_vers
             params={**filters, "scope": "product", "candidateId": legacy_candidate},
         )).json()["data"]
         assert public_history["total"] == 0
+        await shared_jobs.organization(outsider, "另一家公司")
         unauthorized = (await outsider.get("/api/v1/match-reports", params=filters)).json()["data"]
         assert unauthorized["total"] == 0
         group = (await student.get(
@@ -230,7 +231,7 @@ async def test_enterprise_filters_use_same_snapshot_item_before_count_and_page(
 ):
     hr, student, outsider, job, rid, _, _, factory = await setup(jobs_db, tmp_path, monkeypatch)
     try:
-        await source_scope(factory, job["id"], str(rid))
+        scope = await source_scope(factory, job["id"], str(rid))
         required, other_requirement = str(uuid4()), str(uuid4())
         base = datetime(2026, 1, 1, tzinfo=UTC)
         expected = None
@@ -252,6 +253,7 @@ async def test_enterprise_filters_use_same_snapshot_item_before_count_and_page(
                 item = Application(
                     job_id=UUID(job["id"]),
                     student_id=profile.id,
+                    assigned_reviewer_id=scope["reviewer_id"],
                     report_id=rid,
                     consent_at=base,
                     consent_version="synthetic",
@@ -323,6 +325,7 @@ async def test_enterprise_filters_use_same_snapshot_item_before_count_and_page(
             assert [row["id"] for row in found["items"]] == [expected]
         replied = (await hr.get(endpoint, params={"status": "replied"})).json()["data"]
         assert replied["total"] == 1 and replied["items"][0]["status"] == "replied"
+        await shared_jobs.organization(outsider, "另一家公司")
         assert (await outsider.get(endpoint, params={"q": "100%_"})).status_code == 404
         mine = (await hr.get("/api/v1/jobs/mine")).json()["data"]
         target = next(row for row in mine["items"] if row["id"] == job["id"])

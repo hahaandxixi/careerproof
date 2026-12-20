@@ -1,4 +1,5 @@
 import test, { afterEach } from "node:test";
+import * as interviewRounds from "../src/lib/interview-rounds.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire, registerHooks } from "node:module";
@@ -18,7 +19,7 @@ function mount(filename, additions, props={}, unwrap=true) {
  const memo=(fn,deps)=>{const i=cursor++;if(!cells[i]||!same(cells[i].deps,deps))cells[i]={deps,value:fn()};return cells[i].value;};
  const hooks={useState(value){const i=cursor++;if(!(i in cells))cells[i]=value;return[cells[i],v=>{cells[i]=typeof v==="function"?v(cells[i]):v;}];},useRef(value){const i=cursor++;return cells[i]??={current:value};},useMemo:memo,useCallback:(fn,deps)=>memo(()=>fn,deps),useEffect(fn,deps){const i=cursor++;if(!cells[i]||!same(cells[i].deps,deps)){const cleanup=cells[i]?.cleanup;cells[i]={deps};effects.push(()=>{cleanup?.();cells[i].cleanup=fn();});}}};
  globalThis.document=Object.assign(new EventTarget(),{visibilityState:"visible"});globalThis.window=new EventTarget();
- const modules={"@/lib/demo-display-identity.js":demoPresentation,"./ApplicationReply":{__esModule:true,default:()=>null},"./EditorialPageHeader":{__esModule:true,default:()=>null},"./WorkbenchTabs":{__esModule:true,default:()=>null},react:hooks,"react/jsx-runtime":require("react/jsx-runtime"),"next/link":{__esModule:true,default:p=>React.createElement("a",p)},"./AuthProvider":{useAuth:()=>({user:{id:"student"}})},"./AccessGate":{__esModule:true,default:()=>null},"./ListPagination":{__esModule:true,default:()=>null},...additions};
+ const modules={"@/lib/interview-rounds":interviewRounds,"@/lib/demo-display-identity.js":demoPresentation,"./ApplicationReply":{__esModule:true,default:()=>null},"./CandidateMeeting":{__esModule:true,default:()=>null},"./EditorialPageHeader":{__esModule:true,default:()=>null},"./WorkbenchTabs":{__esModule:true,default:()=>null},react:hooks,"react/jsx-runtime":require("react/jsx-runtime"),"next/link":{__esModule:true,default:p=>React.createElement("a",p)},"./AuthProvider":{useAuth:()=>({status:"authenticated",user:{id:"student",role:"student"}})},"./AccessGate":{__esModule:true,default:()=>null},"./ListPagination":{__esModule:true,default:()=>null},...additions};
  function loadComponent(name) {
    const code=transform(readFileSync(new URL(`../src/components/${name}.tsx`,import.meta.url),"utf8"),{transforms:["typescript","jsx","imports"],jsxRuntime:"automatic",production:true}).code;
    const mod={exports:{}};

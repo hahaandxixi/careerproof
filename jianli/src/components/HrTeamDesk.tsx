@@ -1,126 +1,116 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { bindApiSession, errorMessage, request } from "@/lib/api/client";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, bindApiSession, errorMessage, request } from "@/lib/api/client";
 import { displayOrganizationName, identityLabel } from "@/lib/demo-display-identity.js";
+import { readWorkspace, saveWorkspace, type Workspace } from "@/lib/workspace";
 import { useAuth } from "./AuthProvider";
 import { ErrorNotice } from "./AccessGate";
-import HrTeamPanel, { type TeamAction, type TeamData } from "./HrTeamPanel";
+import JobAssignments from "./JobAssignments";
+import HrTeamPanel, { type Member } from "./HrTeamPanel";
 
-const headers = { "Content-Type": "application/json" };
-
-async function teamRequest(accountId: string, signal: AbortSignal, action?: TeamAction) {
-  const session = bindApiSession(accountId, "enterprise");
-  const id = encodeURIComponent;
-  let data: TeamData;
-  if (!action) {
-    data = await request<TeamData>("/enterprises/hr-team", { cache: "no-store", signal }, true, "json", session);
-  } else if (action.kind === "invite") {
-    data = await request<TeamData>(`/enterprises/${id(action.enterpriseId)}/hr-invitations`,
-      { method: "POST", headers, body: JSON.stringify({ userId: action.userId }), signal }, true, "json", session);
-  } else if (action.kind === "decision") {
-    data = await request<TeamData>(`/enterprises/hr-invitations/${id(action.invitationId)}/decision`,
-      { method: "POST", headers, body: JSON.stringify({ decision: action.decision }), signal }, true, "json", session);
-  } else {
-    data = await request<TeamData>(`/enterprises/${id(action.enterpriseId)}/hr-members/${id(action.membershipId)}/deactivate`,
-      { method: "POST", headers, body: "{}", signal }, true, "json", session);
-  }
-  session.assertCurrent();
-  if (data.accountId !== accountId) throw new Error("企业账号已变化，请刷新后核对。");
-  const group = <T extends { enterpriseId: string; name: string }>(row: T) =>
-    ({ ...row, name: displayOrganizationName(row.name, row.enterpriseId) });
-  const person = <T extends { userId: string; displayName: string }>(row: T) =>
-    ({ ...row, displayName: identityLabel(row.displayName, row.userId) || "未填写姓名" });
-  return { accountId, invitations: data.invitations.map(group), joined: data.joined.map(group),
-    owned: data.owned.map(row => ({ ...group(row), members: row.members.map(person), pending: row.pending.map(person) })) };
-}
+type Roster = { accountId: string; owned: { enterpriseId: string; members: Member[] }[] };
+type Page = { userId: string; workspace: Workspace | null; members: Member[] };
 
 export default function HrTeamDesk() {
-  const { user, reload } = useAuth();
+  const { user } = useAuth();
   const accountId = user?.id;
-  const [team, setTeam] = useState<TeamData>();
+  const [data, setData] = useState<Page>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const active = useRef<AbortController | null>(null);
-  const refreshing = useRef(false);
-  const update = useCallback(async (action?: TeamAction, background = false) => {
-    if (!background && refreshing.current) {
-      active.current?.abort();
-      active.current = null;
+
+  const update = useCallback(async (remove?: { company: string; member: string }, background = false) => {
+    if (!accountId) return;
+    if (active.current) {
+      if (!remove) return;
+      active.current.abort();
     }
-    if (!accountId || active.current) return false;
     const controller = new AbortController();
     active.current = controller;
-    refreshing.current = background;
     if (!background) setBusy(true);
     setError("");
     try {
-      const result = await teamRequest(accountId,
-        AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]), action);
-      if (controller.signal.aborted) return false;
-      if (document.visibilityState !== "visible") return false;
-      setTeam(result);
-      if (action?.kind === "decision" && action.decision === "accept") void reload();
-      return true;
+      const session = bindApiSession(accountId, "enterprise");
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]);
+      const rows = await api.listEnterprises();
+      signal.throwIfAborted();
+      session.assertCurrent();
+      const saved = readWorkspace(accountId);
+      const workspace = rows.find(r => r.id === saved?.id && r.role === saved.role)
+        ?? (rows.length === 1 ? rows[0] : null);
+      if (remove && (workspace?.role !== "owner" || workspace.id !== remove.company)) {
+        throw new Error("企业身份已变化，请刷新。");
+      }
+      saveWorkspace(accountId, workspace);
+      let members: Member[] = [];
+      if (workspace?.role === "owner") {
+        const result = remove
+          ? await request<Roster>(`/enterprises/${encodeURIComponent(remove.company)}/hr-members/${encodeURIComponent(remove.member)}/deactivate`,
+            { method: "POST", signal }, true, "json", session)
+          : await request<Roster>("/enterprises/hr-team", { cache: "no-store", signal }, true, "json", session);
+        signal.throwIfAborted();
+        const org = result.owned.find(item => item.enterpriseId === workspace.id);
+        if (!org || result.accountId !== accountId) throw new Error("企业身份已变化，请刷新。");
+        members = org.members.map(m => ({ ...m, displayName: identityLabel(m.displayName, m.userId) || "未填写姓名" }));
+      }
+      if (document.visibilityState === "visible") setData({ userId: accountId, workspace, members });
     } catch (reason) {
       if (!controller.signal.aborted) {
-        setTeam(undefined);
-        setError(action ? `请刷新核对操作结果，避免重复提交。${errorMessage(reason)}` : errorMessage(reason));
+        setData(undefined);
+        setError(errorMessage(reason));
       }
-      return false;
     } finally {
       if (active.current === controller) {
         active.current = null;
-        refreshing.current = false;
         setBusy(false);
       }
     }
-  }, [accountId, reload]);
+  }, [accountId]);
 
   useEffect(() => {
     const hide = () => {
-      setTeam(undefined);
       active.current?.abort();
       active.current = null;
+      setData(undefined);
     };
-    const read = () => {
+    const check = () => {
       if (document.visibilityState === "visible") void update();
       else hide();
     };
-    read();
-    document.addEventListener("visibilitychange", read);
+    check();
+    document.addEventListener("visibilitychange", check);
     window.addEventListener("pagehide", hide);
-    window.addEventListener("pageshow", read);
-    window.addEventListener("focus", read);
+    window.addEventListener("pageshow", check);
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === "visible") void update(undefined, true);
+    }, 30_000);
     return () => {
-      document.removeEventListener("visibilitychange", read);
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", check);
       window.removeEventListener("pagehide", hide);
-      window.removeEventListener("pageshow", read);
-      window.removeEventListener("focus", read);
+      window.removeEventListener("pageshow", check);
       active.current?.abort();
       active.current = null;
     };
   }, [update]);
 
-  // Do not disable or blur an input during a periodic access check. An explicit
-  // user action takes precedence and writes always recheck the membership.
-  const loaded = Boolean(team);
-  useEffect(() => {
-    if (!loaded) return;
-    const interval = window.setInterval(() => {
-      if (document.visibilityState === "visible") void update(undefined, true);
-    }, 15_000);
-    return () => window.clearInterval(interval);
-  }, [loaded, update]);
-
-  return <div className="mx-auto max-w-5xl space-y-4 py-5">
-    <div className="flex items-center justify-end gap-4 text-sm">
-      {team?.accountId === accountId && !!team?.joined.length && <Link className="btn-secondary" href="/recruitment" prefetch={false}>进入招聘工作台</Link>}
-      <button type="button" className="btn-secondary" disabled={busy} onClick={() => void update()}>刷新成员</button>
-    </div>
-    {error ? <ErrorNotice message={error} /> : team && team.accountId === accountId
-      ? <HrTeamPanel team={team} busy={busy} onAction={update} />
-      : <p role="status">正在核对成员和邀请…</p>}
+  if (error) return <ErrorNotice message={error} retry={() => void update()} />;
+  if (!data || data.userId !== accountId) return <p role="status">正在确认企业身份…</p>;
+  const { workspace, members } = data;
+  if (!workspace) return <Link className="btn" href="/?switch=1">进入企业空间</Link>;
+  if (workspace.role === "reviewer") return <Link className="btn" href="/">查看部门待办</Link>;
+  return <div className="mx-auto max-w-5xl space-y-6 py-5">
+    <header className="flex flex-wrap items-end justify-between gap-3">
+      <div>
+        <p className="text-sm text-slate-600">{displayOrganizationName(workspace.name, workspace.id)}</p>
+        <h1 className="page-title mt-1">{workspace.role === "owner" ? "团队成员与分工" : "岗位分工"}</h1>
+      </div>
+    </header>
+    {workspace.role === "owner" ?
+      <HrTeamPanel key={workspace.id} members={members} busy={busy}
+        refresh={() => void update()} deactivate={member => void update({ company: workspace.id, member })} />
+      : <JobAssignments />}
   </div>;
 }

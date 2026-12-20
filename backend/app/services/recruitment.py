@@ -14,7 +14,9 @@ from app.models.enums import MembershipRole, UserRole
 from app.models.identity import Enterprise, EnterpriseMembership, StudentProfile, User
 from app.models.notification import Notification
 from app.models.recruitment import Application, ApplicationEvent, HiringRound, Job
+from app.models.scheduling import SchedulingRequest
 from app.services.application_scope import (
+    TEAM_CONSENT,
     granted_to_hr,
     iso_utc,
     member_role,
@@ -22,6 +24,7 @@ from app.services.application_scope import (
     revoke_handoff,
 )
 from app.services.applications import ApplicationService
+from app.services.meeting_read import OPEN, active_hr_ids
 from app.services.recruitment_result import (
     FINAL_RESULT_EVENT,
     INTERVIEW_RESULTS,
@@ -31,6 +34,7 @@ from app.services.recruitment_result import (
     result_options,
     submitted_rounds_started,
 )
+from app.services.workspace import current_workspace, lock_enterprise
 from app.tools.fixture_provenance import fixture_job_ids
 
 
@@ -58,6 +62,7 @@ def _summary(item, job, candidate, rounds, result_event=None):
         "jobTitle": job.title,
         "version": item.version,
         "archived": item.hr_archived_at is not None,
+        "teamReview": item.consent_version == TEAM_CONSENT,
         "awaitingInterviewStart": not submitted_rounds_started(
             (row for row in rounds if row.enterprise_id == job.enterprise_id), _now()
         ),
@@ -71,7 +76,10 @@ def _summary(item, job, candidate, rounds, result_event=None):
                 "startsAt": "" if r.status == "cancelled" else iso_utc(r.starts_at),
                 "location": r.location if r.status != "cancelled" else "",
                 "status": r.status,
-                "scores": r.scores if r.status in {"draft", "submitted"} else None,
+                "scores": r.scores if (
+                    r.status == "submitted"
+                    or r.status == "draft" and item.consent_version != TEAM_CONSENT
+                ) else None,
             }
             for r in rounds
             if r.enterprise_id == job.enterprise_id
@@ -85,6 +93,9 @@ class RecruitmentService:
         self.applications = ApplicationService(session)
 
     async def _locked(self, application_id, actor, payload, role, *, export=False, archive=False):
+        scope = current_workspace(actor.id)
+        if scope:
+            await lock_enterprise(self.session, scope[0])
         item, job = await self.applications._access(
             application_id, actor, enterprise=True, lock=True
         )
@@ -136,7 +147,7 @@ class RecruitmentService:
             self.session.add(event)
             await self.session.flush()
             student = await self.session.get(StudentProfile, item.student_id)
-            recipients = {student.user_id}
+            recipients = set() if action in {"handoff", "revoked"} else {student.user_id}
             if action == "handoff":
                 members = await self.session.scalars(
                     select(EnterpriseMembership.user_id).where(
@@ -150,12 +161,25 @@ class RecruitmentService:
                 self.session.add(Notification(event_id=event.id, recipient_id=recipient))
         await self.session.flush()
 
+    async def _check_request(self, item, *, legacy=False):
+        if legacy:
+            _require(item.consent_version != TEAM_CONSENT, "请由用人部门先发起约面，HR 再发送邀请")
+        query = select(SchedulingRequest.id).where(SchedulingRequest.application_id == item.id)
+        if not legacy:
+            query = query.where(SchedulingRequest.status.in_(OPEN))
+        _require(not await self.session.scalar(query.limit(1)), "请先在约面请求中处理本次面试")
+
     async def handoff(self, application_id, actor, payload):
-        item, job = await self._locked(application_id, actor, payload, MembershipRole.OWNER)
+        item, job = await self._locked(application_id, actor, payload, MembershipRole.REVIEWER)
+        await self._check_request(item)
+        _require(item.consent_version != TEAM_CONSENT, "HR 已可查看本次授权内容，请直接发起约面")
         active = item.hr_enterprise_id == job.enterprise_id
         if payload.transferred != active:
             if payload.transferred:
                 _require(item.status in {"viewed", "downloaded", "replied"}, "请先核对本次授权报告")
+                _require(
+                    await active_hr_ids(self.session, job.enterprise_id), "请联系管理员先配置 HR"
+                )
                 item.hr_enterprise_id = job.enterprise_id
                 action, text = "handoff", "用人部门已将本次投递转交 HR"
             else:
@@ -184,7 +208,8 @@ class RecruitmentService:
         return by_id
 
     async def roster(
-        self, actor, *, access_only=False, page=None, page_size=25, q=None, job_id=None
+        self, actor, *, access_only=False, page=None, page_size=25, q=None, job_id=None,
+        application_id=None,
     ):
         allowed = memberships(actor.id, MembershipRole.HR)
         if (
@@ -204,7 +229,7 @@ class RecruitmentService:
             ),
             Job.enterprise_id.is_not(None),
             Job.enterprise_id.in_(allowed),
-            granted_to_hr(Job.enterprise_id),
+            granted_to_hr(Job.enterprise_id, actor.id),
             Job.id.not_in(fixture_job_ids()),
         )
         filters = list(authorized)
@@ -218,6 +243,8 @@ class RecruitmentService:
             )
         if job_id is not None:
             filters.append(Application.job_id == job_id)
+        if application_id is not None:
+            filters.append(Application.id == application_id)
 
         def scoped(statement, conditions, *, events=False):
             statement = (
@@ -315,6 +342,7 @@ class RecruitmentService:
 
     async def schedule(self, application_id, number, actor, payload):
         item, job = await self._locked(application_id, actor, payload, MembershipRole.HR)
+        await self._check_request(item, legacy=True)
         start = payload.starts_at.astimezone(UTC)
         _require(start > _now(), "预约时间必须晚于当前时间")
         # Serialize room checks within one organization, including different applications.
@@ -391,6 +419,7 @@ class RecruitmentService:
 
     async def score(self, application_id, number, actor, payload):
         item, job = await self._locked(application_id, actor, payload, MembershipRole.HR)
+        await self._check_request(item, legacy=True)
         current = await self.session.scalar(
             select(HiringRound).where(
                 HiringRound.application_id == item.id,
@@ -407,6 +436,7 @@ class RecruitmentService:
 
     async def confirm_result(self, application_id, actor, payload):
         item, job = await self._locked(application_id, actor, payload, MembershipRole.HR)
+        await self._check_request(item)
         # Serialize this irreversible decision with membership deactivation.
         membership = await self.session.scalar(
             select(EnterpriseMembership.id)

@@ -43,6 +43,7 @@ def create_token(
     token_type: Literal["access", "refresh"],
     *,
     session_version: int = 1,
+    identity_id: UUID | None = None,
 ) -> tuple[str, str, datetime]:
     now = datetime.now(UTC)
     expires = now + (
@@ -60,6 +61,8 @@ def create_token(
         "iat": now,
         "exp": expires,
     }
+    if identity_id is not None:
+        payload["identity_id"] = str(identity_id)
     encoded = jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
     return encoded, jti, expires
 

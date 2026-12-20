@@ -306,7 +306,13 @@ async def run_case(record, reused_draft=None):
         async with (
             httpx.AsyncClient(
                 transport=transport, base_url="http://synthetic", timeout=240
-            ) as employer,
+            ) as owner,
+            httpx.AsyncClient(
+                transport=transport, base_url="http://synthetic", timeout=240
+            ) as hr,
+            httpx.AsyncClient(
+                transport=transport, base_url="http://synthetic", timeout=240
+            ) as reviewer,
             httpx.AsyncClient(
                 transport=transport, base_url="http://synthetic", timeout=240
             ) as student,
@@ -325,11 +331,36 @@ async def run_case(record, reused_draft=None):
                     )
                 )["user"]
 
-            enterprise = await register(employer, "enterprise")
-            owner = await register(student, "student")
+            await register(owner, "enterprise")
+            hr_user = await register(hr, "enterprise")
+            await register(reviewer, "enterprise")
+            student_user = await register(student, "student")
             organization = data(
-                await employer.post("/api/v1/enterprises", json={"name": "合成API验收企业"})
+                await owner.post("/api/v1/enterprises", json={"name": "合成API验收企业"})
             )
+            hr_code = data(
+                await owner.post(
+                    "/api/v1/enterprises/join-codes", json={"role": "hr", "maxUses": 1}
+                )
+            )
+            hr_workspace = data(
+                await hr.post("/api/v1/enterprises/join", json={"code": hr_code["code"]})
+            )
+            assert (hr_workspace["id"], hr_workspace["role"]) == (organization["id"], "hr")
+            reviewer_code = data(
+                await owner.post(
+                    "/api/v1/enterprises/join-codes",
+                    json={"role": "reviewer", "departmentName": "技术部"},
+                )
+            )
+            reviewer_workspace = data(
+                await reviewer.post(
+                    "/api/v1/enterprises/join", json={"code": reviewer_code["code"]}
+                )
+            )
+            assert reviewer_workspace["role"] == "reviewer"
+            department_id = reviewer_workspace["departmentId"]
+            assert department_id and reviewer_workspace["departmentName"] == "技术部"
             resume = data(
                 await student.post(
                     "/api/v1/resumes",
@@ -367,12 +398,12 @@ async def run_case(record, reused_draft=None):
             record["stage"] = "permission_gates"
             record["deniedStatuses"] = [
                 (
-                    await employer.post(
+                    await hr.post(
                         "/api/v1/jobs/ai-draft", json={**draft_request, "externalAiConsent": False}
                     )
                 ).status_code,
                 (await student.post("/api/v1/jobs/ai-draft", json=draft_request)).status_code,
-                (await employer.post("/api/v1/career-plans", json=selection)).status_code,
+                (await hr.post("/api/v1/career-plans", json=selection)).status_code,
                 (
                     await student.post(
                         "/api/v1/career-plans", json={**selection, "externalAiConsent": False}
@@ -382,16 +413,16 @@ async def run_case(record, reused_draft=None):
             assert record["deniedStatuses"] == [422, 403, 403, 422]
             record["stage"] = "enterprise_draft"
             if reused_draft is None:
-                draft = data(await employer.post("/api/v1/jobs/ai-draft", json=draft_request))
+                draft = data(await hr.post("/api/v1/jobs/ai-draft", json=draft_request))
             else:
                 draft, digest = reused_draft
                 record["enterpriseDraftReused"] = True
                 record["reusedDraftRecordSha256"] = digest
                 record["enterpriseGenerationThisRun"] = "not_run"
             record["draft"] = draft
-            record["jobsAfterDraft"] = data(await employer.get("/api/v1/jobs/mine"))["total"]
+            record["jobsAfterDraft"] = data(await hr.get("/api/v1/jobs/mine"))["total"]
             job = data(
-                await employer.post(
+                await hr.post(
                     "/api/v1/jobs",
                     json={
                         "enterpriseId": organization["id"],
@@ -422,10 +453,28 @@ async def run_case(record, reused_draft=None):
             )
             record["createdStatus"] = job["status"]
             job = data(
-                await employer.patch(f"/api/v1/jobs/{job['id']}", json={"status": "published"})
+                await hr.patch(f"/api/v1/jobs/{job['id']}", json={"status": "published"})
             )
             record["job"] = job
-            record["jobReloaded"] = data(await employer.get(f"/api/v1/jobs/{job['id']}"))
+            record["jobReloaded"] = data(await hr.get(f"/api/v1/jobs/{job['id']}"))
+            summaries = data(await owner.get("/api/v1/workspace/jobs"))
+            summary = next(item for item in summaries if item["jobId"] == job["id"])
+            assigned = data(
+                await owner.put(
+                    f"/api/v1/workspace/jobs/{job['id']}",
+                    json={
+                        "version": summary["version"],
+                        "departmentId": department_id,
+                        "hrId": hr_user["id"],
+                    },
+                )
+            )
+            assert (assigned["departmentId"], assigned["hrId"]) == (
+                department_id,
+                hr_user["id"],
+            )
+            reviewer_jobs = data(await reviewer.get("/api/v1/workspace/jobs"))
+            assert any(item["jobId"] == job["id"] for item in reviewer_jobs)
             record["stage"] = "student_plan"
             plan = data(await student.post("/api/v1/career-plans", json=selection))
             record["plan"] = plan
@@ -442,6 +491,46 @@ async def run_case(record, reused_draft=None):
                 "enterprise": SYNTHETIC_SECRET in DESCRIPTION,
                 "student": SYNTHETIC_SECRET in json.dumps(planning),
             }
+            match = data(
+                await student.post(
+                    "/api/v1/matches",
+                    json={
+                        "jobId": job["id"],
+                        "resumeVersionId": resume["versionId"],
+                        "projectVersionIds": [version["versionId"]],
+                        "externalAiConsent": False,
+                    },
+                )
+            )
+            await wait_upload(student, match["taskId"])
+            match_task = data(await student.get("/api/v1/analysis-tasks/" + match["taskId"]))
+            report_id = match_task["reportId"]
+            report = data(await student.get("/api/v1/match-reports/" + report_id))
+            application = data(
+                await student.post(
+                    "/api/v1/applications",
+                    json={
+                        "reportId": report_id,
+                        "shareConsent": True,
+                        "includeHr": True,
+                        "expectedReviewRevision": report["reviewRevision"],
+                        "sharedMaterialIds": [item["id"] for item in report["materials"]],
+                    },
+                )
+            )
+            application_id = application["id"]
+            tickets = data(await reviewer.get("/api/v1/workspace/reviews"))
+            ticket = next(item for item in tickets if item["applicationId"] == application_id)
+            verification_path = f"/api/v1/applications/{application_id}/verification"
+            assert (await reviewer.get(verification_path)).status_code == 404
+            claimed = data(
+                await reviewer.post(
+                    f"/api/v1/workspace/reviews/{application_id}/claim",
+                    json={"version": ticket["version"]},
+                )
+            )
+            assert claimed["applicationId"] == application_id and claimed["state"] == "mine"
+            assert (await reviewer.get(verification_path)).status_code == 200
             record["stage"] = "database_verification"
             async with factory() as session:
                 rows = list(
@@ -455,7 +544,7 @@ async def run_case(record, reused_draft=None):
                     next(
                         t
                         for t in rows
-                        if t.task_type == "job_draft" and str(t.created_by) == enterprise["id"]
+                        if t.task_type == "job_draft" and str(t.created_by) == hr_user["id"]
                     )
                     if reused_draft is None
                     else None
@@ -463,7 +552,7 @@ async def run_case(record, reused_draft=None):
                 plan_task = next(
                     t
                     for t in rows
-                    if t.task_type == "career_plan" and str(t.created_by) == owner["id"]
+                    if t.task_type == "career_plan" and str(t.created_by) == student_user["id"]
                 )
                 assert str(plan_task.id) == plan["planId"]
                 logs = list(
@@ -490,7 +579,7 @@ async def run_case(record, reused_draft=None):
                     record["draftTaskId"] = str(draft_task.id)
                 record["planTaskId"] = str(plan_task.id)
             record["foreignTaskStatuses"] = [
-                (await employer.get("/api/v1/analysis-tasks/" + record["planTaskId"])).status_code,
+                (await reviewer.get("/api/v1/analysis-tasks/" + record["planTaskId"])).status_code,
             ]
             if draft_task is not None:
                 record["foreignTaskStatuses"].append(
@@ -498,7 +587,7 @@ async def run_case(record, reused_draft=None):
                         await student.get("/api/v1/analysis-tasks/" + record["draftTaskId"])
                     ).status_code
                 )
-            record["enterpriseLatestPlan"] = data(await employer.get("/api/v1/career-plans/latest"))
+            record["enterpriseLatestPlan"] = data(await reviewer.get("/api/v1/career-plans/latest"))
             record["checks"] = evaluate_checks(record)
             record["passed"] = all(record["checks"].values())
             record["stage"] = "complete"

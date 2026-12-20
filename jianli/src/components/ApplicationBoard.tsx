@@ -3,6 +3,7 @@ import { displayJobTitle, displayMaterialTitle } from "@/lib/demo-display-identi
 import IdentityName from "./IdentityName";
 import ApplicationReply from "./ApplicationReply";
 import ApplicationHandoff from "./ApplicationHandoff";
+import type { ReviewInterviewStore } from "./ReviewInterview";
 import { updateApplicationHandoff } from "@/lib/application-handoff";
 import ApplicationFixedReport, { CompleteFixedRequirements, frozenReport, SelectedRequirementEvidence } from "./ApplicationFixedReport";
 import { identityLabel } from "@/lib/demo-display-identity.js";
@@ -16,6 +17,7 @@ import CandidateOverview, { SingleReadingSwitch, type EvidenceDrawer, type Scree
 import { otherEvidenceBuckets, primaryEvidenceBuckets, type ApplicationEvidenceCounts, type EvidenceCandidate } from "@/lib/application-evidence-counts";
 import { api, ApiError, errorMessage, request } from "@/lib/api/client";
 import type { ApplicationView } from "@/lib/api/client";
+import { enterpriseAccess } from "@/lib/site-navigation";
 import { applicationAnchorId, clearApplicationAnchor, includeApplicationTarget } from "@/lib/notification-session";
 import { createApplicationAnchorRevealer } from "@/lib/application-anchor";
 import AccessGate from "./AccessGate";
@@ -218,7 +220,7 @@ function renderReplyComposer({ selected, replyDraftNotice, busy, handoffBusy, re
         <p className="rounded-lg bg-slate-50 p-3 text-sm">收件人：<strong><IdentityName name={selected.candidateName} identityId={selected.candidateId}/></strong></p>
         <p className="text-xs text-slate-500">发送后将直接显示在该候选人的求职者端，本期不可覆盖。</p>
         {replyDraftNotice&&<p role="status" className="text-sm text-slate-700">{replyDraftNotice}</p>}
-        <label className="block text-sm">回应类型<select className="field mt-1" disabled={busy} value={replyKind} onChange={e=>onKindChange(e.target.value)}><option value="continue">继续沟通</option><option value="interview">面试邀请</option><option value="declined">暂不推进</option></select></label>
+        <label className="block text-sm">回应类型<select className="field mt-1" disabled={busy} value={replyKind} onChange={e=>onKindChange(e.target.value)}><option value="continue">继续沟通</option><option value="declined">暂不推进</option></select></label>
         <label className="block text-sm">回复正文<textarea className="field mt-1" maxLength={2000} disabled={busy} value={replyText} onChange={e=>onTextChange(e.target.value)}/></label>
         {replyReferences.length>0&&<div className="rounded-lg bg-slate-50 p-3 text-xs leading-6"><p>将随回复保存的原报告定位（企业人工确认后才发送）：</p><ul className="mt-1 space-y-1">{replyReferences.map(reference=><li key={reference.requirementId} className="flex flex-wrap items-center gap-2"><span>{`第${selected.report!.items.findIndex(item=>item.requirementId===reference.requirementId)+1}项：`}{selected.report!.items.find(item=>item.requirementId===reference.requirementId)?.requirementTitle || "岗位要求"} · {reference.citationIds.length ? reference.citationIds.join("、") : "暂无支持引用"}</span><button type="button" className="btn-quiet btn-compact shrink-0" onClick={()=>onRemoveReference(reference.requirementId)}>移除定位</button></li>)}</ul><p className="text-slate-500">删除正文中的要求名称或引用编号后，对应定位会自动移除。</p></div>}
         <label className="flex gap-2 text-sm"><input type="checkbox" checked={confirmReply} disabled={busy} onChange={e=>onConfirmChange(e.target.checked)}/>我已核对正文，确认发送给该候选人</label>
@@ -398,12 +400,46 @@ function boardListLoader({ jobId, filters, page, listRevision, mountedRef, works
 
 export default function ApplicationBoard({jobId}:{jobId:string}){
   const {user}=useAuth();
-  return <AccessGate roles={["enterprise"]}><Workspace key={`${user?.id}:${jobId}`} jobId={jobId} ownerId={user?.id??""}/></AccessGate>;
+  return <AccessGate roles={["enterprise"]}><BoardEntry key={`${user?.id}:${jobId}`} jobId={jobId} ownerId={user?.id??""}/></AccessGate>;
 }
-function Workspace({jobId,ownerId}:{jobId:string;ownerId:string}){
+function BoardEntry({jobId,ownerId}:{jobId:string;ownerId:string}) {
+  const [access, setAccess] = useState<ReturnType<typeof enterpriseAccess>>();
+  const [reviewId, setReviewId] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let active = true;
+    const readTarget = () => {
+      const query = new URLSearchParams(location.search).get("applicationId");
+      const anchor = applicationAnchorId();
+      const target = query ? applicationAnchorId(`#application-${query}`) : anchor;
+      setReviewId(anchor && anchor !== target ? null : target);
+    };
+    readTarget();
+    window.addEventListener("hashchange", readTarget);
+    window.addEventListener("popstate", readTarget);
+    void api.listEnterprises().then(rows => {
+      if (active) setAccess(enterpriseAccess(rows));
+    }, reason => { if (active) setError(errorMessage(reason)); });
+    return () => {
+      active = false;
+      window.removeEventListener("hashchange", readTarget);
+      window.removeEventListener("popstate", readTarget);
+    };
+  }, []);
+  if (error) return <p role="alert">{error} <Link href="/">返回工作台</Link></p>;
+  if (!access) return <p role="status">正在确认工作身份…</p>;
+  if (access === "reviewer") {
+    if (!reviewId) return <Link className="action-link" href="/">去部门待办选择候选人</Link>;
+    return <Workspace key={reviewId} jobId={jobId} ownerId={ownerId} reviewId={reviewId}/>;
+  }
+  if (access !== "hr") return <p role="status">当前身份不能查看投递。<Link href="/">返回工作台</Link></p>;
+  return <Workspace jobId={jobId} ownerId={ownerId}/>;
+}
+function Workspace({jobId,ownerId,reviewId}:{jobId:string;ownerId:string;reviewId?:string}){
   const workspace=useRef<HTMLDivElement>(null);
   const viewTrack = useRef<HTMLElement>(null);
   const [view,setView]=useState<"list"|"report">("list");
+  const [queueEntry, setQueueEntry] = useState("");
   const [jobTitle,setJobTitle]=useState("");
   useEffect(()=>{let active=true;api.getJob(jobId).then(job=>{if(active)setJobTitle(job.title);}).catch(()=>{if(active)setJobTitle("");});return()=>{active=false;};},[jobId]);
   const [heldHeight,setHeldHeight]=useState<number|undefined>(undefined);
@@ -428,6 +464,10 @@ function Workspace({jobId,ownerId}:{jobId:string;ownerId:string}){
   const [handoffBusy, setHandoffBusy] = useState(false);
   const writingHandoff = useRef(false);
   const mountedRef = useRef(false);
+  const reviewStore = useRef<ReviewInterviewStore>({
+    key: "", dialogOpen: false, dialogDraft: null, dialogError: "",
+    scoreDrafts: {}, scoreTouched: {}, notice: "", error: "",
+  });
   useEffect(() => {
     mountedRef.current = true;
     return () => { mountedRef.current = false; };
@@ -437,7 +477,13 @@ function Workspace({jobId,ownerId}:{jobId:string;ownerId:string}){
   const evidenceCounts=statistics ?? undefined;
   const listRevision=useRef(0);
   const session=useMemo(()=>createApplicationBoardSession({
-    list:boardListLoader({jobId,filters,page,listRevision,mountedRef,workspace,setStatistics,setAnchorNotice}),
+    list:reviewId ? async () => {
+      const item = await api.applicationDetail(reviewId);
+      if (item.id !== reviewId || item.jobId !== jobId || !item.canTransfer || item.status === "withdrawn") {
+        throw new Error("当前投递已不可核对，请返回部门待办。");
+      }
+      return [item];
+    } : boardListLoader({jobId,filters,page,listRevision,mountedRef,workspace,setStatistics,setAnchorNotice}),
     open:api.openApplication,
     detail:async id=>{const item=await api.applicationDetail(id);if(item.jobId!==jobId)throw new Error("投递不属于当前岗位");return item;},
     download:api.downloadApplicationResume, reply:api.replyApplication, errorMessage,
@@ -456,7 +502,7 @@ function Workspace({jobId,ownerId}:{jobId:string;ownerId:string}){
       rememberNavigation();
     }
     setState(value);
-  }),[jobId,rememberNavigation,updateManualPair]);
+  }),[jobId,reviewId,rememberNavigation,updateManualPair]);
   // B-15：只对新出现的显式锚点导航（进入页面或 hashchange）滚动一次；目标被筛选条件排除时给出可执行提示，不静默失败。
   // 提示存为 string（""=无提示）：filtered-out 期间每次渲染都会重放同一 outcome，依赖 Object.is 去重，避免对象身份引发循环渲染。
   const [anchorFilterTarget,setAnchorFilterTarget]=useState("");
@@ -485,7 +531,8 @@ function Workspace({jobId,ownerId}:{jobId:string;ownerId:string}){
   const returnToEvidence = useRef(false);
   const returnToBucket = useRef<EvidenceDrawer | null>(null);
   const anchoredEvidence = useRef("");
-  const comparison=state.comparison??[];const compareIdsRef=useRef(compareIds);
+  const comparison = useMemo(() => state.comparison ?? [], [state.comparison]);
+  const compareIdsRef = useRef(compareIds);
   useEffect(()=>{if(busy||state.paused)return;const ids=(state.comparison??[]).map(c=>c.id);compareIdsRef.current=ids;setCompareIds(previous=>previous.join()===ids.join()?previous:ids);},[state.comparison,state.paused,busy]);
   comparisonBookmark.current=compareIds;
   const [radarSelectionId,setRadarSelectionId]=useState("");
@@ -505,8 +552,9 @@ function Workspace({jobId,ownerId}:{jobId:string;ownerId:string}){
   const verificationUnavailable=useCallback(()=>{resetReply();void session.refresh();},[resetReply,session]);
   useEffect(() => {
     if (busy || state.paused || handoffBusy || printBusy) return;
-    const opened = [...items, ...(state.comparison ?? []), ...(selected ? [selected] : [])];
-    const people = statistics?.people ?? [];
+    const individual = view === "report" && selected?.id === queueEntry ? selected : null;
+    const opened = individual ? [individual] : [...items, ...(state.comparison ?? []), ...(selected ? [selected] : [])];
+    const people = individual ? [] : statistics?.people ?? [];
     if (!opened.length && !people.length) return;
     const revision = listRevision.current;
     const current = () => mountedRef.current && revision === listRevision.current &&
@@ -522,8 +570,13 @@ function Workspace({jobId,ownerId}:{jobId:string;ownerId:string}){
         ? "投递授权已变化，已关闭原报告并重新读取名单。"
         : "暂时无法确认投递授权，已清除名单和报告。请刷新授权投递。");
     }
-    return watchRecruitmentAccess(
-      signal => boardAccess(ownerId, jobId, signal),
+    const channel = typeof window.BroadcastChannel === "function"
+      ? new window.BroadcastChannel("careerproof-review-transfer") : null;
+    if (channel) channel.onmessage = ({ data }) => {
+      if (current() && opened.some(row => row.id === data)) closeAccess(true);
+    };
+    const stop = watchRecruitmentAccess(
+      signal => boardAccess(ownerId, jobId, signal, individual?.id),
       ({ versions, canTransfer }) => {
         if (!current()) return;
         // The evidence drawer and cross-page comparison can expose candidates
@@ -537,10 +590,19 @@ function Workspace({jobId,ownerId}:{jobId:string;ownerId:string}){
         }
       },
       () => { if (current()) closeAccess(false); },
+      individual ? { intervalMs: 2_000, timeoutMs: 3_000 } : undefined,
     );
-  }, [busy, state.paused, state.comparison, handoffBusy, printBusy, items, selected, statistics, ownerId, jobId, resetReply, session,
+    return () => {
+      channel?.close();
+      stop();
+    };
+  }, [view, queueEntry, busy, state.paused, state.comparison, handoffBusy, printBusy, items, selected, statistics, ownerId, jobId, resetReply, session,
       clearPrintApplication, printing, cancelReplyConfirmation]);
 
+  const refreshSelectedAfterRequest = useCallback(async () => {
+    if (!mountedRef.current || writingHandoff.current || printing.current) return;
+    await session.filter();
+  }, [session, printing]);
   async function confirmHandoff() {
     if (!selected || writingHandoff.current || busy || printBusy || !session.targetsSelection(selected.id)) return;
     writingHandoff.current = true;
@@ -595,6 +657,7 @@ function Workspace({jobId,ownerId}:{jobId:string;ownerId:string}){
   }
   useEffect(()=>{
     const restoreNavigation=()=>{
+      if (reviewId) return;
       const saved=readApplicationBoardHistory(window.history.state,ownerId,jobId);
       page.current=saved.page;filters.current=saved.filters;comparisonBookmark.current=saved.comparisonIds;
       setQuery(saved.filters.q);setStatus(saved.filters.status);setFocus(saved.filters.requirementId);setFocusLabel("");setVerdict(saved.filters.verdict);
@@ -665,7 +728,7 @@ function Workspace({jobId,ownerId}:{jobId:string;ownerId:string}){
     window.addEventListener("hashchange",refresh);
     window.addEventListener("popstate",historyReturn);
     return ()=>{alive=false;navigationReady.current=false;if(releaseFrame!==undefined)cancelAnimationFrame(releaseFrame);session.dispose();document.removeEventListener("visibilitychange",visibility);window.removeEventListener("focus",focusWindow);window.removeEventListener("blur",blurWindow);window.removeEventListener("pageshow",gate.trigger);window.removeEventListener("hashchange",refresh);window.removeEventListener("popstate",historyReturn);};
-  },[session,ownerId,jobId,resetReply,updateManualPair,replyAttempted,replyDraftGeneration,cancelReplyConfirmation]);
+  },[session,ownerId,jobId,reviewId,resetReply,updateManualPair,replyAttempted,replyDraftGeneration,cancelReplyConfirmation]);
   const dimensions=Array.from(new Map(items.flatMap(i=>i.dimensions).map(d=>[d.requirementId,d])).values());
   // Use the server's filtered, chronological page, including any authorized notification target.
   const visible=items;
@@ -888,8 +951,8 @@ function Workspace({jobId,ownerId}:{jobId:string;ownerId:string}){
   },[activeView,selected?.id]);
   const blockedDraft=unconfirmedReply||(replyResult?.write==="rejected"&&replyResult.refresh!=="complete"&&!replyResult.accessLost);
   const replyNeedsRead=!!replyResult&&replyResult.refresh!=="complete"&&!replyResult.accessLost;
-  async function open(id: string, requirementId = "", stay = false, expectedReportId?: string,
-    origin?: { returnTo?: SingleReportReturn["trigger"] }) {
+  const open = useCallback(async (id: string, requirementId = "", stay = false, expectedReportId?: string,
+    origin?: { returnTo?: SingleReportReturn["trigger"] }) => {
     const candidate = selected?.id === id ? selected : visible.find(item => item.id === id) ?? comparison.find(item => item.id === id);
     // Some historical requirements have no saved item. A deliberate row
     // selection must never fall through to the previous or first radar axis.
@@ -907,7 +970,18 @@ function Workspace({jobId,ownerId}:{jobId:string;ownerId:string}){
       setView("report");
     }
     return true;
-  }
+  }, [selected, visible, comparison, radarSelectionId, focus, resetReply, session]);
+
+  useEffect(() => {
+    if (busy || state.paused || queueEntry || activeView !== "list") return;
+    const id = reviewId ?? new URLSearchParams(window.location.search).get("applicationId");
+    if (!id || (!reviewId && id !== applicationAnchorId())) return;
+    const row = items.find(item => item.id === id);
+    if (!row) return;
+    setQueueEntry(id);
+    setEvidenceDrawer(null);
+    void open(id, "", false, row.reportId);
+  }, [reviewId, activeView, items, busy, state.paused, queueEntry, open]);
 
   function openFixedReport(application: ApplicationView, requirementId: string) {
     pairReportEntry.current = null;
@@ -965,13 +1039,24 @@ function Workspace({jobId,ownerId}:{jobId:string;ownerId:string}){
             pairIds, pairNeedsSelection, onChooseMore: chooseMoreCandidates, onClear: clearComparison,
             onRemove: removeComparison, onChoosePair: choosePair,
           });
+  if (reviewId && activeView !== "report") {
+    return <div ref={workspace} className="space-y-4">
+      <Link className="action-link" href="/">返回部门待办</Link>
+      <p role={error ? "alert" : "status"}>{error || notice || (busy || !queueEntry ? "正在读取投递…" : "请返回部门待办重新选择。")}</p>
+    </div>;
+  }
   return <div ref={workspace} style={heldHeight?{minHeight:heldHeight}:undefined} className="review-workspace enterprise-recording-layout enterprise-review-page"><header className="enterprise-compact-head">
     {renderBoardHeading({
       activeView, mode, evidenceCounts, filterActive, listPage, singlePage, jobTitle, items, jobId,
       error, replyNeedsRead, readRetrying, retryFromToolbar: retryFromToolbar.current, busy,
       onRetry: source=>void refreshList(source,true),
     })}
-    {renderBoardViewSwitch({
+    {reviewId && activeView === "report" && selected && selected.id === queueEntry ? (
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <strong className="text-xl"><IdentityName name={selected.candidateName} identityId={selected.candidateId} /></strong>
+        <Link className="action-link" href="/">返回部门待办</Link>
+      </div>
+    ) : renderBoardViewSwitch({
       viewTrack, overviewButton, activeView, mode, busy,
       canRadar: !!(selected||matrixItems[0]||items[0]),
       onOverview: ()=>{returnToEvidence.current=mode==="compare"&&!!evidenceDrawer;setWorkbenchMode("matrix");setView("list");},
@@ -1032,16 +1117,18 @@ function Workspace({jobId,ownerId}:{jobId:string;ownerId:string}){
     {activeView==="list"&&mode!=="matrix"&&excludedBasisItems.length>0&&renderUncomparableApplications({
             applications: excludedBasisItems, mode, busy, onOpen: openUncomparable,
           })}
-    {activeView==="report" && mode==="matrix" && selected && evidenceCounts?.people.length === 1 &&
+    {!reviewId && activeView==="report" && mode==="matrix" && selected && evidenceCounts?.people.length === 1 &&
       evidenceCounts.people[0].id === selected.id && evidenceCounts.people[0].reportId === selected.reportId &&
       <SingleReadingSwitch technical busy={busy} onScreen={returnFromReport} onVerify={() => reportSummary.current?.focus()} />}
-    {activeView==="report"&&selected?.report&&<details key={`${selected.id}:${selected.report.id}`} id="selected-application-report" open className="panel scroll-mt-28 space-y-4"><summary ref={reportSummary} className="scroll-mt-28 cursor-pointer py-1 font-semibold text-brand-hover">固定报告与回复</summary>{selectedOutside&&<CandidateFilterNotice empty={false} selectedName={identityLabel(selected.candidateName,selected.candidateId)} onClear={clearFilters}/>}
+    {activeView==="report"&&selected?.report&&<details key={`${selected.id}:${selected.report.id}`} id="selected-application-report" open className="panel scroll-mt-28 space-y-4"><summary ref={reportSummary} className="scroll-mt-28 cursor-pointer py-1 font-semibold text-brand-hover">投递材料与处理</summary>{selectedOutside&&<CandidateFilterNotice empty={false} selectedName={identityLabel(selected.candidateName,selected.candidateId)} onClear={clearFilters}/>}
+      <ApplicationHandoff key={`${selected.id}:${selected.report.id}`}
+        application={selected} disabled={busy || printBusy || replyNeedsRead} saving={handoffBusy}
+        onConfirm={confirmHandoff} onRefreshSelected={refreshSelectedAfterRequest}
+        stateStore={reviewStore.current} />
       <ApplicationFixedReport application={selected} requirementId={radarSelectionId}>
         {radarSelectionId && (!selected.dimensions.length || selected.dimensions.some(axis => axis.requirementId === radarSelectionId)) &&
           <SkillRadar labels={RADAR_STATUS} key={`${selected.id}:${selected.report.id}:${radarSelectionId}`} dimensions={selected.dimensions} items={selected.report.items} initialRequirementId={radarSelectionId} onRequirementChange={id=>{setRadarSelectionId(id);}} materials={selected.report.materials} aiFallbackUsed={selected.report.aiFallbackUsed} variant="overview"/>}
       </ApplicationFixedReport>
-      <ApplicationHandoff key={`${selected.id}:${selected.report.id}:${selected.workflowVersion}`}
-        application={selected} disabled={busy || printBusy || replyNeedsRead} saving={handoffBusy} onConfirm={confirmHandoff} />
       <ApplicationReply application={selected} sent/>
       <div className="verification-export-actions">
         {(selected.canDownloadResume ?? !selected.partialShare)

@@ -8,10 +8,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 registerHooks({ resolve: (id, context, next) => next(id === "./notification-session" ? "./notification-session.ts" : id, context) });
 const navigation = await import("../src/lib/site-navigation.ts");
+const { readWorkspace, saveWorkspace } = await import("../src/lib/workspace.ts");
 const { currentSiteHref, enterpriseAccess, siteNavigation } = navigation;
 const require = createRequire(import.meta.url);
 const links = (...args) => siteNavigation(...args).groups.flatMap(group => group.links);
 const hrefs = (...args) => links(...args).map(link => link.href);
+const groupHrefs = groups => groups.flatMap(group => group.links.map(link => link.href));
 function current(href) {
   const url = new URL(href, "https://test.invalid");
   return currentSiteHref(url.pathname, url.searchParams, url.hash);
@@ -33,13 +35,30 @@ test("求职者端五组入口使用现有工作台筛选和已完成练习，�
   ]) assert.deepEqual(hrefs("student").filter(href => href === current(url)), [active], url);
 });
 
-test("岗位管理保留授权投递回程，只有企业 HR 会员具有六个招聘入口", () => {
-  const hr = enterpriseAccess([{ role: "owner" }, { role: "hr" }]);
-  const stages = ["preview", "schedule", "score", "results", "feedback", "archive"].map(id => "/recruitment#" + id);
+test("单角色企业身份按角色开放对应入口，多角色与失效选择不会获得招聘权限", () => {
+  assert.equal(enterpriseAccess([{ role: "hr" }]), "hr");
+  assert.equal(enterpriseAccess([{ role: "owner" }]), "owner");
+  assert.equal(enterpriseAccess([{ role: "reviewer" }]), "reviewer");
+  for (const memberships of [
+    [], [{ role: "member" }],
+    [{ role: "owner" }, { role: "hr" }],
+    [{ role: "hr" }, { role: "reviewer" }],
+    [{ role: "owner" }, { role: "hr" }, { role: "reviewer" }],
+  ]) assert.equal(enterpriseAccess(memberships), "member");
+  const hr = enterpriseAccess([{ role: "hr" }]);
+  const stages = ["/recruitment", "/recruitment#preview", "/recruitment#results", "/recruitment#feedback", "/recruitment#archive"];
   assert.deepEqual(hrefs("enterprise", hr).filter(href => href.startsWith("/recruitment")), stages);
   for (const url of stages) assert.equal(current(url), url);
-  for (const scope of [undefined, enterpriseAccess([]), enterpriseAccess([{ role: "owner" }]), enterpriseAccess([{ role: "reviewer" }])]) {
-    assert.deepEqual(hrefs("enterprise", scope), ["/", "/jobs/mine", "/jobs/new", "/jobs", "/notifications"]);
+  assert.deepEqual(hrefs("enterprise", hr), [...stages, "/jobs/mine", "/jobs/new", "/jobs", "/notifications"]);
+  const owner = enterpriseAccess([{ role: "owner" }]);
+  assert.equal(siteNavigation("enterprise", owner).label, "企业管理员");
+  assert.deepEqual(hrefs("enterprise", owner), ["/hr-team"]);
+  const reviewer = enterpriseAccess([{ role: "reviewer" }]);
+  assert.equal(siteNavigation("enterprise", reviewer).label, "用人部门");
+  assert.deepEqual(hrefs("enterprise", reviewer), ["/", "/jobs/mine", "/notifications"]);
+  for (const scope of [undefined, enterpriseAccess([]), enterpriseAccess([{ role: "owner" }, { role: "hr" }])]) {
+    assert.equal(siteNavigation("enterprise", scope).label, "企业空间");
+    assert.deepEqual(hrefs("enterprise", scope), ["/"]);
   }
   assert.deepEqual(hrefs("admin", hr), ["/", "/jobs/mine", "/jobs/new", "/jobs", "/reports", "/admin/matching"]);
   const adminNavigation = siteNavigation("admin");
@@ -61,9 +80,10 @@ function shell({ role, status = "authenticated", desktop = true, previous = fals
     react: { ...React, useState: initial => [state.length ? state.shift() : initial, () => {}],
       useSyncExternalStore: subscribe => subscribe.name === "subscribeToViewport" ? desktop : "#score" },
     "react/jsx-runtime": require("react/jsx-runtime"),
-    "next/link": { __esModule: true, default: ({href,children}) => React.createElement("a", {href}, children) },
+    "next/link": { __esModule: true, default: ({href,children,...rest}) => React.createElement("a", {href,...rest}, children) },
     "next/navigation": { usePathname: () => "/recruitment", useSearchParams: () => new URLSearchParams() },
-    "@/lib/api/client": {},
+    "@/lib/api/client": { api: { listEnterprises: async () => [] }, errorMessage: String },
+    "@/lib/workspace": { readWorkspace, saveWorkspace },
     "@/lib/site-navigation": navigation,
     "./SiteSidebar.module.css": { __esModule: true, default: {} },
     "./AuthProvider": { useAuth: () => ({ user, status, error }) },
@@ -77,7 +97,7 @@ function shell({ role, status = "authenticated", desktop = true, previous = fals
 
 test("侧栏和窄屏账户菜单不沿用其他账户的 HR 身份，公共页保持原布局", () => {
   const html = shell({ role: "enterprise" });
-  assert.match(html, /href="\/recruitment#score"[^>]*aria-current="page"/);
+  assert.match(html, /href="\/recruitment"[^>]*aria-current="page"/);
   assert.equal(html.match(/aria-current="page"/g)?.length, 1);
   assert.match(html, /aria-controls="site-navigation"/);
   assert.match(shell({ role: "enterprise", desktop: false }), /<header>\/recruitment<\/header>/);
@@ -98,4 +118,196 @@ test("父菜单默认关闭，链接从键盘移除，工作台仍可直接进�
     assert.ok(html.includes('id="' + trigger[1] + '" inert=""'));
   }
   assert.ok(html.indexOf('href="/applications"') < html.indexOf('aria-label="岗位中心"'));
+});
+
+function sidebarText(node) {
+  if (node === null || node === undefined || typeof node === "boolean") return "";
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(sidebarText).join("");
+  if (!React.isValidElement(node)) return "";
+  return sidebarText(node.props?.children);
+}
+
+function findElements(node, predicate, out = []) {
+  if (Array.isArray(node)) { for (const item of node) findElements(item, predicate, out); return out; }
+  if (!React.isValidElement(node)) return out;
+  if (predicate(node)) out.push(node);
+  findElements(node.props?.children, predicate, out);
+  return out;
+}
+
+function withSessionWorkspace(userId, saved) {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+  const store = new Map();
+  if (saved) store.set(`careerproof-workspace:${userId}`, JSON.stringify(saved));
+  globalThis.sessionStorage = {
+    getItem: key => store.has(key) ? store.get(key) : null,
+    setItem: (key, value) => { store.set(key, String(value)); },
+    removeItem: key => { store.delete(key); },
+  };
+  return () => {
+    if (descriptor) Object.defineProperty(globalThis, "sessionStorage", descriptor);
+    else delete globalThis.sessionStorage;
+  };
+}
+
+async function renderSidebar({
+  role = "enterprise", id = "current", status = "authenticated", error = "",
+  desktop = true, memberships = [], saved = null, reject = false,
+} = {}) {
+  const restore = withSessionWorkspace(id, saved);
+  const apiCalls = [];
+  const cells = [];
+  let cursor = 0;
+  const sameDeps = (left, right) => Array.isArray(left) && Array.isArray(right) &&
+    left.length === right.length && left.every((value, index) => Object.is(value, right[index]));
+  const react = {
+    ...React,
+    useState(initial) {
+      const index = cursor++;
+      const cell = cells[index] ??= { kind: "state", value: typeof initial === "function" ? initial() : initial };
+      return [cell.value, next => {
+        const value = typeof next === "function" ? next(cell.value) : next;
+        if (!Object.is(cell.value, value)) cell.value = value;
+      }];
+    },
+    useEffect(run, deps) {
+      const index = cursor++;
+      const cell = cells[index] ??= { kind: "effect" };
+      if (!sameDeps(cell.deps, deps)) { cell.deps = deps; cell.pending = run; }
+    },
+    useSyncExternalStore(subscribe) {
+      return subscribe.name === "subscribeToViewport" ? desktop : "";
+    },
+    useId() { return `test-id-${cursor++}`; },
+    useRef(initial) {
+      const index = cursor++;
+      const cell = cells[index] ??= { kind: "ref", value: { current: initial } };
+      return cell.value;
+    },
+  };
+  const user = role ? { id, role, displayName: "合成用户" } : null;
+  const LinkStub = ({ href, children, ...rest }) => React.createElement("a", { href, ...rest }, children);
+  function SiteHeaderStub() { return null; }
+  const modules = {
+    react,
+    "react/jsx-runtime": require("react/jsx-runtime"),
+    "next/link": { __esModule: true, default: LinkStub },
+    "next/navigation": { usePathname: () => "/recruitment", useSearchParams: () => new URLSearchParams() },
+    "@/lib/api/client": {
+      api: {
+        listEnterprises: async () => {
+          apiCalls.push("memberships");
+          if (reject) throw new Error("offline");
+          return memberships;
+        },
+      },
+      errorMessage: String,
+    },
+    "@/lib/workspace": { readWorkspace, saveWorkspace },
+    "@/lib/site-navigation": navigation,
+    "./SiteSidebar.module.css": { __esModule: true, default: {} },
+    "./AuthProvider": { useAuth: () => ({ user, status, error, reload() {} }) },
+    "./SiteHeader": { __esModule: true, default: SiteHeaderStub },
+  };
+  const compiled = { exports: {} };
+  new Function("require", "module", "exports", code)(id => {
+    assert.ok(id in modules, id);
+    return modules[id];
+  }, compiled, compiled.exports);
+  let tree;
+  for (let round = 0; round < 12; round++) {
+    cursor = 0;
+    tree = compiled.exports.default({ children: "页面内容" });
+    const pending = cells.filter(cell => cell.kind === "effect" && cell.pending);
+    if (!pending.length) break;
+    for (const cell of pending) {
+      const run = cell.pending;
+      cell.pending = null;
+      const cleanup = run();
+      if (typeof cleanup === "function") cell.cleanup = cleanup;
+    }
+    await new Promise(resolve => setTimeout(resolve, 0));
+  }
+  const header = findElements(tree, node => node.type === SiteHeaderStub)[0];
+  const nav = findElements(tree, node => Array.isArray(node.props?.groups))[0];
+  const workspaceTools = header?.props?.workspaceTools;
+  const workspaceAnchors = findElements(workspaceTools, node => node.type === LinkStub || node.type === "a")
+    .map(node => ({ href: node.props.href, text: sidebarText(node.props.children) }));
+  return {
+    apiCalls,
+    groups: nav?.props?.groups ?? [],
+    workspaceText: sidebarText(workspaceTools),
+    workspaceAnchors,
+    restore,
+  };
+}
+
+test("侧栏采用当前账号已选且仍有效的企业工作台，切换失效选择不会保留旧 HR 权限", async () => {
+  const savedHr = { id: "ent-hr", name: "云栈科技", role: "hr", code: "YUNZ1234" };
+  const active = [
+    savedHr,
+    { id: "ent-owner", name: "青禾科技", role: "owner", code: "QING2222" },
+  ];
+  const selected = await renderSidebar({ memberships: active, saved: savedHr });
+  try {
+    assert.deepEqual(selected.apiCalls, ["memberships"]);
+    assert.match(selected.workspaceText, /云栈科技/);
+    assert.match(selected.workspaceText, /HR/);
+    assert.deepEqual(selected.workspaceAnchors, [{ href: "/?switch=1", text: "切换身份" }]);
+    assert.deepEqual(groupHrefs(selected.groups), hrefs("enterprise", "hr"));
+  } finally {
+    selected.restore();
+  }
+
+  const stale = await renderSidebar({
+    memberships: active,
+    saved: { id: "ent-revoked", name: "旧企业", role: "hr", code: "OLD" },
+  });
+  try {
+    assert.deepEqual(groupHrefs(stale.groups), ["/"]);
+    assert.match(stale.workspaceText, /企业空间/);
+    assert.doesNotMatch(stale.workspaceText, /旧企业|HR/);
+    assert.deepEqual(stale.workspaceAnchors, [{ href: "/?switch=1", text: "切换身份" }]);
+  } finally {
+    stale.restore();
+  }
+
+  const wrongRole = await renderSidebar({
+    memberships: [
+      { id: "ent-1", name: "云栈科技", role: "owner", code: "A" },
+      { id: "ent-2", name: "青禾科技", role: "reviewer", code: "B" },
+    ],
+    saved: { id: "ent-1", name: "云栈科技", role: "hr", code: "A" },
+  });
+  try {
+    assert.deepEqual(groupHrefs(wrongRole.groups), ["/"]);
+    assert.match(wrongRole.workspaceText, /企业空间/);
+    assert.doesNotMatch(wrongRole.workspaceText, /云栈科技|HR/);
+  } finally {
+    wrongRole.restore();
+  }
+
+  const singleOwner = await renderSidebar({
+    memberships: [{ id: "ent-1", name: "云栈科技", role: "owner", code: "A" }],
+    saved: { id: "ent-1", name: "云栈科技", role: "hr", code: "A" },
+  });
+  try {
+    assert.deepEqual(groupHrefs(singleOwner.groups), ["/hr-team"]);
+    assert.match(singleOwner.workspaceText, /云栈科技/);
+    assert.match(singleOwner.workspaceText, /企业管理员/);
+    assert.doesNotMatch(singleOwner.workspaceText, /HR/);
+  } finally {
+    singleOwner.restore();
+  }
+
+  const offline = await renderSidebar({ memberships: active, saved: savedHr, reject: true });
+  try {
+    assert.deepEqual(groupHrefs(offline.groups), ["/"]);
+    assert.match(offline.workspaceText, /企业空间/);
+    assert.match(offline.workspaceText, /重试读取企业身份/);
+    assert.doesNotMatch(offline.workspaceText, /云栈科技|HR/);
+  } finally {
+    offline.restore();
+  }
 });

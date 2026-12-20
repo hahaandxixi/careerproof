@@ -47,6 +47,59 @@ const report = {
   materials: [{ id: source.projectVersionId, kind: "project", title: "项目源码", versionNumber: 1 }],
 };
 
+const { default: AiExplanation } = load(path.join(src, "components/ReportAiExplanation.tsx"));
+const { RequirementSupplementTarget } = load(path.join(src, "components/RequirementSupplement.tsx"));
+const retained = {
+  ...item, verdict: "partial", aiStatus: "validated", aiSuggestion: "补交接口返回记录",
+  aiInformationGap: "还没有接口的运行记录",
+  aiTaskPlan: { deliverable: "接口记录表", steps: ["执行两种请求"], acceptanceChecks: ["保留状态码"] },
+};
+const repaired = {
+  ...report, evidenceContextVersion: "source-context-v8-actionable-evidence-gaps",
+  aiFallbackUsed: true, aiProcess: { failureStage: "salvage" }, items: [retained],
+  guardAudit: { interceptions: [{requirementId: "other", action: "blocked_fallback"}] },
+  actionPlan: [{requirementId: retained.requirementId, action: retained.aiSuggestion,
+    source: "ai_suggestion", evidenceGap: retained.aiInformationGap, citationIds: retained.aiCitationIds}],
+};
+
+test("a checked item on a partially recovered student report keeps its own explanation, action and source", () => {
+  const snapshot = JSON.stringify(repaired);
+  const props = { report: repaired, item: retained };
+  const html = renderToStaticMarkup(React.createElement(Reading, { ...props, canOpenMaterial: true, filter: "all" }));
+  assert.match(html, /模型解释占位/);
+  assert.match(html, /check.py/);
+  const supplement = renderToStaticMarkup(React.createElement(RequirementSupplementTarget, props));
+  assert.match(supplement, /接口记录表/);
+  assert.match(supplement, /保留状态码/);
+  assert.match(supplement, /补交接口返回记录/);
+  assert.equal(renderToStaticMarkup(React.createElement(AiExplanation, props)), "");
+  assert.equal(JSON.stringify(repaired), snapshot);
+});
+
+for (const [testCase, reportChange, itemChange] of [
+  ["full fallback", { analysisMode: "rules" }, {}],
+  ["missing process", { aiProcess: undefined }, {}],
+  ["provider failed", { aiProcess: {failureStage:"request"} }, {}],
+  ["legacy", { evidenceContextVersion: null }, {}],
+  ["mock provider", { aiProvider: "mock" }, {}],
+  ["guard rejected", { guardAudit: {interceptions:[{requirementId: item.requirementId, action:"blocked_fallback"}]} }, {}],
+  ["manual correction", {}, {confirmationStatus: "corrected"}],
+  ["rejected", {}, {confirmationStatus: "rejected"}],
+  ["non-adopted", {}, {aiStatus: "fallback"}],
+  ["citation missing", {}, {aiCitationIds: []}],
+  ["cross-item id", {}, {aiCitationIds: ["R2-E5"]}],
+  ["duplicate citation", {}, {aiCitationIds: ["R1-E1","R1-E1"]}],
+  ["inline reference out of range", {}, {aiSuggestion: "请补 R2-E5 记录"}],
+]) {
+  test("no partial suggestion for " + testCase, () => {
+    const entry = {...retained, ...itemChange};
+    const props = {report:{...repaired, ...reportChange, items: [entry]}, item:entry};
+    assert.equal(renderToStaticMarkup(React.createElement(AiExplanation, {...props, applicant:true})), "");
+    const supplement = renderToStaticMarkup(React.createElement(RequirementSupplementTarget, props));
+    assert.doesNotMatch(supplement, /接口记录表|保留状态码|补交接口返回记录/);
+  });
+}
+
 for (const { name, itemStatus, reportFallback } of [
   { name: "failed explanation", itemStatus: "failed", reportFallback: false },
   { name: "report fallback", itemStatus: "validated", reportFallback: true },

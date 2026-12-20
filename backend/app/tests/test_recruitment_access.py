@@ -36,7 +36,7 @@ async def test_board_access_is_job_bound_and_membership_sensitive(jobs_db, tmp_p
         viewed = (await owner.post(f"/api/v1/applications/{other_id}/view")).json()["data"]
         await _handoff(owner, other_id, viewed["workflowVersion"], True)
         assert (await student.get(path)).status_code == 404
-        assert (await other.get(path)).status_code == 404
+        assert (await other.get(path)).status_code == 403
         assert (await owner.get(path)).json()["data"] == {
             "versions": {aid: opened["workflowVersion"]}, "canTransfer": True,
         }
@@ -64,7 +64,7 @@ async def test_board_access_is_job_bound_and_membership_sensitive(jobs_db, tmp_p
                 .values(is_active=False)
             )
             await session.commit()
-        assert (await hr.get(path)).status_code == 404
+        assert (await hr.get(path)).status_code == 401
     finally:
         await close(hr, owner, student, other)
 

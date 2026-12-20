@@ -142,6 +142,7 @@ async def test_enterprise_uses_frozen_process_without_retrofilling_or_live_repor
         else:
             assert fixed["aiProcess"]["planningSkippedReason"] == "report_budget_reserved"
             assert fixed["aiProcess"]["skippedReason"] is None
+        await organization(other, "其他企业")
         assert (await other.post(f"/api/v1/applications/{application_id}/view")).status_code == 404
         async with factory() as session:
             application = await session.get(Application, application_id)

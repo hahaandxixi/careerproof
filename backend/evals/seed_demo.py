@@ -1,7 +1,10 @@
 """Explicitly prepare local demo accounts and curated fictional scenarios."""
 
 import asyncio
+import hashlib
 import json
+import os
+from pathlib import Path
 from uuid import UUID
 
 import httpx
@@ -29,6 +32,25 @@ async def seed_jobs(owner_id):
         await engine.dispose()
 
 
+def example_identity(email: str, registration: dict | None) -> str:
+    """Keep the generated example key out of the checkout and console."""
+    home = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "CareerProof" / "Examples"
+    filename = hashlib.sha256(email.lower().encode()).hexdigest() + ".key"
+    path = home / filename
+    if registration is not None:
+        secret = registration["identityKey"]
+        home.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with open(path, "x", encoding="utf-8", opener=lambda p, f: os.open(p, f, 0o600)) as output:
+            output.write(secret)
+        print(f"Save the enterprise example identity key privately: {path}")
+        return secret
+    if secret := os.getenv("DEMO_ENTERPRISE_IDENTITY_KEY", "").strip():
+        return secret
+    if not path.is_file():
+        raise RuntimeError("Supply the existing example owner's DEMO_ENTERPRISE_IDENTITY_KEY.")
+    return path.read_text(encoding="utf-8").strip()
+
+
 def seed():
     if settings.app_env != "development":
         raise RuntimeError("Demo seed is restricted to development")
@@ -39,8 +61,12 @@ def seed():
             registered = client.post(
                 "/auth/register", json={**credentials, "displayName": name, "role": role}
             )
-            if registered.status_code != 409:
-                data(registered)
+            registration = data(registered) if registered.status_code != 409 else None
+            if role == "enterprise":
+                credentials = {
+                    **credentials,
+                    "identityKey": example_identity(credentials["email"], registration),
+                }
             login = client.post("/auth/login", json=credentials)
             if login.status_code == 401:
                 raise RuntimeError(

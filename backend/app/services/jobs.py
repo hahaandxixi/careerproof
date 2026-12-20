@@ -133,7 +133,7 @@ class JobService:
             raise AppError("只有企业用户可以发布岗位", code=4033, status_code=403)
         enterprise = await self.jobs.managed_enterprise(request.enterprise_id, current_user.id)
         if enterprise is None:
-            raise AppError("请选择您担任负责人或HR的有效企业组织", code=4034, status_code=403)
+            raise AppError("请切换到有发布权限的企业 HR 身份", code=4034, status_code=403)
         self._validate_requirement_sources(request.description, request.requirements)
         await self._validate_skills(request.requirements)
         job = Job(

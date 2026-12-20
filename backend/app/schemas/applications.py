@@ -12,6 +12,7 @@ class ApplicationCreate(APIModel):
 
     report_id: UUID
     share_consent: Literal[True]
+    include_hr: bool = Field(default=False, strict=True)
     expected_review_revision: int = Field(ge=1, strict=True)
     shared_material_ids: list[UUID] = Field(
         default_factory=list,

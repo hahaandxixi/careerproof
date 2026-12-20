@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { saveWorkspace } from "@/lib/workspace";
 import { api, ApiError, errorMessage, setApiSessionUser, type CurrentUser, type UserRole } from "@/lib/api/client";
 
 type AuthStatus = "loading" | "authenticated" | "unauthenticated" | "error";
@@ -9,13 +10,13 @@ interface AuthContextValue {
   user: CurrentUser | null;
   status: AuthStatus;
   error: string;
-  login(email: string, password: string): Promise<CurrentUser>;
+  login(email: string, password: string, identityKey?: string): Promise<CurrentUser>;
   register(payload: {
     email: string;
     password: string;
     displayName: string;
     role: Exclude<UserRole, "admin">;
-  }): Promise<CurrentUser>;
+  }): Promise<{ user: CurrentUser; identityKey?: string }>;
   logout(): Promise<void>;
   reload(): Promise<void>;
 }
@@ -133,9 +134,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       user,
       status,
       error,
-      async login(email, password) {
+      async login(email, password, identityKey) {
         ++operation.current;
-        const data = await api.login({ email, password });
+        const data = await api.login({ email, password, identityKey });
+        if (data.user.role === "enterprise") saveWorkspace(data.user.id, null);
         ++operation.current;
         publishSessionChange();
         setUser(data.user);
@@ -151,7 +153,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setUser(data.user);
         setError("");
         setStatus("authenticated");
-        return data.user;
+        return data;
       },
       async logout() {
         ++operation.current;

@@ -190,7 +190,7 @@ export function RequirementActionPanel({ report, item, continuousReading = false
   const supported = tone === "supported";
   const actionable = tone === "gap";
   const status = effectiveReportStatus(item);
-  const guidance = actionable ? followUpGuidance(report, item) : null;
+  const guidance = actionable ? followUpGuidance(report, item, continuousReading) : null;
   const conclusion = guidance?.gap ?? requirementConclusion(item, !supported);
   const savedAction = guidance?.action?.source === "ai_suggestion" && !explanationVisible
     ? null : guidance?.text?.advice || (explanationVisible && guidance?.plan?.deliverable);

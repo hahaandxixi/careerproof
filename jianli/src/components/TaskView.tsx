@@ -252,7 +252,7 @@ export default function TaskView({ id }: { id: string }) {
     {task.errorMessage && <p role="alert">{task.errorMessage}</p>}
     {task.status === "failed" && <div className="match-task-actions">
       {task.explanationSourceReportId
-        ? <Link className="btn" href={`/reports/${encodeURIComponent(task.explanationSourceReportId)}#report-explanation`}>返回原报告</Link>
+        ? <Link className="btn" href={`/reports/${encodeURIComponent(task.explanationSourceReportId)}`}>返回原报告</Link>
         : <><button type="button" className="btn-secondary" disabled={busy} onClick={() => void retry()}>{busy ? "提交重试…" : "重试此任务"}</button><p>重试会复用原材料版本。</p></>}
     </div>}
     {outcome && (completed || task.reportId) && <div className="match-task-actions">{outcomeLinks}</div>}

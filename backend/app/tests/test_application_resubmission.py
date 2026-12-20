@@ -12,6 +12,7 @@ from app.models.enums import TaskStatus
 from app.models.recruitment import Application
 from app.tests.submission_helpers import application_payload
 from app.tests.test_applications_api import close, setup
+from app.tests.test_jobs_api import add_role
 
 
 @pytest.mark.parametrize("new_report", [False, True])
@@ -135,6 +136,7 @@ async def test_reconsent_does_not_bypass_closed_job_or_daily_limit(
 
         before = await read_withdrawn()
         assert before["jobAcceptingApplications"] is True
+        await add_role(hr, {"id": job["enterpriseId"]}, "hr")
         assert (await hr.patch(job_path, json={"status": "closed"})).status_code == 200
         hidden = await student.get(job_path)
         assert (hidden.status_code, hidden.json()["code"]) == (404, 4040)

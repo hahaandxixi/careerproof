@@ -103,8 +103,9 @@ async def test_uninterviewed_result_is_explicit_once_and_no_empty_export(hiring)
     assert (await c.hr.post(path, json=_decision(c.version))).status_code == 404
     version = await _transfer(c)
     body = _decision(version)
-    for actor in [c.owner, c.student, c.other]:
+    for actor in [c.owner, c.student]:
         assert (await actor.post(path, json=body)).status_code == 404
+    assert (await c.other.post(path, json=body)).status_code == 403
     for invalid in [
         {"version": version, "kind": body["kind"]},
         {**body, "confirmed": False},
@@ -143,7 +144,7 @@ async def test_uninterviewed_result_is_explicit_once_and_no_empty_export(hiring)
     assert (await c.student.get(target)).json()["data"][
         "href"
     ] == f"/applications#application-{c.aid}"
-    assert (await c.other.get(target)).status_code == 404
+    assert (await c.other.get(target)).status_code == 403
     assert all(event["type"] != FINAL_RESULT_EVENT for event in view["events"])
     attempt = {"version": entry["version"], "startsAt": _slot(24), "location": "会议室"}
     assert (await c.hr.put(f"{c.path}/rounds/1", json=attempt)).status_code == 409
@@ -205,6 +206,8 @@ async def test_complete_rounds_only_and_earlier_replies_are_independent(hiring, 
     await _transfer(c)
     path = f"{c.path}/result"
     reply = await c.owner.post(f"{c.path}/reply", json={"kind": "interview", "text": "请留意通知"})
+    assert reply.status_code == 409  # An ordinary reply cannot issue an interview invite.
+    reply = await c.owner.post(f"{c.path}/reply", json={"kind": "continue", "text": "请留意通知"})
     assert reply.status_code == 200
     entry = await _recruitment_entry(c.hr, c.aid)
     assert entry["finalResult"] is None
@@ -233,11 +236,11 @@ async def test_complete_rounds_only_and_earlier_replies_are_independent(hiring, 
     assert response.status_code == 200, response.text
     saved = response.json()["data"]
     assert saved["finalResult"]["kind"] == kind
-    assert saved["replyKind"] == "interview" and saved["replyText"] == "请留意通知"
+    assert saved["replyKind"] == "continue" and saved["replyText"] == "请留意通知"
     assert saved["rounds"][1]["status"] == "cancelled"
     view = await _student_view(c.student, c.aid)
     assert view["finalResult"] == saved["finalResult"] and not _has_scores(view["appointments"])
-    assert view["replyKind"] == "interview"
+    assert view["replyKind"] == "continue"
     again = {"version": saved["version"], "startsAt": _slot(72), "location": "会议室"}
     assert (await c.hr.put(f"{c.path}/rounds/2", json=again)).status_code == 409
     assert (
@@ -279,10 +282,10 @@ async def test_cancelled_only_and_membership_revocation(hiring):
             .values(is_active=False)
         )
         await session.commit()
-    assert (await c.hr.post(path, json=_decision(entry["version"]))).status_code == 404
+    assert (await c.hr.post(path, json=_decision(entry["version"]))).status_code == 401
     assert (
         await c.hr.post(f"{c.path}/archive", json={"version": entry["version"]})
-    ).status_code == 404
+    ).status_code == 401
 
 
 async def test_result_event_notice_and_version_rollback_together(hiring, monkeypatch):

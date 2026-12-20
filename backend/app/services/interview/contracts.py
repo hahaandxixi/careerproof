@@ -21,7 +21,8 @@ from app.models.portfolio import InterviewAnswer
 
 MAX_ANSWER_CHARS = 4000
 MAX_TURNS = 2
-PROMPT_VERSION = "interview-practice-v4"
+MAX_FEEDBACK_POINTS = 12
+PROMPT_VERSION = "interview-practice-v5"
 CONSENT_SCOPE = "当前及必要的前轮问答、相关材料片段、技术知识条目标题与原理"
 
 QUESTION_PROMPT = (
@@ -59,7 +60,9 @@ FEEDBACK_PROMPT = (
     "inconsistent 的 text 说明冲突，另给 answerQuote（本轮原文）及 basisId（材料或知识 ID）。"
     "正确但偏题的陈述不是冲突。只将尚未回答的具体问点列为 missing。"
     "例如 COUNT(*) 计入 LEFT JOIN 补出的结果行；这句话正确，即使本题实际问的是 AVG 和缺失偏差。"
-    "区分拟议改进与对既有代码的声称。正确的替代做法也算讲清，不因未引用代码而判错。每类最多 4 条。"
+    "区分拟议改进与对既有代码的声称。正确的替代做法也算讲清，不因未引用代码而判错。"
+    "优先列出最重要的问点，避免重复。"
+    f"findings 三类合计 1 至 {MAX_FEEDBACK_POINTS} 条，不必凑齐各类。"
     "previousIssues 是上轮已记录的问题。只在本轮明确纠正或补足时"
     "返回 resolvedIssues 的 issueId 和本轮原文 answerQuote；绕开或未再提及不能算解决。"
     "若本轮仍遗漏或答错的是同一个前轮问点，在 finding 中填写 previousIssueId，"
@@ -172,6 +175,8 @@ def _public_knowledge(entry: dict) -> dict:
 def _failure_reason(exc: BaseException) -> str:
     if isinstance(exc, asyncio.TimeoutError | TimeoutError):
         return "模型响应超时，可稍后重试"
+    if isinstance(exc, FeedbackLimitError):
+        return f"回答已保存。点评要点超过 {MAX_FEEDBACK_POINTS} 条，请重试点评。"
     if isinstance(exc, ValueError):
         return "模型输出未通过校验，可重试"
     return "模型服务暂不可用，可重试"
@@ -179,6 +184,10 @@ def _failure_reason(exc: BaseException) -> str:
 
 class PracticeOutputError(ValueError):
     """Validation failure whose message is defined by this module, never by the model."""
+
+
+class FeedbackLimitError(PracticeOutputError):
+    """Only the size of the feedback is reported to the student."""
 
 
 def _clean_items(value, *, limit: int = 4) -> list[str]:
@@ -277,8 +286,10 @@ def validate_feedback(
     if not isinstance(raw, dict):
         raise PracticeOutputError("点评格式无效")
     findings = raw.get("findings")
-    if not isinstance(findings, list) or not 1 <= len(findings) <= 12:
+    if not isinstance(findings, list) or not findings:
         raise PracticeOutputError("点评项目格式无效")
+    if len(findings) > MAX_FEEDBACK_POINTS:
+        raise FeedbackLimitError(f"点评要点超过 {MAX_FEEDBACK_POINTS} 条")
     categories: dict[str, list[str]] = {"covered": [], "missing": [], "inconsistent": []}
     points: set[str] = set()
     conflict_details = []
@@ -301,8 +312,6 @@ def validate_feedback(
             raise PracticeOutputError("同一问点只能有一种点评")
         points.add(key)
         category = categories[kind]
-        if len(category) == 4:
-            raise PracticeOutputError("同类点评最多四条")
         if kind == "inconsistent":
             basis = item.get("basisId")
             if not isinstance(basis, str) or basis not in allowed_citations | allowed_knowledge:

@@ -5,34 +5,6 @@
   text-autospace: normal;
 }
 
-.workspace :global(.report-explanation) {
-  width: fit-content;
-  max-width: 68ch;
-  margin: 2px 0 14px;
-  font-size: 15px;
-  line-height: 1.7;
-}
-.workspace :global(.report-explanation) summary {
-  width: fit-content;
-  padding-block: 7px;
-  cursor: pointer;
-  color: var(--ink-nav);
-  font-weight: 600;
-  text-decoration: underline;
-  text-underline-offset: 4px;
-  text-decoration-color: var(--ink-muted);
-}
-.workspace :global(.report-explanation) > div {
-  display: grid;
-  gap: 10px;
-  justify-items: start;
-  padding: 14px 18px;
-  border-left: 2px solid var(--ink-nav);
-  background: var(--paper-bg);
-}
-.workspace :global(.report-explanation) input { margin-right: 5px; }
-.workspace :global(.report-explanation) [role="alert"] { color: var(--sem-revoked-fg); }
-
 .workspace :global(.report-document-grid) {
   grid-template-columns: minmax(0, 1fr);
   gap: .875rem;
@@ -154,8 +126,7 @@
   content: "";
 }
 
-.workspace :global(.report-masthead-meta),
-.workspace :global(.report-masthead-links) {
+.workspace :global(.report-masthead-meta) {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -178,9 +149,6 @@
 }
 
 .workspace :global(.report-masthead) { margin-bottom: 1.25rem; }
-.workspace :global(.report-masthead-material) { overflow-wrap: anywhere; }
-.workspace :global(.report-masthead-links details[open]) { flex-basis: 100%; }
-.workspace :global(.report-masthead-links details[open] > div) { margin-block: .375rem; }
 
 .workspace :global(.report-reading-desk) {
   display: flex;

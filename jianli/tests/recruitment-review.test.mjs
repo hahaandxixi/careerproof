@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import * as interviewRounds from "../src/lib/interview-rounds.ts";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
@@ -98,7 +99,7 @@ function panel(step) {
     },
   };
   const Panels = load("components/RecruitmentDeskPanels.tsx", {
-    react: hooks, "@/lib/recruitment": desk, "@/lib/recruitment-review": review,
+    react: hooks, "@/lib/recruitment": desk, "@/lib/interview-rounds": interviewRounds, "@/lib/recruitment-review": review,
     "@/lib/application-display": load("lib/application-display.ts", {}),
     "./ApplicationFixedReport": {}, "./ApplicationReply": {}, "./RecruitmentDesk.module.css": {},
     "./RecruitmentDeskFinalResult": { FinalResultRecord: () => null },

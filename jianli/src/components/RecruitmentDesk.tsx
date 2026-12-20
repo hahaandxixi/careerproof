@@ -7,7 +7,7 @@ import { pageBounds } from "@/lib/list-pagination.js";
 import { createRefreshGate } from "@/lib/refresh-gate";
 import {
   finalResultLabels, mergeJobOptions, recruitmentStep, recruitmentSteps,
-  rosterPageMatches, rosterPageRevoked, roundStatus,
+  rosterPageMatches, rosterPageRevoked, roundLabel,
   type RecruitmentEntry, type RecruitmentJobOption, type RecruitmentPageInfo, type RecruitmentStep,
   type RecruitmentViewQuery,
 } from "@/lib/recruitment";
@@ -15,9 +15,12 @@ import {
   readRecruitmentPage, recruitmentAccessPage, RecruitmentRefreshError, updateRecruitment,
   watchRecruitmentAccess, type RecruitmentAction, type RecruitmentPageResult,
 } from "@/lib/recruitment-api";
+import { completedCount, interviewName } from "@/lib/interview-rounds";
+import { readWorkspace, saveWorkspace } from "@/lib/workspace";
 import { ErrorNotice } from "./AccessGate";
 import { useAuth } from "./AuthProvider";
-import RecruitmentDeskPanels from "./RecruitmentDeskPanels";
+import HrInterviewQueue from "./HrInterviewQueue";
+import RecruitmentDeskPanels, { RoundHistory } from "./RecruitmentDeskPanels";
 import RecruitmentDeskResults from "./RecruitmentDeskResults";
 import styles from "./RecruitmentDesk.module.css";
 
@@ -63,23 +66,38 @@ function failureText(reason: unknown) {
   return "未能确认操作结果，请刷新名单核对后再继续。";
 }
 
+type HrDeskWorkspace = { id: string; role: string; name?: string; code?: string } | null;
+
+function readDeskWorkspace(userId: string): HrDeskWorkspace {
+  try {
+    const value = readWorkspace(userId);
+    return value ? { id: value.id, role: value.role, name: value.name, code: value.code } : null;
+  } catch {
+    return null;
+  }
+}
+
 export default function RecruitmentDesk() {
   const { user } = useAuth();
   return user?.id ? <MemberDesk key={user.id} userId={user.id} /> : null;
 }
 
 function MemberDesk({ userId }: { userId: string }) {
-  const step = useSyncExternalStore<RecruitmentStep>(watchStep, () => recruitmentStep(window.location.hash), () => "preview");
+  const step = useSyncExternalStore<RecruitmentStep>(watchStep, () => recruitmentStep(window.location.hash || (new URLSearchParams(window.location.search).has("requestId") ? "#schedule" : "")), () => "preview");
   const [entries, setEntries] = useState<RecruitmentEntry[] | null>(null);
   const [pagination, setPagination] = useState<RecruitmentPageInfo | null>(null);
   const [jobOptions, setJobOptions] = useState<RecruitmentJobOption[]>([]);
-  const [view, setViewState] = useState<RecruitmentViewQuery>({ page: 1, q: "", jobId: "" });
+  const [view, setViewState] = useState<RecruitmentViewQuery>(() => {
+    const applicationId = typeof window === "undefined" ? null
+      : new URLSearchParams(window.location.search).get("applicationId");
+    return { page: 1, q: "", jobId: "", ...(applicationId ? { applicationId } : {}) };
+  });
   const [queryInput, setQueryInput] = useState("");
   const [checking, setChecking] = useState(true);
-  const [canManageTeam, setCanManageTeam] = useState(false);
+  const [workspace, setWorkspace] = useState<HrDeskWorkspace>(() => readDeskWorkspace(userId));
   const [loadError, setLoadError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [picked, setPicked] = useState("");
+  const [picked, setPicked] = useState(view.applicationId ?? "");
   const [application, setApplication] = useState<ApplicationView | null>(null);
   const [notice, setNotice] = useState<{ id: string; error: boolean; text: string } | null>(null);
   const operation = useRef(0);
@@ -117,7 +135,6 @@ function MemberDesk({ userId }: { userId: string }) {
     setNotice(null);
     setLoadError(error ?? "");
     setChecking(!error);
-    setCanManageTeam(false);
   }, []);
 
   const refresh = useCallback(async (requested?: RecruitmentViewQuery) => {
@@ -278,7 +295,7 @@ function MemberDesk({ userId }: { userId: string }) {
     const epoch = viewEpoch.current;
     const rows = entries;
     const snapshot = pagination;
-    const query: RecruitmentViewQuery = { page: snapshot.page, q: view.q, jobId: view.jobId };
+    const query: RecruitmentViewQuery = { ...view, page: snapshot.page };
     return watchRecruitmentAccess(
       signal => recruitmentAccessPage(userId, query, signal),
       access => {
@@ -309,11 +326,37 @@ function MemberDesk({ userId }: { userId: string }) {
         immediate: false,
       },
     );
-  }, [checking, entries, pagination, view.q, view.jobId, userId, conceal, refresh]);
+  }, [checking, entries, pagination, view, userId, conceal, refresh]);
 
   useEffect(() => {
     document.getElementById(step)?.scrollIntoView({ block: "start" });
   }, [step]);
+
+  useEffect(() => {
+    let active = true;
+    const syncWorkspace = () => {
+      if (!active) return;
+      const next = readDeskWorkspace(userId);
+      setWorkspace(previous => previous && next &&
+        previous.id === next.id && previous.role === next.role &&
+        previous.name === next.name && previous.code === next.code ? previous : next);
+    };
+    const syncWhenVisible = () => {
+      if (document.visibilityState === "visible") syncWorkspace();
+    };
+    syncWhenVisible();
+    window.addEventListener("focus", syncWhenVisible);
+    window.addEventListener("pageshow", syncWhenVisible);
+    window.addEventListener("storage", syncWorkspace);
+    document.addEventListener("visibilitychange", syncWhenVisible);
+    return () => {
+      active = false;
+      window.removeEventListener("focus", syncWhenVisible);
+      window.removeEventListener("pageshow", syncWhenVisible);
+      window.removeEventListener("storage", syncWorkspace);
+      document.removeEventListener("visibilitychange", syncWhenVisible);
+    };
+  }, [userId]);
 
   useEffect(() => {
     let active = true;
@@ -322,10 +365,13 @@ function MemberDesk({ userId }: { userId: string }) {
       if (!pending) return;
       void pending.then(list => {
         if (!active) return;
-        setCanManageTeam(Array.isArray(list) && list.some(member =>
-          member !== null && typeof member === "object" && (member as { role?: unknown }).role === "owner"));
+        const saved = readDeskWorkspace(userId);
+        const current = list.find(row => row.id === saved?.id && row.role === saved.role)
+          ?? (list.length === 1 ? list[0] : null);
+        saveWorkspace(userId, current);
+        setWorkspace(current);
       }, () => {
-        if (active) setCanManageTeam(false);
+        if (active) setWorkspace(null);
       });
     };
     const readWhenVisible = () => {
@@ -421,22 +467,26 @@ function MemberDesk({ userId }: { userId: string }) {
 
   const activeFilters = Boolean(view.q || view.jobId);
   const visible = entries ?? [];
-  const selected = picked ? visible.find(item => item.applicationId === picked) : visible[0];
+  const selected = visible.find(item => item.applicationId === picked);
   const bounds = pagination ? pageBounds(pagination) : null;
+  const hrQueueActive = workspace?.role === "hr" && Boolean(workspace.id) && step === "schedule"
+    && entries !== null && !checking && (!view.applicationId || Boolean(selected));
+  const showDirectory = step === "preview" && !selected;
+  const showRoster = step !== "schedule" || visible.some(item => !item.teamReview);
 
-  async function act(action: RecruitmentAction) {
-    if (!selected || busy || checking || writeLock.current) return;
+  async function act(action: RecruitmentAction, target = selected) {
+    if (!target || busy || checking || writeLock.current) return;
     if (document.visibilityState === "hidden") return;
     if (typeof navigator !== "undefined" && navigator.onLine === false) return;
     const ticket = ++operation.current;
-    const id = selected.applicationId;
+    const id = target.applicationId;
     const query = viewRef.current;
     writeLock.current = true;
     pendingMismatch.current = false;
     setBusy(true);
     setNotice(null);
     try {
-      const result = await updateRecruitment(userId, selected, action, query);
+      const result = await updateRecruitment(userId, target, action, query);
       if (ticket !== operation.current) return;
       if (result.file) {
         const url = URL.createObjectURL(result.file);
@@ -492,25 +542,27 @@ function MemberDesk({ userId }: { userId: string }) {
       <header className={styles.top}>
         <h1 id={step}>{recruitmentSteps[step]}</h1>
         <div className={styles.topActions}>
+          {view.applicationId && <a className="action-link" href="/recruitment">返回全部投递</a>}
           <Link className="btn-secondary btn-compact" href="/jobs/mine">岗位管理</Link>
-          {canManageTeam && <a className="btn-secondary btn-compact" href="/hr-team">HR 成员与邀请</a>}
-          <button className="btn-secondary btn-compact" type="button" disabled={checking || busy}
+          {step === "preview" && !selected && <a className="btn btn-compact" href="#schedule">处理约面</a>}
+          {showRoster && <button className="btn-secondary btn-compact" type="button" disabled={checking || busy}
             onClick={refreshWithPendingFilters}>
             刷新名单
-          </button>
+          </button>}
         </div>
       </header>
+      {hrQueueActive && workspace && <HrInterviewQueue userId={userId} workspace={workspace} applicationId={view.applicationId} />}
       {checking && <p role="status" className={styles.empty}>正在核对权限和招聘名单…</p>}
       {loadError && <ErrorNotice message={loadError} retry={() => refreshWithPendingFilters()} />}
-      {entries && !checking && !entries.length && !activeFilters && !(pagination?.total) && (
+      {entries && !checking && !entries.length && !activeFilters && !(pagination?.total) && !hrQueueActive && (
         <div className={styles.empty}>
-          <h2>暂无可处理的投递</h2>
-          <p>部门转交候选人后，仍在授权期内的投递会出现在这里。</p>
+          <h2>{view.applicationId ? "这份投递已不可查看" : "暂无可处理的投递"}</h2>
+          {!view.applicationId && <p>求职者授权投递后，名单会显示在这里。</p>}
         </div>
       )}
-      {entries && !checking && (entries.length > 0 || activeFilters || (pagination?.total ?? 0) > 0) && (
+      {entries && showRoster && !checking && (entries.length > 0 || activeFilters || (pagination?.total ?? 0) > 0) && (
         <div>
-          <div className={styles.filters}>
+          {!view.applicationId && <div className={styles.filters}>
             <label>
               <span className="sr-only">筛选岗位</span>
               <select className="field" value={view.jobId} disabled={busy}
@@ -537,8 +589,8 @@ function MemberDesk({ userId }: { userId: string }) {
             {(view.jobId || view.q || queryInput) && (
               <button type="button" className="btn-ghost" disabled={busy} onClick={clearFilters}>清除筛选</button>
             )}
-          </div>
-          {pagination && bounds && (pagination.total > 0 || activeFilters) && (
+          </div>}
+          {pagination && bounds && (bounds.previous || bounds.next) && (
             <nav className={styles.pagination} aria-label="招聘名单分页">
               <span className={styles.muted} aria-live="polite">{pageSummary(pagination)}</span>
               <div className={styles.pagerButtons}>
@@ -555,29 +607,46 @@ function MemberDesk({ userId }: { userId: string }) {
             <p className={styles.empty} role="status">
               {(pagination?.total ?? 0) > 0 ? "当前页已超出范围，请返回上一页。" : "没有符合条件的投递。"}
             </p>
+          ) : step === "results" && selected && view.applicationId ? (
+            <section className={styles.detail}>
+              <header className={styles.person}>
+                <h2>{selected.name}</h2>
+                <p>{selected.jobTitle}</p>
+              </header>
+              <RoundHistory entry={selected} showScores />
+              <a className="action-link" href="#preview">返回这份投递</a>
+            </section>
           ) : step === "results" ? (
             <RecruitmentDeskResults key={JSON.stringify([view.page, view.q, view.jobId])} entries={visible} checking={checking} />
           ) : (
-            <div className={styles.workspace}>
-              <ul aria-label="候选人名单" className={styles.roster}>
+            <div className={showDirectory || view.applicationId ? styles.directory : styles.workspace}>
+              {showDirectory && <p className={styles.muted}>点击姓名查看本次授权的材料，系统会记录查看。{picked && "原投递不在当前页，请重新选择。"}</p>}
+              {!view.applicationId && <ul aria-label="候选人名单" className={styles.roster}>
                 {visible.map(item => {
                   const round = item.rounds.at(-1);
                   return (
                     <li key={item.applicationId}>
                       <button type="button" disabled={busy} aria-pressed={selected?.applicationId === item.applicationId}
-                        onClick={() => select(item.applicationId)}>
+                        onClick={() => {
+                          select(item.applicationId);
+                          if (step === "preview") void act({ kind: "view" }, item);
+                        }}>
                         <strong>{item.name}</strong>
                         <span>{item.jobTitle}</span>
-                        <small>{item.archived ? "已归档" : item.finalResult ? finalResultLabels[item.finalResult.kind]
-                          : round ? `第 ${round.roundNumber} 轮 · ${roundStatus[round.status]}` : "尚未预约"}</small>
+                        <small>
+                          {round && `已面试 ${completedCount(item.rounds)} 次 · `}
+                          {item.archived ? "已归档" : item.finalResult ? finalResultLabels[item.finalResult.kind]
+                            : round ? `${interviewName(round.roundNumber)}${roundLabel(round)}` : "尚未预约"}
+                        </small>
                       </button>
                     </li>
                   );
                 })}
-              </ul>
+              </ul>}
               {selected ? (
                 <div className={styles.detail}>
                   <header className={styles.person}>
+                    {step === "preview" && !view.applicationId && <button type="button" className="action-link" disabled={busy} onClick={() => select()}>返回名单</button>}
                     <h2>{selected.name}</h2>
                     <p>{selected.jobTitle}</p>
                     {selected.finalResult && <span className="status-chip">{finalResultLabels[selected.finalResult.kind]}</span>}
@@ -591,7 +660,7 @@ function MemberDesk({ userId }: { userId: string }) {
                     application={application?.id === selected.applicationId ? application : null}
                     step={step} busy={busy || checking} act={act} />
                 </div>
-              ) : <p role="status" className={styles.empty}>原投递已不在名单内，请重新选择。</p>}
+              ) : !showDirectory && <p role="status" className={styles.empty}>{picked ? "原投递已不在名单内，请重新选择。" : "请选择一位候选人。"}</p>}
             </div>
           )}
         </div>

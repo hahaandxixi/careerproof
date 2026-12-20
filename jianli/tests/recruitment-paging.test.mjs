@@ -2,6 +2,7 @@
 // 撤销或版本变化立即隐藏、可见性与陈旧响应保护。
 import test from "node:test";
 import assert from "node:assert/strict";
+import * as interviewRounds from "../src/lib/interview-rounds.ts";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { setImmediate as nextTurn } from "node:timers/promises";
@@ -85,6 +86,19 @@ test("paged API sends page, page_size and global q/job_id to both scopes", async
   assert.equal(accessUrl.searchParams.get("page_size"), "25");
   assert.equal(accessUrl.searchParams.get("q"), "张");
   assert.equal(accessUrl.searchParams.get("job_id"), "j1");
+  assert.equal(accessUrl.searchParams.get("application_id"), null);
+
+  const selected = { page: 2, applicationId: "a1" };
+  await api.readRecruitmentPage("hr", selected);
+  await api.recruitmentAccessPage("hr", { ...selected, page: 3 }, signal);
+  await api.boardAccess("reviewer", "j1", signal, "a1");
+  for (const [url] of requests.slice(2)) {
+    assert.equal(new URL(url, "http://127.0.0.1").searchParams.get("application_id"), "a1");
+  }
+  assert.equal(requests[4][0], "/jobs/j1/applications/access?application_id=a1");
+  assert.equal(requests[4][1].signal, signal);
+  await api.boardAccess("reviewer", "j1", signal);
+  assert.equal(requests[5][0], "/jobs/j1/applications/access");
 
   responder = () => ({ items: [], total: 0, page: 1, page_size: 25 });
   role = "owner";
@@ -154,6 +168,14 @@ test("post-mutation view/reply refresh is bounded to the requested page and filt
   })();
   assert.ok(missing instanceof api.RecruitmentRefreshError);
   assert.match(missing.message, /刷新名单/);
+
+  const beforeWithdrawn = requests.length;
+  client.api.openApplication = async () => ({ ...application, status: "withdrawn", workflowVersion: 7 });
+  const withdrawn = await api.updateRecruitment("hr", fresh, { kind: "view" }, query).catch(reason => reason);
+  assert.ok(withdrawn instanceof client.ApiError);
+  assert.equal(withdrawn.status, 403);
+  assert.match(withdrawn.message, /授权已变更/);
+  assert.equal(requests.length, beforeWithdrawn, "a withdrawn application never refreshes the roster");
 });
 
 test("page identity and revocation helpers do not invent or hide changes", () => {
@@ -232,9 +254,12 @@ function createHarness(apiHandlers = {}) {
     "@/lib/list-pagination.js": listPagination,
     "@/lib/refresh-gate": refreshGate,
     "@/lib/recruitment": desk,
+    "@/lib/interview-rounds": interviewRounds,
     "@/lib/recruitment-api": apiMock,
+    "@/lib/workspace": { readWorkspace: () => null, saveWorkspace() {} },
     "./AccessGate": { ErrorNotice },
     "./AuthProvider": { useAuth: () => ({ user: { id: "hr-1" } }) },
+    "./HrInterviewQueue": { __esModule: true, default: () => null },
     "./RecruitmentDeskPanels": { __esModule: true, default: Panels },
     "./RecruitmentDeskResults": { __esModule: true, default: () => null },
     "./RecruitmentDesk.module.css": { __esModule: true, default: new Proxy({}, { get: (_, key) => String(key) }) },
@@ -322,7 +347,7 @@ function environment() {
   const timers = new Map();
   let nextId = 1;
   const windowMock = {
-    location: { hash: "" },
+    location: { hash: "", search: "" },
     addEventListener: (type, fn) => add(listeners.window, type, fn),
     removeEventListener: (type, fn) => remove(listeners.window, type, fn),
     setTimeout: (fn, ms) => { const id = nextId++; timers.set(id, { fn, ms }); return id; },
@@ -379,6 +404,10 @@ const text = node => typeof node === "string" || typeof node === "number"
     ? node.map(text).join("")
     : React.Children.toArray(node?.props?.children).map(text).join("");
 const button = (tree, label) => flat(tree).find(node => node.type === "button" && text(node) === label);
+const rosterButton = (tree, label) => flat(tree).find(node =>
+  node.type === "button" && typeof node.props?.["aria-pressed"] === "boolean" && text(node).includes(label));
+const pressedButtons = tree =>
+  flat(tree).filter(node => node.type === "button" && node.props?.["aria-pressed"] === true);
 const input = tree => flat(tree).find(node => node.type === "input" && node.props?.type === "search");
 const select = tree => flat(tree).find(node => node.type === "select");
 const panelsNode = (tree, Panels) => flat(tree).find(node => node.type === Panels);
@@ -440,7 +469,10 @@ test("desk pages at 25, binds next-page polling and keeps pager and keyboard but
   assert.equal(button(tree, "下一页").props.disabled, false);
   const nav = flat(tree).find(node => node.type === "nav" && node.props?.["aria-label"] === "招聘名单分页");
   assert.ok(nav);
-  assert.ok(flat(tree).some(node => node.type === "button" && node.props?.["aria-pressed"] === true));
+  assert.equal(pressedButtons(tree).length, 0, "no roster button is pressed by default");
+  assert.equal(rosterButton(tree, "候选人1").props["aria-pressed"], false);
+  assert.equal(h.calls.update.length, 0, "loading the roster never opens a candidate");
+  assert.equal(panelsNode(tree, h.Panels), undefined);
   const links = flat(tree).filter(node => node.type === "a" && node.props?.href?.startsWith("#"));
   assert.ok(links.length > 0, "keyboard hash navigation remains available");
   assert.equal(h.watchers.length, 1);
@@ -623,6 +655,9 @@ test("post-mutation refresh stays on the current page and filters; refresh error
   t.after(() => { h.unmount(); env.restore(); });
 
   let tree = await h.settle();
+  assert.equal(h.calls.update.length, 0, "loading the roster never opens a candidate");
+  assert.equal(panelsNode(tree, h.Panels), undefined);
+  assert.equal(pressedButtons(tree).length, 0, "no candidate is pressed before a click");
   input(tree).props.onChange({ target: { value: "张" } });
   tree = await h.settle();
   input(tree).props.onKeyDown({ key: "Enter", preventDefault() {} });
@@ -631,22 +666,94 @@ test("post-mutation refresh stays on the current page and filters; refresh error
   tree = await h.settle();
   assert.deepEqual(h.calls.read.at(-1).query, { page: 2, q: "张", jobId: "" });
   assert.deepEqual(h.calls.access.at(-1).query, { page: 2, q: "张", jobId: "" });
+  assert.equal(h.calls.update.length, 0);
 
   const beforeReads = h.calls.read.length;
-  const panels = panelsNode(tree, h.Panels);
-  assert.ok(panels);
-  panels.type(panels.props).props.onClick();
+  const candidate = rosterButton(tree, "候选人26");
+  assert.equal(candidate.props["aria-pressed"], false);
+  candidate.props.onClick();
   tree = await h.settle();
   assert.equal(h.calls.update.length, 1);
+  assert.equal(h.calls.update[0].userId, "hr-1");
+  assert.equal(h.calls.update[0].selected.applicationId, "a26");
+  assert.deepEqual(h.calls.update[0].action, { kind: "view" });
   assert.deepEqual(h.calls.update[0].query, { page: 2, q: "张", jobId: "" });
   assert.equal(h.calls.read.length, beforeReads, "view refresh applies the page result without an unpaged roster pull");
   assert.match(text(tree), /候选人已更新/);
-  assert.equal(panelsNode(tree, h.Panels).props.application?.id, fresh.applicationId);
+  const panels = panelsNode(tree, h.Panels);
+  assert.ok(panels);
+  assert.equal(panels.props.entry.applicationId, fresh.applicationId);
+  assert.equal(panels.props.application?.id, fresh.applicationId);
+  assert.equal(rosterButton(tree, "候选人已更新").props["aria-pressed"], true);
 
   updateError = new RecruitmentRefreshError("名单已变化，请重新读取。");
   const refreshed = panelsNode(tree, h.Panels);
   refreshed.type(refreshed.props).props.onClick();
   tree = await h.settle();
+  assert.equal(h.calls.update.length, 2);
   assert.doesNotMatch(text(tree), /候选人已更新|候选人26/);
   assert.match(errorMessage(tree), /名单已变化，请重新读取。/);
+});
+
+test("non-preview draft steps select a candidate first and only act from the panel", async t => {
+  const env = environment();
+  env.windowMock.location.hash = "#schedule";
+  const rows = [makeEntry(1), makeEntry(2)];
+  const h = createHarness({
+    read: async (_userId, query) => pageResult(rows, { total: 2, page: query.page }),
+    access: async () => ({ versions: { a1: 1, a2: 1 }, total: 2, page: 1, pageSize: 25 }),
+    update: async (_userId, selected) => ({
+      entry: { ...selected, version: selected.version + 1 },
+      page: pageResult(rows.map(row => row.applicationId === selected.applicationId
+        ? { ...row, version: row.version + 1 } : row), { total: 2, page: 1 }),
+    }),
+  });
+  t.after(() => { h.unmount(); env.restore(); });
+
+  let tree = await h.settle();
+  assert.equal(h.calls.read.length, 1);
+  assert.equal(h.calls.update.length, 0);
+  assert.equal(rosterButton(tree, "候选人1").props["aria-pressed"], false);
+  assert.equal(panelsNode(tree, h.Panels), undefined);
+
+  rosterButton(tree, "候选人1").props.onClick();
+  tree = await h.settle();
+  assert.equal(h.calls.update.length, 0, "non-preview steps select without auto-opening material");
+  assert.equal(rosterButton(tree, "候选人1").props["aria-pressed"], true);
+  assert.equal(rosterButton(tree, "候选人2").props["aria-pressed"], false);
+  const panels = panelsNode(tree, h.Panels);
+  assert.ok(panels);
+  assert.equal(panels.props.step, "schedule");
+  assert.equal(panels.props.entry.applicationId, "a1");
+  assert.equal(panels.props.application, null);
+
+  panels.type(panels.props).props.onClick();
+  tree = await h.settle();
+  assert.equal(h.calls.update.length, 1);
+  assert.equal(h.calls.update[0].userId, "hr-1");
+  assert.equal(h.calls.update[0].selected.applicationId, "a1");
+  assert.deepEqual(h.calls.update[0].action, { kind: "view" });
+  assert.deepEqual(h.calls.update[0].query, { page: 1, q: "", jobId: "" });
+});
+
+test("desk applicationId deep link preselects the candidate without auto-opening material", async t => {
+  const env = environment();
+  env.windowMock.location.search = "?applicationId=a2";
+  const rows = [makeEntry(2)];
+  const h = createHarness({
+    read: async (_userId, query) => pageResult(rows, { total: 1, page: query.page }),
+    access: async () => ({ versions: { a2: 1 }, total: 1, page: 1, pageSize: 25 }),
+  });
+  t.after(() => { h.unmount(); env.restore(); });
+
+  const tree = await h.settle();
+  assert.equal(h.calls.update.length, 0, "deep link selection does not record a view by itself");
+  assert.equal(h.calls.read[0].query.applicationId, "a2");
+  assert.equal(rosterButton(tree, "候选人1"), undefined);
+  assert.equal(rosterButton(tree, "候选人2"), undefined);
+  assert.ok(flat(tree).some(node => node.type === "a" && node.props.href === "/recruitment" && text(node) === "返回全部投递"));
+  const panels = panelsNode(tree, h.Panels);
+  assert.ok(panels);
+  assert.equal(panels.props.entry.applicationId, "a2");
+  assert.equal(panels.props.application, null);
 });

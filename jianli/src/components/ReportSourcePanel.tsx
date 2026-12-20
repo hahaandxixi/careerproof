@@ -22,7 +22,7 @@ function revealFocusedLine(code: HTMLPreElement) {
 }
 
 export default function ReportSourcePanel({ report, item, canOpenMaterial = false, filter, origin }: { report: MatchReport; item: ReportItem; canOpenMaterial?: boolean; filter?: WorkspaceFilter; origin?: string }) {
-  const explanation = adoptedReportExplanation(report, item);
+  const explanation = adoptedReportExplanation(report, item, canOpenMaterial);
   const adopted = !!explanation && invalidNarrativeCitations(item).length === 0;
   const first = adopted ? item.evidenceList.findIndex(source => !!source.citationId && item.aiCitationIds.includes(source.citationId)) : 0;
   const [sourceIndex, setSourceIndex] = useState(Math.max(0, first));

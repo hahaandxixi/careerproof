@@ -1,9 +1,10 @@
 import { useRef, useState } from "react";
+import { completedCount, interviewName } from "@/lib/interview-rounds";
 import type { ApplicationView } from "@/lib/api/client";
 import { APPLICATION_REPLY_TEXT, applicationReplyText } from "@/lib/application-display";
 import {
   archiveStep, canExportScores, editableRound, localDateTime, readAppointment, readScores, readyToArchive,
-  roundStatus, scoreLabels, submittedScores,
+  roundLabel, scoreLabels, submittedScores,
   type InterviewRound, type RecruitmentEntry, type RecruitmentStep,
 } from "@/lib/recruitment";
 import type { RecruitmentAction } from "@/lib/recruitment-api";
@@ -43,24 +44,27 @@ function RatingList({ scores }: { scores: number[] }) {
   );
 }
 
-function RoundHistory({ entry, showScores = false }: { entry: RecruitmentEntry; showScores?: boolean }) {
-  if (!entry.rounds.length) return <p className={styles.muted}>{entry.finalResult ? "本次没有面试记录。" : "尚未预约面试"}</p>;
+export function RoundHistory({ entry, showScores = false }: { entry: RecruitmentEntry; showScores?: boolean }) {
+  if (!entry.rounds.length) return <p className={styles.muted}>{entry.finalResult ? "已面试 0 次" : "已面试 0 次 · 尚未预约面试"}</p>;
   return (
-    <ol className={styles.history} aria-label="历轮面试">
-      {entry.rounds.map(round => {
-        const scores = showScores && submittedScores(round);
-        return (
-          <li key={round.roundNumber}>
-            <div className={styles.line}>
-              <strong>第 {round.roundNumber} 轮</strong>
-              <AppointmentInfo round={round} />
-              <span className="status-chip">{roundStatus[round.status]}</span>
-            </div>
-            {scores && <RatingList scores={scores} />}
-          </li>
-        );
-      })}
-    </ol>
+    <>
+      <h3>已面试 {completedCount(entry.rounds)} 次</h3>
+      <ol className={styles.history} aria-label="历轮面试">
+        {entry.rounds.map(round => {
+          const scores = showScores && submittedScores(round);
+          return (
+            <li key={round.roundNumber}>
+              <div className={styles.line}>
+                <strong>{interviewName(round.roundNumber)}</strong>
+                <AppointmentInfo round={round} />
+                <span className="status-chip">{roundLabel(round)}</span>
+              </div>
+              {scores && <RatingList scores={scores} />}
+            </li>
+          );
+        })}
+      </ol>
+    </>
   );
 }
 
@@ -82,18 +86,21 @@ export function RoundPicker({ rounds, value, onChange, disabled }: {
   );
 }
 
+function scheduleHref(entry: RecruitmentEntry) {
+  return entry.teamReview ? `/recruitment?applicationId=${encodeURIComponent(entry.applicationId)}#schedule` : "#schedule";
+}
+
 function Preview({ entry, application, busy, act }: PanelProps) {
   const report = application && frozenReport(application);
   return (
     <>
-      <h3>面试进度</h3>
       <RoundHistory entry={entry} />
       <div className={styles.actions}>
         {!report && <button type="button" className="btn" disabled={busy} onClick={() => void act({ kind: "view" })}>
           查看授权报告
         </button>}
-        {!entry.archived && !entry.finalResult && <a className="btn-secondary" href="#schedule">面试预约</a>}
-        {!!entry.rounds.length && <a className="action-link" href="#results">面试结果</a>}
+        {!entry.archived && !entry.finalResult && <a className="btn-secondary" href={scheduleHref(entry)}>{entry.teamReview ? "查看约面请求" : "面试预约"}</a>}
+        {entry.rounds.some(round => round.status === "submitted") && <a className="action-link" href={`/recruitment?applicationId=${encodeURIComponent(entry.applicationId)}#results`}>面试结果</a>}
       </div>
       {application && report ? (
         <>
@@ -248,7 +255,7 @@ function Score({ entry, busy, act }: PanelProps) {
       <RoundPicker rounds={entry.rounds.map(item => item.roundNumber)} value={round.roundNumber} onChange={setNumber} disabled={busy} />
       <div className={styles.line}>
         <AppointmentInfo round={round} />
-        <span className="status-chip">{roundStatus[round.status]}</span>
+        <span className="status-chip">{roundLabel(round)}</span>
       </div>
       {(round.status === "pending" || round.status === "draft") && !entry.archived && !entry.finalResult
         ? <ScoreEditor key={round.roundNumber} entry={entry} round={round} busy={busy} act={act} />
@@ -256,7 +263,7 @@ function Score({ entry, busy, act }: PanelProps) {
       {round.status === "submitted" && (
         <div className={styles.actions}>
           <a className="btn" href="#results">查看面试结果</a>
-          {!entry.archived && !entry.finalResult && <a className="btn-secondary" href="#schedule">面试预约</a>}
+          {!entry.archived && !entry.finalResult && <a className="btn-secondary" href={scheduleHref(entry)}>{entry.teamReview ? "查看约面请求" : "面试预约"}</a>}
         </div>
       )}
     </>
@@ -380,8 +387,11 @@ function Archive({ entry, busy, act }: PanelProps) {
 export default function RecruitmentDeskPanels(props: PanelProps) {
   switch (props.step) {
     case "preview": return <Preview {...props} />;
-    case "schedule": return <Schedule {...props} />;
-    case "score": return <Score {...props} />;
+    case "schedule": return props.entry.teamReview
+      ? <p>用人部门发起约面后，请在上方处理请求。</p> : <Schedule {...props} />;
+    case "score": return props.entry.teamReview
+      ? <><p className={styles.muted}>面试由用人部门评分。提交后可在这里查看。</p><RoundHistory entry={props.entry} showScores /></>
+      : <Score {...props} />;
     case "feedback": return (
       <>
         <h3>内部汇报</h3>

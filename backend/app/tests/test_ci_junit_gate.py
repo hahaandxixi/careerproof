@@ -46,6 +46,9 @@ STRICT_MODULES = (
     "test_retrieval_filtered_recall",
     "test_roster_page",
     "test_submission_revision_postgres",
+    "test_scheduling_postgres",
+    "test_department_race_postgres",
+    "test_workspace_migration",
 )
 HARD_STOP_MODULE = "test_attempt_hard_stop"
 HARD_STOP_PHASES = (
@@ -213,6 +216,9 @@ def test_missing_module_exits_nonzero(tmp_path):
     "test_retrieval_filtered_recall",
     "test_roster_page",
     "test_submission_revision_postgres",
+    "test_scheduling_postgres",
+    "test_department_race_postgres",
+    "test_workspace_migration",
 ])
 def test_extended_strict_module_is_required(tmp_path, module):
     cases = [case for case in green_cases() if case[0] != module]
@@ -226,7 +232,7 @@ def test_workflow_paths_and_module_count_match_gate_contract():
         encoding="utf-8"
     )
     listed = set(re.findall(r"app/tests/(test_[a-z0-9_]+)\.py", workflow))
-    assert len(STRICT_MODULES) == len(set(STRICT_MODULES)) == 26
+    assert len(STRICT_MODULES) == len(set(STRICT_MODULES)) == 29
     assert listed == set(STRICT_MODULES)
     assert f"strict {len(STRICT_MODULES)} modules" in workflow
 

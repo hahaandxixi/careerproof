@@ -34,6 +34,7 @@ from app.services.application_materials import (
 from app.services.application_reply import read_reply_references, validate_reply_references
 from app.services.application_report import fixed_requirements, project_application_report
 from app.services.application_scope import (
+    TEAM_CONSENT,
     access_role,
     appointment_map,
     granted_to_hr,
@@ -43,6 +44,7 @@ from app.services.application_scope import (
     visible_applications,
 )
 from app.services.jobs import JobService
+from app.services.meeting_ops import revoke_requests
 from app.services.notifications import notify_application_event
 from app.services.recruitment_result import (
     FINAL_RESULT_EVENT,
@@ -146,6 +148,10 @@ class ApplicationService:
         )
         if existing:
             if existing.report_id == report.id:
+                if request.include_hr != (existing.consent_version == TEAM_CONSENT):
+                    raise AppError(
+                        "投递的查看范围已不同，请先撤回原授权", status_code=409, code=4098
+                    )
                 ensure_same_selection(existing.report_snapshot, selected)
                 # Idempotent retry returns the already-consented snapshot, even
                 # after a later review; it never refreshes or replaces consent.
@@ -179,7 +185,10 @@ class ApplicationService:
             report_snapshot=snapshot,
             status="submitted",
             consent_at=datetime.now(UTC),
-            consent_version=PARTIAL_CONSENT if snapshot.get("partialShare") else CONSENT_VERSION,
+            consent_version=(
+                TEAM_CONSENT if request.include_hr
+                else PARTIAL_CONSENT if snapshot.get("partialShare") else CONSENT_VERSION
+            ),
         )
         self.session.add(item)
         try:
@@ -230,12 +239,13 @@ class ApplicationService:
             events,
             include_report=include_report,
             appointments=appointments.get(item.id, []),
-            department=role == MembershipRole.OWNER,
+            department=role == MembershipRole.REVIEWER,
+            hr=role == MembershipRole.HR,
         )
 
     def _render(
         self, item, job, current_requirements, student, user, events, *,
-        include_report: bool = False, appointments=None, department=False,
+        include_report: bool = False, appointments=None, department=False, hr=False,
     ) -> dict:
         """Pure projection shared by the single and the paged view.
 
@@ -266,7 +276,7 @@ class ApplicationService:
             "workflowVersion": item.version,
             "canTransfer": bool(department and item.status != "withdrawn"),
             "transferredToHr": bool(
-                item.status != "withdrawn" and item.hr_enterprise_id
+                (department or hr) and item.status != "withdrawn" and item.hr_enterprise_id
                 and item.hr_enterprise_id == job.enterprise_id
             ),
             "appointments": appointments or [],
@@ -286,6 +296,8 @@ class ApplicationService:
             "events": [
                 {"type": e.event_type, "at": iso_utc(e.created_at), "detail": e.detail}
                 for e in events if e.event_type != FINAL_RESULT_EVENT
+                and not e.event_type.startswith("team_")
+                and (department or e.event_type.split(":")[0] not in {"handoff", "revoked"})
             ],
         }
         result.update(project_application_report(item.report_snapshot))
@@ -403,19 +415,21 @@ class ApplicationService:
             job_id, user, q, status, requirement_id, verdict
         )
         return await self._list_summaries(
-            conditions, page, page_size, job=job, department=role == MembershipRole.OWNER,
+            conditions, page, page_size, job=job, department=role == MembershipRole.REVIEWER,
         )
 
-    async def candidate_access(self, job_id, user):
-        """Recheck a board, including its off-page comparisons, without returning reports."""
+    async def candidate_access(self, job_id, user, application_id=None):
+        """A single open report only needs its own access version."""
         _, conditions, role = await self._candidate_scope(job_id, user, None, None, None, None)
-        rows = await self.session.execute(
-            select(Application.id, Application.version)
-            .where(*conditions, visible_applications(user.id))
+        query = select(Application.id, Application.version).where(
+            *conditions, visible_applications(user.id)
         )
+        if application_id is not None:
+            query = query.where(Application.id == application_id)
+        rows = await self.session.execute(query)
         return {
             "versions": {str(aid): version for aid, version in rows},
-            "canTransfer": role == MembershipRole.OWNER,
+            "canTransfer": role == MembershipRole.REVIEWER,
         }
 
     async def candidate_evidence_counts(self, job_id, user, *, q, status, requirement_id, verdict):
@@ -449,7 +463,9 @@ class ApplicationService:
     ):
         job = await self.session.get(Job, job_id)
         role = await member_role(self.session, job, user)
-        if not job or is_fixture_job(job) or role not in (MembershipRole.OWNER, MembershipRole.HR):
+        if not job or is_fixture_job(job) or role not in (
+            MembershipRole.REVIEWER, MembershipRole.HR
+        ):
             raise AppError("岗位不存在或无管理权限", status_code=404, code=4040)
         conditions = [
             Application.job_id == job.id,
@@ -457,7 +473,9 @@ class ApplicationService:
             Application.status != "withdrawn",
         ]
         if role == MembershipRole.HR:
-            conditions.append(granted_to_hr(job.enterprise_id))
+            conditions.append(granted_to_hr(job.enterprise_id, user.id))
+        else:
+            conditions.append(Application.assigned_reviewer_id == user.id)
         if status:
             conditions.append(Application.status == status)
         if (q and q.strip()) or requirement_id is not None or verdict:
@@ -519,6 +537,12 @@ class ApplicationService:
 
     async def open(self, application_id, user):
         item, job = await self._access(application_id, user, enterprise=True, lock=True)
+        if item.consent_version == TEAM_CONSENT and item.assigned_reviewer_id == user.id:
+            # The public viewed event is shared. Only a reviewer's own read permits a request.
+            self.session.add(AuditLog(
+                actor_id=user.id, action="review.open", resource_type="application",
+                resource_id=str(item.id), details={"version": item.version},
+            ))
         await self._event(item, user, "viewed", "企业请求查看已授权报告；不代表进入面试或录用")
         if item.status == "submitted":
             item.status = "viewed"
@@ -530,6 +554,8 @@ class ApplicationService:
 
     async def reply(self, application_id, request: ApplicationReply, user):
         item, job = await self._access(application_id, user, enterprise=True, lock=True)
+        if request.kind == "interview":
+            raise AppError("请通过约面请求，由 HR 发送正式邀请", status_code=409, code=4098)
         if await has_final_result(self.session, item.id):
             raise AppError("招聘结果已确认，不能追加站内回复", status_code=409, code=4098)
         if item.status not in {"viewed", "downloaded"}:
@@ -562,6 +588,7 @@ class ApplicationService:
     async def withdraw(self, application_id, user):
         item, job = await self._access(application_id, user, lock=True)
         if item.status != "withdrawn":
+            await revoke_requests(self.session, item, user)
             await revoke_handoff(self.session, item)
             item.status = "withdrawn"
             await self._event(

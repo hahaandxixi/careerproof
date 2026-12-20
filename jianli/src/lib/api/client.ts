@@ -1,3 +1,4 @@
+import { readWorkspace } from "../workspace.ts";
 import type { NotificationPage } from "./domain";
 import type { ApplicationEvidenceCounts } from "../application-evidence-counts";
 import { displayOriginalFilename } from "../demo-display-identity.js";
@@ -298,7 +299,7 @@ function refreshSession(session: ApiSession): Promise<RefreshedSession> {
 const READ_CACHE_TTL_MS = 30_000;
 const DEFAULT_TIMEOUT_MS = 20_000;
 const LONG_REQUEST_TIMEOUT_MS = 180_000;
-const READ_CACHE_PATHS = new Set(["/resumes", "/projects", "/match-reports", "/jobs", "/jobs/mine"]);
+const READ_CACHE_PATHS = new Set(["/resumes", "/projects", "/match-reports", "/jobs"]);
 const PUBLIC_READ_PATHS = new Set(["/jobs", "/jobs/options"]);
 const LONG_RUNNING_PATHS = new Set(["/career-plans", "/job-recommendations", "/jobs/ai-draft", "/draft-requirements", "/assistant/answer"]);
 const LONG_RUNNING_PATTERNS = [
@@ -464,6 +465,18 @@ export async function request<T>(
     clearReadCache();
   }
 
+  // Scope business requests and their in-flight cache by the selected grant.
+  // Identity discovery must still work if a remembered grant has been removed.
+  const pathname = path.split("?")[0];
+  const workspace = session?.userId && /^\/(?:applications|interview-requests|workspace|recruitment|notifications|jobs|enterprises|analysis-tasks)(?:\/|$)/.test(pathname)
+    && !["/enterprises", "/enterprises/me", "/enterprises/resolve", "/enterprises/join"].includes(pathname)
+    ? readWorkspace(session.userId) : null;
+  if (workspace) {
+    const headers = new Headers(init.headers);
+    headers.set("X-Enterprise-Id", workspace.id);
+    headers.set("X-Enterprise-Role", workspace.role);
+    init = { ...init, headers };
+  }
   const cacheKey = readCacheKey(path, init, responseKind);
   if (cacheKey) {
     const cached = readCache.get(cacheKey);
@@ -471,7 +484,8 @@ export async function request<T>(
     if (cached) readCache.delete(cacheKey);
   }
 
-  const dedupeKey = inFlightKey(path, init, responseKind);
+  const sharedKey = inFlightKey(path, init, responseKind);
+  const dedupeKey = sharedKey && workspace ? `${sharedKey}#${workspace.id}:${workspace.role}` : sharedKey;
   if (dedupeKey) {
     const shared = inFlightReads.get(dedupeKey);
     if (shared) return shared as Promise<T>;
@@ -544,10 +558,10 @@ export const api = {
   createApplication(reportId: string, expectedReviewRevision: number, sharedMaterialIds?: string[]) {
     // Never let a legacy server silently discard an explicit material scope.
     if (sharedMaterialIds !== undefined) return applicationEvent(request<ApplicationView>("/applications/scoped", {
-      method: "POST", ...jsonBody({ reportId, shareConsent: true, expectedReviewRevision, sharedMaterialIds }),
+      method: "POST", ...jsonBody({ reportId, shareConsent: true, includeHr: true, expectedReviewRevision, sharedMaterialIds }),
     }));
     return applicationEvent(request<ApplicationView>("/applications", {
-      method: "POST", ...jsonBody({ reportId, shareConsent: true, expectedReviewRevision }),
+      method: "POST", ...jsonBody({ reportId, shareConsent: true, includeHr: true, expectedReviewRevision }),
     }));
   },
   applicationDetail(id: string) { return request<ApplicationView>(`/applications/${id}?scope=product`); },
@@ -603,7 +617,7 @@ export const api = {
   },
   listEnterprises() { return request<Enterprise[]>("/enterprises/me"); },
   createEnterprise(payload: { name: string; description: string }) {
-    return request<Enterprise>("/enterprises", { method: "POST", ...jsonBody(payload) });
+    return request<Enterprise & { identityKey?: string | null }>("/enterprises", { method: "POST", ...jsonBody(payload) });
   },
   createMatch(payload: { jobId: string; resumeVersionId: string; projectVersionIds: string[]; externalAiConsent: boolean; usePreviousReport?: boolean }) {
     return request<{ taskId: string; status: TaskStatus }>("/matches", { method: "POST", ...jsonBody(payload) });
@@ -680,13 +694,19 @@ export const api = {
     displayName: string;
     role: Exclude<UserRole, "admin">;
   }) {
-    return changeApiSession(() => request<AuthData>("/auth/register", {
+    return changeApiSession(() => request<AuthData & { identityKey?: string }>("/auth/register", {
       method: "POST",
       ...jsonBody(payload),
     }), data => data.user.id);
   },
 
-  login(payload: { email: string; password: string }) {
+  rejoin(payload: { email: string; password: string; code: string }) {
+    return request<Enterprise & { identityKey: string }>("/auth/rejoin", {
+      method: "POST", ...jsonBody(payload), cache: "no-store",
+    }, false);
+  },
+
+  login(payload: { email: string; password: string; identityKey?: string }) {
     return changeApiSession(() => request<AuthData>("/auth/login", {
       method: "POST",
       ...jsonBody(payload),

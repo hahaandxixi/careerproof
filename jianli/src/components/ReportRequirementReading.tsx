@@ -84,8 +84,8 @@ export default function ReportRequirementReading({ report, item, canOpenMaterial
       report={report} item={item}
       continuousReading={canOpenMaterial}
       narrowReading={narrowReading}
-      explanationVisible={!!adoptedReportExplanation(report, item)}
-      explanationPanel={<ReportAiExplanation report={report} item={item} showAdditionalSources={!canOpenMaterial} />}
+      explanationVisible={!!adoptedReportExplanation(report, item, canOpenMaterial)}
+      explanationPanel={<ReportAiExplanation report={report} item={item} applicant={canOpenMaterial} showAdditionalSources={!canOpenMaterial} />}
       sourceLinks={blocked ? <div className="report-source-links requirement-source-context">
         {item.evidenceList.map((source, index) => {
           const id = sourceLocationId(item.requirementId, source, index);

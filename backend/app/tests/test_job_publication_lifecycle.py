@@ -9,7 +9,8 @@ from httpx import ASGITransport, AsyncClient
 from app.models.recruitment import Job
 from app.repositories.jobs import JobRepository
 from app.services import project_exploration, recommendations
-from app.tests.test_jobs_api import job_payload, organization, register
+from app.tests.test_applications_api import claim_submissions
+from app.tests.test_jobs_api import add_role, job_payload, organization, register
 from app.tests.test_real_matching import match_report, upload_materials
 
 JOBS = "/api/v1/jobs"
@@ -68,6 +69,7 @@ async def test_two_students_publish_pause_keep_history_and_reopen(matching_db):
     transport = ASGITransport(app=app)
     async with (
         AsyncClient(transport=transport, base_url="http://test") as owner,
+        AsyncClient(transport=transport, base_url="http://test") as reviewer,
         AsyncClient(transport=transport, base_url="http://test") as first,
         AsyncClient(transport=transport, base_url="http://test") as second,
     ):
@@ -75,6 +77,10 @@ async def test_two_students_publish_pause_keep_history_and_reopen(matching_db):
         await register(first, "first@example.com", "student")
         await register(second, "second@example.com", "student")
         job = await _create(owner, await organization(owner), "数据开发实习生", "draft")
+        await register(reviewer, "poster-reviewer@example.com")
+        await add_role(reviewer, {"id": job["enterpriseId"]}, "reviewer")
+        claim_submissions(first, reviewer, job["id"])
+        claim_submissions(second, reviewer, job["id"])
         path = f"{JOBS}/{job['id']}"
         resume, _, version = await upload_materials(second)
         materials = {
@@ -91,7 +97,7 @@ async def test_two_students_publish_pause_keep_history_and_reopen(matching_db):
         applications = "/api/v1/applications"
         accepted = _data(await first.post(applications, json=_application(original)), 201)
         receipt = f"{applications}/{accepted['id']}"
-        opened = _data(await owner.post(receipt + "/view"))
+        opened = _data(await reviewer.post(receipt + "/view"))
         assert opened["report"]["id"] == original["id"]
 
         await _status(owner, job["id"], "closed")
@@ -113,10 +119,10 @@ async def test_two_students_publish_pause_keep_history_and_reopen(matching_db):
         assert (await second.get(receipt)).status_code == 404
         assert (await second.get(f"/api/v1/match-reports/{original['id']}")).status_code == 404
         assert _data(await first.get(receipt))["jobAcceptingApplications"] is False
-        assert _data(await owner.post(receipt + "/view")) == {
+        assert _data(await reviewer.post(receipt + "/view")) == {
             **opened, "jobAcceptingApplications": False,
         }
-        existing = _data(await owner.get(path + "/applications"))
+        existing = _data(await reviewer.get(path + "/applications"))
         assert existing["total"] == 1 and existing["items"][0]["id"] == accepted["id"]
         assert existing["items"][0]["jobAcceptingApplications"] is False
 
@@ -124,11 +130,11 @@ async def test_two_students_publish_pause_keep_history_and_reopen(matching_db):
         assert reopened["requirements"] == job["requirements"]
         await _visible(second, job, materials, True)
         assert _data(await first.get(receipt))["jobAcceptingApplications"] is True
-        assert _data(await owner.post(receipt + "/view")) == opened
+        assert _data(await reviewer.post(receipt + "/view")) == opened
         new = _data(await second.post(applications + "/scoped", json=scoped), 201)
         assert new["id"] != accepted["id"] and new["reportId"] == pending["id"]
         assert new["jobAcceptingApplications"] and new["partialShare"]
-        candidates = _data(await owner.get(path + "/applications"))
+        candidates = _data(await reviewer.get(path + "/applications"))
         assert candidates["total"] == 2
         assert {row["id"] for row in candidates["items"]} == {accepted["id"], new["id"]}
 

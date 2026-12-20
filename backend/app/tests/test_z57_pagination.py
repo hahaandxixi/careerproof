@@ -21,7 +21,7 @@ from app.models.recruitment import Application, Job
 from app.tests.submission_helpers import application_payload
 from app.tests.test_applications_api import close, setup
 from app.tests.test_evidence_growth import plan
-from app.tests.test_jobs_api import register
+from app.tests.test_jobs_api import organization, register
 from app.tests.test_real_matching import create_job, match_report, upload_materials
 
 API = "/api/v1"
@@ -63,6 +63,7 @@ async def source_scope(factory, job_id, report_id):
             "report_id": UUID(report_id),
             "enterprise_id": job.enterprise_id,
             "created_by": job.created_by,
+            "reviewer_id": job.reviewer_id, "department_id": job.department_id,
             "company_name": job.company_name,
             "user_id": user_id,
         }
@@ -73,10 +74,14 @@ async def seed_owned_applications(factory, scope, *, count, statuses=None, creat
     statuses = statuses or ["submitted"] * count
     rows = []
     async with factory() as session:
+        department_id = scope.get("department_id")
+        if scope.get("reviewer_id"):
+            assert department_id is not None
         for index in range(count):
             job = Job(
                 enterprise_id=scope["enterprise_id"],
                 created_by=scope["created_by"],
+                department_id=department_id,
                 title=f"Z57 分页岗位 {index}",
                 company_name=scope["company_name"],
                 status="published",
@@ -84,6 +89,7 @@ async def seed_owned_applications(factory, scope, *, count, statuses=None, creat
             session.add(job)
             await session.flush()
             application = Application(
+                assigned_reviewer_id=scope.get("reviewer_id"),
                 job_id=job.id,
                 student_id=scope["student_id"],
                 report_id=scope["report_id"],
@@ -239,6 +245,7 @@ async def test_job_candidates_page_excludes_withdrawn_and_denies_non_managers(
                     Application(
                         job_id=UUID(job["id"]),
                         student_id=candidate_id,
+                        assigned_reviewer_id=scope["reviewer_id"],
                         report_id=scope["report_id"],
                         report_snapshot={"items": [], "summary": f"Z57 应聘 {index}"},
                         status=status,
@@ -256,6 +263,7 @@ async def test_job_candidates_page_excludes_withdrawn_and_denies_non_managers(
         assert sized["page"] == 3 and sized["total"] == 20 and len(sized["items"]) == 6
         clamped = await fetch_page(hr, f"/jobs/{job['id']}/applications", pageSize=7, page=9)
         assert clamped["page"] == 3
+        await organization(outsider, "其他企业")
         assert (
             await outsider.get(f"{API}/jobs/{job['id']}/applications")
         ).status_code == 404
@@ -280,6 +288,7 @@ async def test_zero_count_skips_application_page_query(jobs_db, tmp_path, monkey
         )
         assert submitted.status_code == 201, submitted.text
         application_id = submitted.json()["data"]["id"]
+        await organization(outsider, "其他企业")
         for client, path, params, empty_filter, denied_status in (
             (student, "/applications/mine", {"scope": "product"}, {"view": "action"}, 403),
             (hr, f"/jobs/{job['id']}/applications", {}, {"status": "replied"}, 404),
@@ -349,6 +358,7 @@ async def test_match_report_history_pages_with_default_twenty(jobs_db, tmp_path,
             *reversed(seeded),
         ]
         assert (await fetch_page(student, "/match-reports", page=99))["page"] == 2
+        await organization(other, "其他企业")
         assert (await fetch_page(other, "/match-reports"))["total"] == 0
     finally:
         await close(hr, student, other)

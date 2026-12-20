@@ -3,6 +3,7 @@ import * as demoPresentation from "../src/lib/demo-display-identity.js";
 import { applicationReplyInfo } from "../src/lib/application-display.ts";
 import { reportVersionHref } from "../src/lib/report-navigation.ts";
 import * as reportTimestampModule from "../src/lib/report-timestamp.ts";
+import { readWorkspace, saveWorkspace } from "../src/lib/workspace.ts";
 // Real component SSR with controlled saved state. Effects/network are deliberately
 // not executed; this does not verify late responses, identity races or browser behavior.
 import test from "node:test";
@@ -17,7 +18,7 @@ const { renderToStaticMarkup } = require("react-dom/server");
 const { transform } = require("sucrase");
 const component = process.env.CAREERPROOF_HOME_REVIEW_SOURCE || new URL("../src/components/HomeWorkspace.tsx", import.meta.url);
 const source = readFileSync(component, "utf8");
-const EMPTY = { notifications: [], jobs: [] };
+const styleSheet = { __esModule: true, default: new Proxy({}, { get: (_target, key) => String(key) }) };
 
 function loadComponent(source, modules) {
   const code = transform(source, { transforms: ["typescript", "jsx", "imports"], jsxRuntime: "automatic", production: true }).code;
@@ -26,18 +27,32 @@ function loadComponent(source, modules) {
   return mod.exports.default;
 }
 
-function render(role, { work = EMPTY, errors = [], loading = false, status = "authenticated" } = {}) {
-  let cursor = 0;
-  const values = [work, errors, loading, 0];
+function render(role, { status = "authenticated" } = {}) {
   const modules = {
-    react: { ...React, useState: () => [values[cursor++], () => {}], useEffect: () => {} },
- "@/lib/demo-display-identity.js":demoPresentation,
+    react: { ...React, useEffect: () => {} },
+    "@/lib/demo-display-identity.js": demoPresentation,
     "next/navigation": { useRouter: () => ({ replace() {} }) },
     "react/jsx-runtime": require("react/jsx-runtime"),
     "next/link": { __esModule: true, default: ({ children, ...props }) => React.createElement("a", props, children) },
-    "@/lib/api/client": { api: new Proxy({}, { get() { throw new Error("SSR must not request data"); } }), errorMessage: String },
+    "@/lib/api/client": {
+      api: { listEnterprises: async () => [] },
+      errorMessage: String,
+      request: async () => { throw new Error("SSR must not request data"); },
+    },
+    "@/lib/departments": {
+      joinTeam: async () => { throw new Error("SSR must not join"); },
+    },
+    "@/lib/scheduling": { listRequests: async () => [], workspaceJobs: async () => [] },
+    "@/lib/workspace": { readWorkspace, saveWorkspace },
+    "./EnterpriseWorkspace.module.css": styleSheet,
+    "./IdentityKeyReceipt": { __esModule: true, default: () => null },
+    "./ReviewQueue": { __esModule: true, default: () => null },
     "./IdentityName": { __esModule: true, default: ({name,identityId}) => {const value=displayIdentity(name,identityId);return value.isExample ? `${value.name} · 示例` : name;} },
     "./AuthProvider": { useAuth: () => ({ user: role ? { id: "synthetic", displayName: "当前用户", role } : null, status, reload() {} }) },
+  };
+  modules["./EnterpriseWorkspace"] = {
+    __esModule: true,
+    default: loadComponent(readFileSync(new URL("../src/components/EnterpriseWorkspace.tsx", import.meta.url), "utf8"), modules),
   };
   return renderToStaticMarkup(React.createElement(loadComponent(source, modules), null, "公共介绍"));
 }
@@ -142,12 +157,13 @@ test("every active material status uses the display filename", () => {
   assert.equal(next.description, "处理失败 · 已上传材料");
 });
 
-test("enterprise gets its own job and authorized-application routes, not private student work", () => {
-  const html = render("enterprise", { work: { ...EMPTY, jobs: [{ id: "owned-job", title: "后端开发", companyName: "合成企业", status: "published" }] } });
-  for (const href of ["/jobs/mine", "/jobs/new", "/jobs/owned-job/applications"]) assert.ok(html.includes(`href="${href}"`));
-  assert.ok(html.includes("企业工作台"));
-  assert.ok(!html.includes('href="/portfolio"'));
-  assert.ok(!html.includes('href="/reports"'));
+test("signed-in enterprise lands on the home shell and the real workspace chooses from verified memberships", () => {
+  const html = render("enterprise");
+  assert.match(html, /正在读取企业身份/);
+  assert.ok(!html.includes("公共介绍"));
+  for (const href of ["/portfolio", "/reports", "/jobs/mine", "/jobs/new", "/jobs/owned-job/applications"]) {
+    assert.ok(!html.includes(`href="${href}"`));
+  }
 });
 
 test("admin uses its own allowed entries and cannot be rendered as an enterprise workspace", () => {

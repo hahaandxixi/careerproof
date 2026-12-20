@@ -7,10 +7,13 @@ import { api, errorMessage } from "@/lib/api/client";
 import { CATEGORY_LABELS, EMPLOYMENT_LABELS, type Page, type JobSummary } from "@/lib/api/domain";
 import { EMPTY_MANAGED_FILTER, managedJobListQuery, readManagedJobEntry, saveManagedJobEntry } from "@/lib/managed-job-navigation";
 import { ErrorNotice } from "./AccessGate";
+import JobAssignments from "./JobAssignments";
 import JobDiscovery from "./JobDiscovery";
 import ListPagination from "./ListPagination";
 import OverflowMenu from "./OverflowMenu";
 import { useAuth } from "./AuthProvider";
+import { workspaceJobs, type Assignment } from "@/lib/scheduling";
+import { readWorkspace, saveWorkspace, type Workspace } from "@/lib/workspace";
 
 export function ManagedJobCard({ job, changing, onStatusChange, managementQuery, canViewApplications, onViewApplications }: {
   job: JobSummary; changing: string; onStatusChange(job: JobSummary): void; managementQuery?: string; canViewApplications: boolean;
@@ -47,7 +50,137 @@ export function ManagedJobCard({ job, changing, onStatusChange, managementQuery,
 }
 export default function JobList({ mine = false, initialQuery = "" }: { mine?: boolean; initialQuery?: string }) {
   const { user } = useAuth();
-  return mine ? <ManagedJobList key={user?.id} ownerId={user?.id ?? ""} initialQuery={initialQuery} canViewApplications={user?.role === "enterprise"}/> : <JobDiscovery/>;
+  if (!mine) return <JobDiscovery/>;
+  if (user?.role === "enterprise" && user.id) {
+    return <EnterpriseMine key={user.id} userId={user.id} initialQuery={initialQuery}/>;
+  }
+  return <ManagedJobList key={user?.id} ownerId={user?.id ?? ""} initialQuery={initialQuery} canViewApplications={user?.role === "enterprise"}/>;
+}
+
+const ASSIGNMENT_STATUS_LABELS: Record<string, string> = { draft: "草稿", published: "已发布", closed: "已关闭" };
+
+function membershipWorkspace(value: unknown): Workspace | null {
+  if (!value || typeof value !== "object") return null;
+  const row = value as Record<string, unknown>;
+  if (typeof row.id !== "string" || !row.id) return null;
+  if (row.role !== "owner" && row.role !== "hr" && row.role !== "reviewer") return null;
+  return {
+    id: row.id,
+    name: typeof row.name === "string" ? row.name : "",
+    role: row.role,
+    code: typeof row.code === "string" ? row.code : "",
+  };
+}
+
+function EnterpriseMine({ userId, initialQuery }: { userId: string; initialQuery: string }) {
+  const [saved] = useState<Workspace | null>(() => readWorkspace(userId));
+  const [fallback, setFallback] = useState<{ status: "ready" | "loading" | "choose" | "error"; workspace?: Workspace; message?: string }>(
+    () => saved ? { status: "ready", workspace: saved } : { status: "loading" },
+  );
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    if (saved) return;
+    let current = true;
+    setFallback({ status: "loading" });
+    Promise.resolve(api.listEnterprises()).then(list => {
+      if (!current) return;
+      const rows = Array.isArray(list) ? list : [];
+      if (rows.length === 1) {
+        const workspace = membershipWorkspace(rows[0]);
+        if (!workspace) {
+          setFallback({ status: "choose", message: "当前成员身份不可用，请切换企业或身份后再试。" });
+          return;
+        }
+        if (typeof saveWorkspace === "function") saveWorkspace(userId, workspace);
+        setFallback({ status: "ready", workspace });
+        return;
+      }
+      setFallback({
+        status: "choose",
+        message: rows.length > 1 ? "你有多个企业身份，请先选择当前企业与身份。" : "尚未加入有效企业，请先通过邀请加入或切换身份。",
+      });
+    }).catch(reason => {
+      if (current) setFallback({ status: "error", message: errorMessage(reason) });
+    });
+    return () => { current = false; };
+  }, [saved, userId, revision]);
+
+  if (fallback.status === "loading") return <p role="status" className="panel text-sm text-slate-600">正在确认企业身份…</p>;
+  if (fallback.status === "error") return <div className="space-y-6">
+    <h1 className="page-title">我的岗位</h1>
+    <ErrorNotice message={`企业身份读取失败：${fallback.message ?? ""}`} retry={() => setRevision(value => value + 1)}/>
+  </div>;
+  if (fallback.status === "choose" || !fallback.workspace) return <div className="space-y-6">
+    <h1 className="page-title">我的岗位</h1>
+    <div className="panel space-y-3">
+      <p className="text-sm leading-6 text-slate-600">{fallback.message}</p>
+      <Link className="btn-secondary btn-compact" href="/?switch=1">切换企业或身份</Link>
+    </div>
+  </div>;
+  const workspace = fallback.workspace;
+  if (workspace.role === "owner") return <OwnerJobs workspace={workspace}/>;
+  if (workspace.role === "reviewer") return <ReviewerJobs/>;
+  return <HrJobs ownerId={userId} initialQuery={initialQuery}/>;
+}
+
+function OwnerJobs({ workspace }: { workspace: Workspace }) {
+  return <div className="space-y-6">
+    <div className="flex flex-wrap items-end justify-between gap-3">
+      <div>
+        <p className="text-sm text-slate-500">企业管理员 · {workspace.name}</p>
+        <h1 className="page-title mt-1">岗位分工</h1>
+      </div>
+      <Link className="btn-secondary btn-compact" href="/hr-team">团队成员与分工</Link>
+    </div>
+    <p className="text-sm leading-6 text-slate-600">企业管理员只分配岗位分工，不查看投递、评分或面试安排。</p>
+    <JobAssignments />
+  </div>;
+}
+
+function HrJobs({ ownerId, initialQuery }: { ownerId: string; initialQuery: string }) {
+  return <div className="space-y-6">
+    <JobAssignments />
+    <ManagedJobList key={ownerId} ownerId={ownerId} initialQuery={initialQuery} canViewApplications/>
+  </div>;
+}
+
+function ReviewerJobs() {
+  const [jobs, setJobs] = useState<Assignment[] | null>(null);
+  const [error, setError] = useState("");
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    let current = true;
+    setJobs(null); setError("");
+    Promise.resolve().then(() => workspaceJobs()).then(rows => {
+      if (current) setJobs(Array.isArray(rows) ? rows : []);
+    }).catch(reason => {
+      if (!current) return;
+      setJobs([]);
+      setError(errorMessage(reason));
+    });
+    return () => { current = false; };
+  }, [revision]);
+  return <div className="space-y-6">
+    <div>
+      <p className="text-sm text-slate-500">用人部门</p>
+      <h1 className="page-title mt-1">我的岗位</h1>
+    </div>
+    {error && <ErrorNotice message={error} retry={() => setRevision(value => value + 1)}/>}
+    {jobs === null && <p role="status" className="text-sm text-slate-500">正在加载已分配岗位…</p>}
+    {jobs !== null && !error && jobs.length === 0 && <div className="panel space-y-3">
+      <h2 className="section-title">暂无分配给你的岗位</h2>
+      <p className="text-sm leading-6 text-slate-600">请等待企业管理员或 HR 在岗位分工中分配。</p>
+    </div>}
+    {jobs !== null && jobs.length > 0 && <div className="workspace-sheet workspace-list">
+      {jobs.map(job => <article key={job.jobId} className="workspace-row grid items-start gap-3 lg:grid-cols-[minmax(0,1fr)_auto]">
+        <div className="min-w-0 space-y-1">
+          <h2 className="break-words text-lg font-semibold">{displayJobTitle(job.title || "未命名岗位", job.jobId)}</h2>
+          <p className="text-sm text-slate-600"><span className="status-chip">{ASSIGNMENT_STATUS_LABELS[job.status] ?? job.status}</span> · 已分配给你</p>
+        </div>
+        <Link className="btn" href={`/jobs/${job.jobId}/applications`}>查看投递</Link>
+      </article>)}
+    </div>}
+  </div>;
 }
 function ManagedJobList({ ownerId, initialQuery, canViewApplications }: { ownerId: string; initialQuery: string; canViewApplications: boolean }) {
   const [initial] = useState(() => readManagedJobEntry(ownerId, initialQuery, typeof window === "undefined" ? undefined : window));

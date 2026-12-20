@@ -17,7 +17,15 @@ from alembic.operations import Operations
 from app.core.database import Base, get_session
 from app.main import create_app
 from app.models.enums import UserRole
-from app.models.identity import RefreshToken, StudentProfile, User
+from app.models.identity import (
+    Enterprise,
+    EnterpriseDepartment,
+    EnterpriseLoginKey,
+    EnterpriseMembership,
+    RefreshToken,
+    StudentProfile,
+    User,
+)
 from app.models.matching_funnel import STEP_NAMES, MatchingFunnelJourney
 from app.services.auth import RegistrationLimit
 
@@ -36,6 +44,10 @@ async def funnel_env(tmp_path):
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'matching-funnel.db'}")
     tables = [
         User.__table__,
+        Enterprise.__table__,
+        EnterpriseDepartment.__table__,
+        EnterpriseMembership.__table__,
+        EnterpriseLoginKey.__table__,
         RefreshToken.__table__,
         StudentProfile.__table__,
         MatchingFunnelJourney.__table__,
