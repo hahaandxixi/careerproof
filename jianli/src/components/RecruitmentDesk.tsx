@@ -623,7 +623,7 @@ function MemberDesk({ userId }: { userId: string }) {
               <a className="action-link" href="#preview">返回这份投递</a>
             </section>
           ) : step === "results" ? (
-            <RecruitmentDeskResults key={JSON.stringify([view.page, view.q, view.jobId])} entries={visible} checking={checking} />
+            <RecruitmentDeskResults key={JSON.stringify([view.page, view.q, view.jobId])} entries={visible} />
           ) : (
             <div className={showDirectory || view.applicationId ? styles.directory : styles.workspace}>
               {showDirectory && <p className={styles.muted}>点击姓名查看本次授权的材料，系统会记录查看。{picked && "原投递不在当前页，请重新选择。"}</p>}

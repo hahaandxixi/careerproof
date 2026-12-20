@@ -26,15 +26,16 @@ function load(file, deps = {}) {
 const desk = load("lib/recruitment.ts", { "./demo-display-identity.js": identity, "./interview-rounds.ts": interviewRounds });
 const labels = load("lib/application-display.ts");
 const resultEditor = load("components/RecruitmentDeskFinalResult.tsx", { "@/lib/recruitment": desk });
-const { default: Panels, scheduleAction } = load("components/RecruitmentDeskPanels.tsx", {
+const ratings = load("components/InterviewRatings.tsx", {
+  "@/lib/scheduling": {}, "@/lib/interview-rounds": interviewRounds, "@/lib/recruitment": desk,
+});
+const { default: Panels, scheduleAction, RoundPicker } = load("components/RecruitmentDeskPanels.tsx", {
   "@/lib/scheduling": {},
   "@/lib/interview-rounds": interviewRounds,
   "@/lib/recruitment": desk,
   "@/lib/recruitment-review": load("lib/recruitment-review.ts", { "./recruitment": desk }),
   "@/lib/application-display": labels,
-  "./InterviewRatings": load("components/InterviewRatings.tsx", {
-    "@/lib/scheduling": {}, "@/lib/interview-rounds": interviewRounds, "@/lib/recruitment": desk,
-  }),
+  "./InterviewRatings": ratings,
   "./ApplicationFixedReport": {},
   "./ApplicationReply": load("components/ApplicationReply.tsx", { "@/lib/application-display": labels }),
   "./RecruitmentDeskFinalResult": resultEditor,
@@ -52,6 +53,26 @@ const closed = { kind: "closed_without_interview", at };
 const passed = { kind: "passed", at };
 const render = (step, item, busy = false) =>
   renderToStaticMarkup(React.createElement(Panels, { entry: item, step, application: null, busy, act() {} }));
+
+test("HR 面试结果只显示一份页内对比，保留选人和轮次切换", () => {
+  const { default: Results } = load("components/RecruitmentDeskResults.tsx", {
+    "@/lib/recruitment": desk,
+    "./RecruitmentDeskPanels": { RoundPicker },
+    "@/components/InterviewComparison": load("components/InterviewComparison.tsx", {
+      "@/lib/recruitment": desk,
+      "./InterviewRatings": ratings,
+      "./InterviewRoundSummary": load("components/InterviewRoundSummary.tsx", { "@/lib/recruitment": desk }),
+    }),
+  });
+  const html = renderToStaticMarkup(React.createElement(Results, {
+    entries: [{ ...entry, rounds: [submitted, cancelled] }],
+  }));
+  assert.match(html, /第 1 轮<\/button>.*第 2 轮<\/button>/s);
+  assert.match(html, /选择对比投递（已选 1 \/ 1）/);
+  assert.equal(html.match(/<table\b/g)?.length, 1);
+  assert.match(html, /<table\b.*江辰.*开发工程师/s);
+  assert.doesNotMatch(html, /<dialog\b|深色演示|面试结果演示|退出演示/);
+});
 
 test("HR 面试之后收起约面入口，有新的轮次或改期请求才提供对应操作", () => {
   const team = { ...entry, teamReview: true };

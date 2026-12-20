@@ -100,7 +100,7 @@
   box-shadow: var(--surface-hover-shadow);
 }
 .roster button[aria-pressed="true"]:enabled:hover { box-shadow: inset 3px 0 var(--header-bg), var(--surface-hover-shadow); }
-.detail, .stack, .resultTools { min-width: 0; display: grid; align-content: start; gap: 16px; }
+.detail, .stack { min-width: 0; display: grid; align-content: start; gap: 16px; }
 .detail { padding: clamp(18px, 2.2vw, 32px); background: var(--bg-surface); border-radius: 12px; }
 .detail > * { min-width: 0; }
 .detail > section[aria-label="本次授权材料"] > section > h3 {
@@ -133,26 +133,6 @@
 .choose[open] summary { margin-bottom: 10px; }
 .check, .checklist .check { display: flex; flex-wrap: nowrap; font-weight: 400; padding-block: 5px; gap: 8px; cursor: pointer; }
 .comparison { min-width: 0; }
-.presentation {
-  width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0;
-  padding: clamp(24px, 4vw, 72px);
-  background: var(--bg-anchor-dark); color: var(--nav-text);
-}
-.presentation::backdrop { background: var(--bg-anchor-dark); }
-.presentation header { justify-content: space-between; font: 700 26px/1.4 var(--font-display); margin-bottom: 24px; }
-.presentation > :last-child {
-  --ic-paper: var(--nav-raised);
-  --ic-frame: var(--nav-line);
-  --ic-rule: var(--source-dark-divider);
-  --ic-ink: var(--nav-text);
-  --ic-ink-soft: var(--nav-text);
-  --ic-muted: var(--nav-muted);
-  --ic-track: var(--nav-line);
-  --ic-accent: var(--nav-focus);
-  --ic-text: clamp(16px, 1.28vw, 22px);
-  --ic-label: clamp(9.5rem, 14vw, 15rem);
-  font-size: clamp(16px, 1.4vw, 25px);
-}
 /* Keep the current candidate in view alongside a long report. */
 @media screen and (min-width: 1024px) {
   @container desk (width > 690px) {
