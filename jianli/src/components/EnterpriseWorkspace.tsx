@@ -102,10 +102,7 @@ export function EnterpriseWorkspace({ user }: { user: CurrentUser }) {
   </div>;
   if (!list) return <p role="status">正在读取企业身份…</p>;
   if (current?.role === "reviewer") return <div className={styles.reviewer}>
-    <header>
-      <p className={styles.meta}>{current.name} · {current.departmentName || "用人部门"}</p>
-      <h1 className="page-title">投递核验</h1>
-    </header>
+    <p className={styles.meta}>{current.name} · {current.departmentName || "用人部门"}</p>
     <ReviewQueue userId={user.id} workspace={current} />
   </div>;
 

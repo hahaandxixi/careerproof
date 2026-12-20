@@ -143,9 +143,13 @@ export default function InterviewRatings({ meeting, side, busy, onSaved, onEvide
       setError(reason instanceof Error ? reason.message : "评分未保存，请刷新后核对。");
     } finally { setSaving(false); }
   }
+  const progress = <span aria-live="polite" className={styles.count}>{invalid >= 0 ? "请检查分数" : missing ? `待填 ${missing} 项` : "已填齐"}</span>;
   return <section className={styles.editor} data-side={side} aria-label={titles[side] + "面试评分"}>
     <div className={styles.heading}>
-      <h3>{titles[side]}评分 · {interviewName(meeting.roundNumber)}</h3>
+      <div className={styles.roundTitle}>
+        <h3>{side === "hr" ? "HR 评分" : "技术部评分"} · {interviewName(meeting.roundNumber)}</h3>
+        {side === "hr" && progress}
+      </div>
       {saved ? <span role="status">草稿已保存</span> : edit && <span role="status">尚未保存</span>}
     </div>
     {historical && <p className={styles.muted}>本轮沿用已保存的四项评分草稿。</p>}
@@ -170,7 +174,7 @@ export default function InterviewRatings({ meeting, side, busy, onSaved, onEvide
     {error && <p role="alert" className={styles.error}>{error}</p>}
     {confirming && <p role="status">提交后本方分数将锁定，另一方可查看。求职者看不到评分。</p>}
     <div className={styles.actions}>
-      <span aria-live="polite" className={styles.count}>{invalid >= 0 ? "请检查分数" : missing ? `待填 ${missing} 项` : "已填齐"}</span>
+      {side === "technical" && progress}
       {confirming ? <button type="button" className="btn-secondary" disabled={locked} onClick={() => setConfirming(false)}>再检查</button>
         : <button type="button" className="btn-secondary" disabled={locked || invalid >= 0} onClick={() => void save(false)}>保存草稿</button>}
       <button type="button" className="btn" disabled={locked || !canSubmit} onClick={() => void save(true)}>

@@ -85,6 +85,7 @@ function shell({ role, status = "authenticated", desktop = true, previous = fals
     "@/lib/api/client": { api: { listEnterprises: async () => [] }, errorMessage: String },
     "@/lib/workspace": { readWorkspace, saveWorkspace },
     "@/lib/site-navigation": navigation,
+    "./ReviewNavigationContext": { ReviewNavigationContext: React.createContext(false) },
     "./SiteSidebar.module.css": { __esModule: true, default: {} },
     "./AuthProvider": { useAuth: () => ({ user, status, error }) },
     "./SiteHeader": { __esModule: true, default: ({workspaceTools,compactLinks}) => workspaceTools ??
@@ -103,6 +104,9 @@ test("侧栏和窄屏账户菜单不沿用其他账户的 HR 身份，公共页�
   assert.doesNotMatch(html, /href="\/recruitment"[^>]*data-spa/);
   assert.equal(navigation.currentSiteHref("/recruitment", new URLSearchParams("requestId=r"), ""), "/recruitment#schedule");
   assert.match(html, /aria-controls="site-navigation"/);
+  assert.match(html, /aria-label="招聘管理" aria-expanded="true" aria-controls="[^"]+"/);
+  assert.match(html, /aria-label="岗位管理" aria-expanded="false"/);
+  assert.doesNotMatch(html, /inert=""[^>]*><div[^>]*><a[^>]*href="\/recruitment"/);
   assert.match(shell({ role: "enterprise", desktop: false }), /<header>\/recruitment<\/header>/);
   assert.match(shell({ role: "student", desktop: false }), /\/growth/);
   for (const options of [{previous:true}, {error:"offline"}, {desktop:false,previous:true}, {role:"admin"}, {role:"student"}]) {
@@ -209,6 +213,7 @@ async function renderSidebar({
     },
     "@/lib/workspace": { readWorkspace, saveWorkspace },
     "@/lib/site-navigation": navigation,
+    "./ReviewNavigationContext": { ReviewNavigationContext: React.createContext(false) },
     "./SiteSidebar.module.css": { __esModule: true, default: {} },
     "./AuthProvider": { useAuth: () => ({ user, status, error, reload() {} }) },
     "./SiteHeader": { __esModule: true, default: SiteHeaderStub },

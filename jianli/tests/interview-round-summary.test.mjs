@@ -188,6 +188,9 @@ test("新评分不继承材料分和旧版 HR 默认值，缺一项不能提交"
     assert.doesNotMatch(html, /起点|起评|60 分|value="(?:15|60|100|0)"/);
     assert.match(html, /disabled=""[^>]*>提交评分/);
     assert.doesNotMatch(html, side === "technical" ? /协作面试分/ : /Python面试分/);
+    assert.equal(html.match(/待填 4 项/g)?.length, 1);
+    const countInHeading = html.indexOf("待填 4 项") < html.indexOf("评分项");
+    assert.equal(countInHeading, side === "hr");
   }
 });
 
@@ -196,6 +199,7 @@ test("只恢复本人的手填草稿，0、60 和空项各自保留", () => {
   Object.assign(meeting.ratings.hr, { status: "draft", scores: [0, null, 60, 100] });
   const draft = editor(meeting, "hr");
   assert.match(draft, /草稿已保存/);
+  assert.match(draft, /待填 1 项.*评分项/s);
   assert.match(draft, /value="0".*value="".*value="60".*value="100"/s);
   assert.match(draft, /disabled=""[^>]*>提交评分/);
   meeting.ratings.hr.scores[1] = 80;

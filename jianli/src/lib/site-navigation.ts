@@ -10,7 +10,7 @@ export type SiteLink = {
   icon: "desk" | "search" | "compass" | "radar" | "report" | "chart" | "mic" | "clock" | "folder" | "send"
     | "briefcase" | "plus" | "bell" | "people" | "calendar" | "score" | "results" | "feedback" | "archive";
 };
-export type SiteGroup = { title?: string; links: readonly SiteLink[] };
+export type SiteGroup = { title?: string; expandWhenActive?: boolean; links: readonly SiteLink[] };
 
 const discovery: SiteLink = { href: "/jobs", label: "岗位发现", icon: "search" };
 const workbench: SiteLink = { href: "/applications", label: "工作台", icon: "desk" };
@@ -44,7 +44,7 @@ const jobs: SiteGroup = { title: "岗位管理", links: [
   { href: "/jobs/new", label: "发布岗位", icon: "plus" },
   discovery,
 ] };
-const recruitment: SiteGroup = { title: "招聘管理", links: [
+const recruitment: SiteGroup = { title: "招聘管理", expandWhenActive: true, links: [
   { href: "/recruitment", label: "候选人", icon: "people" },
   { href: "/recruitment#schedule", label: "面试预约", icon: "calendar" },
   { href: "/recruitment#score", label: "面试评分", icon: "score" },

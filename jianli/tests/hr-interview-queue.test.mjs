@@ -373,8 +373,10 @@ test("同岗位待办逐行展示，面试进度按本人的投递和岗位匹�
   }));
   let revoked = false;
   const reads = [];
+  let sidebarExpanded = false;
   const component = compileTsx("components/ReviewQueue.tsx", {
-    "react": vm.hooks, "react/jsx-runtime": runtime, "@/lib/interview-rounds": interviewRounds,
+    "./ReviewNavigationContext": { ReviewNavigationContext: {} },
+    "react": { ...vm.hooks, useContext: () => sidebarExpanded }, "react/jsx-runtime": runtime, "@/lib/interview-rounds": interviewRounds,
     "./ReviewQueue.module.css": { __esModule: true, default: cssModule },
     "@/lib/departments": { reviewTickets: async () => tickets },
     "@/lib/scheduling": {
@@ -398,6 +400,9 @@ test("同岗位待办逐行展示，面试进度按本人的投递和岗位匹�
   t.after(() => { h.unmount(); env.restore(); });
   let tree = await h.settle();
   const rows = view => flat(view).filter(node => node.type === "tbody");
+  const pageTitle = view => text(flat(view).find(node => node.type === "h1"));
+  assert.equal(pageTitle(tree), "部门待办");
+  assert.doesNotMatch(text(tree), /核验队列/);
   assert.equal(flat(tree).filter(node => node.type === "table").length, 1);
   assert.equal(rows(tree).length, 2);
   assert.notEqual(text(rows(tree)[0]), text(rows(tree)[1]), "同岗同秒的投递仍有不同短编号");
@@ -406,6 +411,17 @@ test("同岗位待办逐行展示，面试进度按本人的投递和岗位匹�
   assert.deepEqual(reads, []);
   buttonByText(tree, "我负责的").props.onClick();
   tree = await h.settle();
+  assert.equal(pageTitle(tree), "我负责的");
+  assert.equal(flat(tree).filter(node => node.props?.role === "tab").length, 3);
+  sidebarExpanded = true;
+  tree = await h.settle();
+  assert.equal(pageTitle(tree), "我负责的");
+  assert.equal(flat(tree).filter(node => node.props?.role === "tab").length, 0);
+  assert.equal(flat(tree).filter(node => node.props?.role === "tabpanel").length, 0);
+  sidebarExpanded = false;
+  tree = await h.settle();
+  assert.equal(pageTitle(tree), "我负责的");
+  assert.equal(flat(tree).filter(node => node.props?.role === "tab" && node.props["aria-selected"]).length, 1);
   assert.deepEqual(reads, [[]], "多行进度只读一次");
   const [first, second] = rows(tree);
   assert.match(text(first), /二面 · 待评分.*已完成 1 轮.*填写评分/);

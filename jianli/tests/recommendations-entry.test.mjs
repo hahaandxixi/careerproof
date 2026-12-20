@@ -338,6 +338,32 @@ test("shared matched list keeps first-only primary action, truthful reason, corr
   assert.deepEqual(projectLabels.slice(1), ["查看岗位 · 数据实习生", "查看岗位 · 测试实习生"]);
   assert.doesNotMatch(projectHtml, /查看岗位要求/);
 
+  const compactList = (overrides = {}) => renderToStaticMarkup(React.createElement(MatchedJobs, {
+    result: { ...result, recommendations: [
+      job({ priority: "medium", requirementCount: 5, assessedCount: 2, supportedCount: 1,
+        claimedCount: 0, gaps: ["测试无检索结果、模型超时和无效引用"], ...overrides }),
+      job({ jobId: "j2", jobTitle: "数据实习生", priority: "explore" }),
+      job({ jobId: "j3", jobTitle: "测试实习生", priority: "explore" }),
+    ] }, compact: true,
+  }));
+  const compact = compactList();
+  assert.deepEqual([...compact.matchAll(/aria-label="(查看岗位[^"]+)"/g)].map(m => m[1]),
+    ["查看岗位 · 后端实习生", "查看岗位 · 数据实习生", "查看岗位 · 测试实习生"]);
+  assert.doesNotMatch(compact, /data-primary|优先推荐|查看岗位要求|推荐理由/);
+  assert.match(compact, /共 5 项要求，已核对 2 项，1 项有作品依据/);
+  assert.match(compact, /<details[^>]*><summary[^>]*>.*?详情.*?<\/summary>.*?1 项还需补充.*?测试无检索结果.*?<\/details>/s);
+  assert.doesNotMatch(compact.replace(/<details[^>]*>.*?<\/details>/gs, ""), /还需补充|模型超时/);
+  assert.doesNotMatch(compact, /<details[^>]*open=/);
+  assert.match(compact, /resumeVersionId=resume-1/);
+  assert.match(compact, /projectVersionId=proj-1/);
+  assert.match(compactList({ priority: "high", supportedCount: 2, partialCount: 0 }), /优先推荐/);
+  const notChecked = compactList({ assessedCount: 0, supportedCount: 0, partialCount: 0, matchedSkills: [], gaps: [] });
+  assert.match(notChecked, /暂未核对/);
+  assert.doesNotMatch(notChecked, /0 项有作品依据|<details/);
+  const old = compactList({ partialCount: null, supportedCount: 1, claimedCount: 1 });
+  assert.match(old, /完整或部分依据/);
+  assert.match(old, /1 项只在简历里提到/);
+
   const emptyHtml = renderToStaticMarkup(React.createElement(MatchedJobs, { result: { ...result, recommendations: [] }, workbenchOrigin: "" }));
   assert.ok(emptyHtml.includes("暂时没找到合适的岗位"));
   assert.ok(emptyHtml.includes("按当前材料排序，不代表录用概率。"));

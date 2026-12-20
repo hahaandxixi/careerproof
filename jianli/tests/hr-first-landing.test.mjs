@@ -328,7 +328,8 @@ test("a single verified reviewer opens the scoped ReviewQueue stub without navig
     assert.deepEqual(calls, ["memberships"]);
     assert.deepEqual(home.navigations, []);
     assert.match(html, /云栈科技 · 研发部/);
-    assert.match(html, /投递核验/);
+    assert.doesNotMatch(html, /投递核验/);
+    assert.equal(html.match(/data-review-queue-stub="true"/g)?.length, 1);
     assert.match(html, /data-review-queue-stub="true"/);
     assert.match(html, /data-enterprise="ent-review"/);
     assert.match(html, /data-role="reviewer"/);
@@ -415,7 +416,8 @@ test("an active saved workspace is reused while a revoked saved workspace is cle
   try {
     const html = await savedRole.settle();
     assert.deepEqual(savedRole.navigations, []);
-    assert.match(html, /投递核验/);
+    assert.doesNotMatch(html, /投递核验/);
+    assert.equal(html.match(/data-review-queue-stub="true"/g)?.length, 1);
     assert.match(html, /data-department="研发部"/);
     assert.deepEqual(savedRole.reviewQueue[savedRole.reviewQueue.length - 1], {
       userId: enterpriseUser.id, workspace: savedReviewer,
@@ -459,7 +461,8 @@ test("a stale saved workspace falls back to the one active membership and its ro
   try {
     const html = await home.settle();
     assert.deepEqual(home.navigations, []);
-    assert.match(html, /投递核验/);
+    assert.doesNotMatch(html, /投递核验/);
+    assert.equal(html.match(/data-review-queue-stub="true"/g)?.length, 1);
     assert.match(html, /data-department="研发部"/);
     assert.doesNotMatch(html, /旧企业|选择企业|加入企业|加入码/);
     assert.deepEqual(home.reviewQueue[home.reviewQueue.length - 1], {

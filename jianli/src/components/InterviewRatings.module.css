@@ -8,6 +8,7 @@
 .editor[data-side="hr"] .comment { grid-template-rows:auto 1fr; }
 .editor[data-side="hr"] .comment textarea { min-height:92px; line-height:1.7; padding:12px; }
 .heading,.actions,.resultLine { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; }
+.roundTitle { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 14px; }
 .editor h3 { font-size:19px; font-weight:700; margin:0; }
 .editor .muted,.heading span,.resultLine dd span { color:var(--ink-muted); font-size:14px; }
 .editor .error { color:var(--sem-revoked-fg); }
@@ -21,7 +22,8 @@
 .comment { display:grid; gap:7px; }
 .comment textarea { resize:vertical; }
 .actions { justify-content:flex-end; }
-.count { margin-right:auto; font-size:14px; color:var(--ink-secondary); }
+.count { font-size:14px; font-variant-numeric:tabular-nums; color:var(--ink-secondary); }
+.actions .count { margin-right:auto; }
 .columns input[aria-invalid="true"] { border-color:var(--sem-revoked-fg); }
 .actions button:disabled { cursor:not-allowed; opacity:.52; }
 .pair { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,265px),1fr)); gap:20px 28px; }

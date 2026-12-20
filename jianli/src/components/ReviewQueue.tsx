@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useContext, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { ReviewNavigationContext } from "./ReviewNavigationContext";
 import { claimReview, reviewTickets, transferReview, type ReviewTicket } from "@/lib/departments";
 import { listRequests, staff, type MeetingRequest, type StaffMember } from "@/lib/scheduling";
 import { completedCount, completedLabel, interviewName, ratingStage } from "@/lib/interview-rounds";
@@ -213,6 +214,7 @@ export default function ReviewQueue({
   const [tickets, setTickets] = useState<ReviewTicket[] | null>(null);
   const [staffList, setStaffList] = useState<StaffMember[]>([]);
   const [tab, setTab] = useState<Tab>("available");
+  const showTabs = !useContext(ReviewNavigationContext);
   const [checking, setChecking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState("");
@@ -623,7 +625,7 @@ export default function ReviewQueue({
   return (
     <section className={styles.desk} aria-labelledby="review-queue-title" data-review-queue>
       <header className={styles.head}>
-        <h2 id="review-queue-title">核验队列</h2>
+        <h1 id="review-queue-title" className="page-title">{TABS.find(item => item.key === tab)!.label}</h1>
         <button
           className="btn-secondary btn-compact"
           type="button"
@@ -634,7 +636,7 @@ export default function ReviewQueue({
         </button>
       </header>
 
-      <div className={styles.tabs} role="tablist" aria-label="核验待办">
+      {showTabs && <div className={styles.tabs} role="tablist" aria-label="核验待办">
         {TABS.map((item, index) => {
           const selected = item.key === tab;
           return (
@@ -654,12 +656,12 @@ export default function ReviewQueue({
             </button>
           );
         })}
-      </div>
+      </div>}
 
       <div
         id="review-queue-panel"
-        role="tabpanel"
-        aria-labelledby={`review-queue-tab-${tab}`}
+        role={showTabs ? "tabpanel" : undefined}
+        aria-labelledby={showTabs ? `review-queue-tab-${tab}` : undefined}
         className={styles.panel}
       >
         {actionError && <p role="alert" className={styles.alert}>{actionError}</p>}

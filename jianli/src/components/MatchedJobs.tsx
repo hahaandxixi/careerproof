@@ -55,6 +55,25 @@ export function firstJobReason(job: JobRecommendation, skills: string) {
   return `推荐理由　${facts.join(" · ")}`;
 }
 
+function MatchSummary({ job }: { job: JobRecommendation }) {
+  const { requirementCount, assessedCount, supportedCount, partialCount, claimedCount } = job;
+  const coverage = `共 ${requirementCount} 项要求，` + (assessedCount ? `已核对 ${assessedCount} 项` : "暂未核对");
+  // Earlier results counted partially supported requirements as supported.
+  const evidence = partialCount == null ? "完整或部分依据" : "作品依据";
+  const summary = assessedCount ? `${coverage}，${supportedCount} 项有${evidence}` : coverage;
+  const missing = [
+    partialCount && `${partialCount} 项还需补充`,
+    claimedCount && `${claimedCount} 项只在简历里提到`,
+  ].filter(Boolean).join(" · ");
+  const gap = job.gaps[0] && displayGap(job.gaps[0]);
+  if (!missing && !gap) return <p className={styles.reason}>{summary}</p>;
+  return <details className={styles.matchDetails}>
+    <summary>{summary}<span>匹配详情</span></summary>
+    {missing && <p>{missing}</p>}
+    {gap && <p className={styles.gap}>{gap}</p>}
+  </details>;
+}
+
 export function MatchedJobs({ result, workbenchOrigin, jobsContext = "", compact = false }: {
   result: Results;
   compact?: boolean;
@@ -90,18 +109,19 @@ export function MatchedJobs({ result, workbenchOrigin, jobsContext = "", compact
         const href = jobAnalysisHref(job.jobId, resume?.id ?? "", projects, linkOrigin);
         const skills = job.matchedSkills.slice(0, 4).map(skill => displayFixtureText(skill)).join("、");
         const first = index === 0;
-        const action = first ? (resume || compact ? "查看岗位要求" : "查看岗位，选择简历") : "查看岗位";
+        const primary = first && !compact;
+        const action = primary ? (resume ? "查看岗位要求" : "查看岗位，选择简历") : "查看岗位";
         return <li key={job.jobId} id={`recommendation-job-${job.jobId}`} tabIndex={-1}>
           <div className={styles.info}>
-            <h3>{title}</h3>
-            <p className={styles.company}>{[displayJobCompany(job.companyName, job.jobId), job.city, compact && !first && skills].filter(Boolean).join(" · ")}</p>
-            {first ? <p className={styles.reason}>{firstJobReason(job, skills)}</p> : !compact && <>
+            <h3>{title}{compact && first && job.priority === "high" && <span className={styles.priority}>优先推荐</span>}</h3>
+            <p className={styles.company}>{[displayJobCompany(job.companyName, job.jobId), job.city, compact && skills].filter(Boolean).join(" · ")}</p>
+            {compact ? first && <MatchSummary job={job} /> : first ? <p className={styles.reason}>{firstJobReason(job, skills)}</p> : <>
               {skills && <p className={styles.reason}>相关技能　{skills}</p>}
               {job.supportedCount > 0 && <p>有作品依据的要求　{job.supportedCount} / {job.requirementCount} 项</p>}
             </>}
-            {(!compact || first) && job.gaps[0] && <p className={styles.gap}>还需说明　{displayGap(job.gaps[0])}</p>}
+            {!compact && job.gaps[0] && <p className={styles.gap}>还需说明　{displayGap(job.gaps[0])}</p>}
           </div>
-          <Link href={href} className={styles.open} data-primary={first ? "true" : undefined}
+          <Link href={href} className={styles.open} data-primary={primary || undefined}
             aria-label={`${action} · ${title}`}>{action}<span aria-hidden="true"> →</span></Link>
         </li>;
       })}

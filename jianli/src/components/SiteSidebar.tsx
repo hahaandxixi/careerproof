@@ -8,6 +8,7 @@ import { api, type CurrentUser } from "@/lib/api/client";
 import { currentSiteHref, enterpriseAccess, siteNavigation, type SiteGroup, type SiteLink } from "@/lib/site-navigation";
 import { useAuth } from "./AuthProvider";
 import SiteHeader from "./SiteHeader";
+import { ReviewNavigationContext } from "./ReviewNavigationContext";
 import styles from "./SiteSidebar.module.css";
 
 const desktopQuery = "(min-width: 1024px)";
@@ -75,15 +76,15 @@ function SidebarIcon({ icon }: { icon: SiteLink["icon"] }) {
   </svg>;
 }
 
-function SidebarGroup({ title, icon, active, children }: {
-  title: string; icon: SiteLink["icon"]; active: boolean; children: ReactNode;
+function SidebarGroup({ title, icon, active, defaultOpen, children }: {
+  title: string; icon: SiteLink["icon"]; active: boolean; defaultOpen: boolean; children: ReactNode;
 }) {
   const panelId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const hoverTimer = useRef<number | undefined>(undefined);
   const cancelHover = () => window.clearTimeout(hoverTimer.current);
   useEffect(() => () => window.clearTimeout(hoverTimer.current), []);
-  const [pinned, setPinned] = useState(false);
+  const [pinned, setPinned] = useState(defaultOpen);
   const [hovered, setHovered] = useState(false);
   const [focusInside, setFocusInside] = useState(false);
   const open = pinned || hovered || focusInside;
@@ -127,7 +128,7 @@ function Navigation({ groups }: { groups: SiteGroup[] }) {
   const hash = useSyncExternalStore(subscribeToHash, () => window.location.hash, () => "");
   const current = currentSiteHref(path, query, hash);
   return <nav className={styles.navigation} aria-label="主导航" id="site-navigation">
-    {groups.map(({ title, links }) => {
+    {groups.map(({ title, links, expandWhenActive }) => {
       const items = links.map(({ href, label, icon }) => {
         const props = { href, title: label, className: styles.link, "aria-current": current === href ? "page" as const : undefined };
         const content = <><SidebarIcon icon={icon} /><span>{label}</span></>;
@@ -136,8 +137,10 @@ function Navigation({ groups }: { groups: SiteGroup[] }) {
           : <Link key={href} {...props} prefetch={false}>{content}</Link>;
       });
       const first = links[0];
+      const active = links.some(link => link.href === current);
+      const defaultOpen = !!expandWhenActive && active;
       return title && links.length > 1
-        ? <SidebarGroup key={title} title={title} icon={first.icon} active={links.some(link => link.href === current)}>
+        ? <SidebarGroup key={defaultOpen ? current : title} title={title} icon={first.icon} active={active} defaultOpen={defaultOpen}>
           {items}
         </SidebarGroup>
         : <div key={first.href} className={styles.group}>{items}</div>;
@@ -179,7 +182,9 @@ export default function SiteSidebar({ children }: { children: ReactNode }) {
         {account?.role === "enterprise" && <Link className="text-sm underline-offset-4 hover:underline" href="/?switch=1">切换身份</Link>}
         {membership && !membership.access && <button type="button" onClick={() => void reload()}>重试读取企业身份</button>}
       </div> : undefined} />
-      {children}
+      <ReviewNavigationContext.Provider value={!!sidebar && !collapsed && membership?.access === "reviewer"}>
+        {children}
+      </ReviewNavigationContext.Provider>
     </div>
   </div>;
 }

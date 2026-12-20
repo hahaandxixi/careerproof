@@ -380,14 +380,14 @@
    keeps one fixed height until results replace it, so report links never
    appear and then move while matching is still preparing. */
 .matchSlot {
-  --first-match-height: 164px;
+  --first-match-height: 112px;
   --other-match-height: 74px;
-  min-block-size: 312px;
+  min-block-size: 260px;
 }
 .matchSkeleton {
   display: grid;
   grid-template-rows: var(--first-match-height) repeat(2, var(--other-match-height));
-  block-size: 312px;
+  block-size: 260px;
   overflow: hidden;
   border-block-start: 1px solid var(--workbench-line);
 }
@@ -401,7 +401,7 @@
 }
 
 .matchSkeletonRow {
-  grid-template-columns: minmax(0, 1fr) 132px;
+  grid-template-columns: minmax(0, 1fr) 110px;
   gap: 24px;
   padding-block: 14px;
   border-block-end: 1px solid var(--workbench-line);
