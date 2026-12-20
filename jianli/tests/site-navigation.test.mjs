@@ -46,7 +46,7 @@ test("单角色企业身份按角色开放对应入口，多角色与失效选�
     [{ role: "owner" }, { role: "hr" }, { role: "reviewer" }],
   ]) assert.equal(enterpriseAccess(memberships), "member");
   const hr = enterpriseAccess([{ role: "hr" }]);
-  const stages = ["/recruitment", "/recruitment#preview", "/recruitment#results", "/recruitment#feedback", "/recruitment#archive"];
+  const stages = ["/recruitment", "/recruitment#schedule", "/recruitment#score", "/recruitment#results", "/recruitment#feedback", "/recruitment#archive"];
   assert.deepEqual(hrefs("enterprise", hr).filter(href => href.startsWith("/recruitment")), stages);
   for (const url of stages) assert.equal(current(url), url);
   assert.deepEqual(hrefs("enterprise", hr), [...stages, "/jobs/mine", "/jobs/new", "/jobs", "/notifications"]);
@@ -55,7 +55,7 @@ test("单角色企业身份按角色开放对应入口，多角色与失效选�
   assert.deepEqual(hrefs("enterprise", owner), ["/hr-team"]);
   const reviewer = enterpriseAccess([{ role: "reviewer" }]);
   assert.equal(siteNavigation("enterprise", reviewer).label, "用人部门");
-  assert.deepEqual(hrefs("enterprise", reviewer), ["/", "/jobs/mine", "/notifications"]);
+  assert.deepEqual(hrefs("enterprise", reviewer), ["/", "/#mine", "/#rating", "/jobs/mine", "/notifications"]);
   for (const scope of [undefined, enterpriseAccess([]), enterpriseAccess([{ role: "owner" }, { role: "hr" }])]) {
     assert.equal(siteNavigation("enterprise", scope).label, "企业空间");
     assert.deepEqual(hrefs("enterprise", scope), ["/"]);
@@ -80,7 +80,7 @@ function shell({ role, status = "authenticated", desktop = true, previous = fals
     react: { ...React, useState: initial => [state.length ? state.shift() : initial, () => {}],
       useSyncExternalStore: subscribe => subscribe.name === "subscribeToViewport" ? desktop : "#score" },
     "react/jsx-runtime": require("react/jsx-runtime"),
-    "next/link": { __esModule: true, default: ({href,children,...rest}) => React.createElement("a", {href,...rest}, children) },
+    "next/link": { __esModule: true, default: ({href,children,...rest}) => React.createElement("a", {href,...rest,"data-spa":"1"}, children) },
     "next/navigation": { usePathname: () => "/recruitment", useSearchParams: () => new URLSearchParams() },
     "@/lib/api/client": { api: { listEnterprises: async () => [] }, errorMessage: String },
     "@/lib/workspace": { readWorkspace, saveWorkspace },
@@ -97,8 +97,11 @@ function shell({ role, status = "authenticated", desktop = true, previous = fals
 
 test("侧栏和窄屏账户菜单不沿用其他账户的 HR 身份，公共页保持原布局", () => {
   const html = shell({ role: "enterprise" });
-  assert.match(html, /href="\/recruitment"[^>]*aria-current="page"/);
+  assert.match(html, /href="\/recruitment#score"[^>]*aria-current="page"/);
   assert.equal(html.match(/aria-current="page"/g)?.length, 1);
+  // Returning from a fragment must also notify the desk when the hash becomes empty.
+  assert.doesNotMatch(html, /href="\/recruitment"[^>]*data-spa/);
+  assert.equal(navigation.currentSiteHref("/recruitment", new URLSearchParams("requestId=r"), ""), "/recruitment#schedule");
   assert.match(html, /aria-controls="site-navigation"/);
   assert.match(shell({ role: "enterprise", desktop: false }), /<header>\/recruitment<\/header>/);
   assert.match(shell({ role: "student", desktop: false }), /\/growth/);

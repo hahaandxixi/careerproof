@@ -32,6 +32,9 @@ const { default: Panels, scheduleAction } = load("components/RecruitmentDeskPane
   "@/lib/recruitment": desk,
   "@/lib/recruitment-review": load("lib/recruitment-review.ts", { "./recruitment": desk }),
   "@/lib/application-display": labels,
+  "./InterviewRatings": load("components/InterviewRatings.tsx", {
+    "@/lib/scheduling": {}, "@/lib/interview-rounds": interviewRounds, "@/lib/recruitment": desk,
+  }),
   "./ApplicationFixedReport": {},
   "./ApplicationReply": load("components/ApplicationReply.tsx", { "@/lib/application-display": labels }),
   "./RecruitmentDeskFinalResult": resultEditor,

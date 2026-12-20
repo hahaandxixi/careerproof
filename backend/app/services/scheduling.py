@@ -376,9 +376,21 @@ class SchedulingService:
             else:
                 raise _no_access()
         elif action == "score":
-            await self._ensure_member(
-                req.enterprise_id, user, MembershipRole.REVIEWER, workspace_role
-            )
+            if workspace_role == MembershipRole.HR:
+                await self._ensure_member(
+                    req.enterprise_id, user, MembershipRole.HR, workspace_role
+                )
+                if (
+                    item.consent_version != TEAM_CONSENT
+                    or req.assignee_hr_id != user.id
+                    or item.assigned_hr_id != user.id
+                    or item.hr_enterprise_id != req.enterprise_id
+                ):
+                    raise _no_access()
+            else:
+                await self._ensure_member(
+                    req.enterprise_id, user, MembershipRole.REVIEWER, workspace_role
+                )
         else:
             raise _invalid("不支持的面试安排操作")
 
@@ -559,10 +571,12 @@ class SchedulingService:
                 if req.status not in {"invited", "confirmed"}:
                     raise _conflict("请先由 HR 发送面试邀请")
                 if payload.scores is None:
-                    raise _invalid("请填写四项评分")
-                submit = bool(payload.submit)
-                await submit_scores(self.session, item, req, user, list(payload.scores), submit)
-                if submit:
+                    raise _invalid("请填写本轮评分")
+                complete = await submit_scores(
+                    self.session, item, req, user, list(payload.scores), payload.submit,
+                    hr=workspace_role == MembershipRole.HR, note=payload.rating_note,
+                )
+                if complete:
                     req.status = "completed"
 
             await record_transition(self.session, item, req, user, action, previous)

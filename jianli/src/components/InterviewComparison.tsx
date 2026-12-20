@@ -1,3 +1,5 @@
+import type { TeamRatings } from "@/lib/scheduling";
+import { RatingResults } from "./InterviewRatings";
 import { scoreLabels } from "@/lib/recruitment";
 import styles from "./InterviewComparison.module.css";
 import InterviewRoundSummary, { isScoreRow } from "./InterviewRoundSummary";
@@ -8,6 +10,7 @@ export type InterviewComparisonEntry = {
   jobTitle: string;
   status: "not_scheduled" | "pending" | "draft" | "submitted" | "cancelled";
   scores: number[] | null;
+  ratings?: TeamRatings | null;
 };
 
 type InterviewComparisonProps = {
@@ -18,7 +21,7 @@ type InterviewComparisonProps = {
 const statusLabels: Record<InterviewComparisonEntry["status"], string> = {
   not_scheduled: "尚未安排",
   pending: "等待评分",
-  draft: "草稿未提交",
+  draft: "评分中",
   submitted: "已提交",
   cancelled: "已取消",
 };
@@ -32,7 +35,7 @@ function ScoreCell({ entry }: { entry: InterviewComparisonEntry }) {
     case "draft":
       return (
         <p className={styles.stateNote} data-tone="draft">
-          评分仍是草稿，未提交前不展示任何数值。
+          评分尚未完成，暂不计入对比。
         </p>
       );
     case "cancelled":
@@ -47,6 +50,7 @@ function ScoreCell({ entry }: { entry: InterviewComparisonEntry }) {
       return null;
   }
 
+  if (entry.ratings) return <RatingResults ratings={entry.ratings} compact />;
   const scores = entry.scores;
   if (!isScoreRow(scores)) {
     return (
@@ -98,14 +102,14 @@ export default function InterviewComparison({
         <h2 className={styles.title}>
           第 {roundNumber} 轮 · 已选 {count} 份投递
         </h2>
-        {count > 0 && <InterviewRoundSummary ratings={ratings} labels={scoreLabels} roundNumber={roundNumber} />}
+        {count > 0 && !entries.some(entry => entry.ratings) && <InterviewRoundSummary ratings={ratings} labels={scoreLabels} roundNumber={roundNumber} />}
       </div>
 
       {count === 0 ? (
         <div className={styles.empty}>
           <p className={styles.emptyTitle}>本轮尚未选择投递</p>
           <p className={styles.emptyBody}>
-            选择投递后，可查看对应岗位、面试状态和已提交的四项评分。
+            选择投递后，可查看对应岗位、面试状态和已提交的各项评分。
           </p>
         </div>
       ) : (

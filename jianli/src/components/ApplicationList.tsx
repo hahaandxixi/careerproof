@@ -295,7 +295,7 @@ function Workspace() {
   };
 
   return <div className="application-workspace student-job-workspace">
-    <EditorialPageHeader kicker="职证 / 求职者端" title="求职工作台" subtitle="先处理需要你确认的事。" />
+    <EditorialPageHeader kicker="职证 / 求职者端" title="求职工作台" subtitle="查看面试安排和企业回复。" />
     <div className="workbench-grid">
       <section className="workbench-card job-workspace-applications" aria-labelledby="workspace-applications-title">
         <header className="workbench-card-head">

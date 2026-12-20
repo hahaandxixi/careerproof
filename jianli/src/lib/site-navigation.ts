@@ -45,8 +45,9 @@ const jobs: SiteGroup = { title: "岗位管理", links: [
   discovery,
 ] };
 const recruitment: SiteGroup = { title: "招聘管理", links: [
-  { href: "/recruitment", label: "待约面", icon: "calendar" },
-  { href: "/recruitment#preview", label: "候选人预览", icon: "people" },
+  { href: "/recruitment", label: "候选人", icon: "people" },
+  { href: "/recruitment#schedule", label: "面试预约", icon: "calendar" },
+  { href: "/recruitment#score", label: "面试评分", icon: "score" },
   { href: "/recruitment#results", label: "面试结果", icon: "results" },
   { href: "/recruitment#feedback", label: "反馈与汇报", icon: "feedback" },
   { href: "/recruitment#archive", label: "材料归档", icon: "archive" },
@@ -72,16 +73,23 @@ export function siteNavigation(role: UserRole, access?: ReturnType<typeof enterp
   const review: SiteGroup = { links: [{ href: "/jobs/mine", label: "负责的岗位", icon: "briefcase" }] };
   if (access === "hr") return { label: "HR", groups: [recruitment, jobs, notifications] };
   if (access === "owner") return { label: "企业管理员", groups: [team] };
-  if (access === "reviewer") return { label: "用人部门", groups: [dashboard, review, notifications] };
+  if (access === "reviewer") return { label: "用人部门", groups: [
+    { links: [
+      { href: "/", label: "部门待办", icon: "desk" },
+      { href: "/#mine", label: "我负责的", icon: "people" },
+      { href: "/#rating", label: "待评分", icon: "score" },
+    ] }, review, notifications,
+  ] satisfies SiteGroup[] };
   return { label: "企业空间", groups: [dashboard] };
 }
 
 /** Match the same tab filters and deep links that the destination pages read. */
 export function currentSiteHref(path: string, query: Pick<URLSearchParams, "has" | "get">, hash: string) {
+  if (path === "/" && (hash === "#rating" || hash === "#mine")) return path + hash;
   if (path === "/applications") return isApplicationTracking(query, hash) ? TRACKING_HREF : path;
   if (path === "/interview" && query.get("practiceStatus") === "completed") return completedPractice;
   if (path === "/recruitment") {
-    const target = path + hash;
+    const target = path + (hash || (query.has("requestId") ? "#schedule" : ""));
     return recruitment.links.find(link => link.href === target)?.href ?? recruitment.links[0].href;
   }
   if (path === "/jobs/new") return path;

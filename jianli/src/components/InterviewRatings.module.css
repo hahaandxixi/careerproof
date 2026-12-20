@@ -1,0 +1,32 @@
+.editor,.pair { color:var(--ink-primary); font-size:15px; line-height:1.55; min-width:0; }
+.editor { display:grid; gap:14px; }
+.editor[data-side="hr"] {
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,max(42%,370px)),1fr));
+  column-gap:clamp(22px,4vw,64px);
+}
+.editor[data-side="hr"]>:not(.grid,.comment) { grid-column:1 / -1; }
+.editor[data-side="hr"] .comment { grid-template-rows:auto 1fr; }
+.editor[data-side="hr"] .comment textarea { min-height:92px; line-height:1.7; padding:12px; }
+.heading,.actions,.resultLine { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; }
+.editor h3 { font-size:19px; font-weight:700; margin:0; }
+.editor .muted,.heading span,.resultLine dd span { color:var(--ink-muted); font-size:14px; }
+.editor .error { color:var(--sem-revoked-fg); }
+.columns { display:grid; grid-template-columns:minmax(0,1fr) 3.2em 6.4em; gap:8px; align-items:center; padding:8px 0; border-bottom:1px solid var(--slate-line); }
+.columns:first-child { font-size:14px; color:var(--ink-muted); padding-top:0; }
+.columns>* { overflow-wrap:anywhere; }
+.columns>*:nth-child(n+2) { text-align:right; font-variant-numeric:tabular-nums; }
+.columns input,.comment textarea { color:var(--ink-primary); border:1px solid var(--border-strong); border-radius:6px; background:var(--bg-surface); padding:6px 8px; min-width:0; width:100%; }
+.columns input { font-weight:700; font-size:17px; }
+.evidence { text-align:left; color:var(--brand-hover); text-decoration:underline; text-underline-offset:4px; text-decoration-color:var(--border-strong); font-weight:600; }
+.comment { display:grid; gap:7px; }
+.comment textarea { resize:vertical; }
+.actions { justify-content:flex-end; }
+.pair { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,265px),1fr)); gap:20px 28px; }
+.pair>section { min-width:0; }
+.resultLine { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:12px; padding:8px 0; border-bottom:1px solid var(--slate-line); }
+.resultLine dt,.note { overflow-wrap:anywhere; }
+.resultLine dd { display:block; margin:0; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.resultLine b { color:var(--sem-verified-fg); font-size:17px; }
+.pair .note { white-space:pre-wrap; margin-top:10px; color:var(--ink-secondary); }
+.pair[data-compact=true] { font-size:14px; }
+.pair[data-compact=true] .resultLine { padding:4px 0; }

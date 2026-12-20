@@ -43,6 +43,7 @@ from app.services.application_scope import (
     revoke_handoff,
     visible_applications,
 )
+from app.services.interview_assessments import technical_axes
 from app.services.jobs import JobService
 from app.services.meeting_ops import revoke_requests
 from app.services.notifications import notify_application_event
@@ -303,6 +304,8 @@ class ApplicationService:
         result.update(project_application_report(item.report_snapshot))
         if include_report:
             result["report"] = item.report_snapshot
+            if department and item.consent_version == TEAM_CONSENT:
+                result["technicalAxes"] = technical_axes(item.report_snapshot)
         return result
 
     async def _list_summaries(

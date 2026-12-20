@@ -1,7 +1,8 @@
+import type { TeamRatings } from "./scheduling";
 import { displayJobTitle, identityLabel } from "./demo-display-identity.js";
 
 export const recruitmentSteps = {
-  preview: "候选人预览",
+  preview: "候选人",
   schedule: "面试预约",
   score: "面试评分",
   results: "面试结果",
@@ -34,10 +35,16 @@ export interface InterviewRound {
   location: string;
   status: keyof typeof roundStatus;
   scores: (number | null)[] | null;
+  ratings?: TeamRatings | null;
 }
 
 export function roundLabel(round: InterviewRound, now = Date.now()) {
   if (round.status === "pending" && Date.parse(round.startsAt) > now) return "待面试";
+  if (round.ratings && round.status === "draft") {
+    if (round.ratings.hr.status === "submitted") return "待用人部门评分";
+    if (round.ratings.technical.status === "submitted") return "待 HR 评分";
+    return "评分中";
+  }
   return roundStatus[round.status];
 }
 
@@ -160,6 +167,14 @@ export function submittedScores(round?: InterviewRound) {
     ? scores : null;
 }
 
+export function validTeamRatings(round?: InterviewRound) {
+  const ratings = round?.ratings;
+  if (round?.status !== "submitted" || !ratings || ratings.hr.axes.length !== 4) return false;
+  return [ratings.technical, ratings.hr].every(card =>
+    card.status === "submitted" && card.axes.length > 0 &&
+    card.scores?.length === card.axes.length && card.scores.every(scoreValid));
+}
+
 export function comparisonRows(entries: RecruitmentEntry[], selected: ReadonlySet<string>, roundNumber: number) {
   return entries.filter(item => selected.has(item.applicationId)).map(item => {
     const round = item.rounds.find(value => value.roundNumber === roundNumber);
@@ -169,6 +184,7 @@ export function comparisonRows(entries: RecruitmentEntry[], selected: ReadonlySe
       jobTitle: item.jobTitle,
       status: round?.status ?? ("not_scheduled" as const),
       scores: submittedScores(round),
+      ...(validTeamRatings(round) ? { ratings: round?.ratings } : {}),
     };
   });
 }
@@ -187,7 +203,7 @@ function inspectRounds(rounds: InterviewRound[]) {
   for (const round of rounds) {
     switch (round?.status) {
       case "submitted":
-        if (submittedScores(round) === null) return "invalid";
+        if (!validTeamRatings(round) && submittedScores(round) === null) return "invalid";
         hasSubmitted = true;
         break;
       case "pending":
@@ -216,7 +232,7 @@ export function finalResultOptions(entry: RecruitmentEntry): FinalResultKind[] {
 
 export function canExportScores(entry: RecruitmentEntry): boolean {
   return entry.archived && entry.finalResult?.kind !== "closed_without_interview" &&
-    entry.rounds.some(round => submittedScores(round) !== null);
+    entry.rounds.some(round => validTeamRatings(round) || submittedScores(round) !== null);
 }
 
 export function archiveStep(

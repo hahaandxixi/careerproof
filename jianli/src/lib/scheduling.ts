@@ -28,6 +28,17 @@ export type RequestForm = {
   internalNote: string;
   urgent: boolean;
 };
+export type TechnicalAxis = {
+  requirementId: string; title: string; label: string; base: number | null;
+};
+export type RatingCard = {
+  status: "pending" | "draft" | "submitted";
+  axes: { label: string; base: number | null; requirementId?: string; title?: string }[];
+  scores: (number | null)[] | null;
+  note: string;
+};
+export type TeamRatings = { technical: RatingCard; hr: RatingCard };
+
 export type RequestAction = {
   version: number;
   action: "claim" | "release" | "reassign" | "ask_update" | "update" | "invite" |
@@ -40,6 +51,7 @@ export type RequestAction = {
   candidateMessage?: string;
   scores?: (number | null)[];
   submit?: boolean;
+  ratingNote?: string;
 };
 
 export type MeetingRequest = Pick<RequestForm, "version" | "roundNumber" | "format" | "durationMin"> & {
@@ -69,6 +81,7 @@ export type MeetingRequest = Pick<RequestForm, "version" | "roundNumber" | "form
   claimedAt?: string | null;
   overdue?: boolean;
   scores?: (number | null)[] | null;
+  ratings?: TeamRatings | null;
 };
 export type Stats = {
   total: number;

@@ -159,7 +159,7 @@ export function CandidateMeetingList({
         return <li key={request.id} className="space-y-1 py-2 last:pb-0">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <strong className="font-medium text-brand-ink">{interviewName(request.roundNumber)}</strong>
-            <span className={cancelled ? "font-medium text-amber-800" : "font-medium text-brand-hover"}>{statusLabel}</span>
+            <span className={cancelled ? "font-medium text-amber-800" : "font-medium text-brand-hover"}>{statusLabel}{!cancelled && (request.status === "invited" || request.status === "confirmed") && " · 无需回复"}</span>
           </div>
           {!cancelled && request.status === "reschedule" && <p>原时间已取消，请等待新邀请。</p>}
           {!cancelled && request.status !== "reschedule" && <>

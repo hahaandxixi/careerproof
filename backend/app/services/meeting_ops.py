@@ -13,6 +13,7 @@ from app.models.recruitment import Application, ApplicationEvent, HiringRound, J
 from app.models.scheduling import SchedulingRequest as Meeting
 from app.models.scheduling import SchedulingRequestEvent
 from app.services.application_scope import iso_utc
+from app.services.interview_assessments import has_submission, save_card, uses_two_cards
 from app.services.meeting_read import OPEN, active_hr_ids
 
 
@@ -51,7 +52,8 @@ async def reserve_slot(session, item, job, req, starts_at, location):
     current = await _round(session, req)
     if current:
         _check(
-            current.enterprise_id == job.enterprise_id and current.status != "submitted",
+            current.enterprise_id == job.enterprise_id and current.status != "submitted"
+            and not has_submission(current),
             "已提交评分或归属不符，不能改约",
         )
     end = start + timedelta(minutes=req.duration_min)
@@ -116,6 +118,7 @@ async def reserve_slot(session, item, job, req, starts_at, location):
         )
     current.starts_at, current.location = start, location.strip()
     current.status, current.scores, current.assessed_by = "pending", None, None
+    current.assessments = None
     current.duration_min, current.format = req.duration_min, req.format
     current.interviewer_id = req.interviewer_id
     return current
@@ -124,20 +127,26 @@ async def reserve_slot(session, item, job, req, starts_at, location):
 async def cancel_slot(session, req):
     slot = await _round(session, req)
     if slot and slot.status in ("pending", "draft") and slot.enterprise_id == req.enterprise_id:
+        _check(not has_submission(slot), "本轮已有正式评分，不能改期或取消")
+        slot.assessments = None
         slot.status, slot.scores, slot.assessed_by = "cancelled", None, None
 
 
-async def submit_scores(session, item, req, actor, scores, submit):
+async def submit_scores(session, item, req, actor, scores, submit, *, hr, note):
     slot = await _round(session, req)
     _check(
         slot
         and slot.enterprise_id == req.enterprise_id
         and slot.application_id == item.id
-        and slot.interviewer_id == actor.id
+        and (hr or slot.interviewer_id == actor.id)
         and slot.status in ("pending", "draft"),
         "只有本轮面试官可以评分",
     )
     _check(_utc(slot.starts_at) <= datetime.now(UTC), "面试尚未开始")
+    if uses_two_cards(item, slot):
+        save_card(item, slot, actor.id, "hr" if hr else "technical", scores, note, submit)
+        return slot.status == "submitted"
+    _check(not hr, "历史面试由原面试官评分")
     _check(
         scores
         and len(scores) == 4
@@ -149,6 +158,7 @@ async def submit_scores(session, item, req, actor, scores, submit):
     )
     slot.status, slot.scores = ("submitted" if submit else "draft"), scores
     slot.assessed_by = actor.id
+    return submit
 
 
 async def _notice(session, item, actor, kind, text, recipients):

@@ -102,6 +102,10 @@ function panel(step) {
     "@/lib/scheduling": {},
     react: hooks, "@/lib/recruitment": desk, "@/lib/interview-rounds": interviewRounds, "@/lib/recruitment-review": review,
     "@/lib/application-display": load("lib/application-display.ts", {}),
+    "./InterviewRatings": load("components/InterviewRatings.tsx", {
+      react: hooks, "@/lib/scheduling": {}, "@/lib/interview-rounds": interviewRounds,
+      "@/lib/recruitment": desk, "./InterviewRatings.module.css": {},
+    }),
     "./ApplicationFixedReport": {}, "./ApplicationReply": {}, "./RecruitmentDesk.module.css": {},
     "./RecruitmentDeskFinalResult": { FinalResultRecord: () => null },
   }).default;

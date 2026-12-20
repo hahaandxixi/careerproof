@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 from datetime import UTC, datetime, timedelta
 
 from app.tests.test_applications_api import close, setup
@@ -81,57 +82,77 @@ async def test_invited_without_confirm_start_gate_and_two_round_preservation(
         assert public["status"] == "invited" and public["confirmedAt"] is None
         assert "scores" not in public and ENTERPRISE_ONLY.isdisjoint(public)
 
-        # The reviewer scores only once the server-side clock passes the slot
-        # start, regardless of confirmation state.
-        early = await _act(
-            reviewer, request_id, version, "score", scores=[80, 80, 80, 80], submit=False
-        )
-        assert early.status_code == 409 and "开始" in early.json()["message"]
+        for client in (reviewer, hr):
+            early = await _act(client, request_id, version, "score", scores=[80], submit=False)
+            assert early.status_code == 409 and "开始" in early.json()["message"]
         assert (
-            await _act(hr, request_id, version, "score", scores=[80, 80, 80, 80], submit=False)
-        ).status_code == 404
-        assert (
-            await _act(student, request_id, version, "score",
-                        scores=[80, 80, 80, 80], submit=False)
+            await _act(student, request_id, version, "score", scores=[80], submit=False)
         ).status_code in (403, 404)
 
         await _set_slot_start(factory, aid, datetime.now(UTC) - timedelta(minutes=5))
+        cards = invited["ratings"]
+        assert [axis["base"] for axis in cards["hr"]["axes"]] == [60] * 4
+        assert cards["technical"]["axes"] == opened["technicalAxes"]
+        assert [axis["base"] for axis in opened["technicalAxes"]] == [None]
+        assert (
+            await _act(reviewer, request_id, version, "score", scores=[60] * 4, submit=True)
+        ).status_code == 409
+        assert (
+            await _act(hr, request_id, version, "score", scores=[60], submit=True)
+        ).status_code == 409
+        for fields in ({"role": "hr"}, {"axes": []}, {"scores": [101]}, {"scores": [True]}):
+            payload = {"scores": [80], **fields}
+            assert (
+                await _act(reviewer, request_id, version, "score", **payload)
+            ).status_code == 422
         draft = await _act_ok(
-            reviewer, request_id, version, "score", scores=[70, None, 85, 60], submit=False
+            reviewer, request_id, version, "score",
+            scores=[None], ratingNote="技术草稿", submit=False,
         )
         assert draft["status"] == "invited" and draft["confirmedAt"] is None
-        assert draft["scores"] == [70, None, 85, 60]
-
-        # A draft is internal only: the team HR sees no scores and it completes nothing.
-        assert (await _requests(hr))[0]["scores"] is None
+        assert draft["ratings"]["technical"]["scores"] == [None]
+        assert (await _requests(hr))[0]["ratings"]["technical"]["note"] == ""
         assert (await _recruitment_items(hr))[0]["rounds"][0]["scores"] is None
         assert (await _stats(hr))["confirmed"] == 0
-        premature = await _create(
-            reviewer, aid, draft["version"], roundNumber=2, focusEvidenceIds=[requirement_id]
-        )
-        assert premature.status_code == 409
-
         incomplete = await _act(
-            reviewer, request_id, draft["version"], "score",
-            scores=[70, None, 85, 60], submit=True,
+            reviewer, request_id, draft["version"], "score", scores=[None], submit=True,
         )
         assert incomplete.status_code == 422
-
-        final1 = [88, 76, 72, 90]
+        final1 = [88]
         submitted = await _act_ok(
             reviewer, request_id, draft["version"], "score", scores=final1, submit=True
         )
-        assert submitted["status"] == "completed" and submitted["scores"] == final1
-        assert submitted["confirmedAt"] is None
+        assert submitted["status"] == "invited" and submitted["confirmedAt"] is None
         version = submitted["version"]
         assert (
             await _act(reviewer, request_id, version, "score", scores=final1, submit=True)
         ).status_code == 409
+        assert (
+            await _act(hr, request_id, draft["version"], "score", scores=[60] * 4, submit=True)
+        ).status_code == 409
+        assert (await _act(hr, request_id, version, "cancel")).status_code == 409
+        assert (await _act(student, request_id, version, "reschedule")).status_code == 409
+        premature = await _create(
+            reviewer, aid, version, roundNumber=2, focusEvidenceIds=[requirement_id]
+        )
+        assert premature.status_code == 409
+        result_url = f"{API}/applications/{aid}/result"
+        early_result = await hr.post(result_url, json={
+            "version": version, "kind": "passed", "confirmed": True,
+        })
+        assert early_result.status_code == 409
+        soft1 = [60, 0, 100, 77]
+        done = await _act_ok(
+            hr, request_id, version, "score", scores=soft1, ratingNote="一面 HR", submit=True
+        )
+        assert done["status"] == "completed"
+        assert done["ratings"]["technical"]["scores"] == final1
+        assert done["ratings"]["hr"]["scores"] == soft1
         assert (await _stats(hr))["confirmed"] == 1
 
-        # Round 2 only opens after round 1 completed; the same HR invites again.
+        # In round two HR goes first. Drafts remain private and the first round is immutable.
         second = await _create_ok(
-            reviewer, aid, version, roundNumber=2, focusEvidenceIds=[requirement_id]
+            reviewer, aid, done["version"], roundNumber=2, focusEvidenceIds=[requirement_id]
         )
         assert second["roundNumber"] == 2 and second["status"] == "claimed"
         assert second["assigneeHrId"] == str(hr_id)
@@ -140,53 +161,74 @@ async def test_invited_without_confirm_start_gate_and_two_round_preservation(
             startsAt=_slot(5).isoformat(), location="线上 会议室 B",
         )
         assert invited2["status"] == "invited" and invited2["confirmedAt"] is None
-
-        # Round 2 keeps the same start-time gate and the same HR-scoring denial.
-        early2 = await _act(
-            reviewer, second["id"], invited2["version"], "score",
-            scores=[90, 90, 90, 90], submit=False,
-        )
-        assert early2.status_code == 409 and "开始" in early2.json()["message"]
         assert (
             await _act(hr, second["id"], invited2["version"], "score",
-                        scores=[90, 90, 90, 90], submit=False)
-        ).status_code == 404
+                       scores=[90, 90, 90, 90], submit=False)
+        ).status_code == 409
         await _set_slot_start(factory, aid, datetime.now(UTC) - timedelta(minutes=1), number=2)
         draft2 = await _act_ok(
-            reviewer, second["id"], invited2["version"], "score",
-            scores=[90, None, None, 80], submit=False,
+            hr, second["id"], invited2["version"], "score",
+            scores=[90, None, None, 80], submit=False, ratingNote="HR 草稿",
         )
-        assert draft2["status"] == "invited" and draft2["scores"] == [90, None, None, 80]
-        final2 = [90, 85, 78, 80]
+        assert draft2["ratings"]["hr"]["scores"] == [90, None, None, 80]
+        visible = next(r for r in await _requests(reviewer) if r["roundNumber"] == 2)
+        assert visible["ratings"]["hr"]["scores"] is None
+        assert visible["ratings"]["hr"]["note"] == ""
+        soft2, final2 = [60] * 4, [90]
+        one = await _act_ok(hr, second["id"], draft2["version"], "score",
+                            scores=soft2, submit=True)
+        assert one["status"] == "invited"
         submitted2 = await _act_ok(
-            reviewer, second["id"], draft2["version"], "score", scores=final2, submit=True
+            reviewer, second["id"], one["version"], "score", scores=final2, submit=True
         )
-        assert submitted2["status"] == "completed" and submitted2["scores"] == final2
-        assert submitted2["confirmedAt"] is None
-
-        # Both rounds stay separate: round 1 keeps its scores, round 2 never overwrites it.
+        assert submitted2["status"] == "completed" and submitted2["confirmedAt"] is None
         hr_rows = {row["roundNumber"]: row for row in await _requests(hr)}
         assert set(hr_rows) == {1, 2}
-        assert hr_rows[1]["status"] == "completed" and hr_rows[1]["scores"] == final1
-        assert hr_rows[2]["status"] == "completed" and hr_rows[2]["scores"] == final2
-        assert all(row["confirmedAt"] is None for row in hr_rows.values())
+        assert all(row["status"] == "completed" and not row["confirmedAt"]
+                   for row in hr_rows.values())
         rounds = (await _recruitment_items(hr))[0]["rounds"]
         assert [(r["roundNumber"], r["status"]) for r in rounds] == [
             (1, "submitted"), (2, "submitted"),
         ]
-        assert [r["scores"] for r in rounds] == [final1, final2]
+        for r, tech, soft in zip(rounds, [final1, final2], [soft1, soft2], strict=True):
+            assert r["ratings"]["technical"]["scores"] == tech
+            assert r["ratings"]["hr"]["scores"] == soft
+            assert hr_rows[r["roundNumber"]]["ratings"] == r["ratings"]
+            assert "actorId" not in r["ratings"]["hr"]
 
         # The candidate sees two finished appointments and never any score.
         public_rows = await _requests(student)
         assert {row["roundNumber"] for row in public_rows} == {1, 2}
         assert all(row["status"] == "completed" for row in public_rows)
         assert all(row["confirmedAt"] is None for row in public_rows)
-        assert all("scores" not in row for row in public_rows)
+        assert all("scores" not in row and "ratings" not in row for row in public_rows)
         student_app = (await student.get(f"{API}/applications/{aid}")).json()["data"]
         assert [row["roundNumber"] for row in student_app["appointments"]] == [1, 2]
         assert all(row["startsAt"] for row in student_app["appointments"])
         assert all("scores" not in row for row in student_app["appointments"])
         assert (await _stats(hr))["confirmed"] == 2
+
+        result = await hr.post(result_url, json={
+            "version": submitted2["version"], "kind": "passed", "confirmed": True,
+        })
+        assert result.status_code == 200, result.text
+        archived = await hr.post(
+            f"{API}/applications/{aid}/archive", json={"version": result.json()["data"]["version"]}
+        )
+        assert archived.status_code == 200, archived.text
+        args = {"version": archived.json()["data"]["version"]}
+        download = f"{API}/applications/{aid}/archive/export"
+        assert (await reviewer.post(download, json=args)).status_code in (403, 404)
+        exported = await hr.post(download, json=args)
+        assert exported.status_code == 200, exported.text
+        rows = list(csv.reader(exported.content.decode("utf-8-sig").splitlines()))
+        assert rows[0][3:7] == ["评分方", "评分项", "起点", "面试分"]
+        assert len(rows) == 11
+        for number, tech, soft in [(1, final1, soft1), (2, final2, soft2)]:
+            group = [row for row in rows[1:] if row[2] == str(number)]
+            assert [int(row[6]) for row in group if row[3] == "用人部门"] == tech
+            assert [int(row[6]) for row in group if row[3] == "HR"] == soft
+            assert [row[5] for row in group if row[3] == "HR"] == ["60"] * 4
     finally:
         clients = [reviewer, student, outsider]
         if hr is not None:

@@ -132,7 +132,7 @@ function Navigation({ groups }: { groups: SiteGroup[] }) {
         const props = { href, title: label, className: styles.link, "aria-current": current === href ? "page" as const : undefined };
         const content = <><SidebarIcon icon={icon} /><span>{label}</span></>;
         // Native fragments drive the recruitment page's hashchange / Back cycle.
-        return href.includes("#") ? <a key={href} {...props}>{content}</a>
+        return href.includes("#") || (href === path && !!hash) ? <a key={href} {...props}>{content}</a>
           : <Link key={href} {...props} prefetch={false}>{content}</Link>;
       });
       const first = links[0];

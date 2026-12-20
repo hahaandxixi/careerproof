@@ -518,6 +518,7 @@ export interface McpGrant {
 }
 
 export interface ApplicationView {
+  technicalAxes?: import("../scheduling").TechnicalAxis[];
   id: string; jobId: string; jobTitle: string; companyName: string; candidateId: string; candidateName: string;
   jobAcceptingApplications?: boolean;
   workflowVersion?: number;

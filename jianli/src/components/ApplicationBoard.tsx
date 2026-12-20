@@ -2,6 +2,8 @@
 import { displayJobTitle, displayMaterialTitle } from "@/lib/demo-display-identity.js";
 import IdentityName from "./IdentityName";
 import ApplicationReply from "./ApplicationReply";
+import type { RatingEdit } from "./InterviewRatings";
+import TechnicalReview from "./TechnicalReview";
 import ApplicationHandoff from "./ApplicationHandoff";
 import type { ReviewInterviewStore } from "./ReviewInterview";
 import { updateApplicationHandoff } from "@/lib/application-handoff";
@@ -458,6 +460,7 @@ function Workspace({jobId,ownerId,reviewId}:{jobId:string;ownerId:string;reviewI
       {page:page.current,filters:filters.current,comparisonIds:comparisonBookmark.current,pairIds:manualPairBookmark.current}),"",window.location.href);
   },[ownerId,jobId]);
   const [state,setState]=useState(initialApplicationBoardState);
+  const [ratingEdit, setRatingEdit] = useState<RatingEdit | null>(null);
   const [anchorNotice,setAnchorNotice]=useState("");
   const [handoffWarning, setHandoffWarning] = useState("");
   const [handoffBusy, setHandoffBusy] = useState(false);
@@ -546,7 +549,7 @@ function Workspace({jobId,ownerId,reviewId}:{jobId:string;ownerId:string;reviewI
     useVerificationQuestion, changeReplyKind, changeReplyText, removeReplyReference } = useBoardReply(session);
   const { printError, printBusy, printApplication, printFeedback, printing, printVerification, clearPrintApplication } = useVerificationPrint({
     jobId, mountedRef, selected, session,
-    onRevoke: () => { setView("list"); setEvidenceDrawer(null); resetReply(); session.clear(); },
+    onRevoke: () => { setRatingEdit(null); setView("list"); setEvidenceDrawer(null); resetReply(); session.clear(); },
   });
   const verificationUnavailable=useCallback(()=>{resetReply();void session.refresh();},[resetReply,session]);
   useEffect(() => {
@@ -559,6 +562,7 @@ function Workspace({jobId,ownerId,reviewId}:{jobId:string;ownerId:string;reviewI
     const current = () => mountedRef.current && revision === listRevision.current &&
       !writingHandoff.current && !printing.current && document.visibilityState === "visible";
     function closeAccess(reload: boolean) {
+      setRatingEdit(null);
       resetReply();
       clearPrintApplication();
       setEvidenceDrawer(null);
@@ -1038,6 +1042,49 @@ function Workspace({jobId,ownerId,reviewId}:{jobId:string;ownerId:string;reviewI
             pairIds, pairNeedsSelection, onChooseMore: chooseMoreCandidates, onClear: clearComparison,
             onRemove: removeComparison, onChoosePair: choosePair,
           });
+  const feedback = <>
+    {printError && <p ref={printFeedback} tabIndex={-1} role="alert" className="panel verification-print-error">{printError}</p>}
+    {handoffWarning && <p role="alert" className="border-l-2 border-amber-500 bg-amber-50 px-3 py-2 text-sm text-amber-900">{handoffWarning}</p>}
+    <section ref={readFeedback} tabIndex={-1} aria-label="读取结果" hidden={!busy&&!error&&!replyResult&&!readComplete} className="rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-primary">
+      {blockedDraft?<UnconfirmedReplyDraft text={replyText} rejected={replyResult?.write==="rejected"} busy={busy} error={error} onRefresh={source=>void refreshReply(source)} onEdit={changeReplyText}/>:replyResult?<ReplyReadFeedback result={replyResult} busy={busy} error={error} scope={state.errorScope??(readRetrying?retryScope.current:undefined)} onRefresh={source=>void refreshReply(source)}/>:<ApplicationReadFeedback busy={busy} error={error} scope={state.errorScope??state.loadingScope} retrying={readRetrying} complete={readComplete} onRefresh={source=>void refreshList(source)}/>}
+    </section>
+  </>;
+  const reportActions = selected?.report && <>
+      <div className="verification-export-actions">
+        {(selected.canDownloadResume ?? !selected.partialShare)
+          ? <button type="button" className="btn-secondary" disabled={busy || handoffBusy} onClick={()=>void download()}>下载本次授权简历</button>
+          : <p className="text-sm text-slate-600">本次未授权下载简历。</p>}
+        {verificationSnapshot(selected) && <button type="button" className="btn-secondary"
+          title="仅打印逐项判断、材料名称和引用位置，不含材料原文"
+          disabled={busy || printBusy || handoffBusy}
+          onClick={event => void printVerification(event.currentTarget)}>打印核验摘要</button>}
+      </div>
+      <ApplicationReply application={selected} sent/>
+      {printApplication?.id === selected.id && printApplication.report && createPortal(
+        <VerificationPrintSheet application={printApplication} report={printApplication.report} />, document.body,
+      )}
+      {!selected.partialShare && <details className="rounded-xl border border-slate-200 p-4"><summary className="cursor-pointer text-sm font-medium text-brand-hover">企业核验建议</summary><div className="mt-4"><ApplicationVerification key={`${selected.id}:${selected.report.id}`} applicationId={selected.id} report={selected.report} requirementComparison={selected.requirementComparison} onUnavailable={verificationUnavailable} onUseQuestion={!selected.finalResult&&selected.status!=="replied"&&!busy ? useVerificationQuestion : undefined}/></div></details>}
+      {!selected.finalResult&&selected.status!=="replied"&&replyResult?.write!=="confirmed"&&renderReplyComposer({
+            selected, replyDraftNotice, busy, handoffBusy, replyKind, replyText, confirmReply,
+            replyReferences, onKindChange: changeReplyKind, onTextChange: changeReplyText,
+            onConfirmChange: setConfirmReply, onRemoveReference: removeReplyReference, onSend: sendReply,
+          })}
+  </>;
+  if (reviewId && activeView === "report" && selected?.id === reviewId &&
+      selected.consentVersion === "application-team-v3") {
+    const report = frozenReport(selected);
+    if (!report || !selected.canTransfer || !selected.technicalAxes?.length) {
+      return <p role="alert">无法读取本次投递的岗位要求。<Link className="action-link" href="/#mine">返回待办</Link></p>;
+    }
+    return <div ref={workspace}>
+      {feedback}
+      {notice && <p role="status">{notice}</p>}
+      <TechnicalReview key={selected.id} application={selected} report={report} buffer={[ratingEdit, setRatingEdit]}
+        disabled={busy || printBusy || replyNeedsRead} onRefresh={refreshSelectedAfterRequest}>
+        {reportActions}
+      </TechnicalReview>
+    </div>;
+  }
   if (reviewId && activeView !== "report") {
     return <div ref={workspace} className="space-y-4">
       <Link className="action-link" href="/">返回部门待办</Link>
@@ -1080,11 +1127,7 @@ function Workspace({jobId,ownerId,reviewId}:{jobId:string;ownerId:string;reviewI
                        onOpenExcluded: openExcludedCandidate, onToggleCompare: toggleCompare,
                      })}
     <div className="board-main min-w-0 space-y-4">
-    {printError && <p ref={printFeedback} tabIndex={-1} role="alert" className="panel verification-print-error">{printError}</p>}
-    {handoffWarning && <p role="alert" className="border-l-2 border-amber-500 bg-amber-50 px-3 py-2 text-sm text-amber-900">{handoffWarning}</p>}
-    <section ref={readFeedback} tabIndex={-1} aria-label="读取结果" hidden={!busy&&!error&&!replyResult&&!readComplete} className="rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-primary">
-      {blockedDraft?<UnconfirmedReplyDraft text={replyText} rejected={replyResult?.write==="rejected"} busy={busy} error={error} onRefresh={source=>void refreshReply(source)} onEdit={changeReplyText}/>:replyResult?<ReplyReadFeedback result={replyResult} busy={busy} error={error} scope={state.errorScope??(readRetrying?retryScope.current:undefined)} onRefresh={source=>void refreshReply(source)}/>:<ApplicationReadFeedback busy={busy} error={error} scope={state.errorScope??state.loadingScope} retrying={readRetrying} complete={readComplete} onRefresh={source=>void refreshList(source)}/>}
-    </section>
+    {feedback}
     {activeView==="list"&&mode==="matrix"&&<CandidateOverview
       evidence={evidenceCounts} drawer={evidenceDrawer} busy={busy} filterActive={filterActive} compareIds={compareIds}
       filters={<form className="enterprise-overview-filters" aria-label="筛选投递" onSubmit={event=>{event.preventDefault();applyFilters();}}>{filterControls}</form>}
@@ -1129,25 +1172,7 @@ function Workspace({jobId,ownerId,reviewId}:{jobId:string;ownerId:string;reviewI
           <SkillRadar labels={RADAR_STATUS} key={`${selected.id}:${selected.report.id}:${radarSelectionId}`} dimensions={selected.dimensions} items={selected.report.items} initialRequirementId={radarSelectionId} onRequirementChange={id=>{setRadarSelectionId(id);}} materials={selected.report.materials} aiFallbackUsed={selected.report.aiFallbackUsed} variant="overview"/>}
       </ApplicationFixedReport>
       {!selected.partialShare && <CompleteFixedRequirements report={selected.report} />}
-      <div className="verification-export-actions">
-        {(selected.canDownloadResume ?? !selected.partialShare)
-          ? <button type="button" className="btn-secondary" disabled={busy || handoffBusy} onClick={()=>void download()}>下载本次授权简历</button>
-          : <p className="text-sm text-slate-600">本次未授权下载简历。</p>}
-        {verificationSnapshot(selected) && <button type="button" className="btn-secondary"
-          title="仅打印逐项判断、材料名称和引用位置，不含材料原文"
-          disabled={busy || printBusy || handoffBusy}
-          onClick={event => void printVerification(event.currentTarget)}>打印核验摘要</button>}
-      </div>
-      <ApplicationReply application={selected} sent/>
-      {printApplication?.id === selected.id && printApplication.report && createPortal(
-        <VerificationPrintSheet application={printApplication} report={printApplication.report} />, document.body,
-      )}
-      {!selected.partialShare && <details className="rounded-xl border border-slate-200 p-4"><summary className="cursor-pointer text-sm font-medium text-brand-hover">企业核验建议</summary><div className="mt-4"><ApplicationVerification key={`${selected.id}:${selected.report.id}`} applicationId={selected.id} report={selected.report} requirementComparison={selected.requirementComparison} onUnavailable={verificationUnavailable} onUseQuestion={!selected.finalResult&&selected.status!=="replied"&&!busy ? useVerificationQuestion : undefined}/></div></details>}
-      {!selected.finalResult&&selected.status!=="replied"&&replyResult?.write!=="confirmed"&&renderReplyComposer({
-            selected, replyDraftNotice, busy, handoffBusy, replyKind, replyText, confirmReply,
-            replyReferences, onKindChange: changeReplyKind, onTextChange: changeReplyText,
-            onConfirmChange: setConfirmReply, onRemoveReference: removeReplyReference, onSend: sendReply,
-          })}
+      {reportActions}
     </details>}
     </div>
     </div>

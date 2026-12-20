@@ -158,7 +158,7 @@ async def revoke_handoff(session, item):
             HiringRound.application_id == item.id,
             HiringRound.status.in_(("pending", "draft")),
         )
-        .values(status="cancelled", scores=None, assessed_by=None)
+        .values(status="cancelled", scores=None, assessed_by=None, assessments=None)
     )
 
 

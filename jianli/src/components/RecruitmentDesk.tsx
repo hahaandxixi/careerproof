@@ -20,6 +20,7 @@ import { readWorkspace, saveWorkspace } from "@/lib/workspace";
 import { ErrorNotice } from "./AccessGate";
 import { useAuth } from "./AuthProvider";
 import HrInterviewQueue from "./HrInterviewQueue";
+import type { RatingEdit } from "./InterviewRatings";
 import RecruitmentDeskPanels, { RoundHistory } from "./RecruitmentDeskPanels";
 import RecruitmentDeskResults from "./RecruitmentDeskResults";
 import styles from "./RecruitmentDesk.module.css";
@@ -98,6 +99,7 @@ function MemberDesk({ userId }: { userId: string }) {
   const [loadError, setLoadError] = useState("");
   const [busy, setBusy] = useState(false);
   const [picked, setPicked] = useState(view.applicationId ?? "");
+  const [ratingEdit, setRatingEdit] = useState<RatingEdit | null>(null);
   const [application, setApplication] = useState<ApplicationView | null>(null);
   const [notice, setNotice] = useState<{ id: string; error: boolean; text: string } | null>(null);
   const operation = useRef(0);
@@ -117,6 +119,7 @@ function MemberDesk({ userId }: { userId: string }) {
 
   const applyPage = useCallback((page: RecruitmentPageResult) => {
     setEntries(page.entries);
+    setRatingEdit(edit => edit && page.entries.some(row => row.applicationId === edit.applicationId) ? edit : null);
     setPagination({ total: page.total, page: page.page, pageSize: page.pageSize });
     setJobOptions(previous => mergeJobOptions(page.jobs, previous, page.entries));
   }, []);
@@ -134,6 +137,7 @@ function MemberDesk({ userId }: { userId: string }) {
     setApplication(null);
     setNotice(null);
     setLoadError(error ?? "");
+    if (error) setRatingEdit(null);
     setChecking(!error);
   }, []);
 
@@ -313,6 +317,7 @@ function MemberDesk({ userId }: { userId: string }) {
         }
         // Drop the stale detail and roster page immediately, then re-read a
         // version-consistent snapshot before showing anything again.
+        if (revoked) setRatingEdit(null);
         conceal();
         void refresh();
       },
@@ -396,6 +401,7 @@ function MemberDesk({ userId }: { userId: string }) {
 
   function select(id = "") {
     setPicked(id);
+    setRatingEdit(edit => edit?.applicationId === id ? edit : null);
     setApplication(null);
     setNotice(null);
   }
@@ -658,7 +664,7 @@ function MemberDesk({ userId }: { userId: string }) {
                   )}
                   <RecruitmentDeskPanels key={`${selected.applicationId}:${selected.version}`} entry={selected}
                     application={application?.id === selected.applicationId ? application : null}
-                    step={step} busy={busy || checking} act={act} />
+                    step={step} busy={busy || checking} act={act} buffer={[ratingEdit, setRatingEdit]} onUpdated={() => void refresh()} />
                 </div>
               ) : !showDirectory && <p role="status" className={styles.empty}>{picked ? "原投递已不在名单内，请重新选择。" : "请选择一位候选人。"}</p>}
             </div>

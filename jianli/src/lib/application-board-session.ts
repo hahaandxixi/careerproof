@@ -56,6 +56,15 @@ const unpackCandidates = (response: CandidateList) => ({
 });
 const matchingReport = (saved: ApplicationView, fresh: ApplicationView) => saved.jobId === fresh.jobId &&
   saved.reportId === fresh.reportId && saved.report?.id === fresh.reportId;
+// The score baselines are a projection of the same immutable report. A metadata
+// read omits both, so retain them together only for the still-authorized reviewer.
+function withOpenedReport(fresh: ApplicationView, saved?: ApplicationView) {
+  const result = { ...fresh, report: saved?.report };
+  if (fresh.canTransfer && saved?.technicalAxes && matchingReport(saved, fresh)) {
+    result.technicalAxes = saved.technicalAxes;
+  }
+  return result;
+}
 const replyReceiptMatches = (saved: ApplicationView, receipt: ApplicationView) => receipt.id === saved.id &&
   receipt.jobId === saved.jobId && receipt.reportId === saved.reportId && receipt.status === "replied";
 const replyRefreshStatus = (
@@ -65,7 +74,7 @@ const replyRefreshStatus = (
 function authorizedComparison(id: string, fresh: ApplicationView | undefined, saved: ApplicationView | undefined) {
   if (!fresh || !availableApplication(id, fresh) || (saved && saved.jobId !== fresh.jobId)) return;
   if (saved?.report && !matchingReport(saved, fresh)) return;
-  return { ...fresh, report: saved?.report };
+  return withOpenedReport(fresh, saved);
 }
 
 function replyRejected(error: unknown) {
@@ -172,7 +181,7 @@ export function createApplicationBoardSession(
       if (!await fillResumeAccess(ticket, requested, allowed, rows, rejected)) return "retry";
       const authoritative = saved ? allowed.get(saved.id) : undefined;
       const selected = saved?.report && authoritative && matchingReport(saved, authoritative)
-        ? { ...authoritative, report: saved.report } : null;
+        ? withOpenedReport(authoritative, saved) : null;
       if (saved && !selected) rejected.add(saved.id);
       reconcileResumedComparison(allowed, rejected);
       resumeWanted = false;
@@ -230,7 +239,7 @@ export function createApplicationBoardSession(
       if (stillAuthorized) result.deliver?.();
       if (!current(ticket)) return false;
       let selected = stillAuthorized ? result.selected ?? null : null;
-      if (refreshSelectedMetadata && selected && authoritative) selected = { ...authoritative, report: selected.report };
+      if (refreshSelectedMetadata && selected && authoritative) selected = withOpenedReport(authoritative, selected);
       const comparisonNotice = comparisonCount > comparisonIds.length ? "部分对照候选人已无法确认授权，已移出对照。" : "";
       const notice = stillAuthorized ? result.notice ?? comparisonNotice : "该投递已不在当前列表，已清除打开的报告。请刷新或翻页重新核对授权。";
       set({ ...list, selected, loading: false, error: "", notice });
@@ -269,7 +278,7 @@ export function createApplicationBoardSession(
       if (!availableApplication(saved.id, fresh) || !matchingReport(saved, fresh)) {
         throw Object.assign(new Error("投递授权或固定报告已变化，请重新核对。"), { status: 403 });
       }
-      return { selected: { ...fresh, report: saved.report } };
+      return { selected: withOpenedReport(fresh, saved) };
     }, saved.id, true, error => { accessLost = accessDenied(error); });
     const ticket = generation;
     const refreshed = await reading;

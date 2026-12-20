@@ -131,7 +131,7 @@ test("a workbench without an employer reply titles the rail by its next step", (
 
 test("the workbench and interview hub place their content in two calm columns", () => {
   const applications = readFileSync(path.join(SRC, "components/ApplicationList.tsx"), "utf8");
-  assert.match(applications, /<EditorialPageHeader kicker="职证 \/ 求职者端" title="求职工作台" subtitle="先处理需要你确认的事。"/);
+  assert.match(applications, /<EditorialPageHeader kicker="职证 \/ 求职者端" title="求职工作台" subtitle="查看面试安排和企业回复。"/);
   assert.ok(applications.indexOf('className="workbench-grid"') < applications.indexOf('className="workbench-card job-workspace-applications"'));
   assert.ok(applications.indexOf('className="workbench-rail"') > applications.indexOf('className="workbench-card job-workspace-applications"'));
   assert.match(applications, /data-status=\{item\.status\}/, "列表状态使用胶囊色阶");

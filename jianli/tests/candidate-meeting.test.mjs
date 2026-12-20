@@ -99,7 +99,7 @@ test("仅展示本投递且候选人可见的状态，并去掉同轮旧记录�
   const html = renderList(visible);
   assert.match(html, /已面试 0 次/);
   assert.match(html, /二面/);
-  assert.match(html, /已邀请/);
+  assert.match(html, /已邀请 · 无需回复/);
   assert.match(html, /在线/);
   assert.match(html, /45 分钟/);
   assert.match(html, /2026年12月21日/);

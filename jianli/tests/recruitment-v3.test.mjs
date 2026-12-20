@@ -31,16 +31,18 @@ test("HR navigation separates the new queue from legacy recruitment steps and ke
   const hrLinks = list("hr");
   assert.deepEqual(hrLinks.map(item => item.href), [
     "/recruitment",
-    "/recruitment#preview",
+    "/recruitment#schedule",
+    "/recruitment#score",
     "/recruitment#results",
     "/recruitment#feedback",
     "/recruitment#archive",
   ]);
   const queueLink = hrLinks[0];
-  assert.equal(queueLink.label, "待约面");
+  assert.equal(queueLink.label, "候选人");
+  assert.equal(nav.currentSiteHref("/recruitment", new URLSearchParams(), "#preview"), queueLink.href);
   assert.equal(nav.currentSiteHref("/recruitment", new URLSearchParams(), ""), queueLink.href);
   const legacyLinks = hrLinks.filter(item => item.href.includes("#"));
-  assert.equal(legacyLinks.length, 4);
+  assert.equal(legacyLinks.length, 5);
   for (const { label, href } of legacyLinks) {
     const hash = href.slice(href.indexOf("#"));
     assert.equal(desk.recruitmentSteps[desk.recruitmentStep(hash)], label);

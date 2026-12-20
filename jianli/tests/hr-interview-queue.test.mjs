@@ -2,6 +2,7 @@
 // 旧版招聘台动作测试保留在 recruitment-paging / recruitment-v3，这里只覆盖新流程。
 import test from "node:test";
 import assert from "node:assert/strict";
+import * as recruitment from "../src/lib/recruitment.ts";
 import * as interviewRounds from "../src/lib/interview-rounds.ts";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -350,6 +351,12 @@ function createQueueHarness(props, handlers = {}) {
     "react/jsx-runtime": runtime,
     "@/lib/scheduling": scheduling,
     "@/lib/interview-rounds": interviewRounds,
+    "./InterviewRatings": compileTsx("components/InterviewRatings.tsx", {
+      "react": vm.hooks, "react/jsx-runtime": runtime,
+      "@/lib/scheduling": scheduling, "@/lib/interview-rounds": interviewRounds,
+      "@/lib/recruitment": recruitment,
+      "./InterviewRatings.module.css": { __esModule: true, default: cssModule },
+    }),
     "./HrInterviewQueue.module.css": { __esModule: true, default: cssModule },
   }).default;
   return { calls, ...vm.mount(component, props) };

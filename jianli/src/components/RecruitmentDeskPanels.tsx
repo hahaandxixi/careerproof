@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { listRequests, type MeetingRequest } from "@/lib/scheduling";
+import InterviewRatings, { RatingResults, useMeetings, type RatingBuffer } from "./InterviewRatings";
 import { completedCount, interviewName } from "@/lib/interview-rounds";
 import type { ApplicationView } from "@/lib/api/client";
 import { APPLICATION_REPLY_TEXT, applicationReplyText } from "@/lib/application-display";
@@ -21,6 +22,8 @@ type PanelProps = {
   step: Exclude<RecruitmentStep, "results">;
   busy: boolean;
   act: (action: RecruitmentAction) => Promise<void>;
+  buffer: RatingBuffer;
+  onUpdated?: () => void;
 };
 
 const dateFormat = new Intl.DateTimeFormat("zh-CN", {
@@ -61,6 +64,8 @@ export function RoundHistory({ entry, showScores = false, now = Date.now() }: { 
                 <span className="status-chip">{roundLabel(round, now)}</span>
               </div>
               {scores && <RatingList scores={scores} />}
+              {showScores && round.ratings && round.status === "submitted" &&
+                <RatingResults ratings={round.ratings} previous={entry.rounds.find(r => r.roundNumber === round.roundNumber - 1)?.ratings} />}
             </li>
           );
         })}
@@ -120,6 +125,16 @@ function ScheduleLink({ entry, now }: { entry: RecruitmentEntry; now?: number })
     return () => { current = false; };
   }, [entry.applicationId, entry.teamReview, entry.archived, entry.finalResult]);
   const label = requests && scheduleAction(entry, requests, now);
+  if (entry.teamReview && !entry.archived && !entry.finalResult) {
+    const active = requests?.find(row => row.applicationId === entry.applicationId &&
+      ["invited", "confirmed"].includes(row.status) && row.ratings &&
+      row.startsAt && Date.parse(row.startsAt) <= (now ?? Date.now()));
+    if (active?.ratings) {
+      return active.ratings.hr.status === "submitted"
+        ? <span className={styles.muted}>已提交，等待技术部评分</span>
+        : <a className="btn" href={`/recruitment?applicationId=${encodeURIComponent(entry.applicationId)}#score`}>填写 HR 评分</a>;
+    }
+  }
   if (!label) return null;
   const href = entry.teamReview ? `/recruitment?applicationId=${encodeURIComponent(entry.applicationId)}#schedule` : "#schedule";
   return <a className="btn-secondary" href={href}>{label}</a>;
@@ -151,7 +166,9 @@ function Preview({ entry, application, busy, act }: PanelProps) {
         <>
           {application.partialShare ? <AuthorizedReportReader report={report} /> : <>
             <FixedReportOverview application={application} />
-            <CompleteFixedRequirements report={report} />
+            <details><summary className="action-link">查看岗位要求与代码证据</summary>
+              <CompleteFixedRequirements report={report} />
+            </details>
           </>}
           <ApplicationReply application={application} sent />
         </>
@@ -375,7 +392,7 @@ function Archive({ entry, busy, act }: PanelProps) {
       <RoundHistory entry={entry} showScores />
       <p>站内回复 · {entry.replyKind ? applicationReplyText(entry.replyKind) : "未发送"}</p>
       {step === "archived" ? canExportScores(entry) ? <>
-        <p className={styles.notice}>该投递已归档。导出仅含姓名、岗位、轮次、已提交的四项评分和归档时间。</p>
+        <p className={styles.notice}>该投递已归档。导出包括姓名、岗位、轮次、已提交的评分和归档时间。</p>
         <div className={styles.actions}>
           <button type="button" className="btn-secondary" disabled={busy} onClick={() => void act({ kind: "export" })}>导出本次评分 CSV</button>
         </div>
@@ -429,13 +446,31 @@ function Archive({ entry, busy, act }: PanelProps) {
   );
 }
 
+function HrScores({ entry, busy, onUpdated, buffer }: PanelProps) {
+  const { rows, current, error, refresh } = useMeetings(entry.applicationId, entry.version);
+  if (error) return <p role="alert">{error} <button className="action-link" onClick={refresh}>刷新</button></p>;
+  if (!rows) return <p role="status">正在读取面试评分…</p>;
+  const scheduled = current && ["invited", "confirmed"].includes(current.status);
+  const past = { ...entry, rounds: entry.rounds.filter(r => r.status === "submitted" || r.status === "cancelled") };
+  return <>
+    {scheduled && current.ratings && !entry.finalResult && !entry.archived
+      ? <InterviewRatings key={current.id} meeting={current} side="hr" busy={busy} buffer={buffer}
+          onSaved={() => { refresh(); onUpdated?.(); }} />
+      : current ? <p className={styles.muted}>{scheduled ? "本轮沿用历史评分记录。" : "面试开始后可在这里评分。"}
+          {!scheduled && <a className="action-link" href={`/recruitment?applicationId=${entry.applicationId}#schedule`}>查看安排</a>}
+        </p>
+        : !past.rounds.length && <p className={styles.muted}>尚无面试安排，请等待用人部门转交。</p>}
+    {past.rounds.length > 0 && <RoundHistory entry={past} showScores />}
+  </>;
+}
+
 export default function RecruitmentDeskPanels(props: PanelProps) {
   switch (props.step) {
     case "preview": return <Preview {...props} />;
     case "schedule": return props.entry.teamReview
       ? <p>用人部门发起约面后，请在上方处理请求。</p> : <Schedule {...props} />;
     case "score": return props.entry.teamReview
-      ? <><p className={styles.muted}>面试由用人部门评分。提交后可在这里查看。</p><RoundHistory entry={props.entry} showScores /></>
+      ? <HrScores {...props} />
       : <Score {...props} />;
     case "feedback": return (
       <>

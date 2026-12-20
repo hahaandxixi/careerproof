@@ -1,4 +1,4 @@
-"""Company-scoped handoff, scheduled interviews and HR-only scores."""
+"""Company-scoped handoff, scheduled interviews and archived assessments."""
 
 import csv
 import io
@@ -24,6 +24,7 @@ from app.services.application_scope import (
     revoke_handoff,
 )
 from app.services.applications import ApplicationService
+from app.services.interview_assessments import rating_view
 from app.services.meeting_read import OPEN, active_hr_ids
 from app.services.recruitment_result import (
     FINAL_RESULT_EVENT,
@@ -76,6 +77,7 @@ def _summary(item, job, candidate, rounds, result_event=None):
                 "startsAt": "" if r.status == "cancelled" else iso_utc(r.starts_at),
                 "location": r.location if r.status != "cancelled" else "",
                 "status": r.status,
+                "ratings": rating_view(item, r) if r.assessments else None,
                 "scores": r.scores if (
                     r.status == "submitted"
                     or r.status == "draft" and item.consent_version != TEAM_CONSENT
@@ -499,30 +501,27 @@ class RecruitmentService:
         _require(any(r.status == "submitted" for r in rounds), "没有可导出的正式面试评分")
         output = io.StringIO(newline="")
         writer = csv.writer(output, quoting=csv.QUOTE_ALL)
-        writer.writerow(
-            [
-                "姓名",
-                "岗位",
-                "轮次",
-                "底层软素质",
-                "心理成熟度与稳定性",
-                "学习与适应潜力",
-                "成果与价值契合",
-                "归档时间（UTC）",
-            ]
-        )
+        dual = any(r.assessments and r.status == "submitted" for r in rounds)
+        legacy_columns = ["底层软素质", "心理成熟度与稳定性", "学习与适应潜力", "成果与价值契合"]
+        columns = ["评分方", "评分项", "起点", "面试分"] if dual else legacy_columns
+        writer.writerow(["姓名", "岗位", "轮次", *columns, "归档时间（UTC）"])
         for entry in rounds:
             if entry.enterprise_id != job.enterprise_id or entry.status != "submitted":
                 continue
-            writer.writerow(
-                [
-                    _csv_text(candidate.display_name),
-                    _csv_text(job.title),
-                    entry.round_number,
-                    *entry.scores,
-                    iso_utc(item.hr_archived_at),
-                ]
-            )
+            prefix = [_csv_text(candidate.display_name), _csv_text(job.title), entry.round_number]
+            archived = iso_utc(item.hr_archived_at)
+            if entry.assessments:
+                for role, name in (("technical", "用人部门"), ("hr", "HR")):
+                    card = entry.assessments[role]
+                    for axis, score in zip(card["axes"], card["scores"], strict=True):
+                        writer.writerow([
+                            *prefix, name, _csv_text(axis["label"]), axis["base"], score, archived,
+                        ])
+            elif dual:
+                for label, score in zip(legacy_columns, entry.scores, strict=True):
+                    writer.writerow([*prefix, "历史评分", label, "", score, archived])
+            else:
+                writer.writerow([*prefix, *entry.scores, archived])
         self.session.add(
             AuditLog(
                 actor_id=actor.id,

@@ -1,5 +1,6 @@
 "use client";
 
+import { useStarted } from "./InterviewRatings";
 import { interviewName } from "@/lib/interview-rounds";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
@@ -193,7 +194,8 @@ function RequestDetail({ request, userId, hrStaff, busy, onAct }: DetailProps) {
   const canAsk = mine && request.status === "claimed";
   const canRelease = mine && request.status === "claimed" && otherHrs.length > 0;
   const canReassign = mine && otherHrs.length > 0;
-  const canCancel = mine;
+  const started = useStarted(request.startsAt);
+  const canCancel = mine && request.ratings?.technical.status !== "submitted" && request.ratings?.hr.status !== "submitted";
   const completed = request.status === "completed";
   const focusLabels = Array.isArray(request.focusLabels)
     ? request.focusLabels.filter((label): label is string => typeof label === "string" && label.trim().length > 0)
@@ -388,9 +390,14 @@ function RequestDetail({ request, userId, hrStaff, busy, onAct }: DetailProps) {
         </p>
       )}
 
+      {mine && started && request.ratings && (
+        request.ratings.hr.status === "submitted"
+          ? <p className={styles.muted}>HR 评分已提交，等待技术部评分。</p>
+          : <a className="btn" href={`/recruitment?applicationId=${encodeURIComponent(request.applicationId)}#score`}>填写 HR 评分</a>
+      )}
       {completed && (
-        <section className={styles.completed} aria-label="用人部门评分已提交">
-          <p><strong>用人部门已提交评分。</strong> HR 不代填评分，可在现有结果中核对。</p>
+        <section className={styles.completed} aria-label="面试评分已提交">
+          <p><strong>{request.ratings ? "双方已提交评分。" : "本轮评分已提交。"}</strong></p>
           <div className={styles.actions}>
             <a className="btn-secondary btn-compact" href={`/recruitment?applicationId=${encodeURIComponent(request.applicationId)}#results`}>查看面试结果</a>
             <a className="action-link" href={`/recruitment?applicationId=${encodeURIComponent(request.applicationId)}#feedback`}>查看最终结果</a>

@@ -161,6 +161,7 @@ class HiringRound(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     location: Mapped[str] = mapped_column(String(120))
     status: Mapped[str] = mapped_column(String(16), default="pending")
     scores: Mapped[list | None] = mapped_column(JSON(none_as_null=True))
+    assessments: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
     assessed_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     duration_min: Mapped[int] = mapped_column(Integer, default=60, server_default="60")
     interviewer_id: Mapped[UUID | None] = mapped_column(

@@ -8,6 +8,7 @@ from app.core.exceptions import AppError
 from app.models.enums import MembershipRole
 from app.models.recruitment import Application, HiringRound, Job
 from app.models.scheduling import SchedulingRequest as Meeting
+from app.services.interview_assessments import discard_draft
 from app.services.meeting_ops import _round, _utc, record_transition
 from app.services.meeting_read import OPEN
 
@@ -44,7 +45,10 @@ async def assign_review(session, item, reviewer_id, actor):
         if reviewer_id:
             await _check_interviewer(session, slot, reviewer_id)
         slot.interviewer_id = reviewer_id
-        slot.scores, slot.assessed_by, slot.status = None, None, "pending"
+        if slot.assessments:
+            discard_draft(slot, "technical")
+        else:
+            slot.scores, slot.assessed_by, slot.status = None, None, "pending"
     # The non-null historical interviewer is not a grant while the case is unclaimed.
     if reviewer_id:
         req.interviewer_id = reviewer_id
@@ -105,6 +109,9 @@ async def release_member_work(session, member, actor):
         )
         item.hr_enterprise_id, item.assigned_hr_id = None, None
         if latest:
+            slot = await _round(session, latest)
+            if slot:
+                discard_draft(slot, "hr")
             previous = latest.status
             # Preserve issued appointments, confirmations and submitted scores.
             if latest.status == "claimed":

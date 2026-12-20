@@ -84,7 +84,8 @@ class RequestAction(APIModel):
     starts_at: AwareDatetime | None = None
     location: str | None = Field(default=None, max_length=120)
     candidate_message: str | None = Field(default=None, max_length=2000)
-    scores: list[Score | None] | None = Field(default=None, min_length=4, max_length=4)
+    scores: list[Score | None] | None = Field(default=None, min_length=1, max_length=50)
+    rating_note: str = Field(default="", max_length=1000)
     submit: StrictBool = False
 
     @field_validator("preferred_slots")
@@ -103,7 +104,7 @@ class RequestAction(APIModel):
                 raise ValueError("请填写面试地点")
         if self.action == "score":
             if self.scores is None:
-                raise ValueError("请填写四项评分")
+                raise ValueError("请填写本轮评分")
             if self.submit and any(score is None for score in self.scores):
-                raise ValueError("提交前请完成四项评分")
+                raise ValueError("提交前请完成本轮各项评分")
         return self

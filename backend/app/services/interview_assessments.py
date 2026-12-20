@@ -1,0 +1,103 @@
+"""One interview, two authors. Only the consented, frozen report supplies the axes."""
+
+from math import floor
+
+from app.core.exceptions import AppError
+from app.services.application_report import fixed_requirements
+from app.services.application_scope import TEAM_CONSENT
+
+HR_AXES = ("沟通与协作", "压力与应变", "学习与适应", "责任与价值观")
+ROLES = ("technical", "hr")
+
+
+def _material_base(entry):
+    score = entry.get("finalScore")
+    if (
+        entry.get("formulaVersion") in {"evidence-v3", "evidence-v4", "evidence-v5", "evidence-v6"}
+        and entry.get("verdict") in {"supported", "partial", "claimed_only", "verified"}
+        and type(score) in (int, float)
+        and 0 <= score <= 65
+    ):
+        return floor(score / 65 * 100 + 0.5)
+    return None
+
+
+def technical_axes(snapshot):
+    items = {row["requirementId"]: row for row in snapshot.get("items", [])}
+    axes = []
+    for requirement in fixed_requirements(snapshot) or []:
+        key = requirement.get("id") or requirement.get("requirementId")
+        entry = items.get(key, {})
+        title = requirement.get("title") or entry.get("requirementTitle") or "岗位要求"
+        axes.append({
+            "requirementId": key,
+            "label": requirement.get("skill") or entry.get("skill") or title,
+            "title": title,
+            "base": None if snapshot.get("partialShare") else _material_base(entry),
+        })
+    return axes
+
+
+def _axes(item, role):
+    if role == "hr":
+        return [{"label": label, "base": 60} for label in HR_AXES]
+    return technical_axes(item.report_snapshot)
+
+
+def uses_two_cards(item, slot):
+    # Keep already recorded pre-upgrade scores under their historical contract.
+    return item.consent_version == TEAM_CONSENT and slot.scores is None
+
+
+def rating_view(item, slot, viewer_id=None):
+    if slot.status == "cancelled" or not uses_two_cards(item, slot):
+        return None
+    result = {}
+    for role in ROLES:
+        card = (slot.assessments or {}).get(role)
+        if card and (card["status"] == "submitted" or card["actorId"] == str(viewer_id)):
+            result[role] = {key: card[key] for key in ("status", "axes", "scores", "note")}
+        else:
+            result[role] = {
+                "status": "pending", "axes": _axes(item, role), "scores": None, "note": "",
+            }
+    return result
+
+
+def has_submission(slot):
+    return any(card["status"] == "submitted" for card in (slot.assessments or {}).values())
+
+
+def discard_draft(slot, role):
+    cards = slot.assessments
+    if cards and role in cards and cards[role]["status"] == "draft":
+        slot.assessments = {key: val for key, val in cards.items() if key != role} or None
+        slot.status = "draft" if slot.assessments else "pending"
+
+
+def save_card(item, slot, actor_id, role, scores, note, submit):
+    cards = dict(slot.assessments or {})
+    if role in cards and cards[role]["status"] == "submitted":
+        raise AppError("本方评分已提交，不可重复提交", status_code=409, code=4098)
+    axes = _axes(item, role)
+    if len(scores) != len(axes) or not axes:
+        raise AppError("评分项与本轮要求不符，请刷新后重试", status_code=409, code=4098)
+    cards[role] = {
+        "actorId": str(actor_id), "axes": axes, "scores": scores,
+        "note": note.strip(), "status": "submitted" if submit else "draft",
+    }
+    slot.assessments = cards
+    slot.status = "submitted" if both_submitted(cards) else "draft"
+
+
+def both_submitted(cards):
+    for role in ROLES:
+        card = cards.get(role)
+        if not card or card.get("status") != "submitted":
+            return False
+        scores = card.get("scores")
+        if not scores or len(scores) != len(card["axes"]):
+            return False
+        if any(type(score) is not int or not 0 <= score <= 100 for score in scores):
+            return False
+    return True

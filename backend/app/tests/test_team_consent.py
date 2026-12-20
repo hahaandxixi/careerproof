@@ -485,15 +485,17 @@ async def test_hr_receives_only_submitted_team_scores(jobs_db, tmp_path, monkeyp
         confirmed = await _act_ok(student, mid, invited["version"], "confirm")
         await _set_slot_start(factory, aid, _slot(-1))
         draft = await _act_ok(
-            reviewer, mid, confirmed["version"], "score", scores=[70, 82, None, 95], submit=False
+            reviewer, mid, confirmed["version"], "score", scores=[70], submit=False
         )
-        assert draft["scores"] == [70, 82, None, 95]
+        assert draft["ratings"]["technical"]["scores"] == [70]
         assert (await _requests(hr))[0]["scores"] is None
         assert (await _recruitment_items(hr))[0]["rounds"][0]["scores"] is None
-        final = [71, 82, 91, 95]
+        final = [71]
         await _act_ok(reviewer, mid, draft["version"], "score", scores=final, submit=True)
-        assert (await _requests(hr))[0]["scores"] == final
-        assert (await _recruitment_items(hr))[0]["rounds"][0]["scores"] == final
+        assert (await _requests(hr))[0]["ratings"]["technical"]["scores"] == final
+        round_one = (await _recruitment_items(hr))[0]["rounds"][0]
+        assert round_one["ratings"]["technical"]["scores"] == final
+        assert round_one["status"] != "submitted"
         assert "scores" not in (await _requests(student))[0]
     finally:
         await close(reviewer, student, outsider, *([hr] if hr else []))

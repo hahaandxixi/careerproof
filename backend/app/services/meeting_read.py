@@ -14,6 +14,7 @@ from app.models.recruitment import Application, HiringRound, Job
 from app.models.scheduling import SchedulingRequest as Meeting
 from app.models.scheduling import SchedulingRequestEvent as Event
 from app.services.application_scope import TEAM_CONSENT, department_jobs, iso_utc, team_hr_allowed
+from app.services.interview_assessments import rating_view
 from app.services.workspace import require_workspace
 from app.tools.fixture_provenance import fixture_job_ids
 
@@ -196,6 +197,7 @@ async def list_requests(session, user, application_id=None, *, request_id=None):
                 internalNote="" if unclaimed else req.internal_note,
                 claimedAt=iso_utc(req.claimed_at) if req.claimed_at else None,
                 overdue=_overdue(req, now),
+                ratings=rating_view(app, slot, user.id) if show_slot and not unclaimed else None,
                 scores=slot.scores if show_slot and not unclaimed and (
                     not is_hr or app.consent_version != TEAM_CONSENT or slot.status == "submitted"
                 ) else None,

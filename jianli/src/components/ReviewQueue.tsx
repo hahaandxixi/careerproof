@@ -12,6 +12,7 @@ const POLL_INTERVAL_MS = 15_000;
 const TABS = [
   { key: "available", label: "部门待办" },
   { key: "mine", label: "我负责的" },
+  { key: "rating", label: "待评分" },
 ] as const;
 
 type Tab = (typeof TABS)[number]["key"];
@@ -56,10 +57,11 @@ function formatTime(value?: string | null): string {
   return Number.isFinite(date.getTime()) ? dateFormat.format(date) : value;
 }
 
-function ticketHref(ticket: ReviewTicket): string {
+function ticketHref(ticket: ReviewTicket, score = false): string {
   const applicationId = encodeURIComponent(ticket.applicationId);
   const jobId = encodeURIComponent(ticket.jobId);
-  return `/jobs/${jobId}/applications?applicationId=${applicationId}#application-${applicationId}`;
+  const section = score ? "technical-score" : `application-${applicationId}`;
+  return `/jobs/${jobId}/applications?applicationId=${applicationId}#${section}`;
 }
 
 function navigate(path: string): void {
@@ -172,6 +174,9 @@ function interviewHint(request: MeetingRequest | null, now: number): {
       return { label: "待补充时间", detail: "HR 请求补充可约时间。", action: "补充可约时间" };
     case "invited":
     case "confirmed": {
+      if (request.ratings?.technical.status === "submitted") {
+        return { label: "待 HR 评分", detail: "技术分已提交。", action: null };
+      }
       const startsAt = timestamp(request.startsAt);
       return startsAt > 0 && startsAt <= now
         ? { label: "待评分", detail: "面试结束后填写评分。", action: "填写评分" }
@@ -188,6 +193,11 @@ function interviewHint(request: MeetingRequest | null, now: number): {
     default:
       return { label: "面试状态待核对", detail: "请进入投递查看当前进度。", action: null };
   }
+}
+
+function queueTab(): Tab {
+  const hash = window.location.hash;
+  return hash === "#rating" ? "rating" : hash === "#mine" ? "mine" : "available";
 }
 
 export default function ReviewQueue({
@@ -327,7 +337,7 @@ export default function ReviewQueue({
     busyRef.current = false;
     setTickets(null);
     setStaffList([]);
-    setTab("available");
+    setTab(queueTab());
     setTransferId("");
     setTargetId("");
     setProgress(null);
@@ -406,10 +416,27 @@ export default function ReviewQueue({
     };
   }, [active, enterpriseId, userId, refresh]);
 
-  const visible = (tickets ?? []).filter(ticket => ticket.state === tab);
+  useEffect(() => {
+    function syncTab() {
+      setTab(queueTab());
+      setTransferId("");
+    }
+    window.addEventListener("hashchange", syncTab);
+    window.addEventListener("popstate", syncTab);
+    return () => {
+      window.removeEventListener("hashchange", syncTab);
+      window.removeEventListener("popstate", syncTab);
+    };
+  }, []);
+  const visible = (tickets ?? []).filter(ticket => {
+    if (tab !== "rating") return ticket.state === tab;
+    if (ticket.state !== "mine" || !progress || progress === "error") return false;
+    const activeRound = progress.get(ticket.applicationId)?.request;
+    return interviewHint(activeRound ?? null, Date.now()).label === "待评分";
+  });
 
   useEffect(() => {
-    if (!active || tab !== "mine" || !tickets?.some(ticket => ticket.state === "mine")) {
+    if (!active || tab === "available" || !tickets?.some(ticket => ticket.state === "mine")) {
       setProgress(null);
       return;
     }
@@ -552,6 +579,7 @@ export default function ReviewQueue({
 
   function selectTab(next: Tab) {
     if (next === tab) return;
+    window.location.hash = next === "available" ? "" : next;
     setTab(next);
     setTransferId("");
     setTargetId("");
@@ -590,7 +618,7 @@ export default function ReviewQueue({
     setTargetId("");
   }
 
-  const mine = tab === "mine";
+  const mine = tab !== "available";
 
   return (
     <section className={styles.desk} aria-labelledby="review-queue-title" data-review-queue>
@@ -654,7 +682,10 @@ export default function ReviewQueue({
         )}
         {tickets && !visible.length && (
           <p role="status" className={styles.empty}>
-            {tab === "available" ? "暂无部门待办。" : "暂无我负责的投递。"}
+            {tab === "available" ? "暂无部门待办。" : tab === "rating" ?
+              progress === "error" ? "评分进度读取失败，请刷新待办。" :
+              progress === null && tickets.some(t => t.state === "mine") ? "正在读取评分进度…" : "暂无待评分的面试。"
+              : "暂无我负责的投递。"}
           </p>
         )}
         {visible.length > 0 && (
@@ -708,7 +739,7 @@ export default function ReviewQueue({
                         ) : (
                           <div className={styles.actions}>
                             {hint?.action && (
-                              <a className="btn btn-compact" href={ticketHref(ticket)}>{hint.action}</a>
+                              <a className="btn btn-compact" href={ticketHref(ticket, hint.label === "待评分")}>{hint.action}</a>
                             )}
                             <a className="btn-secondary btn-compact" href={ticketHref(ticket)}>查看投递</a>
                             {peers.length > 0 && <button

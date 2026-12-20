@@ -180,6 +180,28 @@ test("window cleanup triggered by browser download cannot restore the old report
 });
 
 
+test("handoff, scoring and tab resume retain only the authorized technical baseline", async () => {
+  const row = { id: "a", status: "viewed", jobId: "j", reportId: "r", canTransfer: true };
+  const axes = [{ requirementId: "one", base: 15 }, { requirementId: "two", base: null }];
+  const h = setup({
+    list: async () => [{ ...row }],
+    open: async () => ({ ...row, report: { id: "r" }, technicalAxes: axes }),
+  });
+  await h.session.open("a");
+  assert.equal(await h.session.filter(), true);
+  assert.deepEqual(h.state().selected.technicalAxes, axes);
+  h.session.suspend();
+  assert.equal(h.state().selected, null);
+  await h.session.resume();
+  assert.deepEqual(h.state().selected.technicalAxes, axes);
+  row.canTransfer = false;
+  await h.session.filter();
+  assert.equal(h.state().selected?.technicalAxes, undefined);
+  row.status = "withdrawn";
+  await h.session.filter();
+  assert.equal(h.state().selected, null);
+});
+
 test("server filtering retains an opened snapshot only after fresh exact authorization", async () => {
   let filtered = false, checks = 0;
   const h = setup({

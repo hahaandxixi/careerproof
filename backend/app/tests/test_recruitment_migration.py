@@ -48,9 +48,10 @@ def test_legacy_applications_get_no_implicit_hr_access():
 
 def test_legacy_marker_and_recruitment_are_on_one_path_from_base():
     scripts = ScriptDirectory.from_config(migration_config())
-    assert scripts.get_heads() == ["0032_enterprise_login_keys"]
+    assert scripts.get_heads() == ["0033_interview_assessments"]
     revisions = [script.revision for script in scripts.walk_revisions()]
-    assert revisions[:9] == [
+    assert revisions[:10] == [
+        "0033_interview_assessments",
         "0032_enterprise_login_keys",
         "0031_department_claims",
         "0030_interview_requests",
@@ -160,7 +161,7 @@ def test_upgrade_from_legacy_or_new_installation_preserves_records(database, sta
     assert current() == start
     before = legacy_records(conn)
     command.upgrade(config, "head")
-    assert current() == "0032_enterprise_login_keys"
+    assert current() == "0033_interview_assessments"
     assert conn.exec_driver_sql(
         "SELECT id, version FROM users ORDER BY id"
     ).all() == [("owner", 2), ("reviewer", 2), ("student", 1)]
@@ -205,7 +206,7 @@ def test_upgrade_from_legacy_or_new_installation_preserves_records(database, sta
     )
     assert legacy_records(conn) == before
     command.upgrade(config, "head")
-    assert current() == "0032_enterprise_login_keys"
+    assert current() == "0033_interview_assessments"
     assert legacy_records(conn) == before
 
 
@@ -248,7 +249,7 @@ def test_upgrading_recruitment_to_invitations_preserves_grants_and_blocks_lossy_
     applications = database.exec_driver_sql(query).all()
     command.upgrade(config, "head")
     revision = MigrationContext.configure(database).get_current_revision()
-    assert revision == "0032_enterprise_login_keys"
+    assert revision == "0033_interview_assessments"
     assert database.exec_driver_sql(query).all() == applications
     database.exec_driver_sql(
         "INSERT INTO hr_invitations "
@@ -277,3 +278,18 @@ def test_upgrading_recruitment_to_invitations_preserves_grants_and_blocks_lossy_
         == invitations
     )
     assert database.exec_driver_sql(query).all() == applications
+
+
+
+def test_cannot_lose_dual_assessments(database):
+    config = migration_config()
+    command.stamp(config, PREVIOUS)
+    command.upgrade(config, "head")
+    database.exec_driver_sql(
+        "INSERT INTO hiring_rounds (id,created_at,updated_at,application_id,enterprise_id,"
+        "round_number,starts_at,location,status,assessments) VALUES ('r','2026-10-10','2026-10-11',"
+        "'current','company',1,'2026-10-15','Room A','draft','{}')"
+    )
+    with pytest.raises(RuntimeError, match="双评数据"):
+        command.downgrade(config, "0032_enterprise_login_keys")
+    assert database.exec_driver_sql("SELECT assessments FROM hiring_rounds").scalar() == "{}"

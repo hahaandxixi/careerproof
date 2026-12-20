@@ -6,6 +6,7 @@ from sqlalchemy import select
 
 from app.models.recruitment import ApplicationEvent
 from app.services.application_scope import iso_utc
+from app.services.interview_assessments import both_submitted
 
 FINAL_RESULT_EVENT = "final_result"
 FINAL_RESULT_LABELS = {
@@ -24,6 +25,8 @@ def _completed_status(row):
     scores = row.scores
     if status == "cancelled":
         return status if scores is None else None
+    if getattr(row, "assessments", None):
+        return status if scores is None and both_submitted(row.assessments) else None
     if not isinstance(scores, list) or len(scores) != 4:
         return None
     if any(type(score) is not int or not 0 <= score <= 100 for score in scores):

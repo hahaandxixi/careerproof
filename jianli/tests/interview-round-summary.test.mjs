@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
-import { Children } from "react";
+import { Children, createElement } from "react";
+import * as interviewRounds from "../src/lib/interview-rounds.ts";
 import { renderToStaticMarkup } from "react-dom/server";
 import { transform } from "sucrase";
 import * as recruitment from "../src/lib/recruitment.ts";
@@ -30,7 +31,10 @@ function component(name, imports = {}) {
 }
 
 const summary = component("InterviewRoundSummary");
-const { default: Comparison } = component("InterviewComparison", { "./InterviewRoundSummary": summary });
+const ratingCards = component("InterviewRatings", { "@/lib/interview-rounds": interviewRounds, "@/lib/scheduling": {} });
+const { default: Comparison } = component("InterviewComparison", {
+  "./InterviewRoundSummary": summary, "./InterviewRatings": ratingCards,
+});
 const Summary = summary.default;
 const { comparisonRows, scoreLabels } = recruitment;
 const row = (applicationId, scores, status = "submitted") => ({
@@ -156,4 +160,54 @@ test("四维均分按整数总和四舍五入至一位小数，标记保留原�
   const html = renderToStaticMarkup(Summary({ ratings, labels: scoreLabels, roundNumber: 3 }));
   for (const value of ["2.6", "2.7", "2.8", "2.9"]) assert.ok(text(html).includes(value));
   assert.ok(html.includes("left:2.55%"));
+});
+
+function dualRound() {
+  return {
+    id: "rq1", applicationId: "a1", startsAt: "2025-01-01T00:00:00Z", roundNumber: 1,
+    ratings: {
+      technical: { axes: [{ label: "Python", base: 15 }, { label: "SQL", base: null }],
+        scores: null, status: "pending", note: "" },
+      hr: { axes: ["协作", "应变", "学习", "责任"].map(label => ({ label, base: 60 })),
+        scores: null, status: "pending", note: "" },
+    },
+  };
+}
+function editor(meeting, side) {
+  return renderToStaticMarkup(createElement(ratingCards.default, {
+    meeting, side, buffer: [null, () => {}], onSaved: () => {},
+  }));
+}
+
+test("技术部按投递数据起评，缺项留空；HR 四项均为 60，旧草稿保留原分", () => {
+  const meeting = dualRound();
+  const tech = editor(meeting, "technical");
+  assert.match(tech, /aria-label="Python面试分"[^>]*value="15"/);
+  assert.match(tech, /aria-label="SQL面试分"[^>]*value=""/);
+  assert.doesNotMatch(tech, /协作面试分/);
+  const hr = editor(meeting, "hr");
+  assert.equal(hr.match(/value="60"/g)?.length, 4);
+  assert.doesNotMatch(hr, /Python面试分/);
+  const old = editor({ ...meeting, ratings: null, scores: [0, 100, null, 62] }, "technical");
+  assert.match(old, /四项评分草稿/);
+  assert.match(old, /value="0"/);
+  assert.doesNotMatch(old, /面试意见/);
+});
+
+test("单方提交不会进入分轮对比，双方提交后保留 0 分并隐藏意见", () => {
+  const meeting = dualRound();
+  Object.assign(meeting.ratings.technical, { status: "submitted", scores: [0, 93], note: "部门意见" });
+  const round = { ...meeting, status: "draft" };
+  const records = [{ applicationId: "a1", rounds: [round], name: "周宁", jobTitle: "后端" }];
+  const list = () => comparisonRows(records, new Set(["a1"]), 1);
+  assert.equal(list()[0].ratings, undefined);
+  assert.match(text(editor(meeting, "technical")), /等待HR评分/);
+  round.status = "submitted";
+  assert.equal(list()[0].ratings, undefined);
+  Object.assign(meeting.ratings.hr, { status: "submitted", scores: [60, 70, 90, 100], note: "内部意见" });
+  const comparison = text(renderToStaticMarkup(Comparison({ entries: list(), roundNumber: 1 })));
+  assert.match(comparison, /Python 15 → 0/);
+  assert.match(comparison, /SQL — → 93/);
+  assert.match(comparison, /责任 60 → 100/);
+  assert.doesNotMatch(comparison, /内部意见|部门意见|缺少评分/);
 });
