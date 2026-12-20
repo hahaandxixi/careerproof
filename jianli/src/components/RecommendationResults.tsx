@@ -97,7 +97,7 @@ function Support({ job }: { job: JobRecommendation }) {
   const pending = core.filter(row => row.ruleVerdict === "not_evaluated").length;
   const detail = [
     missing.length ? `${skills.length && missing.every(row => row.skill) ? skills.join("、") : missing.length + " 项"} 还需说明` : "",
-    claimed ? `${claimed} 项简历写过，缺项目佐证` : "",
+    claimed ? `${claimed} 项简历写过，缺少项目经验` : "",
     unsupported ? `${unsupported} 项暂未自动识别` : "",
     pending ? `${pending} 项尚未核对` : "",
   ].filter(Boolean).join(" · ");

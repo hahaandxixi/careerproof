@@ -173,7 +173,7 @@ test("known whole-chart index changes geometry and readable values together; sel
  const before=JSON.stringify(dimensions);
  const first=render({dimensions,initialRequirementId:"FastAPI"}), second=render({dimensions,initialRequirementId:"SQL"});
  for(const html of [first,second]){
-   assert.match(html,/材料支持度指数 100/);assert.match(html,/61.5 · 材料待补充/);assert.match(html,/15.4 · 简历写过，缺项目佐证/);
+   assert.match(html,/材料支持度指数 100/);assert.match(html,/61.5 · 材料待补充/);assert.match(html,/15.4 · 简历写过，缺少项目经验/);
    assert.match(html,/原始分值/);assert.match(html,/evidence-v4/);assert.doesNotMatch(html,/65%|100%/);
  }
  // Same plotted coordinates after selecting another requirement; highlight/radius can differ.

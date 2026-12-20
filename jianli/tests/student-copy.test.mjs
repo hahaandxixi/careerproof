@@ -26,7 +26,7 @@ const source = (file) => readFileSync(new URL(`../src/${file}`, import.meta.url)
 test("verdict labels use plain jobseeker wording without certifying ability", () => {
   assert.equal(verdictLabel("supported"), "材料里有依据");
   assert.equal(verdictLabel("verified"), "材料里有依据");
-  assert.equal(verdictLabel("claimed_only"), "简历写过，缺项目佐证");
+  assert.equal(verdictLabel("claimed_only"), "简历写过，缺少项目经验");
   assert.equal(verdictLabel("unsupported"), "暂未自动识别");
   assert.equal(verdictLabel("not_evaluated"), "尚未评估");
   assert.doesNotMatch(Object.values(VERDICT_LABELS).join(" "), /仅简历声明|规则暂未支持|有证据支持/);
@@ -46,7 +46,7 @@ test("report workspace summary keeps caution while using plain labels", () => {
     { requirementId: "c", verdict: "supported", weight: 5, confirmationStatus: "rejected" },
   ];
   const summary = evidenceWorkspaceSummary(items);
-  assert.match(summary, /3 项要求：1 项材料里有依据、1 项待补充（含简历写过，缺项目佐证）、1 项未覆盖或需复核/);
+  assert.match(summary, /3 项要求：1 项材料里有依据、1 项待补充（含简历写过，缺少项目经验）、1 项未覆盖或需复核/);
   assert.ok(!summary.includes("有证据支持"));
   assert.ok(!evidenceWorkspaceSummary([items[0]]).includes("先补"));
 });
@@ -67,7 +67,7 @@ test("assistant links to project proof and report without stale pre-choice advic
     pathname: "/reports/report-1", role: "student", readReport,
     searchSources: async () => { throw new Error("not expected"); },
   });
-  assert.match(answer.text, /2 项要求中，1 项项目里有依据，1 项待补充（含简历写过，缺项目佐证）/);
+  assert.match(answer.text, /2 项要求中，1 项项目里有依据，1 项待补充（含简历写过，缺少项目经验）/);
   assert.match(answer.text, /「补充项目证明」/);
   assert.equal(answer.actions?.[0]?.actionLabel, "去补充证明");
   assert.equal(answer.actions?.[0]?.href, "/reports/report-1#report-supplement");
@@ -90,13 +90,13 @@ test("owned surfaces use the new copy and keep chart labels concise", () => {
     assert.doesNotMatch(text, /按需补证|仅简历声明|规则暂未支持|有证据支持/, file);
   }
   assert.match(source("lib/applicant-workbench.ts"), /材料里有依据/);
-  assert.match(source("components/ReportHistoryCard.tsx"), /简历写过，缺项目佐证/);
+  assert.match(source("components/ReportHistoryCard.tsx"), /简历写过，缺少项目经验/);
   assert.match(source("components/ReportHistoryCard.tsx"), /title=\{spokenLabel\(row\)\}/);
   assert.match(source("components/ReportRequirementReader.tsx"), /材料里有依据/);
   assert.match(source("components/ReportRequirementReader.tsx"), /暂未自动识别/);
   assert.match(source("components/ReportEvidenceWorkspace.tsx"), /暂未自动识别，请人工核对岗位要求和已保存材料/);
-  assert.match(source("components/ReportEvidenceTimeline.tsx"), /简历写过，缺项目佐证/);
-  assert.match(source("components/RecommendationResults.tsx"), /简历写过，缺项目佐证/);
+  assert.match(source("components/ReportEvidenceTimeline.tsx"), /简历写过，缺少项目经验/);
+  assert.match(source("components/RecommendationResults.tsx"), /简历写过，缺少项目经验/);
   assert.match(source("components/RecommendationResults.tsx"), /暂未自动识别/);
   assert.match(source("components/ProjectExploration.tsx"), /项目里有依据/);
   assert.match(source("components/RecommendationCitations.tsx"), /项目里有依据/);

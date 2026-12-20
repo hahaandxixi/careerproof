@@ -1213,7 +1213,7 @@ test("nine axes keep their own judgment and never plot unassessed or disputed me
     values.map(entry => React.createElement("article", { key: entry.requirementId }, entry.requirementTitle))));
   assert.equal(html.match(/class="report-accordion-status">证据不足<\/span>/g)?.length, 2);
   assert.doesNotMatch(html, /未找到证据|report-status-counts/);
-  for (const label of ["材料里有依据", "部分支持", "简历写过，缺项目佐证", "暂未自动识别", "尚未评估", "本人已驳回 · 需复核", "本人标记修正 · 需复核"]) {
+  for (const label of ["材料里有依据", "部分支持", "简历写过，缺少项目经验", "暂未自动识别", "尚未评估", "本人已驳回 · 需复核", "本人标记修正 · 需复核"]) {
     assert.ok(html.includes('class="report-accordion-status">' + label + '</span>'), label);
   }
   const axes = html.split('<a class="report-radar-link"').slice(1).map(axis => axis.split("</a>")[0]);

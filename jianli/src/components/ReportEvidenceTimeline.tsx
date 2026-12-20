@@ -8,7 +8,7 @@ import EvidenceLink from "./EvidenceLink";
 const VERDICT_LABELS: Record<string, string> = {
   supported: "材料里有依据",
   partial: "部分支持",
-  claimed_only: "简历写过，缺项目佐证",
+  claimed_only: "简历写过，缺少项目经验",
   gap: "材料缺口",
   unsupported: "暂未自动识别",
 };

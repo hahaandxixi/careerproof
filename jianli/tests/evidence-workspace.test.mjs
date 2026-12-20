@@ -29,7 +29,7 @@ test("all gaps survive a three-item action plan; priority uses weight, level the
 test("summary preserves every saved status, excludes reviewed items from support and invents no recommendation", () => {
  const items = [{ ...item("a", "supported"), requirementTitle: "接口" }, { ...item("b", "claimed_only", 5), requirementTitle: "Python" }, { ...item("c", "supported", 5, "rejected"), requirementTitle: "SQL" }];
  const summary = evidenceWorkspaceSummary(items);
- assert.match(summary, /3 项要求：1 项材料里有依据、1 项待补充（含简历写过，缺项目佐证）、1 项未覆盖或需复核/);
+ assert.match(summary, /3 项要求：1 项材料里有依据、1 项待补充（含简历写过，缺少项目经验）、1 项未覆盖或需复核/);
  assert.ok(summary.includes("先补「Python」的材料缺口"));
  assert.ok(!evidenceWorkspaceSummary([items[0]]).includes("先补"));
  assert.ok(!evidenceWorkspaceSummary([]).includes("0 项材料里有依据"));

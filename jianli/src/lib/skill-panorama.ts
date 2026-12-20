@@ -9,14 +9,14 @@ export const PANORAMA_CONCURRENCY = 3;
 export const PANORAMA_STATUSES = ["supported", "claimed_only", "gap", "unsupported", "unknown"] as const;
 export type PanoramaStatus = typeof PANORAMA_STATUSES[number];
 export const PANORAMA_STATUS_LABELS: Record<PanoramaStatus, string> = {
-  supported: VERDICT_LABELS.supported, claimed_only: "简历里提到过",
+  supported: VERDICT_LABELS.supported, claimed_only: VERDICT_LABELS.claimed_only,
   gap: VERDICT_LABELS.gap, unsupported: VERDICT_LABELS.unsupported, unknown: "暂无判断",
 };
 export type StatusCounts = Record<PanoramaStatus, number>;
 export const PANORAMA_FILTERS = ["all", "supported", "claimed_only", "gap"] as const;
 export type PanoramaFilter = typeof PANORAMA_FILTERS[number];
 export const PANORAMA_FILTER_LABELS: Record<PanoramaFilter, string> = {
-  all: "全部", supported: VERDICT_LABELS.supported, claimed_only: "项目经验", gap: VERDICT_LABELS.gap,
+  all: "全部", supported: VERDICT_LABELS.supported, claimed_only: VERDICT_LABELS.claimed_only, gap: VERDICT_LABELS.gap,
 };
 /** One record can match several views; the original saved status is never rewritten. */
 export function panoramaFilterMatches(status: PanoramaStatus, filter: PanoramaFilter): boolean {

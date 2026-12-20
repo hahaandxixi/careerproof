@@ -84,7 +84,7 @@ test("判定用语由同一来源提供，历史值和未评估不混为新结�
 });
 
 for (const [verdict, label] of Object.entries({
-  supported: "材料里有依据", partial: "材料待补充", claimed_only: "简历写过，缺项目佐证",
+  supported: "材料里有依据", partial: "材料待补充", claimed_only: "简历写过，缺少项目经验",
   gap: "材料待补充", unsupported: "暂未自动识别", verified: "材料里有依据",
 })) {
   test(`徽标与雷达实际渲染统一判定：${verdict}`, () => {
