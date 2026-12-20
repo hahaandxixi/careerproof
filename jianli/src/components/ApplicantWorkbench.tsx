@@ -8,6 +8,7 @@ import type { ReportSummary, VerdictCounts } from "@/lib/api/domain";
 import {
   findWorkbenchReports, workbenchEvidenceDistribution,
 } from "@/lib/applicant-workbench";
+import { applicantGuidance } from "@/lib/applicant-guidance";
 import { displayFixtureText, displayJobTitle, displayMaterialTitle } from "@/lib/demo-display-identity.js";
 import { isApplicationTracking } from "@/lib/notification-session";
 import { reportVersionHref, WORKBENCH_GAPS, WORKBENCH_RECOMMENDATIONS, WORKBENCH_REPORTS } from "@/lib/report-navigation";
@@ -87,7 +88,7 @@ async function readReportOverview() {
     ...result,
     preview: result.preview.map(gap => ({
       ...gap, job: displayJobTitle(gap.jobTitle, gap.jobId),
-      title: displayFixtureText(gap.title), hint: displayFixtureText(gap.hint),
+      title: displayFixtureText(gap.title), hint: applicantGuidance(displayFixtureText(gap.hint)),
     })),
   };
 }
@@ -306,7 +307,7 @@ function Overview() {
           {gaps?.length ? <ul className={styles.rows}>{gaps.map(gap => <li className={styles.gapRow} key={`${gap.reportId}:${gap.requirementId}`}>
             <div className={styles.gapCopy}>
               <h3 title={gap.title}>{gap.title}</h3>
-              <p className={styles.meta} title={`${gap.job} · ${gap.hint}`}>{gap.job}{gap.hint && ` · ${gap.hint}`}</p>
+              <p className={styles.meta} title={[gap.job, gap.hint].filter(Boolean).join(" · ")}>{gap.job}{gap.hint && ` · ${gap.hint}`}</p>
             </div>
             <Link className={styles.secondary} href={reportVersionHref(gap.reportId, gapOrigin, `#supplement-${gap.requirementId}`)}
               aria-label={`补充材料 · ${gap.title}`}>补充材料</Link>

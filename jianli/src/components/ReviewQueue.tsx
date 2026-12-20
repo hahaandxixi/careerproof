@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type Dispatch, type KeyboardEvent, type SetStateAction } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { claimReview, reviewTickets, transferReview, type ReviewTicket } from "@/lib/departments";
 import { listRequests, staff, type MeetingRequest, type StaffMember } from "@/lib/scheduling";
 import { completedCount, interviewName } from "@/lib/interview-rounds";
@@ -8,7 +8,6 @@ import type { Workspace } from "@/lib/workspace";
 import styles from "./ReviewQueue.module.css";
 
 const POLL_INTERVAL_MS = 15_000;
-const EMPTY_INTERVIEW = { applicationId: "", status: "idle", request: null } as const;
 
 const TABS = [
   { key: "available", label: "部门待办" },
@@ -17,13 +16,11 @@ const TABS = [
 
 type Tab = (typeof TABS)[number]["key"];
 
-type InterviewState =
-  | { applicationId: string; status: "idle" | "loading" | "error"; request: null }
-  | { applicationId: string; status: "ready"; completed: number; request: MeetingRequest | null };
+type InterviewProgress = { completed: number; request: MeetingRequest | null };
 
 const dateFormat = new Intl.DateTimeFormat("zh-CN", {
   dateStyle: "medium",
-  timeStyle: "short",
+  timeStyle: "medium",
   hour12: false,
 });
 
@@ -118,15 +115,25 @@ function sameDepartmentPeers(
   return result;
 }
 
-function scopedRequests(value: unknown, applicationId: string, jobId: string): MeetingRequest[] {
-  if (!Array.isArray(value)) return [];
-  return value.filter((row): row is MeetingRequest => {
-    if (!row || typeof row !== "object") return false;
-    const item = row as MeetingRequest;
-    if (item.applicationId !== applicationId || typeof item.status !== "string") return false;
-    if (jobId && item.jobId && item.jobId !== jobId) return false;
-    return true;
-  });
+// The API already scopes the batch to this reviewer. Keep only progress for
+// their visible applications, including any previous rounds of each one.
+function progressByApplication(tickets: ReviewTicket[], rows: MeetingRequest[]) {
+  const jobs = new Map(tickets.filter(ticket => ticket.state === "mine")
+    .map(ticket => [ticket.applicationId, ticket.jobId]));
+  const grouped = new Map<string, MeetingRequest[]>();
+  for (const row of rows) {
+    if (!row || !jobs.has(row.applicationId) || typeof row.status !== "string") continue;
+    if (row.jobId && row.jobId !== jobs.get(row.applicationId)) continue;
+    const group = grouped.get(row.applicationId);
+    if (group) group.push(row);
+    else grouped.set(row.applicationId, [row]);
+  }
+  const progress = new Map<string, InterviewProgress>();
+  for (const id of jobs.keys()) {
+    const meetings = grouped.get(id) ?? [];
+    progress.set(id, { completed: completedCount(meetings), request: currentRequest(meetings) });
+  }
+  return progress;
 }
 
 function timestamp(value?: string | null): number {
@@ -183,14 +190,6 @@ function interviewHint(request: MeetingRequest | null, now: number): {
   }
 }
 
-function setConstInterviewIdle(
-  setInterview: Dispatch<SetStateAction<InterviewState>>,
-) {
-  setInterview(previous => previous.applicationId === "" && previous.status === "idle"
-    ? previous
-    : { applicationId: "", status: "idle", request: null });
-}
-
 export default function ReviewQueue({
   userId,
   workspace,
@@ -204,7 +203,6 @@ export default function ReviewQueue({
   const [tickets, setTickets] = useState<ReviewTicket[] | null>(null);
   const [staffList, setStaffList] = useState<StaffMember[]>([]);
   const [tab, setTab] = useState<Tab>("available");
-  const [focusIndex, setFocusIndex] = useState(0);
   const [checking, setChecking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState("");
@@ -212,8 +210,7 @@ export default function ReviewQueue({
   const [notice, setNotice] = useState("");
   const [transferId, setTransferId] = useState("");
   const [targetId, setTargetId] = useState("");
-  const [interview, setInterview] = useState<InterviewState>(EMPTY_INTERVIEW);
-  const [interviewTick, setInterviewTick] = useState(0);
+  const [progress, setProgress] = useState<Map<string, InterviewProgress> | "error" | null>(null);
 
   const mounted = useRef(false);
   const operation = useRef(0);
@@ -236,7 +233,7 @@ export default function ReviewQueue({
     setStaffList([]);
     setTransferId("");
     setTargetId("");
-    setConstInterviewIdle(setInterview);
+    setProgress(null);
     setNotice("");
     setActionError("");
     setBusy(false);
@@ -276,7 +273,6 @@ export default function ReviewQueue({
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return false;
       setTickets(normalizeTickets(nextTickets));
       setStaffList(Array.isArray(nextStaff) ? nextStaff : []);
-      setInterviewTick(value => value + 1);
       setChecking(false);
       return true;
     } catch (reason) {
@@ -289,7 +285,7 @@ export default function ReviewQueue({
         setStaffList([]);
         setTransferId("");
         setTargetId("");
-        setConstInterviewIdle(setInterview);
+        setProgress(null);
         setChecking(false);
         setLoadError("暂时无法读取部门待办，请稍后重试。");
       }
@@ -310,10 +306,9 @@ export default function ReviewQueue({
       busyRef.current = false;
       setTickets(null);
       setStaffList([]);
-      setFocusIndex(0);
       setTransferId("");
       setTargetId("");
-      setConstInterviewIdle(setInterview);
+      setProgress(null);
       setChecking(false);
       setBusy(false);
       setLoadError("");
@@ -333,10 +328,9 @@ export default function ReviewQueue({
     setTickets(null);
     setStaffList([]);
     setTab("available");
-    setFocusIndex(0);
     setTransferId("");
     setTargetId("");
-    setConstInterviewIdle(setInterview);
+    setProgress(null);
     setChecking(false);
     setBusy(false);
     setLoadError("");
@@ -372,7 +366,7 @@ export default function ReviewQueue({
         setStaffList([]);
         setTransferId("");
         setTargetId("");
-        setConstInterviewIdle(setInterview);
+        setProgress(null);
         setChecking(false);
         setBusy(false);
         setActionError("");
@@ -413,52 +407,25 @@ export default function ReviewQueue({
   }, [active, enterpriseId, userId, refresh]);
 
   const visible = (tickets ?? []).filter(ticket => ticket.state === tab);
-  const safeIndex = visible.length ? Math.min(Math.max(focusIndex, 0), visible.length - 1) : 0;
-  const focused = visible[safeIndex];
-  const focusedMineId = tab === "mine" && focused ? focused.applicationId : "";
-  const focusedMineJobId = tab === "mine" && focused ? focused.jobId : "";
 
   useEffect(() => {
-    if (!active || !focusedMineId) {
-      interviewOperation.current++;
-      setConstInterviewIdle(setInterview);
+    if (!active || tab !== "mine" || !tickets?.some(ticket => ticket.state === "mine")) {
+      setProgress(null);
       return;
     }
-    if (typeof document !== "undefined" && document.visibilityState === "hidden") {
-      interviewOperation.current++;
-      return;
-    }
-    if (typeof navigator !== "undefined" && navigator.onLine === false) {
-      setInterview({ applicationId: focusedMineId, status: "error", request: null });
-      return;
-    }
-    const current = ++interviewOperation.current;
-    setInterview({ applicationId: focusedMineId, status: "loading", request: null });
-    Promise.resolve()
-      .then(() => listRequests(focusedMineId))
-      .then(rows => {
-        if (current !== interviewOperation.current || !mounted.current) return;
-        if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-        const scoped = scopedRequests(rows, focusedMineId, focusedMineJobId);
-        setInterview({
-          applicationId: focusedMineId,
-          status: "ready",
-          completed: completedCount(scoped),
-          request: currentRequest(scoped),
-        });
-      })
-      .catch(reason => {
-        if (current !== interviewOperation.current || !mounted.current) return;
-        if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-        if (isReadAuthFailure(reason)) {
-          clearRevoked("当前授权已失效，部门待办已隐藏。");
-          return;
-        }
-        setInterview({ applicationId: focusedMineId, status: "error", request: null });
-      });
-    const cancelInterview = () => { ++interviewOperation.current; };
-    return cancelInterview;
-  }, [active, focusedMineId, focusedMineJobId, interviewTick, clearRevoked]);
+    const operation = interviewOperation;
+    const current = ++operation.current;
+    const stale = () => current !== operation.current || !mounted.current ||
+      (typeof document !== "undefined" && document.visibilityState === "hidden");
+    listRequests().then(rows => {
+      if (!stale()) setProgress(progressByApplication(tickets, rows));
+    }).catch(reason => {
+      if (stale()) return;
+      if (isReadAuthFailure(reason)) clearRevoked("当前授权已失效，部门待办已隐藏。");
+      else setProgress("error");
+    });
+    return () => { ++operation.current; };
+  }, [active, tab, tickets, clearRevoked]);
 
   if (!active) return null;
 
@@ -583,26 +550,9 @@ export default function ReviewQueue({
     ? targetId
     : peers[0]?.userId ?? "";
 
-  const ticket = focused;
-  const interviewKnown = ticket && interview.applicationId === ticket.applicationId ? interview : null;
-  const hint = ticket && tab === "mine" && interviewKnown?.status === "ready"
-    ? interviewHint(interviewKnown.request, Date.now())
-    : null;
-
   function selectTab(next: Tab) {
     if (next === tab) return;
     setTab(next);
-    setFocusIndex(0);
-    setTransferId("");
-    setTargetId("");
-    setActionError("");
-  }
-
-  function moveFocus(delta: number) {
-    if (!visible.length) return;
-    const next = Math.min(Math.max(safeIndex + delta, 0), visible.length - 1);
-    if (next === safeIndex) return;
-    setFocusIndex(next);
     setTransferId("");
     setTargetId("");
     setActionError("");
@@ -640,7 +590,7 @@ export default function ReviewQueue({
     setTargetId("");
   }
 
-  const open = Boolean(ticket) && transferId === ticket?.applicationId && peers.length > 0;
+  const mine = tab === "mine";
 
   return (
     <section className={styles.desk} aria-labelledby="review-queue-title" data-review-queue>
@@ -707,150 +657,135 @@ export default function ReviewQueue({
             {tab === "available" ? "暂无部门待办。" : "暂无我负责的投递。"}
           </p>
         )}
-        {ticket && (
-          <>
-            {visible.length > 1 && (
-              <div className={styles.pager} aria-label="逐项处理待办">
-                <button
-                  className="btn-secondary btn-compact"
-                  type="button"
-                  disabled={busy || checking || safeIndex === 0}
-                  onClick={() => moveFocus(-1)}
-                >
-                  上一项
-                </button>
-                <span className={styles.focusCount}>第 {safeIndex + 1} / {visible.length} 项</span>
-                <button
-                  className="btn-secondary btn-compact"
-                  type="button"
-                  disabled={busy || checking || safeIndex >= visible.length - 1}
-                  onClick={() => moveFocus(1)}
-                >
-                  下一项
-                </button>
-              </div>
-            )}
-            <article
-              key={`${tab}:${ticket.applicationId}`}
-              className={styles.row}
-              aria-label={tab === "available" ? "当前部门待办" : "当前我负责的投递"}
-            >
-              <div className={styles.rowMain}>
-                <strong className={styles.jobTitle}>{ticket.jobTitle?.trim() || "未命名岗位"}</strong>
-                <span className={styles.meta}>
-                  {ticket.departmentName?.trim() && <span>{ticket.departmentName.trim()}</span>}
-                  {formatTime(ticket.submittedAt) && (
-                    <time dateTime={ticket.submittedAt}>{formatTime(ticket.submittedAt)}</time>
-                  )}
-                </span>
-                {tab === "mine" && (
-                  <div className={styles.interview} aria-label="面试进度">
-                    {!interviewKnown || interviewKnown.status === "loading" || interviewKnown.status === "idle" ? (
-                      <span role="status" className={styles.meta}>正在读取面试状态…</span>
-                    ) : interviewKnown.status === "error" ? (
-                      <span role="status" className={styles.meta}>面试状态暂不可用，可进入投递查看。</span>
-                    ) : hint ? (
-                      <>
-                        <span className={styles.interviewStatus}>
-                          {interviewKnown.status === "ready" && interviewKnown.request &&
-                            `已面试 ${interviewKnown.completed} 次 · ${interviewName(interviewKnown.request.roundNumber)} · `}
-                          {hint.label}
-                        </span>
-                        <span className={styles.meta}>{hint.detail}</span>
-                      </>
-                    ) : null}
-                  </div>
-                )}
-              </div>
-              {ticket.state === "available" ? (
-                <div className={styles.actions}>
-                  <button
-                    className="btn btn-compact"
-                    type="button"
-                    disabled={busy || checking}
-                    onClick={() => void claim(ticket)}
-                  >
-                    认领并继续
-                  </button>
-                </div>
-              ) : (
-                <div className={styles.actions}>
-                  {hint?.action && (
-                    <a className="btn btn-compact" href={ticketHref(ticket)}>{hint.action}</a>
-                  )}
-                  <a className="btn-secondary btn-compact" href={ticketHref(ticket)}>查看投递</a>
-                  {peers.length > 0 && <button
-                    className="btn-secondary btn-compact"
-                    type="button"
-                    aria-expanded={open}
-                    aria-controls={`review-transfer-${ticket.applicationId}`}
-                    disabled={busy || checking || peers.length === 0}
-                    onClick={() => openTransfer(ticket)}
-                  >
-                    转交同事
-                  </button>}
-                </div>
-              )}
-              {open && (
-                <form
-                  id={`review-transfer-${ticket.applicationId}`}
-                  className={styles.transfer}
-                  aria-label="转交同事"
-                  onSubmit={event => {
-                    event.preventDefault();
-                    void transfer(ticket, chosenTarget);
-                  }}
-                  onKeyDown={event => {
-                    if (event.key !== "Escape") return;
-                    event.preventDefault();
-                    closeTransfer();
-                  }}
-                >
-                  <label
-                    className={styles.transferField}
-                    htmlFor={`review-transfer-${ticket.applicationId}-reviewer`}
-                  >
-                    <span>转交给</span>
-                    <select
-                      id={`review-transfer-${ticket.applicationId}-reviewer`}
-                      className="field"
-                      name="reviewerId"
-                      value={chosenTarget}
-                      disabled={busy}
-                      onChange={event => setTargetId(event.target.value)}
-                    >
-                      {peers.map(member => (
-                        <option key={member.userId} value={member.userId}>
-                          {memberName(member)}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <div className={styles.actions}>
-                    <button
-                      className="btn-secondary btn-compact"
-                      type="button"
-                      disabled={busy}
-                      onClick={closeTransfer}
-                    >
-                      取消
-                    </button>
-                    <button
-                      className="btn btn-compact"
-                      type="submit"
-                      disabled={busy || !chosenTarget}
-                      onClick={event => {
-                        event?.preventDefault?.();
-                        void transfer(ticket, chosenTarget);
-                      }}
-                    >
-                      确认转交
-                    </button>
-                  </div>
-                </form>
-              )}
-            </article>
-          </>
+        {visible.length > 0 && (
+          <div className={styles.tableWrap}>
+            <table className={styles.queue} aria-label={mine ? "我负责的投递" : "部门待办"}>
+              <thead>
+                <tr>
+                  <th scope="col">投递编号</th>
+                  <th scope="col">岗位</th>
+                  <th scope="col">投递时间</th>
+                  {mine && <th scope="col">面试进度</th>}
+                  <th scope="col">操作</th>
+                </tr>
+              </thead>
+              {visible.map(ticket => {
+                const state = progress && progress !== "error" ? progress.get(ticket.applicationId) : null;
+                const hint = state ? interviewHint(state.request, Date.now()) : null;
+                const open = mine && transferId === ticket.applicationId && peers.length > 0;
+                return (
+                  <tbody key={ticket.applicationId}>
+                    <tr>
+                      <th scope="row" className={styles.number}>
+                        {ticket.applicationId.replaceAll("-", "").slice(-8).toUpperCase()}
+                      </th>
+                      <td>
+                        <strong className={styles.jobTitle}>{ticket.jobTitle?.trim() || "未命名岗位"}</strong>
+                        <span className={styles.meta}>{ticket.departmentName?.trim()}</span>
+                      </td>
+                      <td><time dateTime={ticket.submittedAt}>{formatTime(ticket.submittedAt)}</time></td>
+                      {mine && (
+                        <td>
+                          {state && hint ? <>
+                            <strong>{state.request && `${interviewName(state.request.roundNumber)} · `}{hint.label}</strong>
+                            {state.completed > 0 && <span className={styles.meta}>已面试 {state.completed} 次</span>}
+                            {hint.detail && !hint.action && <span className={styles.meta}>{hint.detail}</span>}
+                          </> : progress === "error" ? "请进入投递查看" : "正在读取…"}
+                        </td>
+                      )}
+                      <td>
+                        {ticket.state === "available" ? (
+                          <div className={styles.actions}>
+                            <button
+                              className="btn btn-compact"
+                              type="button"
+                              disabled={busy || checking}
+                              onClick={() => void claim(ticket)}
+                            >
+                              认领并继续
+                            </button>
+                          </div>
+                        ) : (
+                          <div className={styles.actions}>
+                            {hint?.action && (
+                              <a className="btn btn-compact" href={ticketHref(ticket)}>{hint.action}</a>
+                            )}
+                            <a className="btn-secondary btn-compact" href={ticketHref(ticket)}>查看投递</a>
+                            {peers.length > 0 && <button
+                              className="btn-secondary btn-compact"
+                              type="button"
+                              aria-expanded={open}
+                              aria-controls={`review-transfer-${ticket.applicationId}`}
+                              disabled={busy || checking}
+                              onClick={() => open ? closeTransfer() : openTransfer(ticket)}
+                            >
+                              转交同事
+                            </button>}
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                    {open && <tr>
+                      <td colSpan={5}>
+                        <form
+                          id={`review-transfer-${ticket.applicationId}`}
+                          className={styles.transfer}
+                          aria-label="转交同事"
+                          onSubmit={event => {
+                            event.preventDefault();
+                            void transfer(ticket, chosenTarget);
+                          }}
+                          onKeyDown={event => {
+                            if (event.key !== "Escape") return;
+                            event.preventDefault();
+                            closeTransfer();
+                          }}
+                        >
+                          <label
+                            className={styles.transferField}
+                            htmlFor={`review-transfer-${ticket.applicationId}-reviewer`}
+                          >
+                            <span>转交给</span>
+                            <select
+                              id={`review-transfer-${ticket.applicationId}-reviewer`}
+                              className="field"
+                              name="reviewerId"
+                              value={chosenTarget}
+                              disabled={busy}
+                              onChange={event => setTargetId(event.target.value)}
+                            >
+                              {peers.map(member => (
+                                <option key={member.userId} value={member.userId}>
+                                  {memberName(member)}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <div className={styles.actions}>
+                            <button
+                              className="btn-secondary btn-compact"
+                              type="button"
+                              disabled={busy}
+                              onClick={closeTransfer}
+                            >
+                              取消
+                            </button>
+                            <button
+                              className="btn btn-compact"
+                              type="submit"
+                              disabled={busy || !chosenTarget}
+                            >
+                              确认转交
+                            </button>
+                          </div>
+                        </form>
+                      </td>
+                    </tr>}
+                  </tbody>
+                );
+              })}
+            </table>
+          </div>
         )}
       </div>
     </section>

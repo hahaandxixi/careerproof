@@ -48,6 +48,7 @@ const helpers = await load("lib/report-reader.ts");
 const { revealEvidenceAnchor } = await load("lib/evidence-anchor.ts");
 const verdicts = await load("lib/verdict-display.js");
 const workspace = await load("lib/report-workspace.ts");
+const guidance = await load("lib/applicant-guidance.ts");
 const evidenceWorkspace = await load("lib/evidence-workspace.ts");
 const radarLabels = await load("lib/skill-radar.ts");
 const { default: Reader, RequirementAccordionContext } = await load("components/ReportRequirementReader.tsx");
@@ -209,6 +210,47 @@ const articles = items.map(item => React.createElement("article", { key: item.re
   React.createElement("p", null, `原文 ${item.requirementTitle}`),
   React.createElement("textarea", { defaultValue: `未保存草稿 ${item.requirementId}` })));
 
+test("求职者看得到文件名、建议和引用位置，看不到存储编号与规则模板", async () => {
+  const version = "cf2ad5bb-3c95-4e9c-a8c2-c5b400c90582";
+  const savedGap = "先对照SQL读写条件、参数与事务边界，逐条核对本项岗位要求。已上传测试命名文件：" +
+    version + "/test_signup.py。已有材料无需重复上传；文件存在不代表运行成功；记录真实性、业务覆盖和本人贡献仍未确认。";
+  const item = { ...items[0], skill: "SQL", verdict: "partial", evidenceLevelGap: savedGap,
+    explanation: "本项静态引用：" + version + "/signup.sql", formulaVersion: "evidence-v6",
+    evidenceList: [{ filePath: version + "/signup.sql", evidenceType: "sql_query", projectVersionId: version,
+      projectFileId: "saved-file", lineStart: 10, lineEnd: 12, snippet: "select 1", contextComplete: true }] };
+  const report = { id: "r", items: [item], analysisMode: "rules", materials: [{ id: version, kind: "project", title: "报名", versionNumber: 1 }] };
+  const html = renderToStaticMarkup(React.createElement(RequirementReading, {
+    report, item, canOpenMaterial: true, filter: "all", origin: "",
+  }));
+  const copy = html.replace(/<[^>]*>/g, "");
+  assert.ok(!copy.includes(version));
+  assert.doesNotMatch(copy, /本项静态引用|测试命名文件|文件存在不代表|记录真实性|引用守卫|本项规则|检索线索/);
+  assert.match(copy, /核对 SQL 读写条件、参数与事务边界.*test_signup\.py.*signup\.sql.*10–12/);
+  assert.ok(html.includes("fileId=saved-file"));
+  assert.equal(item.evidenceLevelGap, savedGap);
+  const { applicantGuidance } = guidance;
+  assert.equal(applicantGuidance("查看 " + version + "\\src\\test.py"), "查看 src\\test.py");
+  assert.equal(applicantGuidance("检查重复报名返回的 409。"), "检查重复报名返回的 409。");
+});
+
+test("支持项和暂无法判断的要求不向求职者公开内部换算说明", () => {
+  for (const [verdict, explanation] of [
+    ["supported", "引用包含规则识别出的实现及完整上下文；未使用旧分数换算。"],
+    ["unsupported", "当前规则不覆盖该要求。"],
+  ]) {
+    const item = { ...items[0], verdict, explanation, evidenceList: [] };
+    const report = { id: "r", items: [item], analysisMode: "rules", materials: [] };
+    const view = canOpenMaterial => renderToStaticMarkup(React.createElement(RequirementReading, {
+      report, item, canOpenMaterial, filter: "all", origin: "",
+    }));
+    const copy = view(true).replace(/<[^>]*>/g, "");
+    assert.doesNotMatch(copy, /规则识别|旧分数|规则不覆盖|规则未覆盖|可定位引用/);
+    assert.match(copy, /暂无可查看的材料片段/);
+    assert.ok(view(false).includes(explanation));
+    assert.equal(item.explanation, explanation);
+  }
+});
+
 test("requirement reading groups the saved judgment and one fixed excerpt without changing access or wording", () => {
   const item = { ...items[0], skill: "FastAPI", aiStatus: "validated", aiExplanation: "已保存的接口说明。", aiCitationIds: ["R1-E1"],
     evidenceList: [{ citationId: "R1-E1", filePath: "src/app.py", projectVersionId: "v1", projectFileId: "file-1",
@@ -246,7 +288,7 @@ test("requirement reading groups the saved judgment and one fixed excerpt withou
   assert.doesNotMatch(render(false), /查看完整文件/);
   const ruleItem = { ...item, aiStatus: "rules_only", explanation: "已保存的规则判断。", evidenceList: [] };
   const rules = render(true, { report: { ...report, analysisMode: "rules" }, item: ruleItem });
-  assert.match(rules, /已保存的规则判断。.*当前报告没有对应的可定位引用/s);
+  assert.match(rules, /已保存的规则判断。.*暂无可查看的材料片段/s);
   assert.doesNotMatch(rules, /已保存的接口说明。|查看完整文件|report-source-toggle|class="requirement-source-context min-w-0" hidden/);
   const gap = render(true, { item: { ...item, verdict: "partial", evidenceLevelGap: "已有测试代码，缺少执行结果。" } });
   assert.match(gap, /已保存的接口说明。.*当前缺口.*已有测试代码，缺少执行结果。/s);
@@ -326,6 +368,7 @@ test("shallow source disclosure is scoped to its citation and yields to the sele
     const modules = {
       react: hooks, "react/jsx-runtime": require("react/jsx-runtime"),
       "@/lib/evidence-workspace": evidenceWorkspace, "@/lib/report-workspace": workspace,
+      "@/lib/applicant-guidance": guidance,
       "@/lib/report-follow-up": followUp, "@/lib/report-reader": helpers, "@/lib/source-label": sourceLabels,
       "./ReportRequirementReader": { default: Reader, __esModule: true },
     };
@@ -667,6 +710,7 @@ async function mountApplicantReport(t, suffix = "") {
     "@/lib/report-review-session": await load("lib/report-review-session.ts"),
     "@/lib/report-navigation": await load("lib/report-navigation.ts"),
     "@/lib/report-timestamp": await load("lib/report-timestamp.ts"),
+    "@/lib/applicant-guidance": guidance,
     "@/lib/report-follow-up": await load("lib/report-follow-up.ts"), "@/lib/source-label": await load("lib/source-label.ts"),
     "@/lib/source-limits": await load("lib/source-limits.ts"),
     "@/lib/material-report-link": await load("lib/material-report-link.ts"),

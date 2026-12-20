@@ -355,6 +355,68 @@ function createQueueHarness(props, handlers = {}) {
   return { calls, ...vm.mount(component, props) };
 }
 
+test("同岗位待办逐行展示，面试进度按本人的投递和岗位匹配，撤权后清空", async t => {
+  const env = environment();
+  const vm = makeVm();
+  const submittedAt = "2026-12-20T02:45:03Z";
+  const tickets = Array.from({ length: 4 }, (_, index) => ({
+    applicationId: "a0000000-1234-4321-abcd-00000000000" + index,
+    jobId: "job", jobTitle: "后端实习生", submittedAt, departmentName: "技术部", version: index + 1,
+    state: index < 2 ? "available" : "mine", candidateName: "不应出现在待办",
+  }));
+  let revoked = false;
+  const reads = [];
+  const component = compileTsx("components/ReviewQueue.tsx", {
+    "react": vm.hooks, "react/jsx-runtime": runtime, "@/lib/interview-rounds": interviewRounds,
+    "./ReviewQueue.module.css": { __esModule: true, default: cssModule },
+    "@/lib/departments": { reviewTickets: async () => tickets },
+    "@/lib/scheduling": {
+      staff: async () => [
+        { userId: "team", role: "reviewer", departmentId: "dev", displayName: "本部门同事" },
+        { userId: "other", role: "reviewer", departmentId: "other", displayName: "其他部门" },
+      ],
+      listRequests: async (...args) => {
+        reads.push(args);
+        if (revoked) throw Object.assign(new Error("revoked"), { status: 403 });
+        return [
+          { ...tickets[2], roundNumber: 1, status: "completed" },
+          { ...tickets[3], roundNumber: 1, status: "needs_update" },
+          { ...tickets[2], roundNumber: 2, status: "invited", startsAt: "2020-01-01T08:00:00Z" },
+          { ...tickets[2], jobId: "other-job", roundNumber: 3, status: "completed" },
+        ];
+      },
+    },
+  }).default;
+  const h = vm.mount(component, { userId: "reviewer", workspace: { id: "enterprise", role: "reviewer", departmentId: "dev" } });
+  t.after(() => { h.unmount(); env.restore(); });
+  let tree = await h.settle();
+  const rows = view => flat(view).filter(node => node.type === "tbody");
+  assert.equal(flat(tree).filter(node => node.type === "table").length, 1);
+  assert.equal(rows(tree).length, 2);
+  assert.notEqual(text(rows(tree)[0]), text(rows(tree)[1]), "同岗同秒的投递仍有不同短编号");
+  assert.equal(flat(tree).filter(node => node.type === "button" && text(node) === "认领并继续").length, 2);
+  assert.doesNotMatch(text(tree), /上一项|下一项|不应出现|a0000000-1234/);
+  assert.deepEqual(reads, []);
+  buttonByText(tree, "我负责的").props.onClick();
+  tree = await h.settle();
+  assert.deepEqual(reads, [[]], "多行进度只读一次");
+  const [first, second] = rows(tree);
+  assert.match(text(first), /二面 · 待评分.*已面试 1 次.*填写评分/);
+  assert.doesNotMatch(text(first), /三面|补充可约时间/);
+  assert.match(text(second), /一面 · 待补充时间.*补充可约时间/);
+  assert.ok(flat(first).find(node => node.type === "a").props.href.includes(tickets[2].applicationId));
+  buttonByText(second, "转交同事").props.onClick();
+  tree = await h.settle();
+  assert.doesNotMatch(text(rows(tree)[0]), /本部门同事/);
+  assert.match(text(rows(tree)[1]), /本部门同事/);
+  assert.doesNotMatch(text(tree), /其他部门/);
+  revoked = true;
+  for (const timer of env.intervals.values()) timer.fn();
+  tree = await h.settle();
+  assert.match(text(tree), /当前授权已失效/);
+  assert.equal(rows(tree).length, 0);
+});
+
 function createAssignmentHarness({ user }, handlers = {}) {
   const calls = { departments: [], workspaceJobs: 0, assignJob: [] };
   const departmentsApi = {
@@ -597,7 +659,7 @@ test("HR queue validates and sends invitations, then supports reschedule resend"
     version: 7, roundNumber: 1, status: "claimed", format: "phone", durationMin: 30,
     startsAt: null, location: null, createdAt: "2026-12-19T01:00:00.000Z",
     candidateName: "王五", internalNote: "内部备注",
-    preferredSlots: ["2026-12-25T10:00:00.000Z"], focusEvidenceIds: ["e1"], focusLabels: ["成果"],
+    preferredSlots: ["1999-01-02T12:30:00Z", "2099-02-30T10:30", "2100-12-25", "周二下午", startsAt, "2099-03-01 16:00"], focusEvidenceIds: ["e1"], focusLabels: ["成果"],
     urgent: false, overdue: false, assigneeHrId: "hr-1", assigneeName: "王HR",
   }];
   const h = createQueueHarness({
@@ -633,6 +695,19 @@ test("HR queue validates and sends invitations, then supports reschedule resend"
   assert.equal(h.calls.actRequest.length, 0, "selecting a request does not send an invite");
   let form = formByLabel(tree, "发送面试邀请");
   assert.ok(form);
+  assert.equal(inputByName(form, "startsAt").props.value, localTime, "默认选中第一条完整、有效且未过期的建议时间");
+  const times = flat(tree).filter(node => node.type === "button" && text(node).includes("2099"));
+  assert.equal(times.length, 2, "已过期、无效日期或含糊描述不可直接填入");
+  assert.equal(times[0].props["aria-pressed"], true);
+  assert.equal(times[1].props.type, "button");
+  times[1].props.onClick();
+  tree = await h.settle();
+  form = formByLabel(tree, "发送面试邀请");
+  assert.equal(inputByName(form, "startsAt").props.value, "2099-03-01T16:00");
+  assert.equal(h.calls.actRequest.length, 0, "切换时段不会发送邀请");
+  inputByName(form, "startsAt").props.onChange({ target: { value: "" } });
+  tree = await h.settle();
+  form = formByLabel(tree, "发送面试邀请");
   form.props.onSubmit({ preventDefault() {} });
   tree = await h.settle();
   assert.equal(h.calls.actRequest.length, 0);
@@ -643,7 +718,10 @@ test("HR queue validates and sends invitations, then supports reschedule resend"
   inputByName(form, "location").props.onChange({ target: { value: "A 会议室" } });
   inputByName(form, "candidateMessage").props.onChange({ target: { value: "请提前十分钟到" } });
   tree = await h.settle();
+  for (const timer of env.intervals.values()) timer.fn();
+  tree = await h.settle();
   form = formByLabel(tree, "发送面试邀请");
+  assert.equal(inputByName(form, "startsAt").props.value, localTime, "自动刷新不覆盖 HR 手动修改");
   form.props.onSubmit({ preventDefault() {} });
   tree = await h.settle();
   assert.deepEqual(h.calls.actRequest[0], ["req-inv", {
@@ -662,7 +740,7 @@ test("HR queue validates and sends invitations, then supports reschedule resend"
     version: 11, roundNumber: 2, status: "reschedule", format: "video", durationMin: 45,
     startsAt: rescheduleStartsAt, location: "线上会议", createdAt: "2026-12-19T03:00:00.000Z",
     candidateName: "赵六", internalNote: "改期备注",
-    preferredSlots: ["2026-12-26T09:00:00.000Z"], focusEvidenceIds: ["e2"], focusLabels: ["交互"],
+    preferredSlots: ["2099-12-26T09:00:00.000Z"], focusEvidenceIds: ["e2"], focusLabels: ["交互"],
     urgent: false, overdue: false, assigneeHrId: "hr-1", assigneeName: "王HR",
   }];
   const rescheduleHarness = createQueueHarness({

@@ -352,7 +352,7 @@ function ReportWorkspace({ id, renderSelectedAction }: ReportProps) {
             {item.confirmedAt && <p className="mt-2 text-xs text-slate-500">核对时间：{new Date(item.confirmedAt).toLocaleString("zh-CN")}</p>}
           </details>)}
         </section>}
-        <ReportEvidenceTimeline report={report} showRetrievalChip={false} />
+        {!student && <ReportEvidenceTimeline report={report} showRetrievalChip={false} />}
         {user?.role === "student" && <McpAccessPanel key={id} reportId={id} />}
       </div>
     </details>
@@ -381,7 +381,7 @@ function ReportWorkspace({ id, renderSelectedAction }: ReportProps) {
           <ReportCareerAdvice report={report} planId={params.get("careerPlan") ?? undefined} jobId={params.get("careerJob") ?? report.jobId} />
           {report.items.filter(item => !supplementItems.includes(item)).map(item =>
             <span key={item.requirementId} id={`growth-${item.requirementId}`} className="block scroll-mt-24" />)}
-          {supplementItems.length === 0 ? <div className="panel space-y-3"><p className="text-sm leading-6 text-slate-700">当前没有可补的材料缺口。规则未覆盖的要求请人工核对。</p><Link className="btn inline-flex min-h-11 items-center" href="#report-sharing">前往投递授权</Link></div> : supplementItems.map(item => <RequirementSupplementTarget key={item.requirementId} report={report} item={item} projectVersionId={item.evidenceList.find(source => source.projectVersionId)?.projectVersionId ?? (report.materials.filter(material => material.kind === "project").length === 1 ? report.materials.find(material => material.kind === "project")?.id : undefined)} />)}
+          {supplementItems.length === 0 ? <div className="panel space-y-3"><p className="text-sm leading-6 text-slate-700">当前没有需要补充的材料。</p><Link className="btn inline-flex min-h-11 items-center" href="#report-sharing">前往投递授权</Link></div> : supplementItems.map(item => <RequirementSupplementTarget key={item.requirementId} report={report} item={item} projectVersionId={item.evidenceList.find(source => source.projectVersionId)?.projectVersionId ?? (report.materials.filter(material => material.kind === "project").length === 1 ? report.materials.find(material => material.kind === "project")?.id : undefined)} />)}
         </> },
         { id: "report-sharing", label: "投递授权", defer: true, content: <ApplicationSubmit key={`${report.id}:${report.reviewRevision}`} report={report} blocked={reviewing !== null || needsSync} onRefresh={() => void session.load()} /> },
       ] : []),

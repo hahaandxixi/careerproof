@@ -49,7 +49,15 @@ const { renderToStaticMarkup } = require("react-dom/server");
 const { default: Panel } = await import(pathToFileURL(path.join(SRC, "components/ReportAgentEvidence.tsx")).href);
 const { agentProcessSummary } = await import(pathToFileURL(path.join(SRC, "lib/agent-evidence.ts")).href);
 const fixture = JSON.parse(readFileSync(path.join(here, "fixtures/agent-evidence-report.json"), "utf8"));
-const render = (report = fixture, canGrow = true) => renderToStaticMarkup(React.createElement(Panel, { report, canGrow }));
+const render = (report = fixture, canGrow = false) => renderToStaticMarkup(React.createElement(Panel, { report, canGrow }));
+
+test("applicant keeps the saved source and actions without diagnostic steps", () => {
+  const html = render(fixture, true);
+  assert.match(html, /补充找到的材料.*project\/order.py.*store.rollback\(\)/s);
+  assert.ok(html.includes(`href="#growth-${fixture.items[0].requirementId}"`));
+  assert.doesNotMatch(html, /引用守卫|检索记录|技术记录与范围|工具请求|实际调用|实际动作/);
+  assert.equal(render({ ...fixture, aiToolCalls: [{ tool: "retrieve_more_evidence", status: "no_result" }] }, true), "");
+});
 
 test("component shows actual source and final use before technical logs", () => {
   const html = render();
@@ -57,7 +65,6 @@ test("component shows actual source and final use before technical logs", () => 
   assert.match(html,/^<details\b(?![^>]*\bopen)/);
   assert.ok(!html.includes("没有保存初始AI判断"));
   assert.ok(!html.includes("补检索前的已有引用"));
-  assert.ok(html.includes(`href="#growth-${fixture.items[0].requirementId}"`));
   assert.ok(html.indexOf("补充找到的证据") < html.indexOf("技术记录与范围"));
 });
 test("no tool rows produces no filler panel; internal process reasons remain available for analysis details", () => {

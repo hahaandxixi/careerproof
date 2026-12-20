@@ -3,6 +3,7 @@
 import { useCallback, useContext, useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import type { MatchReport, ReportItem } from "@/lib/api/domain";
 import { effectiveReportStatus, reportStatusTone } from "@/lib/evidence-workspace";
+import { applicantGuidance } from "@/lib/applicant-guidance";
 import { requirementConclusion } from "@/lib/report-workspace";
 import { followUpGuidance } from "@/lib/report-follow-up";
 import { reportAnchorId } from "@/lib/report-reader";
@@ -191,10 +192,12 @@ export function RequirementActionPanel({ report, item, continuousReading = false
   const actionable = tone === "gap";
   const status = effectiveReportStatus(item);
   const guidance = actionable ? followUpGuidance(report, item, continuousReading) : null;
-  const conclusion = guidance?.gap ?? requirementConclusion(item, !supported);
+  const conclusion = guidance?.gap ?? (continuousReading
+    ? applicantGuidance(requirementConclusion(item, false))
+    : requirementConclusion(item, !supported));
   const savedAction = guidance?.action?.source === "ai_suggestion" && !explanationVisible
     ? null : guidance?.text?.advice || (explanationVisible && guidance?.plan?.deliverable);
-  const gapIsAction = continuousReading && actionable && !savedAction && /^(?:请|建议|补充|添加|提供|上传|提交)/.test(conclusion);
+  const gapIsAction = continuousReading && actionable && !savedAction && /^(?:请|建议|核对|补充|添加|提供|上传|提交)/.test(conclusion);
   const nextAction = actionable
     ? gapIsAction ? conclusion : savedAction || "核对现有材料，补上缺少的实现或运行记录。"
     : supported ? "对照项目材料，准备说明你负责的部分和验证结果。"
@@ -279,10 +282,10 @@ export function RequirementActionPanel({ report, item, continuousReading = false
     <div className="requirement-reading-copy min-w-0 space-y-4">
     {explanationPanel && <div className="requirement-explanation">{explanationPanel}</div>}
     {showConclusion && !gapIsAction && <div className={actionable ? "report-current-gap" : undefined}><h4 className="text-base font-semibold text-slate-900">{supported ? "判断依据" : actionable ? "当前缺口" : "当前需核对"}</h4>
-      {/[0-9a-f]{8}-[0-9a-f-]{27,}/i.test(conclusion) ? <details className="mt-2 text-sm"><summary className="cursor-pointer py-1 text-brand-ink">查看保存的缺口与材料定位原文</summary><p className="mt-2 whitespace-pre-wrap break-words leading-7 text-slate-700">{conclusion}</p></details> : <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-7 text-slate-700">{conclusion}</p>}
+      <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-7 text-slate-700">{conclusion}</p>
     </div>}
     {!continuousReading && status === "unsupported" && <p className="text-sm leading-6 text-slate-700">暂未自动识别，请人工核对岗位要求和已保存材料。</p>}
-    {!report.aiFallbackUsed && item.aiStatus && !["validated", "not_used", "not_requested", "rules_only", "skipped"].includes(item.aiStatus) && <p className="text-sm leading-6 text-amber-900">本项保留规则判断，AI 解释未采用。</p>}
+    {!report.aiFallbackUsed && item.aiStatus && !["validated", "not_used", "not_requested", "rules_only", "skipped"].includes(item.aiStatus) && <p className="text-sm leading-6 text-amber-900">本项未采用 AI 解释。</p>}
     {continuousReading && !item.evidenceList.length && <div id={sourceContextId} className="requirement-source-context min-w-0">{sourcePanel}</div>}
     {continuousReading && <div className="report-next-action">
       <h4>下一步</h4>

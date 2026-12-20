@@ -155,17 +155,6 @@
   padding-block: clamp(32px, 7vh, 72px);
   border-block: 1px solid var(--workbench-line);
 }
-.start::after {
-  background-image: linear-gradient(var(--workbench-line) 1px, transparent 1px), linear-gradient(90deg, var(--workbench-line) 1px, transparent 1px);
-  background-size: 32px 32px;
-  opacity: .42;
-  mask-image: linear-gradient(90deg, transparent, var(--ink-nav));
-  content: "";
-  position: absolute;
-  inset: 0 0 0 35%;
-  z-index: -1;
-  pointer-events: none;
-}
 .kicker, .privacy { font-size: 14px; color: var(--workbench-muted); line-height: 1.65; }
 .start h1 { margin: 15px 0; font: 700 clamp(32px, 4vw, 60px)/1.3 var(--font-display); color: var(--ink-nav); }
 .intro { font-size: clamp(16px, 1.4vw, 20px); line-height: 1.7; }

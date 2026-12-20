@@ -34,8 +34,7 @@ import { boardAccess, watchRecruitmentAccess } from "@/lib/recruitment-api";
 import { trackReadRetryFocus } from "@/lib/read-retry-focus";
 import { applicationBoardHistoryState, readApplicationBoardHistory, type ApplicationBoardFilters } from "@/lib/application-board-history";
 import ApplicationVerification from "./ApplicationVerification";
-import VerificationPrintPreview from "./VerificationPrintPreview";
-import VerificationPrintSheet from "./VerificationPrintSheet";
+import VerificationPrintSheet, { verificationSnapshot } from "./VerificationPrintSheet";
 import { activeVerificationReplyReferences, appendVerificationReplyQuestion, type VerificationReplyQuestion } from "@/lib/verification-reply-draft";
 
 import { REVIEW_STATUS as RADAR_STATUS, radarRequirementLabels } from "@/lib/skill-radar";
@@ -286,7 +285,7 @@ function useVerificationPrint({ jobId, mountedRef, selected, session, onRevoke }
         revokePrintAccess();
         return;
       }
-      if (fresh.id !== id || fresh.jobId !== jobId || fresh.reportId !== reportId || !frozenReport(fresh)) {
+      if (fresh.id !== id || fresh.jobId !== jobId || fresh.reportId !== reportId || fresh.candidateId !== selected.candidateId || !verificationSnapshot(fresh)) {
         throw new Error("固定报告不可用，无法打印核验摘要。");
       }
       if (!source.isConnected) return;
@@ -1129,20 +1128,21 @@ function Workspace({jobId,ownerId,reviewId}:{jobId:string;ownerId:string;reviewI
         {radarSelectionId && (!selected.dimensions.length || selected.dimensions.some(axis => axis.requirementId === radarSelectionId)) &&
           <SkillRadar labels={RADAR_STATUS} key={`${selected.id}:${selected.report.id}:${radarSelectionId}`} dimensions={selected.dimensions} items={selected.report.items} initialRequirementId={radarSelectionId} onRequirementChange={id=>{setRadarSelectionId(id);}} materials={selected.report.materials} aiFallbackUsed={selected.report.aiFallbackUsed} variant="overview"/>}
       </ApplicationFixedReport>
-      <ApplicationReply application={selected} sent/>
+      {!selected.partialShare && <CompleteFixedRequirements report={selected.report} />}
       <div className="verification-export-actions">
         {(selected.canDownloadResume ?? !selected.partialShare)
           ? <button type="button" className="btn-secondary" disabled={busy || handoffBusy} onClick={()=>void download()}>下载本次授权简历</button>
           : <p className="text-sm text-slate-600">本次未授权下载简历。</p>}
+        {verificationSnapshot(selected) && <button type="button" className="btn-secondary"
+          title="仅打印逐项判断、材料名称和引用位置，不含材料原文"
+          disabled={busy || printBusy || handoffBusy}
+          onClick={event => void printVerification(event.currentTarget)}>打印核验摘要</button>}
       </div>
-      {!selected.partialShare && <VerificationPrintPreview application={selected}>
-        <button type="button" className="btn-secondary" disabled={busy || printBusy || handoffBusy} onClick={event => void printVerification(event.currentTarget)}>打印核验摘要</button>
-      </VerificationPrintPreview>}
+      <ApplicationReply application={selected} sent/>
       {printApplication?.id === selected.id && printApplication.report && createPortal(
         <VerificationPrintSheet application={printApplication} report={printApplication.report} />, document.body,
       )}
       {!selected.partialShare && <details className="rounded-xl border border-slate-200 p-4"><summary className="cursor-pointer text-sm font-medium text-brand-hover">企业核验建议</summary><div className="mt-4"><ApplicationVerification key={`${selected.id}:${selected.report.id}`} applicationId={selected.id} report={selected.report} requirementComparison={selected.requirementComparison} onUnavailable={verificationUnavailable} onUseQuestion={!selected.finalResult&&selected.status!=="replied"&&!busy ? useVerificationQuestion : undefined}/></div></details>}
-      {!selected.partialShare && <CompleteFixedRequirements report={selected.report} />}
       {!selected.finalResult&&selected.status!=="replied"&&replyResult?.write!=="confirmed"&&renderReplyComposer({
             selected, replyDraftNotice, busy, handoffBusy, replyKind, replyText, confirmReply,
             replyReferences, onKindChange: changeReplyKind, onTextChange: changeReplyText,

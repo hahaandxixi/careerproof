@@ -6,7 +6,7 @@ import { effectiveReportStatus, reportStatusTone } from "@/lib/evidence-workspac
 import { workspaceRequirements, type WorkspaceFilter } from "@/lib/report-workspace";
 import { applicantStatusLabel } from "./ReportRequirementReader";
 import { radarLabelPosition, radarPointKind, reportRequirementLabels } from "@/lib/skill-radar";
-import { resolveSupportScale, supportMeasure, supportScaleNote } from "@/lib/support-index.js";
+import { resolveSupportScale, supportMeasure } from "@/lib/support-index.js";
 
 const CENTER_X = 208;
 const DEFAULT_RADAR = { centerY: 136, radius: 82, height: 272 };
@@ -126,7 +126,7 @@ export default function ReportRequirementHeatmap({ items, filter = "all", select
     </>}
     <details className="report-requirement-facts" open={!showRadar}>
       <summary>逐项明细</summary>
-      <p className="report-radar-scale">{supportScaleNote(scale)}</p>
+      {scale.mode === "raw" && <p className="report-radar-scale">这份报告的部分分值无法直接比较，请逐项查看材料。</p>}
       {visible.length > 0 ? <div className="report-radar-facts-scroll"><table className="report-radar-facts-table">
         <thead><tr><th scope="col">岗位要求</th><th scope="col">简历声明</th><th scope="col">可定位来源</th><th scope="col">当前判断</th></tr></thead>
         <tbody>{visible.map(item => <tr key={item.requirementId} data-tone={reportStatusTone(item)}>

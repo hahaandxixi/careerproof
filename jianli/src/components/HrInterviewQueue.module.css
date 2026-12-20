@@ -414,13 +414,31 @@
   list-style: none;
 }
 
-.slots li {
-  padding: 4px 10px;
-  color: var(--tone-blue-ink);
-  background: var(--tone-blue-bg);
-  border-radius: 7px;
-  font-size: 13px;
+.slots button,
+.slots span {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  color: var(--ink-muted);
+  font-size: 14px;
   font-variant-numeric: tabular-nums;
+}
+
+.slots button {
+  border: 1px solid var(--workbench-line);
+  color: var(--ink-primary);
+  background: var(--bg-surface);
+  cursor: pointer;
+}
+
+.slots button:enabled:hover { border-color: var(--ink-secondary); }
+.slots button:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
+.slots button[aria-pressed="true"] {
+  border-color: var(--ink-nav);
+  background: var(--ink-nav);
+  color: var(--bg-surface);
 }
 
 .chips {

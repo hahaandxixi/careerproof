@@ -16,7 +16,6 @@ const modules = {
   "@/lib/heatmap-cell.js": heatmap,
   "@/lib/source-label": labels,
   "@/lib/verdict-display.js": verdicts,
-  "./VerificationPrintPreview.module.css": { preview: "preview", paper: "paper", scope: "scope" },
 };
 function load(name) {
   const source = readFileSync(new URL(`../src/components/${name}.tsx`, import.meta.url), "utf8");
@@ -31,12 +30,9 @@ function load(name) {
 }
 load("ApplicationFixedReport");
 const Sheet = load("VerificationPrintSheet");
-const Preview = load("VerificationPrintPreview");
+const { verificationSnapshot } = modules["./VerificationPrintSheet"];
 const renderSheet = (application, report = application.report) =>
   renderToStaticMarkup(createElement(Sheet, { application, report }));
-const renderPreview = application => renderToStaticMarkup(
-  createElement(Preview, { application }, createElement("button", { disabled: true }, "打印核验摘要")),
-);
 
 function fixture() {
   const source = {
@@ -58,25 +54,23 @@ function fixture() {
   };
 }
 
-test("preview embeds the exact print sheet and keeps the board's print control outside it", () => {
+test("print-only sheet omits controls, internal remarks and original snippets", () => {
   const application = fixture();
-  const html = renderPreview(application);
+  assert.equal(verificationSnapshot(application), application.report);
   const sheet = renderSheet(application);
-  assert.ok(html.includes(sheet));
-  assert.match(html, /<aside[^>]*><h2>摘要<\/h2>.*导出内容.*仅限站内查看.*<button disabled="">打印核验摘要/);
   assert.doesNotMatch(sheet, /button|仅限站内查看|导出内容/);
   assert.match(sheet, /清洗工具 · 第 1 版.*校验输入.*有证据支持.*src\/check\.py.*L4–L10/);
-  assert.doesNotMatch(html, /PRIVATE_|version-first|version-second|<pre|<code/);
+  assert.doesNotMatch(sheet, /PRIVATE_|version-first|version-second|<pre|<code/);
 });
 
-test("withdrawal or mismatched report, job or candidate removes the preview and all print data", () => {
-  for (const changes of [{ status: "withdrawn" }, { reportId: "other" }, { jobId: "other" }, { candidateId: "other" }]) {
+test("partial consent, withdrawal or mismatched report, job or candidate block printing", () => {
+  for (const changes of [{ partialShare: true }, { status: "withdrawn" }, { reportId: "other" }, { jobId: "other" }, { candidateId: "other" }]) {
     const application = { ...fixture(), ...changes };
-    assert.equal(renderPreview(application), "");
+    assert.equal(verificationSnapshot(application), undefined);
     assert.equal(renderSheet(application), '<article class="verification-print-sheet"></article>');
   }
   const application = fixture();
-  assert.equal(renderPreview({ ...application, report: undefined }), "");
+  assert.equal(verificationSnapshot({ ...application, report: undefined }), undefined);
   assert.doesNotMatch(renderSheet(application, fixture().report), /清洗工具|校验输入/);
 });
 
@@ -86,7 +80,7 @@ test("unknown decisions, unbound locations and review text cannot leak into the 
   item.verdict = "PRIVATE_VERDICT";
   item.confirmationStatus = "rejected";
   item.evidenceList[0].projectVersionId = null;
-  const html = renderPreview(application);
+  const html = renderSheet(application);
   assert.match(html, /待核实.*本人已驳回.*暂无引用/);
   assert.doesNotMatch(html, /PRIVATE_|check\.py|L4–L10/);
 });

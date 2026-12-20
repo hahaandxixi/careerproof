@@ -1,5 +1,3 @@
-/* Editorial masthead: paper canvas, four-edge faded micro-grid, serif title. */
-
 .masthead {
   position: relative;
   isolation: isolate;
@@ -11,20 +9,6 @@
 }
 
 :global(.home-v2) .masthead { padding: 16px 0 24px; }
-
-.grid {
-  position: absolute;
-  inset: -6px -10px 0;
-  z-index: -1;
-  pointer-events: none;
-  background-image:
-    linear-gradient(to right, var(--masthead-grid-line) 1px, transparent 1px),
-    linear-gradient(to bottom, var(--masthead-grid-line) 1px, transparent 1px);
-  background-size: 44px 44px;
-  background-position: 0 0;
-  -webkit-mask-image: radial-gradient(ellipse 62% 120% at 16% 42%, black 0%, transparent 72%);
-  mask-image: radial-gradient(ellipse 62% 120% at 16% 42%, black 0%, transparent 72%);
-}
 
 .copy { display: grid; gap: 8px; min-width: 0; }
 

@@ -99,6 +99,7 @@ function panel(step) {
     },
   };
   const Panels = load("components/RecruitmentDeskPanels.tsx", {
+    "@/lib/scheduling": {},
     react: hooks, "@/lib/recruitment": desk, "@/lib/interview-rounds": interviewRounds, "@/lib/recruitment-review": review,
     "@/lib/application-display": load("lib/application-display.ts", {}),
     "./ApplicationFixedReport": {}, "./ApplicationReply": {}, "./RecruitmentDesk.module.css": {},

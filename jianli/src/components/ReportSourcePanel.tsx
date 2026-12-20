@@ -193,6 +193,8 @@ export default function ReportSourcePanel({ report, item, canOpenMaterial = fals
         </div>
         {fileHref && <div className="source-reader-details"><a href={fileHref} className="action-link" tabIndex={0}>查看完整文件</a></div>}
       </article>;
-    })}</div> : <p className="report-source-empty">{item.verdict === "unsupported" ? "当前规则未覆盖此要求，请人工核对保存材料。" : "当前报告没有对应的可定位引用，不能据此认定没有这项能力。"}</p>}
+    })}</div> : <p className="report-source-empty">{canOpenMaterial
+      ? "暂无可查看的材料片段。"
+      : item.verdict === "unsupported" ? "当前规则未覆盖此要求，请人工核对保存材料。" : "当前报告没有对应的可定位引用，不能据此认定没有这项能力。"}</p>}
   </section>;
 }

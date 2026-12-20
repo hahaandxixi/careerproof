@@ -79,7 +79,7 @@ export default function ReportRequirementReading({ report, item, canOpenMaterial
       <p className={styles.weight}>岗位权重 {item.weight} / 5</p>
       </>}
     </header>
-    <RequirementScope report={report} item={item} />
+    <RequirementScope report={report} item={item} applicant={canOpenMaterial} />
     <RequirementActionPanel
       report={report} item={item}
       continuousReading={canOpenMaterial}

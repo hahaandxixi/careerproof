@@ -1,4 +1,6 @@
 "use client";
+
+import { applicantGuidance } from "@/lib/applicant-guidance";
 import { matchingOutcome } from "@/lib/matching-funnel";
 
 import Link from "next/link";
@@ -30,7 +32,7 @@ const EMPTY_PROJECT_IDS: string[] = [];
 const UNAVAILABLE_SELECTION = "链接中的部分材料版本不可用或不属于当前账号，已移除不可用版本；请确认下方选择。";
 
 export function displayGap(gap: string) {
-  return displayFixtureText(gap)
+  return applicantGuidance(displayFixtureText(gap))
     .replace(/[。；]?\s*[：:]?\s*当前仅见简历声明，缺少可定位项目证据[。；]?$/u, "（简历中提到，还缺作品示例）")
     .trim();
 }

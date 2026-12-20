@@ -7,6 +7,7 @@ import { REVIEW_VERDICT_LABELS as VERDICT_LABELS, reviewVerdictLabel as verdictL
 import { frozenReport } from "./ApplicationFixedReport";
 
 export function verificationSnapshot(application: ApplicationView) {
+  if (application.partialShare) return;
   const report = frozenReport(application);
   if (report?.candidateId && report.candidateId !== application.candidateId) return;
   return report;

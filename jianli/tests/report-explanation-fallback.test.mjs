@@ -115,7 +115,8 @@ for (const { name, itemStatus, reportFallback } of [
       assert.ok(html.includes(value), value);
     }
     assert.doesNotMatch(html, /模型解释占位/);
-    if (!reportFallback) assert.match(html, /本项保留规则判断，AI 解释未采用/);
+    if (!reportFallback) assert.match(html, /本项未采用 AI 解释/);
+    assert.doesNotMatch(html, /保留规则判断|仅查关键词和规则|检索线索/);
     assert.match(html, /href="#requirement-api-check"/);
     const fileHref = html.match(/href="(\/materials\/project\/project-v1\?[^" ]+)"/)?.[1];
     assert.ok(fileHref);

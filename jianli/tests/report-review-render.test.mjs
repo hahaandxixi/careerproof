@@ -259,13 +259,16 @@ test("fixed material readers bind the reported project version and only mount fo
  } finally { h.dispose(); }
 });
 
-test("the full report omits the duplicate retrieval chip from its timeline", async () => {
+test("applicant reports omit the technical timeline while the audit view retains it", async () => {
  const h = fixture();
  try {
    const tree = await h.settle();
    const matching = tree.props.children.props.sections.find(section => section.id === "report-matching");
-   const timeline = nodes(matching.content).find(node => node.props?.showRetrievalChip === false);
-   assert.ok(timeline);
-   assert.equal(timeline.props.report.id, "r");
+   const timeline = content => nodes(content).find(node => node.props?.showRetrievalChip === false);
+   assert.equal(timeline(matching.content), undefined);
+   assert.ok(nodes(matching.content).some(node => node.props?.id === "report-audit"));
+   h.setRole("admin");
+   const audit = (await h.settle()).props.children.props.sections.find(section => section.id === "report-matching");
+   assert.equal(timeline(audit.content).props.report.id, "r");
  } finally { h.dispose(); }
 });

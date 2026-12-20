@@ -26,7 +26,8 @@ function load(file, deps = {}) {
 const desk = load("lib/recruitment.ts", { "./demo-display-identity.js": identity });
 const labels = load("lib/application-display.ts");
 const resultEditor = load("components/RecruitmentDeskFinalResult.tsx", { "@/lib/recruitment": desk });
-const Panels = load("components/RecruitmentDeskPanels.tsx", {
+const { default: Panels, scheduleAction } = load("components/RecruitmentDeskPanels.tsx", {
+  "@/lib/scheduling": {},
   "@/lib/interview-rounds": interviewRounds,
   "@/lib/recruitment": desk,
   "@/lib/recruitment-review": load("lib/recruitment-review.ts", { "./recruitment": desk }),
@@ -34,7 +35,7 @@ const Panels = load("components/RecruitmentDeskPanels.tsx", {
   "./ApplicationFixedReport": {},
   "./ApplicationReply": load("components/ApplicationReply.tsx", { "@/lib/application-display": labels }),
   "./RecruitmentDeskFinalResult": resultEditor,
-}).default;
+});
 
 const entry = {
   applicationId: "private-application", candidateId: "private-user", jobId: "private-job",
@@ -49,6 +50,27 @@ const passed = { kind: "passed", at };
 const render = (step, item, busy = false) =>
   renderToStaticMarkup(React.createElement(Panels, { entry: item, step, application: null, busy, act() {} }));
 
+test("HR 面试之后收起约面入口，有新的轮次或改期请求才提供对应操作", () => {
+  const team = { ...entry, teamReview: true };
+  const request = { applicationId: entry.applicationId, jobId: entry.jobId, status: "claimed", roundNumber: 1 };
+  assert.equal(scheduleAction(team), null);
+  assert.equal(scheduleAction(team, [request]), "处理约面");
+  for (const status of ["pending", "draft", "submitted"]) {
+    const current = { ...team, rounds: [{ ...submitted, status }] };
+    assert.doesNotMatch(render("preview", current), /#schedule|查看约面请求/);
+    assert.equal(scheduleAction(current, [request]), null, "旧请求无效");
+  }
+  const scored = { ...team, rounds: [submitted] };
+  assert.match(render("preview", scored), /面试结果/);
+  assert.equal(scheduleAction(scored, [{ ...request, roundNumber: 2 }]), "处理约面");
+  assert.equal(scheduleAction(scored, [{ ...request, roundNumber: 2, applicationId: "other" }]), null);
+  assert.equal(scheduleAction({ ...team, finalResult: passed }, [request]), null);
+  assert.equal(scheduleAction({ ...team, archived: true }, [request]), null);
+  assert.equal(scheduleAction({ ...team, rounds: [{ ...submitted, status: "pending" }] },
+    [{ ...request, status: "reschedule" }]), "处理改期");
+  assert.match(render("preview", { ...entry, rounds: [submitted] }), /预约下一轮/);
+});
+
 test("HR 从候选人详情打开本人约面或结果，未到时间显示待面试", () => {
   const pending = { ...submitted, status: "pending", startsAt: "2099-01-01T08:00:00Z", scores: null };
   const item = { ...entry, teamReview: true, applicationId: "app-2", rounds: [pending] };
@@ -62,7 +84,10 @@ test("HR 从候选人详情打开本人约面或结果，未到时间显示待�
   assert.match(render("preview", { ...item, archived: true, rounds: [submitted, { ...submitted, roundNumber: 2 }] }), /已面试 2 次/);
   assert.match(html, /待面试/);
   assert.doesNotMatch(html, /待评分/);
-  assert.equal(desk.roundLabel(pending, Date.parse(pending.startsAt)), "待评分");
+  const start = Date.parse(pending.startsAt);
+  assert.equal(scheduleAction(item, [], start - 1), "查看面试安排");
+  assert.equal(scheduleAction(item, [], start), null);
+  assert.equal(desk.roundLabel(pending, start), "待评分");
 });
 
 test("已提前评分时说明归档后果，避免引导到暂不可用的结果操作", () => {

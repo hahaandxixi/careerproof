@@ -1,4 +1,5 @@
 import type { GrowthPlan, MatchReport, ReportItem } from "./api/domain";
+import { applicantGuidance } from "./applicant-guidance";
 import { ACTION_SOURCE_LABELS, distinctActionText } from "./evidence-workspace";
 import { requirementConclusion, savedRequirementGuidance, workspaceStatusLabel } from "./report-workspace";
 import { displayJobTitle } from "./demo-display-identity.js";
@@ -26,7 +27,13 @@ export function followUpGuidance(report: MatchReport, item: ReportItem, applican
     if (displayed.has(normalize(text.advice))) text.advice = "";
     if (displayed.has(normalize(text.gap))) text.gap = "";
   }
-  return { gap, action, plan, text };
+  if (!applicant) return { gap, action, plan, text };
+  const summary = applicantGuidance(gap);
+  const adviceText = text && {
+    ...text, gap: applicantGuidance(text.gap), advice: applicantGuidance(text.advice),
+  };
+  if (adviceText?.gap === summary) adviceText.gap = "";
+  return { gap: summary, action, plan, text: adviceText };
 }
 
 export function followUpCopyText(report: MatchReport, item: ReportItem, guidance = followUpGuidance(report, item)): string | null {
@@ -41,10 +48,9 @@ export function followUpCopyText(report: MatchReport, item: ReportItem, guidance
     ...(text?.advice ? [`已保存补证建议${actionSource ? `（${actionSource}）` : ""}：${text.advice}`] : []),
     ...(text?.gap ? [`报告补充说明：${text.gap}`] : []),
     ...(plan ? supplementPlanLines(plan) : []),
-    "提醒：已有材料先核对位置，确有新增再上传；用户提供的运行记录不等于平台独立执行，也不能单独证明本人贡献。",
     ...(item.evidenceList.some(source => source.contextComplete === false) ? ["部分引用上下文不完整，须核对原始来源。"] : []),
     ...(item.aiTaskPlanWarning ? [`任务草稿待核对：${item.aiTaskPlanWarning}`] : []),
-    "不必创建补证记录。在外部完善材料后，明确选择新版并主动分析；旧报告和企业投递快照保持不变。",
+    "补充后选择新版重新核对。旧报告和企业投递快照保持不变。",
   ].join("\n\n");
 }
 

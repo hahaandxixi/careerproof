@@ -1,4 +1,5 @@
 import test from "node:test";
+import * as guidance from "../src/lib/applicant-guidance.ts";
 import assert from "node:assert/strict";
 import { readFileSync, statSync } from "node:fs";
 import { createRequire, registerHooks } from "node:module";
@@ -260,6 +261,7 @@ test("compact material selector lists only ready owned versions and changes one 
 
 test("shared matched list keeps first-only primary action, truthful reason, corrected gaps, and context links", () => {
   const components = loadComponent("src/components/MatchedJobs.tsx", {
+    "@/lib/applicant-guidance": guidance,
     react: React,
     "react/jsx-runtime": jsxRuntime,
     "next/link": linkModule,
@@ -422,6 +424,7 @@ function loadEntryModule() {
   const MaterialSelectMock = function MatchMaterialSelectMock() { return null; };
   const fake = { requests: [], api: {} };
   const components = loadComponent("src/components/MatchedJobs.tsx", {
+    "@/lib/applicant-guidance": guidance,
     react: ReactHooks,
     "react/jsx-runtime": jsxRuntime,
     "next/link": linkModule,

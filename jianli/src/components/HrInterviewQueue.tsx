@@ -54,25 +54,23 @@ function localDateTimeInput(date: Date) {
   return local.toISOString().slice(0, 16);
 }
 
-function toLocalInput(value?: string | null) {
-  if (!value) return "";
-  const date = new Date(value);
-  return Number.isFinite(date.getTime()) ? localDateTimeInput(date) : "";
+// Department suggestions can also be free text. Only a complete, valid
+// timestamp can populate a datetime-local control.
+function suggestedTime(value?: string | null) {
+  const text = value?.trim() ?? "";
+  if (!text || !/^\d{4}-\d\d-\d\d[T ](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)?$/.test(text)) return { label: text, value: "" };
+  const day = new Date(text.slice(0, 10) + "T00:00:00Z");
+  if (!Number.isFinite(day.getTime()) || day.toISOString().slice(0, 10) !== text.slice(0, 10)) return { label: text, value: "" };
+  const date = new Date(text.replace(" ", "T"));
+  if (!Number.isFinite(date.getTime())) return { label: text, value: "" };
+  const local = localDateTimeInput(date);
+  return { label: dateFormat.format(date), value: parseStartsAtInput(local).error === undefined ? local : "" };
 }
 
 function formatTime(value?: string | null) {
   if (!value) return "";
   const date = new Date(value);
   return Number.isFinite(date.getTime()) ? dateFormat.format(date) : value;
-}
-
-function formatSlot(value: string) {
-  const text = value.trim();
-  if (!text) return "";
-  if (!/^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2})?/.test(text)) return text;
-  const normalized = /^\d{4}-\d{2}-\d{2}$/.test(text) ? `${text}T00:00` : text.replace(" ", "T");
-  const date = new Date(normalized);
-  return Number.isFinite(date.getTime()) ? dateFormat.format(date) : text;
 }
 
 function trimNumber(value: number) {
@@ -171,7 +169,11 @@ function ActionNotice({ notice, error }: { notice: Notice | null; error: string 
 }
 
 function RequestDetail({ request, userId, hrStaff, busy, onAct }: DetailProps) {
-  const [startsAt, setStartsAt] = useState(() => toLocalInput(request.startsAt));
+  const preferredSlots = (Array.isArray(request.preferredSlots) ? request.preferredSlots : [])
+    .filter(slot => typeof slot === "string" && slot.trim())
+    .map(suggestedTime);
+  const [startsAt, setStartsAt] = useState(() =>
+    suggestedTime(request.startsAt).value || preferredSlots.find(slot => slot.value)?.value || "");
   const [location, setLocation] = useState(request.location ?? "");
   const [candidateMessage, setCandidateMessage] = useState(request.candidateMessage ?? "");
   const [feedback, setFeedback] = useState("请补充候选人可面试时间。");
@@ -193,9 +195,6 @@ function RequestDetail({ request, userId, hrStaff, busy, onAct }: DetailProps) {
   const canReassign = mine && otherHrs.length > 0;
   const canCancel = mine;
   const completed = request.status === "completed";
-  const preferredSlots = Array.isArray(request.preferredSlots)
-    ? request.preferredSlots.filter((slot): slot is string => typeof slot === "string" && slot.trim().length > 0)
-    : [];
   const focusLabels = Array.isArray(request.focusLabels)
     ? request.focusLabels.filter((label): label is string => typeof label === "string" && label.trim().length > 0)
     : [];
@@ -324,9 +323,14 @@ function RequestDetail({ request, userId, hrStaff, busy, onAct }: DetailProps) {
         <h4>建议可约时间</h4>
         {preferredSlots.length ? (
           <ul className={styles.slots}>
-            {preferredSlots.map((slot, index) => (
-              <li key={`${slot}:${index}`}>
-                <time dateTime={slot}>{formatSlot(slot)}</time>
+            {preferredSlots.map(({ label, value }, index) => (
+              <li key={`${label}:${index}`}>
+                {value ? (
+                  <button type="button" aria-pressed={startsAt === value} disabled={busy}
+                    onClick={() => { setStartsAt(value); setFormError(""); }}>
+                    <time dateTime={value}>{label}</time>
+                  </button>
+                ) : <span>{label}</span>}
               </li>
             ))}
           </ul>
@@ -838,7 +842,7 @@ export default function HrInterviewQueue({ userId, workspace, applicationId }: Q
         <div>
           <p className={styles.kicker}>HR</p>
           <h2 id="hr-queue-title">{applicationId ? "这份投递的约面记录" : "面试邀请"}</h2>
-          {!applicationId && <p className={styles.lede}>选一位候选人，填写时间和地点后发送邀请。</p>}
+          {!applicationId && <p className={styles.lede}>选一位候选人，确认时间和地点后发送邀请。</p>}
         </div>
         <div className={styles.headActions}>
           <button className="btn-secondary btn-compact" type="button" disabled={checking || busy}

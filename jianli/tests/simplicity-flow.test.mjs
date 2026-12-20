@@ -1,5 +1,6 @@
 import test, { afterEach } from "node:test";
 import * as interviewRounds from "../src/lib/interview-rounds.ts";
+import * as applicantGuidance from "../src/lib/applicant-guidance.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire, registerHooks } from "node:module";
@@ -130,10 +131,13 @@ test("report toolbar icons keep accessible names, search submission and refresh 
 });
 
 test("legacy task URL only reads saved records and clears private content on hide",async()=>{
- const task={id:"t",baseReportId:"r",jobTitle:"Python",requirementId:"q",requirementTitle:"接口",gap:"缺运行记录",originalAction:"运行测试",plan:{deliverable:"记录",steps:[],acceptanceChecks:[]},materials:[{id:"resume-v1",kind:"resume",title:"个人简历",versionNumber:1},{id:"project-v2",kind:"project",title:"业务项目",versionNumber:2}],comparison:null};let reads=0;
+ const task={id:"t",baseReportId:"r",jobTitle:"Python",requirementId:"q",requirementTitle:"接口",gap:"缺运行记录",originalAction:"运行测试 cf2ad5bb-3c95-4e9c-a8c2-c5b400c90582/test_api.py。文件存在不代表运行成功；记录真实性、业务覆盖和本人贡献仍未确认。",plan:{deliverable:"记录",steps:[],acceptanceChecks:[]},materials:[{id:"resume-v1",kind:"resume",title:"个人简历",versionNumber:1},{id:"project-v2",kind:"project",title:"业务项目",versionNumber:2}],comparison:null};let reads=0;
  const api=new Proxy({growthTask:async()=>{reads++;return task;},getAnswerDraft:async()=>({text:"私人历史草稿"})},{get(target,key){if(key in target)return target[key];assert.fail(`unexpected API ${String(key)}`);}});
- const h=mount("GrowthHistory",{"@/lib/api/client":{api,errorMessage:String},"./GrowthComparison":{__esModule:true,default:()=>null}},{id:"t"});
+ const h=mount("GrowthHistory",{"@/lib/applicant-guidance":applicantGuidance,"@/lib/api/client":{api,errorMessage:String},"./GrowthComparison":{__esModule:true,default:()=>null}},{id:"t"});
  let tree=await h.settle();assert.match(text(tree),/缺运行记录/);assert.match(text(tree),/私人历史草稿/);
+ assert.match(text(tree),/运行测试 test_api\.py/);
+ assert.doesNotMatch(text(tree),/cf2ad5bb|记录真实性|文件存在不代表/);
+ assert.ok(task.originalAction.includes("cf2ad5bb"));
  assert.match(text(tree),/个人简历 · 第 1 版/);
  assert.ok(!nodes(tree).some(n=>n.props?.href?.startsWith("/materials/resume/")));
  assert.ok(nodes(tree).some(n=>n.props?.href==="/materials/project/project-v2"&&text(n)==="业务项目 · 第 2 版"));

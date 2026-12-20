@@ -139,8 +139,6 @@ function fixture(count=2,editRow=value=>value,options={}){
  modules["./ApplicationHandoff"]=loadComponent("ApplicationHandoff");
  modules["./CandidateOverview"]=loadComponent("CandidateOverview");
  modules["./VerificationPrintSheet"]=loadComponent("VerificationPrintSheet");
- modules["./VerificationPrintPreview.module.css"]={preview:"preview",scope:"scope",paper:"paper"};
- modules["./VerificationPrintPreview"]=loadComponent("VerificationPrintPreview");
  const navigation = {exports:{}};
  const navCode = transform(readFileSync(new URL("../src/lib/site-navigation.ts", import.meta.url), "utf8"), {transforms:["typescript","imports"]}).code;
  new Function("require", "module", "exports", navCode)(key => {
@@ -408,11 +406,8 @@ async function openPrintableReport(h) {
  let tree=await h.settle();
  h.button(tree,"候选人a").props.onClick();
  tree=await h.settle();
- const preview=walk(tree).find(node=>node.type?.name==="VerificationPrintPreview");
- assert.ok(preview);
- const markup=renderToStaticMarkup(preview);
- assert.match(markup,/<h2>摘要<\/h2>/);
- assert.doesNotMatch(markup,/PRIVATE_SNIPPET/);
+ assert.equal(h.printSheet(tree),undefined,"平时只显示固定报告，打印时才创建摘要");
+ assert.equal(walk(tree).filter(node=>node.type==="button" && text(node)==="打印核验摘要").length,1);
  const print=h.button(tree,"打印核验摘要");
  return async()=>{print.props.onClick({currentTarget:{isConnected:true}});return h.settle();};
 }

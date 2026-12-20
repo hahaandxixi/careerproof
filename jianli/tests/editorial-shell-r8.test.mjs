@@ -50,7 +50,7 @@ test("the shared masthead renders the breadcrumb kicker, serif page title and as
     aside: React.createElement("a", { href: "#start-interview", className: "btn" }, "开始练习"),
   }));
   assert.match(html, /^<header class="masthead"/);
-  assert.match(html, /<span class="grid" aria-hidden="true"><\/span>/);
+  assert.doesNotMatch(html, /<span class="grid"/, "业务页标题不铺背景网格");
   assert.match(html, /<p class="kicker">职证 \/ 求职者端<\/p>/);
   assert.match(html, /<h1 class="title">求职工作台<\/h1>/);
   assert.match(html, /<p class="subtitle">先处理需要你确认的事。<\/p>/);

@@ -1,4 +1,5 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { listRequests, type MeetingRequest } from "@/lib/scheduling";
 import { completedCount, interviewName } from "@/lib/interview-rounds";
 import type { ApplicationView } from "@/lib/api/client";
 import { APPLICATION_REPLY_TEXT, applicationReplyText } from "@/lib/application-display";
@@ -44,7 +45,7 @@ function RatingList({ scores }: { scores: number[] }) {
   );
 }
 
-export function RoundHistory({ entry, showScores = false }: { entry: RecruitmentEntry; showScores?: boolean }) {
+export function RoundHistory({ entry, showScores = false, now = Date.now() }: { entry: RecruitmentEntry; showScores?: boolean; now?: number }) {
   if (!entry.rounds.length) return <p className={styles.muted}>{entry.finalResult ? "已面试 0 次" : "已面试 0 次 · 尚未预约面试"}</p>;
   return (
     <>
@@ -57,7 +58,7 @@ export function RoundHistory({ entry, showScores = false }: { entry: Recruitment
               <div className={styles.line}>
                 <strong>{interviewName(round.roundNumber)}</strong>
                 <AppointmentInfo round={round} />
-                <span className="status-chip">{roundLabel(round)}</span>
+                <span className="status-chip">{roundLabel(round, now)}</span>
               </div>
               {scores && <RatingList scores={scores} />}
             </li>
@@ -86,20 +87,64 @@ export function RoundPicker({ rounds, value, onChange, disabled }: {
   );
 }
 
-function scheduleHref(entry: RecruitmentEntry) {
-  return entry.teamReview ? `/recruitment?applicationId=${encodeURIComponent(entry.applicationId)}#schedule` : "#schedule";
+// A new request can follow an already scored round. A round in the roster
+// alone does not mean that HR has a request to process.
+export function scheduleAction(entry: RecruitmentEntry, requests: MeetingRequest[] = [], now = Date.now()) {
+  if (entry.archived || entry.finalResult) return null;
+  const last = entry.rounds.at(-1);
+  if (entry.teamReview) {
+    const active = requests.find(request =>
+      request.applicationId === entry.applicationId && request.jobId === entry.jobId &&
+      (!last || request.roundNumber > last.roundNumber ||
+        (request.roundNumber === last.roundNumber && (last.status === "cancelled" ||
+          (request.status === "reschedule" && last.status === "pending")))) &&
+      ["queued", "claimed", "reschedule"].includes(request.status));
+    if (active) return active.status === "reschedule" ? "处理改期" : "处理约面";
+    return last?.status === "pending" && Date.parse(last.startsAt) > now ? "查看面试安排" : null;
+  }
+  if (!last || last.status === "cancelled") return "面试预约";
+  if (last.status === "submitted") return "预约下一轮";
+  return last.status === "pending" && Date.parse(last.startsAt) > now ? "调整面试安排" : null;
+}
+
+function ScheduleLink({ entry, now }: { entry: RecruitmentEntry; now?: number }) {
+  const [requests, setRequests] = useState<MeetingRequest[] | null>([]);
+  useEffect(() => {
+    if (!entry.teamReview || entry.archived || entry.finalResult) return;
+    let current = true;
+    listRequests(entry.applicationId).then(rows => {
+      if (current) setRequests(rows);
+    }).catch(() => {
+      if (current) setRequests(null);
+    });
+    return () => { current = false; };
+  }, [entry.applicationId, entry.teamReview, entry.archived, entry.finalResult]);
+  const label = requests && scheduleAction(entry, requests, now);
+  if (!label) return null;
+  const href = entry.teamReview ? `/recruitment?applicationId=${encodeURIComponent(entry.applicationId)}#schedule` : "#schedule";
+  return <a className="btn-secondary" href={href}>{label}</a>;
 }
 
 function Preview({ entry, application, busy, act }: PanelProps) {
   const report = application && frozenReport(application);
+  // No roster change is emitted when the scheduled start time passes.
+  const last = entry.rounds.at(-1);
+  const startsAt = last?.status === "pending" ? Date.parse(last.startsAt) : 0;
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!(startsAt > now)) return;
+    const delay = Math.min(startsAt - Date.now(), 2_147_483_647);
+    const timer = window.setTimeout(() => setNow(Date.now()), delay);
+    return () => window.clearTimeout(timer);
+  }, [startsAt, now]);
   return (
     <>
-      <RoundHistory entry={entry} />
+      <RoundHistory entry={entry} now={now} />
       <div className={styles.actions}>
         {!report && <button type="button" className="btn" disabled={busy} onClick={() => void act({ kind: "view" })}>
           查看授权报告
         </button>}
-        {!entry.archived && !entry.finalResult && <a className="btn-secondary" href={scheduleHref(entry)}>{entry.teamReview ? "查看约面请求" : "面试预约"}</a>}
+        <ScheduleLink entry={entry} now={now} />
         {entry.rounds.some(round => round.status === "submitted") && <a className="action-link" href={`/recruitment?applicationId=${encodeURIComponent(entry.applicationId)}#results`}>面试结果</a>}
       </div>
       {application && report ? (
@@ -263,7 +308,7 @@ function Score({ entry, busy, act }: PanelProps) {
       {round.status === "submitted" && (
         <div className={styles.actions}>
           <a className="btn" href="#results">查看面试结果</a>
-          {!entry.archived && !entry.finalResult && <a className="btn-secondary" href={scheduleHref(entry)}>{entry.teamReview ? "查看约面请求" : "面试预约"}</a>}
+          <ScheduleLink entry={entry} />
         </div>
       )}
     </>

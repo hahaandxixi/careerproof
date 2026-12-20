@@ -73,11 +73,18 @@ function skippedReason(report: MatchReport, requirementId: string) {
   return "本项未做语义检索，原因未记录。";
 }
 
-export function RequirementScope({ report, item }: SavedReport & { item: ReportItem }) {
+export function RequirementScope({ report, item, applicant = false }: SavedReport & { item: ReportItem; applicant?: boolean }) {
   const roles = item.evidenceList.map(source => sourceRole(report, source));
   const sources = counts(roles, "处");
   const collaboration = roles.includes("协作说明") || (item.skill === "Git" && roles.includes("检索线索"));
   const reference = roles.includes("第三方参考");
+  if (applicant) {
+    if (!collaboration && !reference) return null;
+    return <p className="mt-1 text-sm leading-6 text-slate-700">
+      {reference && "第三方参考不计入个人评级。"}
+      {collaboration && "请说明你在协作中负责的部分。"}
+    </p>;
+  }
   const claimed = item.claimed || item.verdict === "claimed_only";
   const mixed = report.items.some(other => other.formulaVersion !== item.formulaVersion);
   const skipped = skippedReason(report, item.requirementId);

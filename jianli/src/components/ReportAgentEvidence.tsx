@@ -18,6 +18,24 @@ export default function ReportAgentEvidence({ report, canGrow }: { report: Match
   const rows = agentEvidenceRows(report);
   if (!rows.length) return null;
   const mock = report.aiProvider?.startsWith("mock") === true;
+  if (canGrow) {
+    const sources = rows.filter(row => row.item && row.added);
+    if (sources.length === 0) return null;
+    return <details className="min-w-0 space-y-3 border-t border-slate-200 pt-2">
+      <summary id="agent-evidence-title" className="disclosure">补充找到的材料（{sources.length}）</summary>
+      {mock && <p className="text-sm">示例材料，未调用实际模型。</p>}
+      {sources.map(({ item, added }, index) => item && added && (
+        <article key={index} className="min-w-0 space-y-2">
+          <h3 className="font-semibold">{item.requirementTitle}</h3>
+          <Source evidence={added} report={report} />
+          <div className="flex flex-wrap gap-4 text-sm">
+            <a className="action-link" href={`#requirement-${item.requirementId}`}>查看对应要求</a>
+            <a className="action-link" href={`#growth-${item.requirementId}`}>补充材料</a>
+          </div>
+        </article>
+      ))}
+    </details>;
+  }
   const executedCalls = rows.filter(row => row.call.status !== "not_requested").length;
   const hasValidatedAi = !report.aiFallbackUsed && rows.some(row => row.item?.aiStatus === "validated");
   return <details className="min-w-0 space-y-3 border-t border-slate-200 pt-2">
@@ -43,10 +61,9 @@ export default function ReportAgentEvidence({ report, canGrow }: { report: Match
         {item && <><p className="whitespace-pre-wrap break-words text-sm leading-7 text-slate-700"><strong>最终保存的解释：</strong>{useAiExplanation ? item.aiExplanation || item.explanation : item.explanation}</p>
           <p className="break-words text-sm leading-7 text-slate-700"><strong>当前仍待确认：</strong>{useAiExplanation ? item.aiInformationGap || item.evidenceLevelGap : item.evidenceLevelGap || "请核对逐项缺口。"}</p>
           {suggestion && <p className="break-words text-sm leading-7 text-slate-700"><strong>下一步建议：</strong>{suggestion}</p>}
-          <div className="flex flex-wrap gap-4 text-sm"><a href={`#requirement-${item.requirementId}`} className="btn-secondary">核对完整要求与结论 →</a>{canGrow && <a href={`#growth-${item.requirementId}`} className="btn-secondary">从这条要求继续补证 →</a>}</div></>}
+          <div className="flex flex-wrap gap-4 text-sm"><a href={`#requirement-${item.requirementId}`} className="btn-secondary">核对完整要求与结论 →</a></div></>}
       </article>;
     })}
-    {canGrow && !rows.some(row => row.item) && <a className="btn-secondary" href="#evidence-workspace-title">核对报告缺口与补证计划 →</a>}
     <details className="text-xs text-slate-600"><summary className="cursor-pointer">技术记录与范围</summary><ul className="mt-2 space-y-2">{rows.map(({ call }, index) => <li key={index} className="break-all">{call.tool} · {call.status ?? "未保存状态"} · {call.scope ?? "未保存范围"}{call.round ? ` · 第${call.round}轮` : ""}</li>)}</ul></details>
   </details>;
 }
