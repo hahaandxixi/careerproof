@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { listRequests, type MeetingRequest } from "@/lib/scheduling";
-import InterviewRatings, { RatingResults, useMeetings, type RatingBuffer } from "./InterviewRatings";
+import InterviewRatings, { HrRatingFields, HrReviewResult, RatingResults, useMeetings, type RatingBuffer } from "./InterviewRatings";
 import { completedCount, completedLabel, interviewName, roundLabel } from "@/lib/interview-rounds";
 import type { ApplicationView } from "@/lib/api/client";
 import { APPLICATION_REPLY_TEXT, applicationReplyText } from "@/lib/application-display";
 import {
-  archiveStep, canExportScores, editableRound, localDateTime, readAppointment, readScores, readyToArchive,
-  scoreLabels, submittedScores,
+  archiveStep, canExportScores, editableRound, localDateTime, readAppointment, readyToArchive,
+  hrLabels, scoreLabels, submittedHrReview, submittedScores, type HrLevel,
   type InterviewRound, type RecruitmentEntry, type RecruitmentStep,
 } from "@/lib/recruitment";
 import type { RecruitmentAction } from "@/lib/recruitment-api";
@@ -57,6 +57,7 @@ export function RoundHistory({ entry, showScores = false, now = Date.now() }: { 
       <ol className={styles.history} aria-label="历轮面试">
         {entry.rounds.map(round => {
           const scores = showScores && submittedScores(round);
+          const hr = showScores && submittedHrReview(round);
           return (
             <li key={round.roundNumber}>
               <div className={styles.line}>
@@ -64,6 +65,7 @@ export function RoundHistory({ entry, showScores = false, now = Date.now() }: { 
                 <AppointmentInfo round={round} />
               </div>
               {scores && <RatingList scores={scores} />}
+              {hr && <HrReviewResult review={hr} />}
               {showScores && round.ratings && round.status === "submitted" &&
                 <RatingResults ratings={round.ratings} previous={entry.rounds.find(r => r.roundNumber === round.roundNumber - 1)?.ratings} />}
             </li>
@@ -232,16 +234,17 @@ function useReviewConfirmation(key: string | undefined) {
 }
 
 function ScoreEditor({ entry, round, busy, act }: Pick<PanelProps, "entry" | "busy" | "act"> & { round: InterviewRound }) {
-  const [values, setValues] = useState(() => scoreLabels.map((_, i) => String(round.scores?.[i] ?? "")));
+  const [values, setValues] = useState<(HrLevel | null)[]>(() => round.hrReview?.levels ?? hrLabels.map(() => null));
+  const [note, setNote] = useState(round.hrReview?.note ?? "");
   const [error, setError] = useState("");
-  const firstInput = useRef<HTMLInputElement>(null);
-  const review = scoreReview(entry, round.roundNumber, values);
+  const fields = useRef<HTMLDivElement>(null);
+  const review = scoreReview(entry, round.roundNumber, values, note);
   const [reviewed, setReviewed] = useReviewConfirmation(review?.key);
+  const missing = values.filter(value => value === null).length;
 
   function prepare(submit: boolean) {
     if (busy) return;
-    const result = readScores(values, submit);
-    if (result.error !== undefined) { setError(result.error); return; }
+    if (submit && missing) { setError("请先选完四项评价。"); return; }
     setError("");
     if (submit) {
       if (!review) { setError("面试记录已变更，请刷新名单后重新核对。"); return; }
@@ -249,45 +252,35 @@ function ScoreEditor({ entry, round, busy, act }: Pick<PanelProps, "entry" | "bu
       return;
     }
     setReviewed(false);
-    void act({ kind: "score", roundNumber: round.roundNumber, scores: result.scores, submit: false });
+    void act({ kind: "score", roundNumber: round.roundNumber, levels: values, ratingNote: note.trim(), submit: false });
   }
 
   function submitReviewed() {
     if (busy || !review || !reviewed) return;
     setReviewed(false);
-    void act({ kind: "score", roundNumber: round.roundNumber, scores: review.scores, submit: true });
+    void act({ kind: "score", roundNumber: round.roundNumber, levels: review.levels, ratingNote: note.trim(), submit: true });
   }
 
   return (
     <>
-      <fieldset disabled={busy}>
-        <legend className={styles.muted}>每项填写 0 至 100 的整数，草稿可以留空。</legend>
-        <div className={styles.scores}>
-          {scoreLabels.map((label, index) => (
-            <label key={label}>
-              {label}
-              <input ref={index === 0 ? firstInput : undefined} className="field" type="number" min={0} max={100} step={1} inputMode="numeric" value={values[index]}
-                onChange={event => {
-                  const text = event.target.value;
-                  setReviewed(false);
-                  setValues(previous => previous.map((value, i) => i === index ? text : value));
-                  setError("");
-                }} />
-            </label>
-          ))}
-        </div>
-      </fieldset>
+      <div ref={fields}>
+        <h3>HR 评分 · <span aria-live="polite">{missing ? `待选 ${missing} 项` : "已选齐"}</span></h3>
+        <HrRatingFields group={"hr-" + entry.applicationId + "-" + round.roundNumber}
+          values={values} oldScores={round.scores} disabled={busy} note={note}
+          onNote={text => { setNote(text); setReviewed(false); }}
+          onChange={next => { setValues(next); setReviewed(false); setError(""); }} />
+      </div>
       {error && <p role="alert" className={styles.warning}>{error}</p>}
       <p className={styles.muted}>面试尚未开始时，建议先保存草稿。草稿不计入面试结果。正式提交后，本轮不能改分或改约。</p>
       {review && reviewed ? (
         <section className={styles.notice} aria-label="核对本轮评分" tabIndex={-1} ref={focusScoreReview}>
           <strong>{entry.name} · {entry.jobTitle} · 第 {round.roundNumber} 轮</strong>
           <AppointmentInfo round={round} />
-          <RatingList scores={review.scores} />
+          <HrReviewResult review={{ levels: review.levels, note }} />
           <div className={styles.actions}>
             <button className="btn-secondary" type="button" disabled={busy} onClick={() => {
               setReviewed(false);
-              firstInput.current?.focus();
+              fields.current?.querySelector<HTMLInputElement>('input:checked')?.focus();
             }}>返回修改</button>
             <button className="btn" type="button" disabled={busy} onClick={submitReviewed}>确认提交评分</button>
           </div>
@@ -295,7 +288,7 @@ function ScoreEditor({ entry, round, busy, act }: Pick<PanelProps, "entry" | "bu
       ) : (
         <div className={styles.actions}>
           <button className="btn-secondary" type="button" disabled={busy} onClick={() => prepare(false)}>保存草稿</button>
-          <button className="btn" type="button" disabled={busy} onClick={() => prepare(true)}>核对评分</button>
+          <button className="btn" type="button" disabled={busy || missing > 0} onClick={() => prepare(true)}>核对评分</button>
         </div>
       )}
     </>
@@ -312,6 +305,7 @@ function Score({ entry, busy, act }: PanelProps) {
     </div>
   );
   const scores = submittedScores(round);
+  const hr = submittedHrReview(round);
   return (
     <>
       <RoundPicker rounds={entry.rounds.map(item => item.roundNumber)} value={round.roundNumber} onChange={setNumber} disabled={busy} />
@@ -321,7 +315,7 @@ function Score({ entry, busy, act }: PanelProps) {
       </div>
       {(round.status === "pending" || round.status === "draft") && !entry.archived && !entry.finalResult
         ? <ScoreEditor key={round.roundNumber} entry={entry} round={round} busy={busy} act={act} />
-        : scores ? <RatingList scores={scores} /> : <p className={styles.muted}>本轮暂无完整评分。</p>}
+        : hr ? <HrReviewResult review={hr} /> : scores ? <RatingList scores={scores} /> : <p className={styles.muted}>本轮暂无完整评分。</p>}
       {round.status === "submitted" && (
         <div className={styles.actions}>
           <a className="btn" href="#results">查看面试结果</a>

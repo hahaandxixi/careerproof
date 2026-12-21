@@ -24,7 +24,7 @@ from app.services.application_scope import (
     revoke_handoff,
 )
 from app.services.applications import ApplicationService
-from app.services.interview_assessments import rating_view
+from app.services.interview_assessments import HR_AXES, rating_view
 from app.services.meeting_read import OPEN, active_hr_ids
 from app.services.recruitment_result import (
     FINAL_RESULT_EVENT,
@@ -78,6 +78,10 @@ def _summary(item, job, candidate, rounds, result_event=None):
                 "location": r.location if r.status != "cancelled" else "",
                 "status": r.status,
                 "ratings": rating_view(item, r) if r.assessments else None,
+                **({"hrReview": r.assessments["hrOnly"]} if (
+                    r.assessments and "hrOnly" in r.assessments
+                    and item.consent_version != TEAM_CONSENT and r.status != "cancelled"
+                ) else {}),
                 "scores": r.scores if (
                     r.status == "submitted"
                     or r.status == "draft" and item.consent_version != TEAM_CONSENT
@@ -430,6 +434,14 @@ class RecruitmentService:
             )
         )
         _require(current and current.status in {"pending", "draft"}, "该轮尚未预约或已结束")
+        if payload.levels is not None:
+            # Legacy applications have no technical card. Never count a lone HR
+            # evaluation as a completed two-party interview.
+            current.assessments = {
+                "hrOnly": {"levels": payload.levels, "note": payload.rating_note}
+            }
+        else:
+            _require(not current.assessments, "请刷新后选择 HR 评价档位")
         current.status = "submitted" if payload.submit else "draft"
         current.scores = payload.scores
         current.assessed_by = actor.id
@@ -503,24 +515,39 @@ class RecruitmentService:
         writer = csv.writer(output, quoting=csv.QUOTE_ALL)
         dual = any(r.assessments and r.status == "submitted" for r in rounds)
         legacy_columns = ["底层软素质", "心理成熟度与稳定性", "学习与适应潜力", "成果与价值契合"]
+        with_levels = any(
+            r.status == "submitted" and r.assessments
+            and ("hrOnly" in r.assessments or "levels" in r.assessments.get("hr", {}))
+            for r in rounds
+        )
         columns = ["评分方", "评分项", "材料参考分", "面试分"] if dual else legacy_columns
+        if with_levels:
+            columns.append("HR 评价")
         writer.writerow(["姓名", "岗位", "轮次", *columns, "归档时间（UTC）"])
         for entry in rounds:
             if entry.enterprise_id != job.enterprise_id or entry.status != "submitted":
                 continue
             prefix = [_csv_text(candidate.display_name), _csv_text(job.title), entry.round_number]
             archived = iso_utc(item.hr_archived_at)
-            if entry.assessments:
+            if entry.assessments and "hrOnly" in entry.assessments:
+                levels = entry.assessments["hrOnly"]["levels"]
+                for label, level in zip(HR_AXES, levels, strict=True):
+                    writer.writerow([*prefix, "HR", label, "", "", level, archived])
+            elif entry.assessments:
                 for role, name in (("technical", "用人部门"), ("hr", "HR")):
                     card = entry.assessments[role]
-                    for axis, score in zip(card["axes"], card["scores"], strict=True):
+                    for index, axis in enumerate(card["axes"]):
+                        score = card["scores"][index] if "scores" in card else None
+                        level = card["levels"][index] if "levels" in card else None
                         writer.writerow([
                             *prefix, name, _csv_text(axis["label"]),
-                            axis["base"] if role == "technical" else None, score, archived,
+                            axis["base"] if role == "technical" else None, score,
+                            *([level] if with_levels else []), archived,
                         ])
             elif dual:
                 for label, score in zip(legacy_columns, entry.scores, strict=True):
-                    writer.writerow([*prefix, "历史评分", label, "", score, archived])
+                    writer.writerow([*prefix, "历史评分", label, "", score,
+                                     *([""] if with_levels else []), archived])
             else:
                 writer.writerow([*prefix, *entry.scores, archived])
         self.session.add(

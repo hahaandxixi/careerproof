@@ -64,8 +64,9 @@ function render(materials = MATERIALS, items) {
 
 test("固定输入材料的名称和版本以紧凑中文展示，且不泄露内部 ID 或内容哈希", () => {
   const html = render();
-  assert.match(html, /项目证据「订单系统」第 4 版/);
-  assert.match(html, /参考资料「接口规范」第 1 版/);
+  assert.match(html, /订单系统 · 第 4 版<small>项目证据/);
+  assert.match(html, /接口规范 · 第 1 版<small>参考资料/);
+  for (const name of ["求职简历", "订单系统", "接口规范"]) assert.equal(html.split(name).length, 2);
   assert.match(html, /求职简历 · 第 2 版/);
   for (const secret of ["resume-internal-2", "project-internal-77", "reference-internal-88", "hash-resume", "hash-project", "hash-reference"]) {
     assert.ok(!html.includes(secret), `授权明细不得显示内部标识：${secret}`);
@@ -74,11 +75,10 @@ test("固定输入材料的名称和版本以紧凑中文展示，且不泄露�
 
 test("项目证据只以引用片段出现，唯一可下载的是固定简历原文件", () => {
   const html = render();
-  assert.match(html, /项目证据与参考资料只展示报告内引用片段/);
-  assert.match(html, /不含完整项目内容/);
-  assert.match(html, /仅这版简历原文件可下载，项目与参考资料不可下载/);
-  assert.match(html, /企业须先查看本次报告，才可下载这版简历原文件/);
-  assert.match(html, /该企业的 HR 和负责本次核验的用人部门同事可以查看以下内容。面试邀请由 HR 发出/);
+  assert.equal(html.match(/仅看引用片段，不可下载/g)?.length, 2);
+  assert.equal(html.match(/查看报告后可下载简历原件/g)?.length, 1);
+  assert.match(html, /匹配报告及综合评分.*可查看/);
+  assert.doesNotMatch(html, /面试邀请由 HR 发出|本次授权范围/);
   assert.match(html, /未完成的面试安排会取消/);
 });
 
@@ -94,10 +94,11 @@ test("同一 reportId 下材料或版本变化也会改变授权指纹，避免�
   assert.notEqual(key(MATERIALS), key(hashChanged), "固定内容变化必须使旧同意失效");
 });
 
-test("没有项目输入时仍说明片段边界，且复选框保持未勾选", () => {
+test("只有简历时不显示不存在的项目权限，授权复选框保持未勾选", () => {
   const html = render([MATERIALS[0]]);
   assert.ok(!html.includes("<ul"), "没有项目或参考资料时不渲染空列表");
-  assert.match(html, /项目证据与参考资料只展示报告内引用片段/);
+  assert.doesNotMatch(html, /仅看引用片段|项目证据/);
+  assert.match(html, /查看报告后可下载简历原件/);
   const input = /<input[^>]*type="checkbox"[^>]*>/.exec(html)?.[0] ?? "";
   assert.ok(input, "必须保留授权复选框");
   assert.ok(!/\bchecked\b/i.test(input), `授权不得预勾选：${input}`);
@@ -111,7 +112,7 @@ test("引用折叠并按要求去重。只显示固定版本的文件和行号",
     {evidence:source, evidenceList:[source, reference, source]},
     {evidence:source}, {evidenceList:[]},
   ]);
-  assert.match(html, /<details /);
+  assert.match(html, /<details><summary>核对报告与引用范围/);
   assert.doesNotMatch(html, /<details[^>]* open|private code|private hash|file-id|project-internal/);
   assert.equal(html.match(/项目证据「订单系统」第 4 版 · src\/order.py 第 3–9 行/g)?.length, 2);
   assert.match(html, /参考资料「接口规范」第 1 版 · docs\/spec.md/);

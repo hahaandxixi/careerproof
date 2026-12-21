@@ -1,14 +1,14 @@
 import { api, ApiError, bindApiSession, request, type ApplicationView } from "./api/client";
 import {
   canExportScores, displayEntry, finalResultOptions, recruitmentPageSize,
-  type FinalResultKind, type RecruitmentAccessPageInfo, type RecruitmentEntry,
+  type FinalResultKind, type HrLevel, type RecruitmentAccessPageInfo, type RecruitmentEntry,
   type RecruitmentJobOption, type RecruitmentPageInfo, type RecruitmentPageQuery,
 } from "./recruitment";
 
 export type RecruitmentAction =
   | { kind: "view" }
   | { kind: "schedule"; roundNumber: number; startsAt: string; location: string }
-  | { kind: "score"; roundNumber: number; scores: (number | null)[]; submit: boolean }
+  | { kind: "score"; roundNumber: number; levels: (HrLevel | null)[]; ratingNote: string; submit: boolean }
   | { kind: "reply"; replyKind: string; text: string }
   | { kind: "result"; resultKind: FinalResultKind; confirmed: true }
   | { kind: "export" }
@@ -311,7 +311,7 @@ export async function updateRecruitment(
           method: "PUT", headers, body: JSON.stringify({ version, startsAt: action.startsAt, location: action.location }),
         }, true, "json", session)
       : await request<RecruitmentEntry>(`/applications/${id}/rounds/${action.roundNumber}/scores`, {
-          method: "PUT", headers, body: JSON.stringify({ version, scores: action.scores, submit: action.submit }),
+          method: "PUT", headers, body: JSON.stringify({ version, levels: action.levels, ratingNote: action.ratingNote, submit: action.submit }),
         }, true, "json", session);
   if (updated.applicationId !== entry.applicationId || updated.jobId !== entry.jobId ||
       updated.candidateId !== entry.candidateId) throw mismatch();

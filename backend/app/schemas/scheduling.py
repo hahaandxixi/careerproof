@@ -8,6 +8,7 @@ from pydantic import AwareDatetime, ConfigDict, Field, StrictBool, field_validat
 from app.schemas.common import APIModel
 
 Score = Annotated[int, Field(ge=0, le=100, strict=True)]
+HrLevel = Literal["较差", "正常", "良好", "优秀"]
 
 
 def _clean_slots(values: list[str]) -> list[str]:
@@ -85,6 +86,7 @@ class RequestAction(APIModel):
     location: str | None = Field(default=None, max_length=120)
     candidate_message: str | None = Field(default=None, max_length=2000)
     scores: list[Score | None] | None = Field(default=None, min_length=1, max_length=50)
+    levels: list[HrLevel | None] | None = Field(default=None, min_length=4, max_length=4)
     rating_note: str = Field(default="", max_length=1000)
     submit: StrictBool = False
 
@@ -102,9 +104,12 @@ class RequestAction(APIModel):
                 raise ValueError("请填写面试时间")
             if not self.location or not self.location.strip():
                 raise ValueError("请填写面试地点")
+        if self.action != "score" and self.levels is not None:
+            raise ValueError("仅评分时可填写评价档位")
         if self.action == "score":
-            if self.scores is None:
-                raise ValueError("请填写本轮评分")
-            if self.submit and any(score is None for score in self.scores):
+            if (self.scores is None) == (self.levels is None):
+                raise ValueError("请只提交技术评分或 HR 评价其中一项")
+            values = self.levels if self.levels is not None else self.scores
+            if self.submit and None in values:
                 raise ValueError("提交前请完成本轮各项评分")
         return self

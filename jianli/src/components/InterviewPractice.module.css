@@ -67,8 +67,6 @@
 .turnTrack button:focus-visible, .issueLine:focus-visible { outline: 2px solid var(--brand-primary); outline-offset: 2px; }
 .thread { display: grid; gap: 0; min-width: 0; margin: 0; padding: 0; list-style: none; }
 .threadItem { min-width: 0; scroll-margin-block-start: calc(var(--nav-h) + 20px); }
-.threadItem + .threadItem { margin-top: 24px; padding-top: 24px; border-top: 1px solid var(--ink-line); }
-.threadItem[data-selected] .turnHead h2 { color: var(--ink-primary); }
 .turn {
   --stage-inset: 16px;
   display: grid;
@@ -95,8 +93,7 @@
 .turnState[data-saved="true"] { background: var(--sem-verified-bg); color: var(--sem-verified-fg); }
 .turnActions { margin-inline: 0; }
 .feedback { margin-inline: 0; }
-.transition { display: flex; align-items: center; gap: 6px; margin: 0; padding-top: 2px; color: var(--ink-muted); font-size: 12px; font-weight: 650; letter-spacing: .02em; }
-.transition span { color: var(--ink-nav); font-size: 13px; }
+.nextTurn { justify-self: start; }
 .interviewer { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 10px; }
 .interviewerMark {
   display: grid;
@@ -127,8 +124,7 @@
   font-size: 14px;
 }
 .savedDetails summary { display: flex; gap: 8px; align-items: center; min-height: 44px; padding: 7px 14px; cursor: pointer; }
-.savedDetails summary span { margin-inline-start: auto; color: var(--ink-muted); font-size: 13px; }
-.savedDetails summary::before { order: 1; margin-inline: 0 2px; }
+.savedDetails summary::before { order: 1; margin-inline: auto 2px; }
 .answerSaved { padding: 0 14px 12px; color: var(--ink-primary); font-size: 15px; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; }
 .composer {
   display: grid;
@@ -167,9 +163,15 @@
 
 .feedback { display: grid; gap: 9px; padding-top: 10px; border-top: 1px solid var(--ink-line); }
 .feedback h3 { font-size: 15px; font-weight: 600; line-height: 1.45; }
-.diagnosis:not(:empty) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.questionDetails, .diagnosis { min-width: 0; font-size: 14px; line-height: 1.65; color: var(--ink-secondary); overflow-wrap: anywhere; }
+.questionDetails summary, .diagnosis summary { width: fit-content; max-width: 100%; font-weight: 600; cursor: pointer; padding-block: 5px; }
+.questionDetails > p { white-space: pre-wrap; margin-bottom: 8px; }
+.takeaway { display: grid; gap: 3px; max-width: 48rem; font-size: 16px; line-height: 1.65; overflow-wrap: anywhere; }
+.takeaway h4 { font-size: 14px; font-weight: 650; color: var(--sem-verified-fg); }
+.takeaway + .takeaway h4 { color: var(--ink-secondary); }
+.takeaway[data-conflict="true"] h4 { color: var(--practice-inconsistent-ink); }
+.diagnosis > div { margin-top: 8px; }
 .feedbackBlock { display: grid; align-content: start; gap: 5px; padding: 8px 10px; border-radius: 6px; border-inline-start: 3px solid var(--practice-covered-line); background: var(--paper-bg); color: var(--ink-primary); overflow-wrap: anywhere; }
-.feedbackBlock:only-child, .feedbackBlock[data-kind="inconsistent"] { grid-column: 1 / -1; }
 .feedbackBlock[data-kind="inconsistent"] { border-inline-start-color: var(--practice-inconsistent-line); color: var(--practice-inconsistent-ink); }
 .feedbackBlock[data-kind="missing"] { border-inline-start-color: var(--practice-missing-line); color: var(--practice-missing-ink); }
 .feedbackBlock h4 { font-size: 14px; font-weight: 700; }
@@ -228,12 +230,14 @@ button.issueLine:hover, button.issueLine[aria-pressed="true"] { background: var(
   .prompt { padding: 8px 12px 12px; }
   .composerActions { grid-template-columns: minmax(0, 1fr); }
   .composerActions > button { justify-self: stretch; }
-  .diagnosis:not(:empty) { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* Voice controls: one compact row that sits beside a heading, a label or the
    feedback title without changing the surrounding layout. */
 .voiceRow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; color: var(--ink-primary); }
+.readAloud { display: inline-grid; place-items: center; width: 36px; height: 36px; color: var(--ink-secondary); border-radius: 50%; }
+.readAloud:hover, .readAloud[aria-pressed="true"] { color: var(--brand-primary); background: var(--brand-surface); }
+.readAloud:focus-visible { outline: 2px solid var(--brand-primary); outline-offset: 2px; }
 .voiceBtn {
   display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 4px 10px;
   border: 1px solid var(--brand-border); border-radius: 6px; background: var(--paper-bg);

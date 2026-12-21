@@ -49,7 +49,7 @@ async def test_simultaneous_scorecards_never_overwrite_each_other(
         winning, stale = await _race(
             monkeypatch, factory,
             lambda: _act(reviewer, request, version, "score", scores=[81], submit=True),
-            lambda: _act(hr, request, version, "score", scores=[60] * 4, submit=True),
+            lambda: _act(hr, request, version, "score", levels=["正常"] * 4, submit=True),
             table="enterprises",
         )
         assert winning.status_code == 200, winning.text
@@ -57,10 +57,11 @@ async def test_simultaneous_scorecards_never_overwrite_each_other(
         first = winning.json()["data"]
         assert first["ratings"]["hr"]["status"] == "pending"
         done = await _act_ok(
-            hr, request, first["version"], "score", scores=[60] * 4, submit=True,
+            hr, request, first["version"], "score", levels=["正常"] * 4, submit=True,
         )
         assert done["status"] == "completed"
         assert done["ratings"]["technical"]["scores"] == [81]
-        assert done["ratings"]["hr"]["scores"] == [60] * 4
+        assert done["ratings"]["hr"]["levels"] == ["正常"] * 4
+        assert done["ratings"]["hr"]["scores"] is None
     finally:
         await close(reviewer, student, outsider, *([hr] if hr is not None else []))

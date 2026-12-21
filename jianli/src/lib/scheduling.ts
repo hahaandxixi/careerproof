@@ -1,4 +1,5 @@
 import { request } from "@/lib/api/client";
+import type { HrLevel } from "./recruitment";
 
 export type StaffMember = {
   userId: string; displayName: string; role: "hr" | "reviewer";
@@ -35,6 +36,7 @@ export type RatingCard = {
   status: "pending" | "draft" | "submitted";
   axes: { label: string; base: number | null; requirementId?: string; title?: string }[];
   scores: (number | null)[] | null;
+  levels?: (HrLevel | null)[];
   note: string;
 };
 export type TeamRatings = { technical: RatingCard; hr: RatingCard };
@@ -50,6 +52,7 @@ export type RequestAction = {
   location?: string;
   candidateMessage?: string;
   scores?: (number | null)[];
+  levels?: (HrLevel | null)[];
   submit?: boolean;
   ratingNote?: string;
 };

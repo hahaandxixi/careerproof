@@ -35,11 +35,12 @@ const entry = {
 };
 const legacy = { ...entry, rounds: [{ ...round, status: "submitted" }], replyKind: "continue" };
 const finalResult = { kind: "passed", at: "2026-10-01T00:00:00Z" };
-const values = round.scores.map(String);
+const values = ["正常", "良好", "较差", "优秀"];
 
-test("核对评分绑定投递、版本、预约和四项分数，提前评分仍可用", () => {
+test("HR 核对绑定投递、版本、预约、档位和评语，旧入口保留核对步骤", () => {
   const current = review.scoreReview(entry, 1, values);
-  assert.deepEqual(current.scores, [0, 81, 96, 100]);
+  assert.deepEqual(current.levels, values);
+  assert.notEqual(review.scoreReview(entry, 1, values, "新评语").key, current.key);
   for (const changes of [
     { applicationId: "another" }, { jobId: "another" }, { candidateId: "another" }, { version: 7 },
     { rounds: [{ ...round, location: "西楼" }] },
@@ -50,7 +51,7 @@ test("核对评分绑定投递、版本、预约和四项分数，提前评分�
   }
   const second = { ...entry, rounds: [{ ...round, roundNumber: 2 }] };
   assert.notEqual(review.scoreReview(second, 2, values).key, current.key);
-  assert.notEqual(review.scoreReview(entry, 1, ["1", ...values.slice(1)]).key, current.key);
+  assert.notEqual(review.scoreReview(entry, 1, ["优秀", ...values.slice(1)]).key, current.key);
   for (const item of [{ ...entry, archived: true }, { ...entry, finalResult }, legacy, second,
     { ...entry, rounds: [{ ...round, status: "cancelled", scores: null }] }]) {
     assert.equal(review.scoreReview(item, 1, values), null);
@@ -117,7 +118,7 @@ function panel(step) {
         if (!React.isValidElement(node)) { ui.text += node ?? ""; return; }
         if (typeof node.type === "function") { visit(node.type(node.props)); return; }
         if (node.type === "button") ui.buttons[node.props.children] = node.props;
-        if (node.type === "input" && node.props.type === "number") ui.fields.push(node.props);
+        if (node.type === "input" && node.props.type === "radio") ui.fields.push(node.props);
         if (node.type === "input" && node.props.type === "checkbox") ui.check = node.props;
         visit(node.props.children);
       });
@@ -130,24 +131,25 @@ function panel(step) {
 
 test("草稿直存，正式提交先核对，改动和返回均撤销确认，忙时与重试不重复提交", () => {
   const { draw, actions } = panel("score");
-  const edit = value => draw().fields[1].onChange({ target: { value } });
+  const edit = (i, value) => draw().fields.slice(4 * i, 4 * i + 4).find(field => field.value === value).onChange();
   const preview = () => draw().buttons["核对评分"].onClick();
-  edit("");
+  assert.equal(draw().fields.filter(field => field.checked).length, 0);
+  edit(0, "正常");
   preview();
-  assert.match(draw().text, /填完四项评分/);
+  assert.match(draw().text, /选完四项评价/);
   assert.equal(actions.length, 0);
   draw().buttons["保存草稿"].onClick();
-  assert.deepEqual(actions.pop(), { kind: "score", roundNumber: 1, scores: [0, null, 96, 100], submit: false });
-  edit("81");
+  assert.deepEqual(actions.pop(), { kind: "score", roundNumber: 1, levels: ["正常", null, null, null], ratingNote: "", submit: false });
+  values.forEach((value, i) => edit(i, value));
   preview();
   assert.equal(actions.length, 0);
-  assert.match(draw().text, /林和.*产品经理.*第 1 轮.*东楼会议室.*0 分.*81 分.*96 分.*100 分/s);
+  assert.match(draw().text, /林和.*产品经理.*第 1 轮.*东楼会议室.*正常.*良好.*较差.*优秀/s);
   assert.doesNotMatch(draw().text, /internal-/);
   draw().buttons["返回修改"].onClick();
   assert.equal(draw().buttons["确认提交评分"], undefined);
   preview();
-  edit("99");
-  edit("81");
+  edit(1, "优秀");
+  edit(1, "良好");
   assert.equal(draw().buttons["确认提交评分"], undefined);
   preview();
   assert.equal(draw({ ...entry, version: 7 }).buttons["确认提交评分"], undefined);
@@ -155,9 +157,9 @@ test("草稿直存，正式提交先核对，改动和返回均撤销确认，�
   draw(entry, true).buttons["确认提交评分"].onClick();
   assert.equal(actions.length, 0);
   draw().buttons["确认提交评分"].onClick();
-  assert.deepEqual(actions, [{ kind: "score", roundNumber: 1, scores: [0, 81, 96, 100], submit: true }]);
+  assert.deepEqual(actions, [{ kind: "score", roundNumber: 1, levels: values, ratingNote: "", submit: true }]);
   assert.equal(draw().buttons["确认提交评分"], undefined);
-  assert.deepEqual(draw().fields.map(field => field.value), values);
+  assert.deepEqual(draw().fields.filter(field => field.checked).map(field => field.value), values);
 });
 
 test("普通回复归档明确说明无法补发，时间标记、版本、结果变化均要求重新勾选", () => {

@@ -1,4 +1,4 @@
-import { archiveStep, readScores, scoreValid, type RecruitmentEntry } from "./recruitment";
+import { archiveStep, completeLevels, type HrLevel, type RecruitmentEntry } from "./recruitment";
 
 // Local comparison only. HTTP writes still use the server's application version.
 function reviewKey(entry: RecruitmentEntry, ...facts: (string | number | null | undefined)[]) {
@@ -8,19 +8,16 @@ function reviewKey(entry: RecruitmentEntry, ...facts: (string | number | null | 
 }
 
 export function scoreReview(
-  entry: RecruitmentEntry, roundNumber: number, values: string[],
-): { key: string; scores: number[] } | null {
+  entry: RecruitmentEntry, roundNumber: number, values: (HrLevel | null)[], note = "",
+): { key: string; levels: HrLevel[] } | null {
   if (entry.archived || entry.finalResult || !Number.isInteger(roundNumber) || roundNumber < 1) return null;
   const rounds = entry.rounds.filter(round => round.roundNumber === roundNumber);
   if (rounds.length !== 1) return null;
   const [round] = rounds;
   if (round.status !== "pending" && round.status !== "draft") return null;
-  const parsed = readScores(values, true);
-  if (parsed.error !== undefined) return null;
-  const scores = [...parsed.scores];
-  if (!scores.every(scoreValid)) return null;
-  const key = reviewKey(entry, roundNumber, round.startsAt, round.location, round.status, ...scores);
-  return { key, scores };
+  if (!completeLevels(values)) return null;
+  const key = reviewKey(entry, roundNumber, round.startsAt, round.location, round.status, ...values, note);
+  return { key, levels: values };
 }
 
 export function archiveReview(

@@ -237,11 +237,15 @@ test("a turn the backend saved despite the lost response is read back without re
   assert.equal(tree.some(node => node.type === "textarea"), false, "the answered turn keeps no composer");
   const savedAnswer = tree.find(node => node.type === "details" && content(node).includes("回答已经保存到服务器。"));
   assert.ok(savedAnswer, "the saved answer renders from the backend");
-  assert.match(content(tree), /回答诊断/);
+  assert.match(content(tree), /回答点评/);
   assert.match(content(tree), /说明了检查位置/);
   assert.match(content(tree), /已读取保存的点评/);
   assert.equal(view.storage.has(practice.draftKey("student-a", base.id, 0)), false, "the draft is cleared only after the save is confirmed");
 
+  assert.ok(!tree.some(node => node.type === "section" && node.props["aria-label"] === "练习小结"));
+  tree.find(node => node.type === "button" && content(node).includes("查看练习小结")).props.onClick();
+  tree = view.render();
+  assert.ok(!tree.some(node => node.type === "article"));
   const summary = tree.find(node => node.type === "section" && node.props["aria-label"] === "练习小结");
   nodes(summary).find(node => node.type === "button" && content(node).includes("空输入用例")).props.onClick();
   tree = view.render();

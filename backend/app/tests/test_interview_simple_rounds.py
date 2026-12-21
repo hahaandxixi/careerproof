@@ -82,8 +82,8 @@ async def test_invited_without_confirm_start_gate_and_two_round_preservation(
         assert public["status"] == "invited" and public["confirmedAt"] is None
         assert "scores" not in public and ENTERPRISE_ONLY.isdisjoint(public)
 
-        for client in (reviewer, hr):
-            early = await _act(client, request_id, version, "score", scores=[80], submit=False)
+        for client, data in ((reviewer, {"scores": [80]}), (hr, {"levels": ["正常"] * 4})):
+            early = await _act(client, request_id, version, "score", **data, submit=False)
             assert early.status_code == 409 and "开始" in early.json()["message"]
         assert (
             await _act(student, request_id, version, "score", scores=[80], submit=False)
@@ -102,9 +102,17 @@ async def test_invited_without_confirm_start_gate_and_two_round_preservation(
         assert (
             await _act(reviewer, request_id, version, "score", scores=[60] * 4, submit=True)
         ).status_code == 409
-        assert (
-            await _act(hr, request_id, version, "score", scores=[60], submit=True)
-        ).status_code == 409
+        for client, fields in (
+            (hr, {"scores": [60] * 4}),
+            (hr, {"levels": ["良好", None, "正常", "优秀"]}),
+            (hr, {"levels": ["正常"] * 3}),
+            (hr, {"levels": ["一般"] * 4}),
+            (hr, {"levels": [60] * 4}),
+            (hr, {"levels": ["正常"] * 4, "scores": [60] * 4}),
+            (reviewer, {"levels": ["优秀"] * 4}),
+        ):
+            rejected = await _act(client, request_id, version, "score", **fields, submit=True)
+            assert rejected.status_code == 422
         for fields in ({"role": "hr"}, {"axes": []}, {"scores": [101]}, {"scores": [True]}):
             payload = {"scores": [80], **fields}
             assert (
@@ -133,7 +141,7 @@ async def test_invited_without_confirm_start_gate_and_two_round_preservation(
             await _act(reviewer, request_id, version, "score", scores=final1, submit=True)
         ).status_code == 409
         assert (
-            await _act(hr, request_id, draft["version"], "score", scores=[60] * 4, submit=True)
+            await _act(hr, request_id, draft["version"], "score", levels=["正常"] * 4, submit=True)
         ).status_code == 409
         assert (await _act(hr, request_id, version, "cancel")).status_code == 409
         assert (await _act(student, request_id, version, "reschedule")).status_code == 409
@@ -146,13 +154,14 @@ async def test_invited_without_confirm_start_gate_and_two_round_preservation(
             "version": version, "kind": "passed", "confirmed": True,
         })
         assert early_result.status_code == 409
-        soft1 = [60, 0, 100, 77]
+        soft1 = ["良好", "较差", "优秀", "正常"]
         done = await _act_ok(
-            hr, request_id, version, "score", scores=soft1, ratingNote="一面 HR", submit=True
+            hr, request_id, version, "score", levels=soft1, ratingNote="一面 HR", submit=True
         )
         assert done["status"] == "completed"
         assert done["ratings"]["technical"]["scores"] == final1
-        assert done["ratings"]["hr"]["scores"] == soft1
+        assert done["ratings"]["hr"]["levels"] == soft1
+        assert done["ratings"]["hr"]["scores"] is None
         assert (await _stats(hr))["confirmed"] == 1
 
         # In round two HR goes first. Drafts remain private and the first round is immutable.
@@ -168,22 +177,24 @@ async def test_invited_without_confirm_start_gate_and_two_round_preservation(
         assert invited2["status"] == "invited" and invited2["confirmedAt"] is None
         assert (
             await _act(hr, second["id"], invited2["version"], "score",
-                       scores=[90, 90, 90, 90], submit=False)
+                       levels=["优秀"] * 4, submit=False)
         ).status_code == 409
         await _set_slot_start(factory, aid, datetime.now(UTC) - timedelta(minutes=1), number=2)
         draft2 = await _act_ok(
             hr, second["id"], invited2["version"], "score",
-            scores=[90, None, None, 80], submit=False, ratingNote="HR 草稿",
+            levels=["优秀", None, None, "良好"], submit=False, ratingNote="HR 草稿",
         )
-        assert draft2["ratings"]["hr"]["scores"] == [90, None, None, 80]
+        assert draft2["ratings"]["hr"]["levels"] == ["优秀", None, None, "良好"]
+        reloaded = next(r for r in await _requests(hr) if r["roundNumber"] == 2)
+        assert reloaded["ratings"]["hr"] == draft2["ratings"]["hr"]
         visible = next(r for r in await _requests(reviewer) if r["roundNumber"] == 2)
         assert visible["ratings"]["hr"]["scores"] is None
+        assert "levels" not in visible["ratings"]["hr"]
         assert visible["ratings"]["hr"]["note"] == ""
         assert [a["base"] for a in draft2["ratings"]["hr"]["axes"]] == [None] * 4
-        # An interviewer can explicitly enter 60 even though no default is supplied.
-        soft2, final2 = [60] * 4, [90]
+        soft2, final2 = ["正常"] * 4, [90]
         one = await _act_ok(hr, second["id"], draft2["version"], "score",
-                            scores=soft2, submit=True)
+                            levels=soft2, submit=True)
         assert one["status"] == "invited"
         submitted2 = await _act_ok(
             reviewer, second["id"], one["version"], "score", scores=final2, submit=True
@@ -199,7 +210,8 @@ async def test_invited_without_confirm_start_gate_and_two_round_preservation(
         ]
         for r, tech, soft in zip(rounds, [final1, final2], [soft1, soft2], strict=True):
             assert r["ratings"]["technical"]["scores"] == tech
-            assert r["ratings"]["hr"]["scores"] == soft
+            assert r["ratings"]["hr"]["levels"] == soft
+            assert r["ratings"]["hr"]["scores"] is None
             assert hr_rows[r["roundNumber"]]["ratings"] == r["ratings"]
             assert "actorId" not in r["ratings"]["hr"]
 
@@ -229,13 +241,14 @@ async def test_invited_without_confirm_start_gate_and_two_round_preservation(
         exported = await hr.post(download, json=args)
         assert exported.status_code == 200, exported.text
         rows = list(csv.reader(exported.content.decode("utf-8-sig").splitlines()))
-        assert rows[0][3:7] == ["评分方", "评分项", "材料参考分", "面试分"]
+        assert rows[0][3:8] == ["评分方", "评分项", "材料参考分", "面试分", "HR 评价"]
         assert len(rows) == 11
         for number, tech, soft in [(1, final1, soft1), (2, final2, soft2)]:
             group = [row for row in rows[1:] if row[2] == str(number)]
             assert [int(row[6]) for row in group if row[3] == "用人部门"] == tech
-            assert [int(row[6]) for row in group if row[3] == "HR"] == soft
-            assert [row[5] for row in group if row[3] == "HR"] == [""] * 4
+            assert [row[7] for row in group if row[3] == "HR"] == soft
+            assert all(row[5:7] == ["", ""] for row in group if row[3] == "HR")
+            assert all(row[7] == "" for row in group if row[3] == "用人部门")
     finally:
         clients = [reviewer, student, outsider]
         if hr is not None:

@@ -18,6 +18,18 @@ export function recruitmentStep(hash: string): RecruitmentStep {
 }
 
 export const scoreLabels = ["底层软素质", "心理成熟度与稳定性", "学习与适应潜力", "成果与价值契合"] as const;
+export const hrLabels = ["沟通与协作", "压力与应变", "学习与适应", "责任与价值观"] as const;
+export const hrLevels = ["较差", "正常", "良好", "优秀"] as const;
+export type HrLevel = typeof hrLevels[number];
+export type HrReview = { levels: (HrLevel | null)[]; note: string };
+
+export function isHrLevel(value: unknown): value is HrLevel {
+  return hrLevels.some(level => level === value);
+}
+
+export function completeLevels(values: unknown): values is HrLevel[] {
+  return Array.isArray(values) && values.length === hrLabels.length && hrLabels.every((_, i) => isHrLevel(values[i]));
+}
 
 export const finalResultLabels = {
   passed: "面试通过",
@@ -34,6 +46,7 @@ export interface InterviewRound {
   status: "pending" | "draft" | "submitted" | "cancelled";
   scores: (number | null)[] | null;
   ratings?: TeamRatings | null;
+  hrReview?: HrReview;
 }
 
 export interface RecruitmentEntry {
@@ -150,17 +163,26 @@ export function scoreValid(value: unknown): value is number {
 
 export function submittedScores(round?: InterviewRound) {
   const scores = round?.scores;
-  return round?.status === "submitted" && Array.isArray(scores) &&
+  return round?.status === "submitted" && !round.ratings && !round.hrReview && Array.isArray(scores) &&
     scores.length === scoreLabels.length && scores.every(scoreValid)
     ? scores : null;
 }
 
 export function validTeamRatings(round?: InterviewRound) {
   const ratings = round?.ratings;
-  if (round?.status !== "submitted" || !ratings || ratings.hr.axes.length !== 4) return false;
-  return [ratings.technical, ratings.hr].every(card =>
-    card.status === "submitted" && card.axes.length > 0 &&
-    card.scores?.length === card.axes.length && card.scores.every(scoreValid));
+  if (round?.status !== "submitted" || !ratings || round.hrReview || round.scores != null) return false;
+  const { technical, hr } = ratings;
+  if (technical.status !== "submitted" || hr.status !== "submitted" || hr.axes.length !== hrLabels.length ||
+      !technical.axes.length || technical.levels != null || technical.scores?.length !== technical.axes.length ||
+      !technical.scores.every(scoreValid)) return false;
+  return hr.levels != null
+    ? hr.scores == null && completeLevels(hr.levels)
+    : hr.scores?.length === hr.axes.length && hr.scores.every(scoreValid);
+}
+
+export function submittedHrReview(round?: InterviewRound) {
+  return round?.status === "submitted" && round.scores == null && !round.ratings &&
+    completeLevels(round.hrReview?.levels) ? round.hrReview : null;
 }
 
 export function comparisonRows(entries: RecruitmentEntry[], selected: ReadonlySet<string>, roundNumber: number) {
@@ -173,6 +195,7 @@ export function comparisonRows(entries: RecruitmentEntry[], selected: ReadonlySe
       status: round?.status ?? ("not_scheduled" as const),
       stage: round ? roundLabel(round) : "尚未安排",
       scores: submittedScores(round),
+      ...(submittedHrReview(round) ? { hrReview: round?.hrReview } : {}),
       ...(validTeamRatings(round) ? { ratings: round?.ratings } : {}),
     };
   });
@@ -192,7 +215,7 @@ function inspectRounds(rounds: InterviewRound[]) {
   for (const round of rounds) {
     switch (round?.status) {
       case "submitted":
-        if (!validTeamRatings(round) && submittedScores(round) === null) return "invalid";
+        if (!validTeamRatings(round) && !submittedHrReview(round) && submittedScores(round) === null) return "invalid";
         hasSubmitted = true;
         break;
       case "pending":
@@ -221,7 +244,7 @@ export function finalResultOptions(entry: RecruitmentEntry): FinalResultKind[] {
 
 export function canExportScores(entry: RecruitmentEntry): boolean {
   return entry.archived && entry.finalResult?.kind !== "closed_without_interview" &&
-    entry.rounds.some(round => validTeamRatings(round) || submittedScores(round) !== null);
+    entry.rounds.some(round => validTeamRatings(round) || submittedHrReview(round) || submittedScores(round) !== null);
 }
 
 export function archiveStep(

@@ -49,6 +49,12 @@ function fixture({ hash = '', getClientRects = () => [{ height: 24 }], position 
     const panel = { id, closest() { return panel; }, parentElement: null, scrollIntoView() {}, focus() { focus.push(id); } }; targets.set(id, panel);
     return { id, label: ['岗位对照', '材料来源', '补充证据', '投递授权'][index], content: React.createElement('input', { defaultValue: 'draft-' + id }) };
   });
+  const dialog = {
+    open: false, scrollTop: 99,
+    showModal() { this.open = true; focus.push('关闭投递授权'); },
+    close() { this.open = false; },
+  };
+  sections[3].defer = true;
   const linkBoxes = sections.map((_, index) => ({ offsetLeft: 4 + index * 88, offsetWidth: 84 }));
   sections[1].renderSource = id => React.createElement('div', { 'data-fixed-source': id });
   const activeLink = () => nodes(tree).find(node => node.type === 'a' && node.props['aria-current'] === 'location');
@@ -74,7 +80,6 @@ function fixture({ hash = '', getClientRects = () => [{ height: 24 }], position 
   };
   const details = { tagName: 'DETAILS', open: false, parentElement: null };
   targets.set('citation-x', { id: 'citation-x', closest: selector => selector === '[data-report-section]' ? targets.get('report-matching') : null, getClientRects, parentElement: details, getBoundingClientRect: () => ({ top: 220 - scrollY }), scrollIntoView() {}, focus() { focus.push('citation-x'); } });
-  targets.set('application-submit', { id: 'application-submit', closest: selector => selector === '[data-report-section]' ? targets.get('report-sharing') : null, getClientRects, parentElement: null, getBoundingClientRect: () => ({ top: 240 - scrollY }), scrollIntoView() {}, focus() { focus.push('application-submit'); } });
   const modules = {
     react: {
       useState(initial) {
@@ -106,6 +111,7 @@ function fixture({ hash = '', getClientRects = () => [{ height: 24 }], position 
       header: React.createElement('header', { id: 'report-title' }, '共享报告身份'),
     });
     tree.props.ref.current = root;
+    nodes(tree).find(node => node.type === 'dialog').props.ref.current = dialog;
     nodes(tree).find(node => node.props?.className === 'report-section-directory').props.ref.current = directory;
     stopMeasuring?.();
     stopMeasuring = measureDirectory();
@@ -117,7 +123,8 @@ function fixture({ hash = '', getClientRects = () => [{ height: 24 }], position 
   tree = render();
   const flush = () => { while (frames.length) frames.splice(0).forEach(fn => fn()); };
   return {
-    render, sections, details, focus, scrolls, flush, indicator, directory, linkBoxes,
+    render, sections, details, focus, scrolls, flush, indicator, directory, linkBoxes, dialog,
+    get sharing() { return nodes(tree).find(node => node.type === 'dialog'); },
     get scrollY() { return scrollY; },
     get offset() { return rootStyles.get('--report-sticky-offset'); },
     get panels() { return nodes(tree).filter(node => node.props?.['data-report-section'] !== undefined); },
@@ -137,13 +144,24 @@ function fixture({ hash = '', getClientRects = () => [{ height: 24 }], position 
     scrollTo(value) { scrollY = value; },
   };
 }
-test('report directory switches distinct content, keeps every panel mounted and retains child identities', () => {
+test('report directory retains three reading panels and opens sharing over the current panel', () => {
   const h = fixture(); try {
     assert.equal(h.active, '#report-matching'); assert.equal(h.panels.filter(panel => !panel.props.hidden).length, 1);
     assert.equal(h.header.props.children, '共享报告身份');
     h.click('report-materials'); assert.equal(h.active, '#report-materials'); assert.equal(h.panels.find(panel => !panel.props.hidden).props.id, 'report-materials');
     for (let i = 0; i < h.panels.length; i++) assert.equal(h.panels[i].props.children, h.sections[i].content);
-    h.click('report-sharing'); h.click('report-supplement'); assert.equal(h.panels.length, 4); assert.equal(h.active, '#report-supplement');
+    assert.equal(h.panels.length, 3);
+    assert.equal(h.sharing.props.id, 'report-sharing');
+    assert.equal(h.sharing.props.children[1], false, 'defer the form until the dialog is opened');
+    h.click('report-sharing');
+    assert.equal(h.dialog.open, true); assert.equal(h.dialog.scrollTop, 0);
+    assert.equal(h.active, '#report-materials');
+    assert.equal(h.sharing.props.children[1], h.sections[3].content);
+    h.hash('#report-materials');
+    assert.equal(h.dialog.open, false); assert.equal(h.active, '#report-materials');
+    h.click('report-supplement');
+    assert.equal(h.active, '#report-supplement');
+    assert.equal(h.sharing.props.children[1], h.sections[3].content);
   } finally { h.cleanup(); }
 });
 test('direct material reading restores the source and exact scroll on browser back and in-page return', () => {
@@ -211,21 +229,24 @@ for (const [position, headerHeight, offset, readingStart] of [
 }
 test('source bookmark, disclosure opening, sharing bookmark, back to no hash and focus remain coherent', () => {
   const h = fixture({ hash: '#application-submit' }); try {
-    assert.equal(h.active, '#report-sharing');
-    assert.equal(h.focus.at(-1), 'application-submit');
-    assert.equal(h.scrollY, 160);
+    assert.equal(h.active, '#report-matching');
+    assert.equal(h.dialog.open, true);
+    assert.equal(h.focus.at(-1), '关闭投递授权');
+    assert.equal(h.scrollY, 0);
     h.hash('#citation-x'); assert.equal(h.active, '#report-matching'); assert.equal(h.details.open, true); assert.equal(h.focus.at(-1), 'citation-x');
+    assert.equal(h.dialog.open, false);
     assert.equal(h.scrollY, 140);
     h.hash('#report-materials'); assert.equal(h.active, '#report-materials'); h.hash(''); assert.equal(h.active, '#report-matching');
-    revealEvidenceAnchor('application-submit'); h.render(); assert.equal(h.active, '#report-sharing');
+    h.hash('#report-materials');
+    revealEvidenceAnchor('citation-x'); h.render(); assert.equal(h.active, '#report-matching');
   } finally { h.cleanup(); }
 });
 test('a deferred bookmark waits for its target to have a layout box before focusing it', () => {
   let reads = 0;
-  const h = fixture({ hash: '#application-submit', getClientRects: () => ++reads < 3 ? [] : [{ height: 24 }] });
+  const h = fixture({ hash: '#citation-x', getClientRects: () => ++reads < 3 ? [] : [{ height: 24 }] });
   try {
     assert.equal(reads, 3);
-    assert.deepEqual(h.focus, ['application-submit']);
+    assert.deepEqual(h.focus, ['citation-x']);
   } finally { h.cleanup(); }
 });
 test('the persistent five-step flow guide is fully removed from the product source', () => {

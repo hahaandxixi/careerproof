@@ -93,8 +93,10 @@ test('version rejection offers read-only recovery and clears consent without a s
 test('the sharing section keeps explicit consent and actionable risks in the form', async () => {
   const h = mount();
   const tree = await h.settle();
-  assert.match(text(tree), /投递时固定的报告/);
-  assert.match(text(tree), /简历原文件/);
+  assert.match(text(tree), /投递后内容固定/);
+  assert.match(text(tree), /查看报告后可下载简历原件/);
+  assert.match(text(tree), /企业 HR 和负责核验的用人部门成员可查看/);
+  assert.match(text(tree), /我同意向绑定企业分享以上内容/);
   assert.match(text(tree), /已下载的副本无法收回/);
   assert.doesNotMatch(text(tree), /其他分享说明与限制|打开求职工作台/);
   assert.equal(nodes(tree).find(n => n.type === 'input').props.checked, false);
@@ -107,9 +109,9 @@ test('the exact job shows fixed project citations separately from the only downl
   assert.deepEqual(h.lookups,[['job','selected-job']]);
   assert.match(text(tree),/绑定企业 · 同名岗位/);
   assert.match(text(tree),/简历 · 第 2 版/);
-  assert.match(text(tree),/项目证据「项目」第 5 版/);
-  assert.match(text(tree),/可下载简历 · 第 2 版/);
-  assert.match(text(tree),/项目与参考资料不可下载/);
+  assert.match(text(materialButton(tree, '项目证据')),/项目 · 第 5 版.*仅看引用片段，不可下载/);
+  assert.match(text(materialButton(tree, '简历原件')),/简历 · 第 2 版.*联系方式.*查看报告后可下载简历原件/);
+  assert.equal(text(tree).match(/同名岗位/g).length, 1);
   assert.doesNotMatch(text(tree),/可下载项目|报告第 3 版/);
   assert.equal(h.calls.length,0);
 });
@@ -135,7 +137,8 @@ test('switching reports with empty or unavailable materials clears the old resum
 
     h.setProps({ reportId, materials });
     const current = await h.settle();
-    assert.match(text(current), /简历版本信息不足/);
+    assert.match(text(current), /材料版本无法核对/);
+    assert.doesNotMatch(text(current), /可下载简历原件/);
     assert.doesNotMatch(text(current), /简历 · 第 2 版/);
     assert.equal(checkbox(current).props.checked, false);
     assert.equal(h.submit(current).props.disabled, true);
@@ -178,7 +181,8 @@ test('consent waits for recipient verification while optional report labels may 
   const lookup = new Promise(resolve => { verify = resolve; });
   const h = mount({ getJob: () => lookup, noResume:true, reportDate:'', reportTitle:'' });
   let tree = await h.settle();
-  assert.match(text(tree), /正在读取接收方.*生成时间未记录.*简历版本信息不足/);
+  assert.match(text(tree), /正在读取接收方.*仅看引用片段，不可下载.*生成时间未记录/);
+  assert.doesNotMatch(text(tree), /可下载简历原件/);
   assert.equal(checkbox(tree).props.disabled, true);
   h.check(tree);
   h.submit(tree).props.onClick();
@@ -269,7 +273,8 @@ test('the recipient uses the display alias for historical and fresh organization
   const verified = mount({...sample, organizationId:'015bf297-5cf8-46d1-94bb-cc1cb0e12a60'});
   const html = text(await verified.settle());
   assert.match(html,/云栈科技 · 数据工程实习生/);
-  assert.match(html,/报告数据工程实习生生成于/);
+  assert.equal(html.match(/数据工程实习生/g).length,1);
+  assert.match(html,/报告生成于/);
   assert.match(html,/数据工程方向简历 · 第 2 版/);
   assert.doesNotMatch(html,/本地合成验收|验收企业（合成）/);
   const namesake = mount({...sample, organizationId:'different-organization'});
@@ -290,7 +295,8 @@ test('excluding a resume clears confirmation, hides download and submits only th
   assert.equal(checkbox(tree).props.checked, false);
   assert.equal(h.submit(tree).props.disabled, true);
   assert.match(text(tree), /本次不授权下载简历/);
-  assert.doesNotMatch(text(tree), /仅这版简历原文件可下载/);
+  assert.doesNotMatch(text(tree), /可下载简历原件|可能含联系方式/);
+  assert.match(text(tree), /匹配报告及综合评分不共享/);
   h.check(tree);
   h.submit(h.render()).props.onClick();
   await h.settle();

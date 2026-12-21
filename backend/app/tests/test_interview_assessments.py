@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.services.application_scope import TEAM_CONSENT
-from app.services.interview_assessments import rating_view, technical_axes
+from app.services.interview_assessments import both_submitted, rating_view, technical_axes
 
 
 @pytest.mark.parametrize(("verdict", "score", "expected"), [
@@ -60,3 +60,18 @@ def test_legacy_hr_defaults_stay_out_of_views_without_rewriting_signed_card():
     assert view["technical"]["axes"][0]["base"] == 100
     assert view["technical"]["scores"] == [0]
     assert hr["axes"][0]["base"] == 60
+
+
+def test_only_complete_levels_or_unchanged_historical_scores_finish_the_round():
+    technical = {"status": "submitted", "axes": [{}], "scores": [0]}
+    hr = {"status": "submitted", "axes": [{}] * 4}
+    cards = {"technical": technical, "hr": hr}
+    hr["scores"] = [0, 60, 95, 100]
+    assert both_submitted(cards)
+    hr["levels"] = ["优秀", "较差", "正常", "良好"]
+    assert not both_submitted(cards)
+    del hr["scores"]
+    assert both_submitted(cards)
+    for bad in [["正常"] * 3, ["优秀", "良好", "正常", None], ["未知"] * 4, [60] * 4]:
+        assert not both_submitted({**cards, "hr": {**hr, "levels": bad}})
+    assert not both_submitted({**cards, "technical": {**technical, "levels": ["优秀"] * 4}})

@@ -3,11 +3,95 @@
 import { useEffect, useState } from "react";
 import { actRequest, listRequests, type MeetingRequest, type RatingCard, type TeamRatings } from "@/lib/scheduling";
 import { interviewName } from "@/lib/interview-rounds";
-import { scoreLabels } from "@/lib/recruitment";
+import { hrLabels, hrLevels, isHrLevel, scoreLabels, type HrLevel, type HrReview } from "@/lib/recruitment";
 import styles from "./InterviewRatings.module.css";
 
 const titles = { technical: "技术部", hr: "HR" } as const;
 type Side = keyof TeamRatings;
+
+const comments = {
+  hr: [
+    ["乐观", "面对困难时态度乐观。"],
+    ["内向", "交流时偏内向。"],
+    ["表达清晰", "能把自己的想法讲清楚。"],
+    ["善于倾听", "能听取不同意见，再回应对方的顾虑。"],
+    ["应变灵活", "面对追问，能及时调整思路。"],
+    ["主动学习", "能主动说明自己如何学习新知识。"],
+    ["有责任心", "能说清自己承担的工作和责任。"],
+    ["需要引导", "需要进一步追问，才能说清具体经历。"],
+  ],
+  technical: [
+    ["思路清晰", "能分步骤讲清解决问题的思路。"],
+    ["熟悉实现", "能解释关键代码的作用和实现方式。"],
+    ["能讲取舍", "能比较不同方案的成本和适用场景。"],
+    ["考虑边界", "考虑到了边界条件和异常情况。"],
+    ["定位问题", "能说明如何复现问题并定位原因。"],
+    ["测试明确", "能给出测试用例和预期结果。"],
+    ["原理待深入", "对底层原理的解释还不够具体。"],
+    ["测试待补", "还需要补充测试用例和验证方法。"],
+  ],
+} as const;
+
+export function RatingComment({ side, note, disabled, onChange }: {
+  side: Side; note: string; disabled: boolean; onChange: (value: string) => void;
+}) {
+  // A chip only owns a complete, unchanged line. Edited text stays with the author.
+  const lines = note.split("\n");
+  return <div className={styles.comment}>
+    <span>面试评语<span className={styles.optional}>（选填）</span></span>
+    <div className={styles.tags} role="group" aria-label={titles[side] + "评语标签"}>
+      {comments[side].map(([label, sentence]) => {
+        const index = lines.indexOf(sentence);
+        const selected = index >= 0;
+        const next = selected ? lines.filter((_, i) => i !== index).join("\n")
+          : note + (note && !note.endsWith("\n") ? "\n" : "") + sentence;
+        const overLimit = next.length > 1000;
+        return <button key={label} type="button" aria-pressed={selected}
+          title={overLimit ? "剩余字数不足，请先精简评语" : sentence}
+          disabled={disabled || overLimit} onClick={() => onChange(next)}>{label}</button>;
+      })}
+    </div>
+    <textarea aria-label="面试评语（选填）" placeholder="点标签生成评语，也可以直接写。" value={note}
+      rows={4} maxLength={1000} disabled={disabled} onChange={event => onChange(event.target.value)} />
+  </div>;
+}
+
+export function HrRatingFields({ labels = hrLabels, group, values, disabled, onChange, oldScores, note, onNote }: {
+  labels?: readonly string[]; group: string; values: (HrLevel | null)[]; disabled: boolean;
+  onChange: (values: (HrLevel | null)[]) => void; oldScores?: (number | null)[] | null;
+  note: string; onNote: (text: string) => void;
+}) {
+  return <div className={styles.hrFields}>
+    <div className={styles.levelGrid}>
+    <div className={styles.levelHead} aria-hidden="true">
+      <span>评分项</span>{hrLevels.map(level => <span key={level}>{level}</span>)}
+    </div>
+    {labels.map((label, index) => (
+      <div key={label} role="radiogroup" aria-label={label} aria-required="true" className={styles.levelRow}>
+        <span>{label}{oldScores?.[index] != null && <small>旧草稿 {oldScores[index]} 分</small>}</span>
+        {hrLevels.map(level => <label key={level}>
+          <input type="radio" name={group + "-" + index} aria-label={level} value={level}
+            checked={values[index] === level} disabled={disabled}
+            onChange={() => onChange(values.map((value, i) => i === index ? level : value))} />
+        </label>)}
+      </div>
+    ))}
+    </div>
+    <RatingComment side="hr" note={note} disabled={disabled} onChange={onNote} />
+  </div>;
+}
+
+export function HrReviewResult({ review, compact }: { review: HrReview; compact?: boolean }) {
+  return <div className={styles.pair} data-compact={compact}>
+    <section aria-label="HR 评分">
+      <strong>HR · 软性能力</strong>
+      <dl>{hrLabels.map((label, i) => <div className={styles.resultLine} key={label}>
+        <dt>{label}</dt><dd><b>{review.levels[i]}</b></dd>
+      </div>)}</dl>
+      {!compact && review.note && <p className={styles.note}>{review.note}</p>}
+    </section>
+  </div>;
+}
 
 export function useMeetings(applicationId: string, version: number | undefined) {
   const [data, setData] = useState<{ id: string; rows: MeetingRequest[] } | null>(null);
@@ -55,14 +139,17 @@ export function RatingResults({ ratings, compact = false, previous }: {
       const earlier = previous?.[role];
       return <section key={role} aria-label={titles[role] + "评分"}>
         <div className={styles.heading}><strong>{titles[role]} · {role === "technical" ? "岗位要求" : "软性能力"}</strong>
-          {card.status === "submitted" && <span>{earlier ? "上轮 → 本轮" : "面试分 / 100"}</span>}
+          {card.status === "submitted" && <span>{earlier ? "上轮 → 本轮" :
+            role === "technical" ? "面试分 / 100" : card.levels ? "面试评价" : "历史评分 / 100"}</span>}
         </div>
         {card.status !== "submitted" ? <p>待提交</p> : <>
           <dl>{card.axes.map((axis, i) => {
-            const value = card.scores?.[i];
+            const value = card.levels?.[i] ?? card.scores?.[i];
+            const before = earlier?.levels?.[i] ?? earlier?.scores?.[i];
             return <div key={axis.requirementId ?? axis.label} className={styles.resultLine}>
               <dt title={axis.title}>{axis.label}</dt>
-              <dd>{earlier && <span>{earlier.scores?.[i] ?? "—"} → </span>}<b>{value ?? "—"}</b></dd>
+              <dd>{earlier && <span>{before ?? "—"}{role === "hr" && typeof before === "number" ? " 分" : ""} → </span>}
+                <b>{value ?? "—"}</b></dd>
             </div>;
           })}</dl>
           {card.note && !compact && <p className={styles.note}>{card.note}</p>}
@@ -95,12 +182,14 @@ export default function InterviewRatings({ meeting, side, busy, onSaved, onEvide
   const peer = side === "hr" ? "technical" : "hr";
   const [draft, setDraft] = buffer;
   const source = JSON.stringify([meeting.id, side, meeting.startsAt, meeting.interviewerId, meeting.assigneeHrId,
-    card.status, card.scores, card.note]);
+    card.status, card.scores, card.levels, card.note]);
   const edit = draft?.applicationId === meeting.applicationId && draft.source === source ? draft : null;
-  // Only an explicit edit or this interviewer's saved score can fill an input.
-  const values = edit?.values ?? card.axes.map((_, i) => String(card.scores?.[i] ?? ""));
-  const scores = values.map(value => value === "" ? null : Number(value));
-  const missing = scores.filter(score => score === null).length;
+  const hr = side === "hr";
+  const values = edit?.values ?? card.axes.map((_, i) =>
+    hr ? card.levels?.[i] ?? "" : String(card.scores?.[i] ?? ""));
+  const levels = hr ? values.map(value => isHrLevel(value) ? value : null) : null;
+  const scores = hr ? [] : values.map(value => value === "" ? null : Number(value));
+  const missing = (levels ?? scores).filter(value => value === null).length;
   const invalid = scores.findIndex(score => score !== null && (!Number.isInteger(score) || score < 0 || score > 100));
   const note = edit?.note ?? card.note;
   const [confirming, setConfirming] = useState(false);
@@ -115,7 +204,7 @@ export default function InterviewRatings({ meeting, side, busy, onSaved, onEvide
   </div>;
   if (!started) return <p className={styles.muted}>面试后可填写{titles[side]}评分。</p>;
   const locked = busy || saving;
-  const canSubmit = scores.length > 0 && !missing && invalid < 0;
+  const canSubmit = (hr ? values.length === hrLabels.length : values.length > 0) && !missing && invalid < 0;
   function change(next: { values: string[]; note: string }) {
     setConfirming(false);
     setError("");
@@ -128,7 +217,8 @@ export default function InterviewRatings({ meeting, side, busy, onSaved, onEvide
     setError("");
     try {
       const updated = await actRequest(meeting.id, {
-        action: "score", version: meeting.version, scores, ratingNote: note.trim(), submit,
+        action: "score", version: meeting.version, ...(levels ? { levels } : { scores }),
+        ratingNote: note.trim(), submit,
       });
       if (!updated || !historical && !updated.ratings || updated.applicationId !== meeting.applicationId) {
         setError("请刷新核对本轮评分和权限。");
@@ -143,7 +233,8 @@ export default function InterviewRatings({ meeting, side, busy, onSaved, onEvide
       setError(reason instanceof Error ? reason.message : "评分未保存，请刷新后核对。");
     } finally { setSaving(false); }
   }
-  const progress = <span aria-live="polite" className={styles.count}>{invalid >= 0 ? "请检查分数" : missing ? `待填 ${missing} 项` : "已填齐"}</span>;
+  const progress = <span aria-live="polite" className={styles.count}>{invalid >= 0 ? "请检查分数" :
+    missing ? `${hr ? "待选" : "待填"} ${missing} 项` : hr ? "已选齐" : "已填齐"}</span>;
   return <section className={styles.editor} data-side={side} aria-label={titles[side] + "面试评分"}>
     <div className={styles.heading}>
       <div className={styles.roundTitle}>
@@ -153,7 +244,11 @@ export default function InterviewRatings({ meeting, side, busy, onSaved, onEvide
       {saved ? <span role="status">草稿已保存</span> : edit && <span role="status">尚未保存</span>}
     </div>
     {historical && <p className={styles.muted}>本轮沿用已保存的四项评分草稿。</p>}
-    <div className={styles.grid}>
+    {levels ? <HrRatingFields group={"hr-" + meeting.id} labels={card.axes.map(axis => axis.label)}
+      oldScores={card.scores} values={levels} disabled={locked}
+      note={note} onNote={next => change({ values, note: next })}
+      onChange={next => change({ values: next.map(value => value ?? ""), note })} />
+    : <div className={styles.grid}>
       <div className={styles.columns}><span>评分项</span><span>面试分 / 100</span></div>
       {card.axes.map((axis, i) => <div className={styles.columns} key={axis.requirementId ?? axis.label}>
         {axis.requirementId && onEvidence
@@ -165,14 +260,12 @@ export default function InterviewRatings({ meeting, side, busy, onSaved, onEvide
           disabled={locked} value={values[i]} placeholder="待填"
           onChange={event => change({ values: values.map((v, j) => i === j ? event.target.value : v), note })} />
       </div>)}
-    </div>
-    {!historical && <label className={styles.comment}>面试意见（选填）
-      <textarea value={note} rows={2} maxLength={1000} disabled={locked}
-        onChange={event => change({ values, note: event.target.value })} />
-    </label>}
+    </div>}
+    {!hr && !historical && <RatingComment side={side} note={note} disabled={locked}
+      onChange={next => change({ values, note: next })} />}
     {invalid >= 0 && <p role="alert" className={styles.error}>「{card.axes[invalid].label}」请填 0 到 100 的整数。</p>}
     {error && <p role="alert" className={styles.error}>{error}</p>}
-    {confirming && <p role="status">提交后本方分数将锁定，另一方可查看。求职者看不到评分。</p>}
+    {confirming && <p role="status">提交后不能修改。另一方可以查看，求职者看不到评分和评语。</p>}
     <div className={styles.actions}>
       {side === "technical" && progress}
       {confirming ? <button type="button" className="btn-secondary" disabled={locked} onClick={() => setConfirming(false)}>再检查</button>

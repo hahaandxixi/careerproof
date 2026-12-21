@@ -147,6 +147,65 @@ async def _withdraw(student, application_id):
     return response.json()["data"]
 
 
+async def test_hr_only_grades_survive_a_legacy_round_and_export(jobs_db, tmp_path, monkeypatch):
+    owner, student, other, job, report_id, _, _, factory = await setup(
+        jobs_db, tmp_path, monkeypatch
+    )
+    hr = await _hr_member(jobs_db[0], factory, job, "hr-grades@example.com")
+    try:
+        aid = await _submit(student, report_id)
+        url = f"/api/v1/applications/{aid}"
+        view = (await owner.post(f"{url}/view")).json()["data"]
+        await _handoff(owner, aid, view["workflowVersion"], True)
+        entry = await _recruitment_entry(hr, aid)
+        one = await _put_round(hr, aid, 1, entry["version"])
+        old_scores = [0, 70, 65, 100]
+        one = await _put_scores(hr, aid, 1, one["version"], old_scores, True)
+        two = await _put_round(hr, aid, 2, one["version"], 48)
+        old, current = two["rounds"]
+        assert old["scores"] == old_scores and current["scores"] is None
+        payload = {"version": two["version"], "levels": ["优秀", None, "正常", "较差"],
+                   "ratingNote": "交流时偏内向。", "submit": False}
+        endpoint = f"{url}/rounds/2/scores"
+        assert (await hr.put(endpoint, json={**payload, "submit": True})).status_code == 422
+        assert (await hr.put(endpoint, json={**payload, "scores": old_scores})).status_code == 422
+        assert (await hr.put(endpoint, json=payload)).status_code == 200
+        draft = await _recruitment_entry(hr, aid)
+        assert draft["rounds"][1]["hrReview"] == {
+            "levels": payload["levels"], "note": payload["ratingNote"]
+        }
+        assert draft["rounds"][1]["scores"] is None
+        payload.update(
+            version=draft["version"], submit=True, levels=["优秀", "良好", "正常", "较差"]
+        )
+        assert (await hr.put(endpoint, json=payload)).status_code == 200
+        done = await _recruitment_entry(hr, aid)
+        assert done["rounds"][0] == old
+        assert done["rounds"][1]["hrReview"]["levels"] == payload["levels"]
+        public = await _student_view(student, aid)
+        assert "hrReview" not in str(public) and "交流时偏内向" not in str(public)
+        async with factory() as session:
+            for i in (1, 2):
+                await session.execute(update(HiringRound).where(
+                    HiringRound.application_id == UUID(aid), HiringRound.round_number == i
+                ).values(starts_at=datetime.now(UTC) - timedelta(days=3-i)))
+            await session.commit()
+        result = await hr.post(
+            f"{url}/result", json={"version": done["version"], "kind": "passed", "confirmed": True}
+        )
+        assert result.status_code == 200
+        archived = await _archive(hr, aid, result.json()["data"]["version"])
+        exported = await hr.post(f"{url}/archive/export", json={"version": archived["version"]})
+        assert exported.status_code == 200
+        rows = list(csv.reader(exported.content.decode("utf-8-sig").splitlines()))
+        assert [r[6] for r in rows[1:5]] == list(map(str, old_scores))
+        assert [r[7] for r in rows[5:]] == payload["levels"]
+        assert all(len(r) == len(rows[0]) for r in rows)
+        assert all(r[5:7] == ["", ""] for r in rows[5:])
+    finally:
+        await close(owner, hr, student, other)
+
+
 async def test_handoff_rounds_scores_archive_happy_path(jobs_db, tmp_path, monkeypatch):
     owner, student, _outsider, job, report_id, _resume, _raw, factory = await setup(
         jobs_db, tmp_path, monkeypatch

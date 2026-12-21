@@ -87,10 +87,15 @@ export function SpeechReadButton({ text, label, stopLabel = "停止朗读" }: {
   }
 
   return <span className={styles.voiceRow}>
-    <button type="button" className={speaking ? `${styles.voiceBtn} ${styles.voiceActive}` : styles.voiceBtn}
+    <button type="button" className={styles.readAloud} title={speaking ? stopLabel : label}
       aria-pressed={speaking} aria-label={speaking ? stopLabel : label} disabled={!body} onClick={toggle}>
-      <span className={styles.voiceDot} aria-hidden="true" />
-      {speaking ? stopLabel : label}
+      <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" stroke="currentColor"
+        fill="none" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+        {speaking ? <rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor" /> : <>
+          <path d="M3 9h4l5-4v14l-5-4H3z" />
+          <path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" />
+        </>}
+      </svg>
     </button>
     {!!hint && <span className={styles.voiceHint} role="status">{hint}</span>}
   </span>;

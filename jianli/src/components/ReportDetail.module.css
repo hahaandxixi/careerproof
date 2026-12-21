@@ -89,13 +89,6 @@
   margin-top: 0;
 }
 
-.workspace :global(#report-sharing > .applicant-consent.panel) {
-  padding: clamp(1rem, 2.2vw, 1.625rem);
-  border: 1px solid var(--border-subtle);
-  border-radius: 12px;
-  background: var(--paper-bg);
-}
-
 .workspace :global(#report-materials > ul > li.panel) {
   padding: clamp(.875rem, 1.8vw, 1.25rem);
   border: 1px solid var(--ink-line);

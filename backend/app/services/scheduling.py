@@ -570,11 +570,13 @@ class SchedulingService:
                     raise _conflict("评分已提交，不可修改")
                 if req.status not in {"invited", "confirmed"}:
                     raise _conflict("请先由 HR 发送面试邀请")
-                if payload.scores is None:
-                    raise _invalid("请填写本轮评分")
+                is_hr = workspace_role == MembershipRole.HR
+                values = payload.levels if is_hr else payload.scores
+                if values is None:
+                    raise _invalid("HR 请选择四档评价" if is_hr else "用人部门请填写面试分数")
                 complete = await submit_scores(
-                    self.session, item, req, user, list(payload.scores), payload.submit,
-                    hr=workspace_role == MembershipRole.HR, note=payload.rating_note,
+                    self.session, item, req, user, values, payload.submit,
+                    hr=is_hr, note=payload.rating_note,
                 )
                 if complete:
                     req.status = "completed"

@@ -2,6 +2,39 @@
 
 export type PracticeIssue = NonNullable<PracticeSummary["issueTrail"]>[number];
 
+/** Adjust commentary only. Saved answers, quotes and evidence keep their original wording. */
+export function learnerText(text: string) {
+  return text.trim().replace(/(^|[。！？；，\n]\s*)(?:该)?(?:学生|候选人|求职者|面试者)(?=的回答|在回答|提出|提到|指出|解释|说明|回答|能|已|还|未|没有|没能|描述|给出|举|考虑|分析|认为|讲|把|将|尝试|使用|通过|选择|对|理解|明确|认识|正确|展示|用)/g, "$1你");
+}
+
+/** Split a clear lead-in only. A multi-part question stays together. */
+export function practiceQuestion(question: string) {
+  const text = question.trim();
+  const split = text.match(/^([^？?]+?[。！\n])\s*((?:问题[：:]|请|如何|怎么|怎样|为什么|如果|假如|你会|你能|你打算|在这种情况下)[\s\S]+)$/);
+  return split ? { context: split[1].trim(), prompt: split[2].trim() } : { context: "", prompt: text };
+}
+
+function firstSentence(text: string) {
+  const line = learnerText(text);
+  const sentence = line.match(/^[^。！？\n]+[。！？](?=[^”」’]|$)/)?.[0] ?? line;
+  // A model can return a long worked example after one complete suggestion.
+  // Keep the example in the full feedback and never cut a condition mid-clause.
+  const lead = sentence.match(/^([^：:。！？\n]{8,50})[：:]\s*(?:例如|比如|举例)/)?.[1];
+  return lead && sentence.length > 50 ? lead + "。" : sentence;
+}
+
+export function practiceFeedbackPreview(feedback: NonNullable<PracticeTurn["feedback"]>, next?: PracticeTurn) {
+  const strengths = feedback.covered.map(firstSentence).filter(Boolean);
+  const conflict = feedback.conflictDetails?.[0]?.reason || feedback.inconsistent[0];
+  const followUp = next?.kind === "follow_up" ? practiceQuestion(next.question).prompt : "";
+  const question = followUp.match(/^[^。！？\n]+？(?=\s*请)/)?.[0] ?? followUp;
+  return {
+    strength: strengths.find(point => point.length <= 50) ?? strengths[0] ?? "",
+    nextLabel: conflict ? "先核对这一点" : followUp ? "再想一步" : "可以再补充",
+    improvement: conflict ? firstSentence(conflict) : question || firstSentence(feedback.missing[0] || feedback.reviewSuggestion || ""),
+  };
+}
+
 function locateSavedAnswerQuote(turns: PracticeTurn[], turnIndex: number, quote: string | null | undefined) {
   if (!quote?.trim()) return null;
   const turn = turns.find(item => item.turnIndex === turnIndex);
@@ -143,10 +176,10 @@ export function consentItems(session: InterviewSession): string[] {
 
 /** Saved state decides what is shown; an unknown network result never re-asks. */
 export function turnNotice(turn: PracticeTurn) {
-  if (turn.state === "failed") return turn.failureReason || "点评未生成，回答已保存";
+  if (turn.state === "failed") return turn.failureReason?.replace(/回答已保存[，。]?/, "") || "点评未生成";
   if (turn.state === "answered") {
-    if (!turn.feedbackTask) return "回答已保存，点评尚未生成";
-    return turn.feedbackTask.status === "running" ? "回答已保存，正在生成点评" : "回答已保存，等待点评";
+    if (!turn.feedbackTask) return "点评尚未生成";
+    return turn.feedbackTask.status === "running" ? "正在生成点评" : "等待点评";
   }
   return "";
 }

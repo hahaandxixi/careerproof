@@ -17,6 +17,17 @@ export default function ReportSections({ sections, versions, header }: {
   const [visited, setVisited] = useState<ReadonlySet<string>>(() => new Set());
   const root = useRef<HTMLDivElement>(null);
   const directory = useRef<HTMLElement>(null);
+  const sharing = useRef<HTMLDialogElement>(null);
+  const sharingOrigin = useRef<string | null>(null);
+  const dismissSharing = () => {
+    if (sharingOrigin.current !== null) {
+      window.history.back();
+    } else {
+      // A direct link must close onto this report, even when the prior page is elsewhere.
+      window.history.replaceState(window.history.state, "", "#" + sections[0].id);
+      window.dispatchEvent(new Event("hashchange"));
+    }
+  };
   const sectionsRef = useRef(sections);
   sectionsRef.current = sections;
   const scrollFrame = useRef(0);
@@ -142,6 +153,22 @@ export default function ReportSections({ sections, versions, header }: {
       currentHash = window.location.hash;
       let id: string;
       try { id = decodeURIComponent(window.location.hash.slice(1)); } catch { return; }
+      const dialog = sharing.current;
+      if (dialog && (id === "report-sharing" || id === "application-submit")) {
+        if (!dialog.open) {
+          sharingOrigin.current = previousHash === currentHash ? null : previousHash;
+          flushSync(() => setVisited(previous => new Set([...previous, "report-sharing"])));
+          dialog.showModal();
+          dialog.scrollTop = 0;
+        }
+        return;
+      }
+      if (dialog?.open) {
+        dialog.close();
+        const origin = sharingOrigin.current;
+        sharingOrigin.current = null;
+        if (origin === currentHash) return;
+      }
       const material = id.startsWith("report-materials/") &&
         sectionsRef.current.find(item => item.id === "report-materials" && item.renderSource);
       if (material) {
@@ -191,9 +218,6 @@ export default function ReportSections({ sections, versions, header }: {
         }
         scrollFrame.current = requestAnimationFrame(scrollReadingStart);
         return;
-      }
-      if (id === "application-submit" && sectionsRef.current.some(item => item.id === "report-sharing")) {
-        flushSync(() => setActive("report-sharing"));
       }
       let target = document.getElementById(id);
       if (!target && id.startsWith("supplement-")) {
@@ -250,7 +274,13 @@ export default function ReportSections({ sections, versions, header }: {
     </aside>
     <div className="report-paper min-w-0" data-report-paper>
       {header}
-      {sections.map(section => <section key={section.id} id={section.id} data-report-section="" tabIndex={-1} aria-label={section.label} hidden={active !== section.id} className="report-content-section">
+      {sections.map(section => section.id === "report-sharing" ? (
+        <dialog id={section.id} ref={sharing} key={section.id} className="applicant-consent-dialog"
+          aria-label={section.label} onCancel={event => { event.preventDefault(); dismissSharing(); }}>
+          <button type="button" className="consent-close" aria-label="关闭投递授权" onClick={dismissSharing}>×</button>
+          {(!section.defer || visited.has(section.id)) && section.content}
+        </dialog>
+      ) : <section key={section.id} id={section.id} data-report-section="" tabIndex={-1} aria-label={section.label} hidden={active !== section.id} className="report-content-section">
         {section.renderSource && materialSource
           ? active === section.id && section.renderSource(materialSource)
           : (!section.defer || active === section.id || visited.has(section.id)) && section.content}

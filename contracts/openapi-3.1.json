@@ -8117,6 +8117,35 @@
             ],
             "title": "Hrid"
           },
+          "levels": {
+            "anyOf": [
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "较差",
+                        "正常",
+                        "良好",
+                        "优秀"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "maxItems": 4,
+                "minItems": 4,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Levels"
+          },
           "location": {
             "anyOf": [
               {
@@ -8143,6 +8172,12 @@
             ],
             "title": "Preferredslots"
           },
+          "ratingNote": {
+            "default": "",
+            "maxLength": 1000,
+            "title": "Ratingnote",
+            "type": "string"
+          },
           "scores": {
             "anyOf": [
               {
@@ -8158,8 +8193,8 @@
                     }
                   ]
                 },
-                "maxItems": 4,
-                "minItems": 4,
+                "maxItems": 50,
+                "minItems": 1,
                 "type": "array"
               },
               {
@@ -8536,23 +8571,65 @@
       "ScoreEdit": {
         "additionalProperties": false,
         "properties": {
-          "scores": {
-            "items": {
-              "anyOf": [
-                {
-                  "maximum": 100.0,
-                  "minimum": 0.0,
-                  "type": "integer"
+          "levels": {
+            "anyOf": [
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "较差",
+                        "正常",
+                        "良好",
+                        "优秀"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "maxItems": 4,
-            "minItems": 4,
-            "title": "Scores",
-            "type": "array"
+                "maxItems": 4,
+                "minItems": 4,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Levels"
+          },
+          "ratingNote": {
+            "default": "",
+            "maxLength": 1000,
+            "title": "Ratingnote",
+            "type": "string"
+          },
+          "scores": {
+            "anyOf": [
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "maximum": 100.0,
+                      "minimum": 0.0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "maxItems": 4,
+                "minItems": 4,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scores"
           },
           "submit": {
             "title": "Submit",
@@ -8566,7 +8643,6 @@
         },
         "required": [
           "version",
-          "scores",
           "submit"
         ],
         "title": "ScoreEdit",

@@ -184,30 +184,89 @@ test("新评分不继承材料分和旧版 HR 默认值，缺一项不能提交"
   meeting.ratings.technical.axes.push({ label: "pytest", base: 100 }, { label: "Git", base: 0 });
   for (const side of ["technical", "hr"]) {
     const html = editor(meeting, side);
-    assert.equal(html.match(/aria-label="[^"]+面试分"[^>]*value=""/g)?.length, 4);
+    assert.equal(html.match(/aria-label="[^"]+面试分"[^>]*value=""/g)?.length ?? 0, side === "hr" ? 0 : 4);
+    if (side === "hr") {
+      assert.equal(html.match(/type="radio"/g)?.length, 16);
+      assert.equal(html.match(/role="radiogroup"/g)?.length, 4);
+      assert.doesNotMatch(html, /checked=""|type="number"|熟悉实现|面试分 \/ 100/);
+      assert.match(html, /较差.*正常.*良好.*优秀.*乐观.*内向/s);
+    } else {
+      assert.match(html, /熟悉实现/);
+      assert.doesNotMatch(html, /type="radio"|内向|乐观/);
+    }
     assert.doesNotMatch(html, /起点|起评|60 分|value="(?:15|60|100|0)"/);
     assert.match(html, /disabled=""[^>]*>提交评分/);
     assert.doesNotMatch(html, side === "technical" ? /协作面试分/ : /Python面试分/);
-    assert.equal(html.match(/待填 4 项/g)?.length, 1);
-    const countInHeading = html.indexOf("待填 4 项") < html.indexOf("评分项");
+    assert.equal(html.match(/待[选填] 4 项/g)?.length, 1);
+    const countInHeading = html.search(/待[选填] 4 项/) < html.indexOf("评分项");
     assert.equal(countInHeading, side === "hr");
   }
 });
 
-test("只恢复本人的手填草稿，0、60 和空项各自保留", () => {
+test("历史 HR 草稿不折算档位，只有本人选过的档位才能回填，技术旧分保持原样", () => {
   const meeting = dualRound();
   Object.assign(meeting.ratings.hr, { status: "draft", scores: [0, null, 60, 100] });
   const draft = editor(meeting, "hr");
   assert.match(draft, /草稿已保存/);
-  assert.match(draft, /待填 1 项.*评分项/s);
-  assert.match(draft, /value="0".*value="".*value="60".*value="100"/s);
+  assert.match(draft, /待选 4 项.*评分项/s);
+  assert.match(text(draft), /旧草稿 0 分.*旧草稿 60 分.*旧草稿 100 分/s);
+  assert.doesNotMatch(draft, /checked=""/);
   assert.match(draft, /disabled=""[^>]*>提交评分/);
-  meeting.ratings.hr.scores[1] = 80;
+  Object.assign(meeting.ratings.hr, { scores: null, levels: ["正常", null, "优秀", "较差"] });
+  const partial = editor(meeting, "hr");
+  assert.match(partial, /待选 1 项.*评分项/s);
+  assert.equal(partial.match(/checked=""/g)?.length, 3);
+  assert.match(partial, /disabled=""[^>]*>提交评分/);
+  meeting.ratings.hr.levels[1] = "良好";
   assert.doesNotMatch(editor(meeting, "hr"), /disabled=""[^>]*>提交评分/);
   const old = editor({ ...meeting, ratings: null, scores: [0, 100, null, 62] }, "technical");
   assert.match(old, /四项评分草稿/);
   assert.match(old, /value="0"/);
   assert.doesNotMatch(old, /面试意见/);
+});
+
+test("分轮对比、归档和导出承认完整的四档评价，保留旧百分制且不把两者互转", () => {
+  const meeting = dualRound();
+  const technical = { ...meeting.ratings.technical, status: "submitted", scores: [0, 91] };
+  const hr = { ...meeting.ratings.hr, status: "submitted", levels: ["优秀", "正常", "良好", "较差"], note: "内部意见" };
+  const round = { ...meeting, ratings: { hr, technical }, status: "submitted", scores: null };
+  const entry = { name: "周宁", jobTitle: "后端", applicationId: "a1", rounds: [round] };
+  const entries = comparisonRows([entry], new Set(["a1"]), 1);
+  const summary = text(renderToStaticMarkup(Comparison({ entries, roundNumber: 1 })));
+  assert.match(summary, /Python 0.*SQL 91.*协作 优秀.*应变 正常.*学习 良好.*责任 较差/);
+  assert.doesNotMatch(summary, /内部意见|均分|面试评分（0–100）/);
+  const previous = { technical, hr: { ...hr, levels: undefined, scores: [0, 60, 70, 88] } };
+  const detail = text(renderToStaticMarkup(ratingCards.RatingResults({ ratings: round.ratings, previous })));
+  assert.match(detail, /0 分 → 优秀.*60 分 → 正常.*内部意见/);
+  assert.deepEqual(recruitment.finalResultOptions(entry), ["passed", "declined"]);
+  assert.ok(recruitment.canExportScores({ ...entry, archived: true }));
+  for (const levels of [["较差"], ["优秀", "", "正常", "良好"], [0, 60, 90, 100], ["优秀", null, "良好", "正常"]]) {
+    const invalid = { ...round, ratings: { technical, hr: { ...hr, levels } } };
+    assert.equal(recruitment.validTeamRatings(invalid), false);
+  }
+  assert.equal(recruitment.validTeamRatings({ ...round, ratings: { technical, hr: { ...hr, scores: [1, 2, 3, 4] } } }), false);
+});
+
+test("评语标签按角色独立，保留手写与改过的句子，达到上限不截断", () => {
+  let note = "我的观察。";
+  function tags(side) {
+    const view = ratingCards.RatingComment({ side, note, onChange: next => { note = next; }, disabled: false });
+    return Object.fromEntries(view.props.children[1].props.children.map(el => [el.props.children, el.props]));
+  }
+  tags("hr")["乐观"].onClick();
+  tags("hr")["内向"].onClick();
+  assert.equal(note, "我的观察。\n面对困难时态度乐观。\n交流时偏内向。");
+  assert.equal(tags("hr")["乐观"]["aria-pressed"], true);
+  tags("hr")["乐观"].onClick();
+  assert.equal(note, "我的观察。\n交流时偏内向。");
+  note = note.replace("偏内向", "开始有点拘谨，随后很自然");
+  assert.equal(tags("hr")["内向"]["aria-pressed"], false);
+  tags("technical")["考虑边界"].onClick();
+  assert.match(note, /随后很自然。\n考虑到了边界条件和异常情况。$/);
+  assert.equal(tags("technical")["乐观"], undefined);
+  assert.equal(tags("hr")["考虑边界"], undefined);
+  note = "长".repeat(999);
+  assert.equal(tags("hr")["乐观"].disabled, true);
 });
 
 test("未来的面试在分轮对比中仍为待面试", () => {

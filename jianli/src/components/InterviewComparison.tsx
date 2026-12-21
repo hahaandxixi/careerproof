@@ -1,6 +1,6 @@
 import type { TeamRatings } from "@/lib/scheduling";
-import { RatingResults } from "./InterviewRatings";
-import { scoreLabels } from "@/lib/recruitment";
+import { HrReviewResult, RatingResults } from "./InterviewRatings";
+import { scoreLabels, type HrReview } from "@/lib/recruitment";
 import styles from "./InterviewComparison.module.css";
 import InterviewRoundSummary, { isScoreRow } from "./InterviewRoundSummary";
 
@@ -12,6 +12,7 @@ export type InterviewComparisonEntry = {
   stage: string;
   scores: number[] | null;
   ratings?: TeamRatings | null;
+  hrReview?: HrReview;
 };
 
 type InterviewComparisonProps = {
@@ -44,6 +45,7 @@ function ScoreCell({ entry }: { entry: InterviewComparisonEntry }) {
   }
 
   if (entry.ratings) return <RatingResults ratings={entry.ratings} compact />;
+  if (entry.hrReview) return <HrReviewResult review={entry.hrReview} compact />;
   const scores = entry.scores;
   if (!isScoreRow(scores)) {
     return (
@@ -95,7 +97,7 @@ export default function InterviewComparison({
         <h2 className={styles.title}>
           第 {roundNumber} 轮 · 已选 {count} 份投递
         </h2>
-        {count > 0 && !entries.some(entry => entry.ratings) && <InterviewRoundSummary ratings={ratings} labels={scoreLabels} roundNumber={roundNumber} />}
+        {count > 0 && !entries.some(entry => entry.ratings || entry.hrReview) && <InterviewRoundSummary ratings={ratings} labels={scoreLabels} roundNumber={roundNumber} />}
       </div>
 
       {count === 0 ? (
@@ -122,7 +124,7 @@ export default function InterviewComparison({
                 <tr>
                   <th scope="col">候选人</th>
                   <th scope="col">岗位与状态</th>
-                  <th scope="col">面试评分（0–100）</th>
+                  <th scope="col">面试评价</th>
                 </tr>
               </thead>
               <tbody>

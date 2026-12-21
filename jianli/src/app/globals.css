@@ -1504,12 +1504,45 @@ main.site-frame:has(.report-desk) { padding-top: 10px; }
   .applicant-report-workspace .report-requirement-main { order: 3; }
   .applicant-report-workspace .report-radar-side { order: 4; margin-top: 12px; }
 }
-.applicant-consent { min-width: 0; }
-.applicant-consent-fact { display: grid; grid-template-columns: minmax(0, 5rem) minmax(0, 1fr); gap: 4px 12px; padding: 10px 0; border-bottom: 1px solid var(--ink-line); }
-.applicant-consent-fact dt { font-weight: 600; color: var(--ink-primary); }
-.applicant-consent-fact dd { min-width: 0; overflow-wrap: anywhere; }
-.applicant-consent-fact p { color: var(--ink-muted); }
-@media (max-width: 420px) { .applicant-consent-fact { grid-template-columns: minmax(0, 1fr); } }
+:root:has(.applicant-consent-dialog[open]) { overflow: hidden; }
+.applicant-consent-dialog {
+  position: fixed; inset: 0; margin: auto; padding: clamp(18px, 3vw, 32px);
+  width: min(740px, 100% - 24px); max-height: calc(100dvh - 32px);
+  border: 1px solid var(--border-subtle); border-radius: 14px;
+  background: var(--bg-surface); color: var(--ink-primary); overscroll-behavior: contain;
+}
+.applicant-consent-dialog::backdrop { background: color-mix(in srgb, var(--ink-nav) 42%, transparent); }
+.consent-close {
+  position: absolute; top: 12px; right: 12px; width: 40px; height: 40px;
+  font-size: 24px; border-radius: 7px; color: var(--ink-secondary);
+}
+.applicant-consent { min-width: 0; display: grid; gap: 14px; font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; }
+.applicant-consent h3 { font-size: clamp(19px, 2vw, 23px); font-weight: 700; margin-bottom: 4px; line-height: 1.45; }
+.consent-heading { padding-right: 40px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 14px; color: var(--ink-muted); font-size: 14px; }
+.consent-heading h2 { font-weight: 600; color: var(--ink-secondary); }
+.consent-list { min-width: 0; border-top: 1px solid var(--ink-line); }
+.consent-item {
+  display: grid; width: 100%; align-items: center; grid-template-columns: 18px minmax(0, 1fr) auto;
+  text-align: left; padding: 11px 4px; gap: 2px 12px; border-bottom: 1px solid var(--ink-line);
+}
+.consent-item:enabled:hover, .consent-close:hover { background: var(--bg-subtle); }
+.consent-check { border: 1px solid var(--border-control); border-radius: 4px; width: 18px; height: 18px; display: grid; place-items: center; line-height: 1; font-size: 13px; font-weight: 700; }
+.consent-item[aria-pressed="true"] .consent-check { border-color: var(--ink-primary); background: var(--ink-primary); color: var(--bg-surface); }
+.consent-name { grid-column: 2; }
+.consent-name small { display: block; font-size: 13px; color: var(--ink-secondary); }
+.consent-permission { color: var(--sem-verified-fg); font-weight: 600; font-size: 14px; }
+.consent-item[aria-pressed="false"] .consent-permission, .consent-report[data-shared="false"] .consent-permission { color: var(--ink-muted); font-weight: 400; }
+.consent-details, .consent-risk { font-size: 14px; color: var(--ink-secondary); }
+.consent-details summary { color: var(--ink-primary); padding: 8px 0 2px; font-weight: 600; cursor: pointer; }
+.consent-sources ul { padding-top: 6px; }
+.consent-risk { background: var(--bg-subtle); color: var(--ink-primary); padding: 10px 14px; border-radius: 7px; }
+.consent-agree { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
+.consent-agree input { flex-shrink: 0; accent-color: var(--ink-primary); width: 17px; height: 17px; }
+.applicant-consent > :is(button, a) { justify-self: start; }
+@media (max-width: 600px) {
+  .consent-item { grid-template-columns: 18px minmax(0, 1fr); }
+  .consent-permission { grid-column: 2; }
+}
 
 /* ── Round 4 flagship polish (module map) ───────────────────────────────────
    1. Seamless IDE evidence window ......... styles/evidence-reader.css
