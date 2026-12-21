@@ -21,12 +21,12 @@ const publishLink: readonly [string, string] = ["/jobs/new", "发布岗位"];
 const publicLinks: readonly (readonly [string, string])[] = [discoveryLink];
 const primaryByRole: Record<"student" | "enterprise" | "admin", readonly (readonly [string, string])[]> = {
   student: studentCompactPrimary.map(link => [link.href, link.label] as const),
-  enterprise: [reviewLink, discoveryLink, publishLink],
+  enterprise: [["/", "工作台"], ["/hr-team", "团队成员与分工"]],
   admin: [reportLink, ["/admin/matching", "求职转化"], reviewLink, discoveryLink, publishLink],
 };
 const otherByRole: Record<"student" | "enterprise" | "admin", readonly (readonly [string, string])[]> = {
   student: [],
-  enterprise: [["/hr-team", "HR 成员与邀请"]],
+  enterprise: [["/?switch=1", "切换企业和身份"]],
   // Admin renders no account capsule, so its extra destinations stay in the
   // primary row instead of disappearing with the retired hamburger menu.
   admin: [],

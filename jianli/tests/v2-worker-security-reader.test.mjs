@@ -991,8 +991,8 @@ test("preflight SSR reports scan counts accessibly with semantic styling and no 
   assert.match(html, /aria-labelledby=/);
   assert.match(html, /发现风险/);
   assert.match(html, /<dt>密钥<\/dt><dd>1<\/dd>/);
-  assert.match(html, /GB 11643[^<]*<\/dt><dd>1<\/dd>/);
-  assert.match(html, /Trojan Source<\/dt><dd>1 个异常字符<\/dd>/);
+  assert.match(html, /<dt>身份证号<\/dt><dd>1<\/dd>/);
+  assert.match(html, /<dt>文字方向异常<\/dt><dd>1 个异常字符<\/dd>/);
   assert.match(html, /\bcvd-diff-surface\b/);
   assert.match(html, /\btext-sm\b/);
   const source = readFileSync(componentUrl, "utf8");

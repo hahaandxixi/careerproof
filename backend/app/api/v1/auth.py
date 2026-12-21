@@ -15,16 +15,21 @@ from app.schemas.auth import (
     LoginRequest,
     RefreshData,
     RegisterRequest,
+    RegistrationData,
+    RejoinRequest,
     SessionStatusData,
     UserView,
 )
 from app.schemas.common import ApiResponse, success
+from app.schemas.enterprises import EnterpriseEnrollment, JoinPreview
 from app.services.auth import (
     AuthService,
     IssuedTokens,
     access_cookie_max_age,
     refresh_cookie_max_age,
 )
+from app.services.identity_keys import session_identity
+from app.services.join_codes import JoinCodeService
 from app.services.login_limit import LoginLimiter, canonical_source
 
 router = APIRouter()
@@ -37,6 +42,7 @@ def _set_auth_cookies(response: Response, tokens: IssuedTokens) -> None:
         "samesite": "lax",
         "path": "/",
     }
+    response.headers["Cache-Control"] = "private, no-store"
     response.set_cookie(
         "careerproof_access",
         tokens.access_token,
@@ -58,13 +64,14 @@ def _auth_data(tokens: IssuedTokens) -> AuthData:
     )
 
 
-@router.post("/register", response_model=ApiResponse[AuthData], status_code=201)
+@router.post("/register", response_model=ApiResponse[RegistrationData], status_code=201,
+             response_model_exclude_none=True)
 async def register(
     payload: RegisterRequest,
     request: Request,
     response: Response,
     session: AsyncSession = Depends(get_session),
-) -> ApiResponse[AuthData]:
+) -> ApiResponse[RegistrationData]:
     # Bound the expensive password hash per source before touching Argon2. The
     # guard is optional so an ASGI app built without create_app() still works.
     limiter = getattr(request.app.state, "registration_limit", None)
@@ -72,7 +79,44 @@ async def register(
         limiter.admit(canonical_source(request.client.host if request.client else None))
     tokens = await AuthService(session).register(payload)
     _set_auth_cookies(response, tokens)
-    return success(_auth_data(tokens), message="registered")
+    return success(RegistrationData(
+        **_auth_data(tokens).model_dump(), identity_key=tokens.identity_key,
+    ), message="registered")
+
+
+async def _admit_login(session, request, payload):
+    try:
+        return await LoginLimiter(session).admit(
+            str(payload.email), request.client.host if request.client else None,
+        )
+    except SQLAlchemyError as exc:
+        await session.rollback()
+        raise AppError("登录服务暂不可用，请稍后重试", code=5033, status_code=503) from exc
+
+
+@router.post("/rejoin/preview", response_model=ApiResponse[JoinPreview])
+async def preview_rejoin(
+    payload: RejoinRequest, request: Request, response: Response,
+    session: AsyncSession = Depends(get_session),
+) -> ApiResponse[JoinPreview]:
+    await _admit_login(session, request, payload)
+    user = await AuthService(session).verify_account(payload)
+    response.headers["Cache-Control"] = "private, no-store"
+    return success(await JoinCodeService(session).preview(payload.code, user, rejoining=True))
+
+
+@router.post("/rejoin", response_model=ApiResponse[EnterpriseEnrollment])
+async def rejoin(
+    payload: RejoinRequest, request: Request, response: Response,
+    session: AsyncSession = Depends(get_session),
+) -> ApiResponse[EnterpriseEnrollment]:
+    """Re-enroll after suspension with a fresh join code. Never issue a login session."""
+    pair = await _admit_login(session, request, payload)
+    user = await AuthService(session).verify_account(payload)
+    response.headers["Cache-Control"] = "private, no-store"
+    return success(await JoinCodeService(session).join(
+        payload.code, user, rejoining=True, admitted_pair_key=pair,
+    ))
 
 
 @router.post("/login", response_model=ApiResponse[AuthData])
@@ -82,13 +126,7 @@ async def login(
     response: Response,
     session: AsyncSession = Depends(get_session),
 ) -> ApiResponse[AuthData]:
-    try:
-        pair = await LoginLimiter(session).admit(
-            str(payload.email), request.client.host if request.client else None,
-        )
-    except SQLAlchemyError as exc:
-        await session.rollback()
-        raise AppError("登录服务暂不可用，请稍后重试", code=5033, status_code=503) from exc
+    pair = await _admit_login(session, request, payload)
     tokens = await AuthService(session).login(payload, admitted_pair_key=pair)
     _set_auth_cookies(response, tokens)
     return success(_auth_data(tokens), message="authenticated")
@@ -141,6 +179,10 @@ async def session_status(
     user = await UserRepository(session).get(user_id)
     if not user or not user.is_active or not session_version_matches(payload, user.version):
         return success(SessionStatusData(authenticated=False, has_refresh_session=has_refresh))
+    try:
+        await session_identity(session, user, payload)
+    except AppError:
+        return success(SessionStatusData(authenticated=False, has_refresh_session=False))
     return success(
         SessionStatusData(
             authenticated=True,

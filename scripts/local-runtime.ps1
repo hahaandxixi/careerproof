@@ -1,4 +1,4 @@
-# Shared by the local and demonstration launchers. No actions at dot-source time.
+# Shared by the local site and its maintenance commands. No actions at dot-source time.
 function Invoke-LocalNative([string]$Executable, [string[]]$Arguments) {
     # Windows PowerShell 5.1 turns native stderr progress into NativeCommandError
     # under Stop, even when Docker/Alembic exit successfully. Judge exit code.
@@ -9,25 +9,46 @@ function Invoke-LocalNative([string]$Executable, [string[]]$Arguments) {
     if ($code -ne 0) { throw "Local command failed (exit $code). Inspect the output above." }
 }
 
-function Read-V1RuntimeProfile([string]$Path) {
-    try { $raw = Get-Content -LiteralPath $Path -Raw -Encoding UTF8 }
-    catch { throw "Local unified configuration at $Path could not be read. Confirm no services are live, then move the file aside manually; it was not removed automatically." }
-    try { $config = $raw | ConvertFrom-Json }
-    catch { throw "Local unified configuration at $Path is unreadable JSON. Confirm no services are live, then move the file aside manually; it was not removed automatically." }
+function Get-LocalDockerPipe {
+    $pipes = @('npipe:////./pipe/docker_engine', 'npipe:////./pipe/dockerDesktopLinuxEngine')
+    if ($env:DOCKER_HOST -and $env:DOCKER_HOST -notin $pipes) { throw 'Expected a local Docker pipe.' }
+    $pipe = & docker context inspect --format '{{.Endpoints.docker.Host}}'
+    if ($LASTEXITCODE -ne 0 -or $pipe -notin $pipes) { throw 'Expected a local Docker context.' }
+    return $pipe
+}
 
-    $shapeError = "Local unified configuration at $Path is structurally invalid: the runtime profile must be an object with python, node and container. Confirm no services are live, then move the file aside manually; it was not removed automatically."
-    if ($config -isnot [System.Management.Automation.PSCustomObject]) { throw $shapeError }
-    foreach ($name in @('python', 'node', 'container')) {
-        $property = $config.PSObject.Properties[$name]
-        if (!$property -or $property.Value -isnot [string] -or [string]::IsNullOrWhiteSpace($property.Value)) { throw $shapeError }
+function Start-LocalDockerEngine([string]$Pipe) {
+    $previous = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        & docker --host $Pipe info --format '{{.ServerVersion}}' *> $null
+        if ($LASTEXITCODE -eq 0) { return }
+        Write-Output 'Starting Docker Desktop...'
+        & docker desktop start --timeout 90
+        if ($LASTEXITCODE -ne 0) { throw 'Open Docker Desktop, wait for the engine, then run Start-Local.cmd again.' }
+    } finally { $ErrorActionPreference = $previous }
+}
+
+function Show-LocalAiConfiguration([string]$PythonPath, [string]$BackendRoot) {
+    # Use the product's provider selection. No HTTP, credentials or Python errors in the output.
+    Push-Location -LiteralPath $BackendRoot
+    $previous = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $provider = & $PythonPath -c 'from app.agents.provider import get_ai_provider; print(get_ai_provider().name)' 2>$null
+        $valid = $LASTEXITCODE -eq 0 -and $provider -ceq 'deepseek'
+    } finally { $ErrorActionPreference = $previous; Pop-Location }
+    if ($valid) {
+        Write-Output 'DeepSeek AI configured. No request sent during startup.'
+    } else {
+        Write-Warning 'AI is unavailable. Check AI_PROVIDER, AI_EXTERNAL_ENABLED and DeepSeek settings in backend/.env.'
     }
-    return $config
 }
 
 function Get-LocalConfigDigest([string]$Path) {
     $parts = @('missing-env-file')
     if (Test-Path -LiteralPath $Path) { $parts = @((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash) }
-    foreach ($name in @('DATABASE_URL','AI_PROVIDER','AI_EXTERNAL_ENABLED','DEEPSEEK_API_KEY','APP_ENV','STORAGE_BASE_DIR','PYTHONPATH')) {
+    foreach ($name in @('DATABASE_URL','AI_PROVIDER','AI_EXTERNAL_ENABLED','DEEPSEEK_API_KEY','DEEPSEEK_MODEL','DEEPSEEK_BASE_URL','APP_ENV','STORAGE_BASE_DIR','PYTHONPATH')) {
         $parts += $name + '=' + [Environment]::GetEnvironmentVariable($name)
     }
     $sha = [System.Security.Cryptography.SHA256]::Create()

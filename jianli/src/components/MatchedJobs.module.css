@@ -29,15 +29,41 @@
 .notice { margin-block: 12px 20px; color: var(--sem-guardrail-fg, var(--ink-muted)); line-height: 1.7; }
 .reason { margin-top: 10px; }
 .list[data-compact] li {
-  gap: 8px 14px;
+  gap: 8px 10px;
   min-block-size: var(--other-match-height);
   padding-block: 10px;
   line-height: 1.45;
 }
 .list[data-compact] li:first-child { min-block-size: var(--first-match-height); }
-.list[data-compact] li:not(:first-child) h3 { font-size: 17px; }
+.list[data-compact] h3 { font-size: 17px; }
 .list[data-compact] .info { flex-basis: 230px; }
-.list[data-compact] .reason { margin-top: 6px; }
+.list[data-compact] .reason, .matchDetails { margin-top: 6px; }
+.matchDetails summary {
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  cursor: pointer;
+}
+.matchDetails summary::before {
+  order: 1;
+  margin-inline: 6px 2px;
+  color: var(--brand-hover);
+}
+.matchDetails summary span {
+  flex-shrink: 0;
+  margin-inline-start: 8px;
+  color: var(--brand-hover);
+  font-weight: 600;
+}
+.matchDetails summary:hover span { text-decoration: underline; text-underline-offset: 3px; }
+.matchDetails > p { margin-top: 6px; }
+.priority {
+  display: inline-block;
+  margin-inline-start: 10px;
+  color: var(--sem-verified-fg);
+  font: 600 13px/1.6 var(--font-sans);
+  vertical-align: middle;
+}
 .list[data-compact] .gap { margin-top: 2px; }
 .list[data-compact] li:hover, .list[data-compact] li:focus-within {
   transform: none;
@@ -61,7 +87,7 @@
   font-weight: 650;
 }
 .open { padding: 8px 14px; border: 1px solid var(--workbench-control); border-radius: 5px; }
-.list li:first-child .open { background: var(--ink-nav); border-color: var(--ink-nav); color: var(--bg-surface); }
+.open[data-primary] { background: var(--ink-nav); border-color: var(--ink-nav); color: var(--bg-surface); }
 .list li:hover, .list li:focus-within {
   position: relative;
   z-index: 1;
@@ -73,7 +99,7 @@
   .list li:hover, .list li:focus-within { transform: none; }
 }
 .open:hover { background: var(--workbench-neutral); }
-.list li:first-child .open:hover { background: var(--nav-raised); }
+.open[data-primary]:hover { background: var(--nav-raised); }
 .more { margin-block-end: 8px; }
 .more:hover { text-decoration: underline; text-underline-offset: 4px; }
 .result .list { background: var(--bg-surface); padding-inline: clamp(16px, 3vw, 32px); margin-block: 16px 20px; border-block: 1px solid var(--ink-line); }

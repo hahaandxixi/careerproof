@@ -10,6 +10,7 @@ from app.models.enums import TaskStatus
 from app.models.recruitment import Application
 from app.tests.submission_helpers import application_payload
 from app.tests.test_applications_api import close, setup
+from app.tests.test_jobs_api import organization
 from app.tests.test_real_matching import matching_db as matching_db
 from evals.release_smoke import verify_reconsent
 
@@ -67,6 +68,7 @@ async def test_reconsent_smoke_checks_reject_incomplete_chain(
                 value['items'].append({'id': old_id})
             return value
 
+        await organization(other, "其他企业")
         arguments = (data, student, hr, other, job['id'], old_id, report,
                      [notice['id'] for notice in notices])
         if mutation:

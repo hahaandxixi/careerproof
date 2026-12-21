@@ -1,11 +1,10 @@
 ﻿from __future__ import annotations
 
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -20,9 +19,10 @@ from app.core.security import (
 )
 from app.models.enums import UserRole
 from app.models.identity import RefreshToken, StudentProfile, User
-from app.models.login_limit import LoginLimit
 from app.repositories.users import UserRepository
-from app.schemas.auth import LoginRequest, RegisterRequest
+from app.schemas.auth import LoginRequest, RegisterRequest, RejoinRequest
+from app.services.identity_keys import authenticate_key, issue_key, session_identity
+from app.services.login_limit import LoginLimiter
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,6 +30,7 @@ class IssuedTokens:
     user: User
     access_token: str
     refresh_token: str
+    identity_key: str | None = field(default=None, repr=False)
 
 
 class RegistrationLimit:
@@ -99,30 +100,35 @@ class AuthService:
         await self.session.flush()
         if user.role is UserRole.STUDENT:
             self.session.add(StudentProfile(user_id=user.id))
-        tokens = await self._issue_tokens(user)
+        identity_id, key = (issue_key(self.session, user.id)
+                            if user.role is UserRole.ENTERPRISE else (None, None))
+        tokens = await self._issue_tokens(user, identity_id, key)
         await self.session.commit()
         return tokens
 
-    async def login(self, request: LoginRequest, *,
-                    admitted_pair_key: str | None = None) -> IssuedTokens:
+    async def verify_account(self, request: LoginRequest | RejoinRequest) -> User:
         user = await self.users.get_by_email(str(request.email))
         if not user:
-            raise AppError("账号或密码错误", code=4012, status_code=401)
+            raise AppError("账号、密码或企业身份密钥不正确", code=4012, status_code=401)
         password_digest = user.password_hash
         if not await verify_password_async(request.password, password_digest):
-            raise AppError("账号或密码错误", code=4012, status_code=401)
+            raise AppError("账号、密码或企业身份密钥不正确", code=4012, status_code=401)
 
         # A password recovery may have committed while Argon2 was running.
         user = await self.users.lock_for_session_change(user.id)
         if not user or user.password_hash != password_digest:
-            raise AppError("账号或密码错误", code=4012, status_code=401)
+            raise AppError("账号、密码或企业身份密钥不正确", code=4012, status_code=401)
         if not user.is_active:
             raise AppError("账号已停用", code=4032, status_code=403)
+        return user
+
+    async def login(self, request: LoginRequest, *,
+                    admitted_pair_key: str | None = None) -> IssuedTokens:
+        user = await self.verify_account(request)
+        identity_id = await authenticate_key(self.session, user, request.identity_key)
         if admitted_pair_key is not None:
-            await self.session.execute(delete(LoginLimit).where(
-                LoginLimit.key_hash == admitted_pair_key, LoginLimit.scope == "pair",
-            ))
-        tokens = await self._issue_tokens(user)
+            await LoginLimiter(self.session).clear_verified_pair(admitted_pair_key)
+        tokens = await self._issue_tokens(user, identity_id)
         await self.session.commit()
         return tokens
 
@@ -153,7 +159,8 @@ class AuthService:
             raise AppError("刷新凭证已失效", code=4013, status_code=401)
         if not user or user.id != user_id or not user.is_active:
             raise AppError("账号不存在或已停用", code=4014, status_code=401)
-        tokens = await self._issue_tokens(user)
+        identity = await session_identity(self.session, user, payload)
+        tokens = await self._issue_tokens(user, identity.id if identity else None)
         await self.session.commit()
         return tokens
 
@@ -169,12 +176,16 @@ class AuthService:
             stored.revoked_at = datetime.now(UTC)
             await self.session.commit()
 
-    async def _issue_tokens(self, user: User) -> IssuedTokens:
+    async def _issue_tokens(
+        self, user: User, identity_id: UUID | None = None, issued_key: str | None = None,
+    ) -> IssuedTokens:
         access_token, _access_jti, _access_expires = create_token(
             user.id, user.role.value, "access", session_version=user.version,
+            identity_id=identity_id,
         )
         refresh_token, refresh_jti, refresh_expires = create_token(
             user.id, user.role.value, "refresh", session_version=user.version,
+            identity_id=identity_id,
         )
         self.users.add_refresh_token(
             RefreshToken(
@@ -183,7 +194,7 @@ class AuthService:
                 expires_at=refresh_expires,
             )
         )
-        return IssuedTokens(user, access_token, refresh_token)
+        return IssuedTokens(user, access_token, refresh_token, issued_key)
 
 
 def access_cookie_max_age() -> int:

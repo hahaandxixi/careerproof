@@ -1,0 +1,16 @@
+.wrap, .reviewer { margin: 0 auto; padding: 1.5rem 0; max-width: 64rem; }
+.wrap { max-width: 41rem; margin-top: clamp(1.5rem, 6vh, 4rem); }
+.wrap header, .reviewer header { margin-bottom: 1.4rem; }
+.meta, .choice small { color: var(--ink-secondary); font-size: .9375rem; line-height: 1.6; overflow-wrap: anywhere; }
+.paper { display: grid; gap: 1.4rem; background: var(--paper-bg); border: 1px solid var(--border-hairline); border-radius: .5rem; padding: clamp(1.25rem, 3vw, 2rem); }
+.row { display: flex; flex-wrap: wrap; gap: .75rem; }
+.row input { flex: 1 1 15rem; min-width: 0; }
+.paper form { display: grid; gap: .5rem; }
+.paper label { font-weight: 650; }
+.create { border-top: 1px solid var(--ink-line); padding-top: 1rem; }
+.create summary { cursor: pointer; color: var(--ink-nav); font-weight: 600; }
+.create form { margin-top: 1rem; }
+.choice { display: flex; align-items: center; justify-content: space-between; text-align: left; padding: .75rem .25rem; border-bottom: 1px solid var(--ink-line); width: 100%; color: var(--ink-nav); font-size: 1.125rem; overflow-wrap: anywhere; }
+.choice:hover { background: var(--bg-subtle); }
+.choice small { display: block; margin-top: .125rem; }
+.choices { display: grid; gap: .125rem; }

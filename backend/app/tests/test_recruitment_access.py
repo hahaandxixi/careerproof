@@ -26,7 +26,7 @@ async def test_board_access_is_job_bound_and_membership_sensitive(jobs_db, tmp_p
     owner, student, other, job, rid, _, _, factory = await setup(jobs_db, tmp_path, monkeypatch)
     hr = await _hr_member(jobs_db[0], factory, job, "board-hr@example.com")
     try:
-        aid = await _submit(student, rid)
+        aid = await _submit(student, rid, legacy_factory=factory)
         base = f"/api/v1/applications/{aid}"
         path = f"/api/v1/jobs/{job['id']}/applications/access"
         opened = (await owner.post(f"{base}/view")).json()["data"]
@@ -36,7 +36,7 @@ async def test_board_access_is_job_bound_and_membership_sensitive(jobs_db, tmp_p
         viewed = (await owner.post(f"/api/v1/applications/{other_id}/view")).json()["data"]
         await _handoff(owner, other_id, viewed["workflowVersion"], True)
         assert (await student.get(path)).status_code == 404
-        assert (await other.get(path)).status_code == 404
+        assert (await other.get(path)).status_code == 403
         assert (await owner.get(path)).json()["data"] == {
             "versions": {aid: opened["workflowVersion"]}, "canTransfer": True,
         }
@@ -64,7 +64,7 @@ async def test_board_access_is_job_bound_and_membership_sensitive(jobs_db, tmp_p
                 .values(is_active=False)
             )
             await session.commit()
-        assert (await hr.get(path)).status_code == 404
+        assert (await hr.get(path)).status_code == 401
     finally:
         await close(hr, owner, student, other)
 
@@ -72,9 +72,9 @@ async def test_board_access_is_job_bound_and_membership_sensitive(jobs_db, tmp_p
 async def test_report_and_reply_are_projected_in_original_transaction(
     jobs_db, tmp_path, monkeypatch,
 ):
-    owner, student, other, _, rid, _, _, _ = await setup(jobs_db, tmp_path, monkeypatch)
+    owner, student, other, _, rid, _, _, factory = await setup(jobs_db, tmp_path, monkeypatch)
     try:
-        aid = await _submit(student, rid)
+        aid = await _submit(student, rid, legacy_factory=factory)
         base = f"/api/v1/applications/{aid}"
         original_access = ApplicationService._access
         original_view = ApplicationService.view
@@ -94,13 +94,16 @@ async def test_report_and_reply_are_projected_in_original_transaction(
 
         monkeypatch.setattr(ApplicationService, "_access", remember_access)
         monkeypatch.setattr(ApplicationService, "view", check_projection)
+        detail = await owner.get(base)
+        assert detail.status_code == 200
+        assert "report" not in detail.json()["data"]
         opened = await owner.post(f"{base}/view")
         assert opened.status_code == 200
         assert opened.json()["data"]["report"]["id"] == str(rid)
         sent = await owner.post(f"{base}/reply", json={"kind": "continue", "text": "请查收"})
         assert sent.status_code == 200
         assert sent.json()["data"]["replyText"] == "请查收"
-        assert projected == [True, False]
+        assert projected == [False, True, False]
     finally:
         await close(owner, student, other)
 
@@ -112,7 +115,7 @@ async def test_foreign_round_cannot_be_modified_or_count_towards_archive(
     hr = await _hr_member(jobs_db[0], factory, job, "rounds-hr@example.com")
     try:
         foreign = await organization(other, "异地组织")
-        aid = await _submit(student, rid)
+        aid = await _submit(student, rid, legacy_factory=factory)
         base = f"/api/v1/applications/{aid}"
         await owner.post(f"{base}/view")
         reply = await owner.post(f"{base}/reply", json={"kind": "continue", "text": "请查收"})

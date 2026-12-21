@@ -2,25 +2,43 @@
 
 from datetime import UTC, datetime
 
-from sqlalchemy import func, select, update
+from sqlalchemy import and_, func, or_, select, update
 
 from app.core.exceptions import AppError
 from app.models.enums import MembershipRole, UserRole
 from app.models.identity import Enterprise, EnterpriseMembership, StudentProfile, User
 from app.models.notification import Notification
 from app.models.recruitment import Application, ApplicationEvent, Job
-from app.services.application_scope import access_role, visible_applications
+from app.models.scheduling import SchedulingRequest
+from app.services.application_scope import (
+    TEAM_CONSENT,
+    access_role,
+    department_jobs,
+    memberships,
+    visible_applications,
+)
+from app.services.meeting_read import OPEN, active_hr_ids
+from app.services.recruitment_stage import recruitment_stage
 from app.tools.fixture_provenance import fixture_job_ids, is_fixture_job
 
 MESSAGES = {
     "submitted": "投递已提交",
     "viewed": "企业已查看",
-    "downloaded": "简历下载已交付",
+    "downloaded": "企业已下载简历",
     "replied": "企业已回复",
     "withdrawn": "投递授权已撤回",
     "handoff": "投递已转交 HR",
     "revoked": "用人部门已撤回转交",
     "scheduled": "面试安排已更新",
+    "team_queued": "用人部门发起了约面",
+    "team_claimed": "HR 已认领约面请求",
+    "team_needs_update": "HR 请你补充可面试时间",
+    "team_invited": "HR 已发出面试邀请",
+    "team_confirmed": "候选人已确认面试",
+    "team_reschedule": "面试需要重新安排",
+    "team_completed": "面试评分已提交",
+    "team_cancelled": "本轮面试已取消",
+    "team_revoked": "投递授权已撤回",
     "final_result": "企业已确认招聘结果",
 }
 
@@ -37,12 +55,16 @@ async def notify_application_event(session, item, event):
             .where(
                 EnterpriseMembership.enterprise_id == job.enterprise_id,
                 EnterpriseMembership.is_active.is_(True),
-                EnterpriseMembership.role == MembershipRole.OWNER,
+                EnterpriseMembership.role == MembershipRole.REVIEWER,
+                EnterpriseMembership.department_id.is_not(None),
+                EnterpriseMembership.department_id == job.department_id,
                 User.is_active.is_(True),
                 User.role == UserRole.ENTERPRISE,
             )
         )
         recipients.update(managers)
+        if item.consent_version == TEAM_CONSENT and event.event_type == "submitted":
+            recipients.update(await active_hr_ids(session, job.enterprise_id))
     session.add_all([Notification(event_id=event.id, recipient_id=uid) for uid in recipients])
 
 
@@ -57,9 +79,36 @@ class NotificationService:
             fixture_events = (
                 select(ApplicationEvent.id)
                 .join(Application, Application.id == ApplicationEvent.application_id)
-                .where(Application.job_id.in_(fixture_job_ids()))
+                .where(or_(
+                    Application.job_id.in_(fixture_job_ids()),
+                    ApplicationEvent.event_type.startswith("team_"),
+                    ApplicationEvent.event_type.startswith("handoff:"),
+                    ApplicationEvent.event_type.startswith("revoked:"),
+                ))
             )
             conditions.append(Notification.event_id.not_in(fixture_events))
+        elif user.role == UserRole.ENTERPRISE:
+            # Never display another professional identity's unread count or messages.
+            events = (
+                select(ApplicationEvent.id)
+                .join(Application, Application.id == ApplicationEvent.application_id)
+                .join(Job, Job.id == Application.job_id)
+                .where(or_(
+                    and_(department_jobs(user.id), or_(
+                        Application.assigned_reviewer_id == user.id,
+                        and_(Application.assigned_reviewer_id.is_(None),
+                             ApplicationEvent.event_type == "submitted",
+                             Application.status != "withdrawn"),
+                    )),
+                    and_(Job.enterprise_id.in_(memberships(user.id, MembershipRole.HR)),
+                         or_(and_(ApplicationEvent.event_type == "submitted",
+                                  Application.consent_version == TEAM_CONSENT,
+                                  Application.status != "withdrawn"),
+                             ApplicationEvent.event_type.startswith("team_"),
+                             ApplicationEvent.event_type.startswith("handoff:"))),
+                ))
+            )
+            conditions.append(Notification.event_id.in_(events))
         return conditions
 
     async def _owned(self, notification_id, user):
@@ -82,9 +131,42 @@ class NotificationService:
             student = await self.session.get(StudentProfile, item.student_id)
             if student.user_id == user.id and not is_fixture_job(job):
                 return event, f"/applications#application-{item.id}", job
-        elif user.role == UserRole.ENTERPRISE:
-            if await access_role(self.session, item, job, user):
-                return event, f"/jobs/{job.id}/applications#application-{item.id}", job
+        elif user.role == UserRole.ENTERPRISE and item.status != "withdrawn":
+            # Events are historical. Use today's authorization and stage when the
+            # recipient opens a notice, even if a later round has started.
+            role = await access_role(self.session, item, job, user)
+            if role is None:
+                if event.event_type == "submitted" and item.assigned_reviewer_id is None:
+                    # _recipient_scope limits this to the department's shared queue.
+                    return event, "/", job
+                return event, None, job
+            stage = await self.session.scalar(
+                select(recruitment_stage(datetime.now(UTC)))
+                .select_from(Application)
+                .join(Job, Application.job_id == Job.id)
+                .where(Application.id == item.id)
+            )
+            if role == MembershipRole.HR:
+                root = f"/recruitment?applicationId={item.id}"
+                # A new submission opens its authorized record. Meeting and
+                # handoff notices open the corresponding work on this candidate.
+                if event.event_type == "submitted":
+                    return event, root, job
+                section = {
+                    "arrange": "#schedule", "interview": "#schedule",
+                    "rate": "#score", "feedback": "#feedback", "archived": "#archive",
+                }.get(stage, "")
+                return event, root + section, job
+            root = f"/jobs/{job.id}/applications"
+            if event.event_type.startswith("team_"):
+                section = {
+                    "arrange": "technical-handoff", "interview": "technical-handoff",
+                    "rate": "technical-score", "feedback": "technical-history",
+                    "archived": "technical-history",
+                }.get(stage)
+                if section:
+                    return event, f"{root}?applicationId={item.id}#{section}", job
+            return event, f"{root}#application-{item.id}", job
         return event, None, job
 
     async def count(self, user):
@@ -109,7 +191,16 @@ class NotificationService:
         elif user.role == UserRole.ENTERPRISE:
             query = query.join(Enterprise, Enterprise.id == Job.enterprise_id).where(
                 Application.status != "withdrawn",
-                visible_applications(user.id),
+                or_(
+                    visible_applications(user.id),
+                    and_(department_jobs(user.id), Application.assigned_reviewer_id.is_(None)),
+                    and_(Job.enterprise_id.in_(memberships(user.id, MembershipRole.HR)),
+                         Application.id.in_(select(SchedulingRequest.application_id).where(
+                             SchedulingRequest.assignee_hr_id.is_(None),
+                             SchedulingRequest.status.in_((*OPEN, "completed")),
+                             SchedulingRequest.enterprise_id == Job.enterprise_id,
+                         ).correlate(Job))),
+                ),
             )
         else:
             return {}

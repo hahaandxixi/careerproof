@@ -8,7 +8,7 @@ from contextlib import suppress
 from pathlib import Path
 from uuid import UUID
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -206,16 +206,7 @@ class PortfolioService:
     ) -> ResumeUploadData:
         student = await self._student(current_user)
         student_id = student.id
-        if len(content) > RESUME_MAX_BYTES:
-            raise AppError("简历文件不得超过10MB", code=4021, status_code=413)
-        suffix = Path(filename).suffix.lower()
-        if suffix not in {".pdf", ".docx", ".txt", ".png", ".jpg", ".jpeg", ".webp", ".bmp"}:
-            raise AppError(
-                "仅支持PDF、DOCX、TXT、PNG、JPG、WEBP或BMP简历",
-                code=4020,
-                status_code=415,
-            )
-        content_hash = hashlib.sha256(content).hexdigest()
+        suffix, content_hash = self._resume_file(filename, content)
         fingerprint = hashlib.sha256(
             json.dumps(
                 {"title": title, "filename": filename, "contentHash": content_hash},
@@ -247,9 +238,67 @@ class PortfolioService:
                 if existing:
                     return await self._replay_resume(existing, fingerprint)
             raise
+        return await self._save_resume_version(
+            resume.id, 1, filename, suffix, content_hash, mime_type, content, current_user.id
+        )
+
+    @staticmethod
+    def _resume_file(filename: str, content: bytes) -> tuple[str, str]:
+        if len(content) > RESUME_MAX_BYTES:
+            raise AppError("简历文件不得超过10MB", code=4021, status_code=413)
+        suffix = Path(filename).suffix.lower()
+        if suffix not in {".pdf", ".docx", ".txt", ".png", ".jpg", ".jpeg", ".webp", ".bmp"}:
+            raise AppError(
+                "仅支持PDF、DOCX、TXT、PNG、JPG、WEBP或BMP简历",
+                code=4020,
+                status_code=415,
+            )
+        return suffix, hashlib.sha256(content).hexdigest()
+
+    async def append_resume_version(
+        self, *, resume_id: UUID, request_id: UUID, filename: str,
+        mime_type: str, content: bytes, current_user: User,
+    ) -> tuple[ResumeUploadData, bool]:
+        student = await self._student(current_user)
+        await lock_material_owner(self.session, current_user.id)
+        resume = await self.session.scalar(
+            select(Resume).where(
+                Resume.id == resume_id, Resume.student_id == student.id,
+                Resume.is_archived.is_(False),
+            ).with_for_update()
+        )
+        if not resume:
+            raise AppError("简历不存在或已归档", code=4045, status_code=404)
+        suffix, content_hash = self._resume_file(filename, content)
+        existing = await self.session.scalar(select(ResumeVersion).where(
+            ResumeVersion.resume_id == resume_id, ResumeVersion.upload_request_id == request_id,
+        ))
+        if existing:
+            basename = Path(filename.replace("\\", "/")).name[:255]
+            if existing.content_hash != content_hash or existing.original_filename != basename:
+                raise AppError("请为不同的文件重新发起上传", code=4093, status_code=409)
+            return await self._resume_receipt(resume_id, existing), False
+
+        await admit_material(self.session, current_user.id, student.id,
+                             size=len(content), project=False)
+        latest = await self.session.scalar(
+            select(func.max(ResumeVersion.version_number)).where(
+                ResumeVersion.resume_id == resume_id
+            )
+        )
+        return await self._save_resume_version(
+            resume_id, (latest or 0) + 1, filename, suffix, content_hash, mime_type,
+            content, current_user.id, request_id,
+        ), True
+
+    async def _save_resume_version(
+        self, resume_id: UUID, number: int, filename: str, suffix: str, content_hash: str,
+        mime_type: str, content: bytes, owner_id: UUID, request_id: UUID | None = None,
+    ) -> ResumeUploadData:
         version = ResumeVersion(
-            resume_id=resume.id,
-            version_number=1,
+            resume_id=resume_id,
+            version_number=number,
+            upload_request_id=request_id,
             storage_key="",
             content_hash=content_hash,
             mime_type=mime_type,
@@ -259,13 +308,13 @@ class PortfolioService:
         )
         self.session.add(version)
         await self.session.flush()
-        object_key = f"resumes/{resume.id}/{version.id}{suffix}"
+        object_key = f"resumes/{resume_id}/{version.id}{suffix}"
         async with persisted_upload(
             self.session, self.storage, object_key, content, async_session_factory
         ):
             version.storage_key = object_key
             task = AnalysisTask(
-                created_by=current_user.id,
+                created_by=owner_id,
                 task_type="resume_parse",
                 status=TaskStatus.PENDING,
                 current_step="等待解析",
@@ -275,7 +324,7 @@ class PortfolioService:
             version.analysis_task_id = task.id
             await self.session.commit()
         return ResumeUploadData(
-            resume_id=resume.id,
+            resume_id=resume_id,
             version_id=version.id,
             task_id=task.id,
             status=task.status,
@@ -288,11 +337,16 @@ class PortfolioService:
             select(ResumeVersion)
             .where(ResumeVersion.resume_id == resume.id, ResumeVersion.version_number == 1)
         )
+        return await self._resume_receipt(resume.id, version)
+
+    async def _resume_receipt(
+        self, resume_id: UUID, version: ResumeVersion | None
+    ) -> ResumeUploadData:
         task = await self.session.get(AnalysisTask, version.analysis_task_id) if version else None
         if not version or not task:
             raise AppError("原上传任务已不存在，请重新上传", code=4094, status_code=409)
         return ResumeUploadData(
-            resume_id=resume.id,
+            resume_id=resume_id,
             version_id=version.id,
             task_id=task.id,
             status=task.status,

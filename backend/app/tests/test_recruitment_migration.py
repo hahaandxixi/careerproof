@@ -48,9 +48,22 @@ def test_legacy_applications_get_no_implicit_hr_access():
 
 def test_legacy_marker_and_recruitment_are_on_one_path_from_base():
     scripts = ScriptDirectory.from_config(migration_config())
-    assert scripts.get_heads() == [FUNNEL]
+    assert scripts.get_heads() == ["0035_resume_version_requests"]
     revisions = [script.revision for script in scripts.walk_revisions()]
-    assert revisions[:5] == [FUNNEL, INVITATIONS, RECRUITMENT, RETIRED, PREVIOUS]
+    assert revisions[:12] == [
+        "0035_resume_version_requests",
+        "0034_report_supplements",
+        "0033_interview_assessments",
+        "0032_enterprise_login_keys",
+        "0031_department_claims",
+        "0030_interview_requests",
+        "0029_enterprise_roles",
+        FUNNEL,
+        INVITATIONS,
+        RECRUITMENT,
+        RETIRED,
+        PREVIOUS,
+    ]
     assert revisions[-1] == "0001_initial"
     assert all(not (r.is_branch_point or r.is_merge_point) for r in scripts.walk_revisions())
 
@@ -74,8 +87,16 @@ def database(monkeypatch):
             conn.exec_driver_sql("PRAGMA foreign_keys=ON")
             assert conn.exec_driver_sql("PRAGMA foreign_keys").scalar() == 1
             for sql in (
-                "CREATE TABLE users (id CHAR(32) PRIMARY KEY)",
+                "CREATE TABLE users (id CHAR(32) PRIMARY KEY, role TEXT, "
+                "version INTEGER NOT NULL DEFAULT 1)",
+                "CREATE TABLE refresh_tokens (user_id CHAR(32), revoked_at DATETIME)",
                 "CREATE TABLE enterprises (id CHAR(32) PRIMARY KEY)",
+                "CREATE TABLE jobs (id CHAR(32) PRIMARY KEY)",
+                "CREATE TABLE resume_versions (id CHAR(32) PRIMARY KEY, resume_id CHAR(32))",
+                "CREATE TABLE enterprise_memberships (id CHAR(32) PRIMARY KEY, "
+                "enterprise_id CHAR(32), "
+                "user_id CHAR(32), role TEXT, is_active BOOLEAN, UNIQUE(enterprise_id, user_id))",
+                "INSERT INTO enterprise_memberships VALUES ('m','company','owner','OWNER',1)",
                 "CREATE TABLE applications (id CHAR(32) PRIMARY KEY, job_id TEXT NOT NULL, "
                 "student_id TEXT NOT NULL, status TEXT NOT NULL, report_snapshot TEXT NOT NULL, "
                 "version INTEGER NOT NULL, reply_text TEXT, consent_at TEXT)",
@@ -86,7 +107,9 @@ def database(monkeypatch):
                 "detail TEXT NOT NULL)",
                 "CREATE TABLE notifications (id CHAR(32) PRIMARY KEY, "
                 "event_id CHAR(32) REFERENCES application_events(id) ON DELETE CASCADE)",
-                "INSERT INTO users VALUES ('owner'), ('reviewer')",
+                "INSERT INTO users (id, role) VALUES "
+                "('owner','ENTERPRISE'), ('reviewer','ENTERPRISE'), ('student','STUDENT')",
+                "INSERT INTO refresh_tokens (user_id) VALUES ('owner'), ('student')",
                 "INSERT INTO enterprises VALUES ('company')",
                 "INSERT INTO applications VALUES "
                 "('past','j','s','withdrawn','{\"items\":[]}',4,NULL,'2026-10-08'),"
@@ -141,7 +164,21 @@ def test_upgrade_from_legacy_or_new_installation_preserves_records(database, sta
     assert current() == start
     before = legacy_records(conn)
     command.upgrade(config, "head")
-    assert current() == FUNNEL
+    assert current() == "0035_resume_version_requests"
+    assert sa.inspect(conn).has_table("report_supplements")
+    assert conn.exec_driver_sql(
+        "SELECT id, version FROM users ORDER BY id"
+    ).all() == [("owner", 2), ("reviewer", 2), ("student", 1)]
+    assert conn.exec_driver_sql(
+        "SELECT user_id FROM refresh_tokens WHERE revoked_at IS NULL"
+    ).scalars().all() == ["student"]
+    assert conn.exec_driver_sql("SELECT role, department_id FROM enterprise_memberships").all() == [
+        ("OWNER", None)
+    ]
+    assert (
+        conn.exec_driver_sql("SELECT assigned_reviewer_id, assigned_hr_id FROM applications").all()
+        == [(None, None)] * 2
+    )
     assert conn.exec_driver_sql("SELECT count(*) FROM matching_funnel_journeys").scalar() == 0
     assert conn.exec_driver_sql("SELECT count(*) FROM hr_invitations").scalar() == 0
     assert legacy_records(conn) == before
@@ -173,7 +210,7 @@ def test_upgrade_from_legacy_or_new_installation_preserves_records(database, sta
     )
     assert legacy_records(conn) == before
     command.upgrade(config, "head")
-    assert current() == FUNNEL
+    assert current() == "0035_resume_version_requests"
     assert legacy_records(conn) == before
 
 
@@ -209,21 +246,54 @@ def test_upgrading_recruitment_to_invitations_preserves_grants_and_blocks_lossy_
     database.exec_driver_sql(
         "UPDATE applications SET hr_enterprise_id='company' WHERE id='current'"
     )
-    query = "SELECT * FROM applications ORDER BY id"
+    query = (
+        "SELECT id,job_id,student_id,status,report_snapshot,version,reply_text,consent_at,"
+        "hr_enterprise_id,hr_archived_at FROM applications ORDER BY id"
+    )
     applications = database.exec_driver_sql(query).all()
     command.upgrade(config, "head")
-    assert MigrationContext.configure(database).get_current_revision() == FUNNEL
+    revision = MigrationContext.configure(database).get_current_revision()
+    assert revision == "0035_resume_version_requests"
     assert database.exec_driver_sql(query).all() == applications
     database.exec_driver_sql(
         "INSERT INTO hr_invitations "
         "(id,created_at,updated_at,enterprise_id,inviter_id,user_id,status,expires_at) "
         "VALUES ('i','2026-11-05','2026-11-05','company','owner','reviewer','pending','2026-11-07')"
     )
-    invitations = database.exec_driver_sql("SELECT * FROM hr_invitations").all()
+    invitation_rows = (
+        "SELECT id,created_at,updated_at,enterprise_id,inviter_id,user_id,status,expires_at "
+        "FROM hr_invitations"
+    )
+    invitations = database.exec_driver_sql(invitation_rows).all()
     command.downgrade(config, INVITATIONS)
-    assert database.exec_driver_sql("SELECT * FROM hr_invitations").all() == invitations
+    assert (
+        database.exec_driver_sql(
+            invitation_rows
+        ).all()
+        == invitations
+    )
     with pytest.raises(RuntimeError, match="Preserve invitation history"):
         command.downgrade(config, PREVIOUS)
     assert MigrationContext.configure(database).get_current_revision() == INVITATIONS
-    assert database.exec_driver_sql("SELECT * FROM hr_invitations").all() == invitations
+    assert (
+        database.exec_driver_sql(
+            invitation_rows
+        ).all()
+        == invitations
+    )
     assert database.exec_driver_sql(query).all() == applications
+
+
+
+def test_cannot_lose_dual_assessments(database):
+    config = migration_config()
+    command.stamp(config, PREVIOUS)
+    command.upgrade(config, "head")
+    database.exec_driver_sql(
+        "INSERT INTO hiring_rounds (id,created_at,updated_at,application_id,enterprise_id,"
+        "round_number,starts_at,location,status,assessments) VALUES ('r','2026-10-10','2026-10-11',"
+        "'current','company',1,'2026-10-15','Room A','draft','{}')"
+    )
+    with pytest.raises(RuntimeError, match="双评数据"):
+        command.downgrade(config, "0032_enterprise_login_keys")
+    assert database.exec_driver_sql("SELECT assessments FROM hiring_rounds").scalar() == "{}"

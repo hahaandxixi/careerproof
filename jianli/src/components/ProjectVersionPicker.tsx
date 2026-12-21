@@ -58,11 +58,11 @@ export default function ProjectVersionPicker({ projects, selectedIds, onChange, 
     <div className="rec-columns">
       <section><div className="rec-tools"><h3>已选版本</h3>
         <button type="button" popoverTarget="rec-project-limit" aria-label={`已选 ${selectedIds.length} 个版本，查看数量限制`}>{selectedIds.length} / 10</button>
-        <p className="rec-pop" popover="auto" id="rec-project-limit">最多可选 10 个版本。选满后，可点左侧版本号移除一个，再选新版本。</p></div>
+        <p className="rec-pop" popover="auto" id="rec-project-limit">最多可选 10 个版本。选满后，可在左侧移除一个版本，再选新版本。</p></div>
         <ul className="rec-list" aria-label="已选项目版本">{selected.map(v => <li key={v.id}>
           <MaterialName name={v.name} versions={[v]} />
-          <button className="rec-version rec-remove" type="button" aria-label={`移除 ${v.name} v${v.versionNumber}`} title="移除这个版本"
-            onClick={() => onChange(toggleMaterialVersion(selectedIds, v.id, false))}>v{v.versionNumber}</button>
+          <button className="rec-version rec-remove" type="button" aria-label={`移除第 ${v.versionNumber} 版 · ${v.name}`} title="移除这个版本"
+            onClick={() => onChange(toggleMaterialVersion(selectedIds, v.id, false))}>移除第 {v.versionNumber} 版</button>
         </li>)}</ul>
         {!selected.length && <p className="rec-empty">还没选项目</p>}
       </section>
@@ -76,10 +76,11 @@ export default function ProjectVersionPicker({ projects, selectedIds, onChange, 
           <span className="rec-versions">{project.versions.map(v => {
             const checked = selectedIds.includes(v.id);
             const full = !checked && selectedIds.length >= 10;
+            const action = `${checked ? "取消" : "选用"}第 ${v.versionNumber} 版`;
             return <button type="button" key={v.id} className="rec-version" aria-pressed={checked}
-              aria-label={`${name} v${v.versionNumber}`} disabled={full}
+              aria-label={`${action} · ${name}`} disabled={full}
               title={full ? "已选满 10 个版本，先移除一个再添加。" : versionDetails(v)}
-              onClick={() => onChange(toggleMaterialVersion(selectedIds, v.id, !checked))}>v{v.versionNumber}</button>;
+              onClick={() => onChange(toggleMaterialVersion(selectedIds, v.id, !checked))}>{action}</button>;
           })}</span></li>;
       })}</ul>
       {!visibleProjects.length && (selectableProjects.length ? <p className="rec-empty" role="status">没有找到匹配的项目。</p> :

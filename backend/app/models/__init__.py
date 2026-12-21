@@ -20,9 +20,12 @@ from app.models.evidence_growth import EvidenceGrowthTask
 from app.models.growth_answer import GrowthAnswerDraft
 from app.models.identity import (
     Enterprise,
+    EnterpriseDepartment,
+    EnterpriseLoginKey,
     EnterpriseMembership,
     RefreshToken,
     StudentProfile,
+    TeamJoinCode,
     User,
 )
 from app.models.knowledge import TechnicalKnowledgeEntry
@@ -47,6 +50,7 @@ from app.models.recruitment import (
     Skill,
     SkillAlias,
 )
+from app.models.scheduling import SchedulingRequest, SchedulingRequestEvent
 
 __all__ = [
     "AgentStep",
@@ -62,6 +66,8 @@ __all__ = [
     "AuditLog",
     "MatchingFunnelJourney",
     "Enterprise",
+    "EnterpriseDepartment",
+    "EnterpriseLoginKey",
     "EnterpriseMembership",
     "EvidenceSource",
     "EvidenceGrowthTask",
@@ -82,10 +88,13 @@ __all__ = [
     "Resume",
     "ResumeSection",
     "ResumeVersion",
+    "SchedulingRequest",
+    "SchedulingRequestEvent",
     "Skill",
     "SkillAlias",
     "SkillEvidence",
     "StudentProfile",
+    "TeamJoinCode",
     "TechnicalKnowledgeEntry",
     "User",
 ]

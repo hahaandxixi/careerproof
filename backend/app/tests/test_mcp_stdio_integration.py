@@ -23,7 +23,8 @@ from sqlalchemy import select
 from app.models.analysis import AiUsageLog, AnalysisTask, MatchItem, MatchReport
 from app.models.audit import AuditLog
 from app.models.enums import TaskStatus
-from app.tests.test_jobs_api import job_payload, jobs_db, organization, register  # noqa: F401
+from app.tests.test_jobs_api import admin_organization, job_payload, jobs_db, register  # noqa: F401
+from app.tests.test_team_codes import issue, redeem
 
 
 @asynccontextmanager
@@ -145,12 +146,17 @@ async def test_official_stdio_client_reads_scoped_routes_filters_and_revokes(job
     app, factory = jobs_db
     async with (
         loopback_app(app) as base_url,
+        httpx.AsyncClient(base_url=base_url, trust_env=False, timeout=10) as manager,
         httpx.AsyncClient(base_url=base_url, trust_env=False, timeout=10) as hr,
         httpx.AsyncClient(base_url=base_url, trust_env=False, timeout=10) as owner,
         httpx.AsyncClient(base_url=base_url, trust_env=False, timeout=10) as other,
     ):
         await register(hr, "stdio-hr@example.com")
-        org = await organization(hr, "合成MCP组织")
+        await register(manager, "stdio-manager@example.com")
+        org = await admin_organization(manager, "合成MCP组织")
+        seat = await issue(manager, org)
+        joined = await redeem(hr, seat["code"])
+        assert joined.status_code == 200 and joined.json()["data"]["role"] == "hr"
         job_response = await hr.post("/api/v1/jobs", json=job_payload(org))
         assert job_response.status_code == 201
         job = job_response.json()["data"]

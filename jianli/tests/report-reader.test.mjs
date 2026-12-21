@@ -48,6 +48,7 @@ const helpers = await load("lib/report-reader.ts");
 const { revealEvidenceAnchor } = await load("lib/evidence-anchor.ts");
 const verdicts = await load("lib/verdict-display.js");
 const workspace = await load("lib/report-workspace.ts");
+const guidance = await load("lib/applicant-guidance.ts");
 const evidenceWorkspace = await load("lib/evidence-workspace.ts");
 const radarLabels = await load("lib/skill-radar.ts");
 const { default: Reader, RequirementAccordionContext } = await load("components/ReportRequirementReader.tsx");
@@ -57,40 +58,19 @@ const { default: AiExplanation } = await load("components/ReportAiExplanation.ts
 const { default: SourcePanel } = await load("components/ReportSourcePanel.tsx");
 const { default: PaperHeader } = await load("components/ReportPaperHeader.tsx");
 
-test("student recheck uses only the saved selection as hints and keeps old reports separate", () => {
+test("student masthead contains the job and return link without a hidden report summary", () => {
   const report = {
     id: "base-r", jobId: "role-a", candidateName: "林舟", jobTitle: "数据工程",
     createdAt: "2026-10-29T11:52:33Z", analysisMode: "rules",
-    items: ["evidence-v4", "evidence-v5", "evidence-v6", null].map(formulaVersion => ({ formulaVersion })),
-    materials: [
-      { kind: "project", id: "work", materialRole: "portfolio" },
-      { kind: "project", id: "sample", materialRole: "reference" },
-      { kind: "resume", id: "cv" },
-    ],
+    items: [{ formulaVersion: "evidence-v4" }],
+    materials: [{ kind: "project", id: "work", title: "校园报名", materialRole: "portfolio" }],
   };
   const snapshot = structuredClone(report);
-  const render = value => renderToStaticMarkup(React.createElement(PaperHeader, { report: value, supportedCount: 1 }));
-  const html = render(report);
-  assert.match(html, /生成于 .*:\d\d:\d\d/);
-  assert.match(html, /按项记录.*v4（旧版）.*v5（旧版）.*v6.*未记录/);
-  assert.match(html, /项目作品 1 份 · 第三方参考 1 份 · 简历 1 份/);
-  const [headline, details] = html.split(/<details[^>]*><summary[^>]*>报告信息<\/summary>/);
-  assert.match(headline, /我的报告.*求职者端.*数据工程/);
-  assert.match(details, /含旧版规则/);
-  assert.doesNotMatch(headline, /项材料里有依据|含旧版规则/);
-  assert.doesNotMatch(headline, /生成于|打开已有报告|当时要求|检索|evidence-v|项目作品|新报告|复查/);
-  assert.match(details, /可能打开已有报告.*原投递不变.*分享新版须重新授权.*新报告仅自己可见/);
-  assert.doesNotMatch(html, /<details[^>]* open/);
-  assert.match(html, /href="\/jobs\/role-a\?compareTo=base-r&amp;resumeVersionId=cv&amp;projectVersionId=work&amp;projectVersionId=sample#job-match"/);
-  assert.match(html, /href="#report-comparison"/);
-  assert.doesNotMatch(html, /externalAiConsent|shareConsent|新材料已授权/);
-  const old = render({ ...report, createdAt: null, items: [{}], materials: [], retrievalSummary: { mode: "lexical_only", steps: [] } });
-  assert.match(old, /生成时间未记录.*规则 未记录.*检索方式未记录.*材料版本未记录/);
-  assert.doesNotMatch(old, /Invalid Date|evidence-v6|projectVersionId=|resumeVersionId=|关键词检索|词法引擎|data-retrieval-mode/);
-  assert.match(html, /检索方式未记录/);
-  const lexical = render({ ...report, retrievalSummary: { mode: "lexical_only", steps: [{ status: "completed" }] } });
-  assert.match(lexical, /data-retrieval-mode="lexical_only".*关键词检索/);
-  assert.doesNotMatch(lexical, /检索方式未记录/);
+  for (const compact of [true, false]) {
+    const html = renderToStaticMarkup(React.createElement(PaperHeader, { report, student: true, compact }));
+    assert.match(html, /href="\/reports".*我的报告.*求职者端.*<h1[^>]*>数据工程<\/h1>/);
+    assert.doesNotMatch(html, /<details|报告信息|校园报名|林舟|生成于|检索|旧版规则|建议先补充|复查|对比同岗位|新报告仅自己可见/);
+  }
   assert.deepEqual(report, snapshot);
 });
 
@@ -230,6 +210,47 @@ const articles = items.map(item => React.createElement("article", { key: item.re
   React.createElement("p", null, `原文 ${item.requirementTitle}`),
   React.createElement("textarea", { defaultValue: `未保存草稿 ${item.requirementId}` })));
 
+test("求职者看得到文件名、建议和引用位置，看不到存储编号与规则模板", async () => {
+  const version = "cf2ad5bb-3c95-4e9c-a8c2-c5b400c90582";
+  const savedGap = "先对照SQL读写条件、参数与事务边界，逐条核对本项岗位要求。已上传测试命名文件：" +
+    version + "/test_signup.py。已有材料无需重复上传；文件存在不代表运行成功；记录真实性、业务覆盖和本人贡献仍未确认。";
+  const item = { ...items[0], skill: "SQL", verdict: "partial", evidenceLevelGap: savedGap,
+    explanation: "本项静态引用：" + version + "/signup.sql", formulaVersion: "evidence-v6",
+    evidenceList: [{ filePath: version + "/signup.sql", evidenceType: "sql_query", projectVersionId: version,
+      projectFileId: "saved-file", lineStart: 10, lineEnd: 12, snippet: "select 1", contextComplete: true }] };
+  const report = { id: "r", items: [item], analysisMode: "rules", materials: [{ id: version, kind: "project", title: "报名", versionNumber: 1 }] };
+  const html = renderToStaticMarkup(React.createElement(RequirementReading, {
+    report, item, canOpenMaterial: true, filter: "all", origin: "",
+  }));
+  const copy = html.replace(/<[^>]*>/g, "");
+  assert.ok(!copy.includes(version));
+  assert.doesNotMatch(copy, /本项静态引用|测试命名文件|文件存在不代表|记录真实性|引用守卫|本项规则|检索线索/);
+  assert.match(copy, /核对 SQL 读写条件、参数与事务边界.*test_signup\.py.*signup\.sql.*10–12/);
+  assert.ok(html.includes("fileId=saved-file"));
+  assert.equal(item.evidenceLevelGap, savedGap);
+  const { applicantGuidance } = guidance;
+  assert.equal(applicantGuidance("查看 " + version + "\\src\\test.py"), "查看 src\\test.py");
+  assert.equal(applicantGuidance("检查重复报名返回的 409。"), "检查重复报名返回的 409。");
+});
+
+test("支持项和暂无法判断的要求不向求职者公开内部换算说明", () => {
+  for (const [verdict, explanation] of [
+    ["supported", "引用包含规则识别出的实现及完整上下文；未使用旧分数换算。"],
+    ["unsupported", "当前规则不覆盖该要求。"],
+  ]) {
+    const item = { ...items[0], verdict, explanation, evidenceList: [] };
+    const report = { id: "r", items: [item], analysisMode: "rules", materials: [] };
+    const view = canOpenMaterial => renderToStaticMarkup(React.createElement(RequirementReading, {
+      report, item, canOpenMaterial, filter: "all", origin: "",
+    }));
+    const copy = view(true).replace(/<[^>]*>/g, "");
+    assert.doesNotMatch(copy, /规则识别|旧分数|规则不覆盖|规则未覆盖|可定位引用/);
+    assert.match(copy, /暂无可查看的材料片段/);
+    assert.ok(view(false).includes(explanation));
+    assert.equal(item.explanation, explanation);
+  }
+});
+
 test("requirement reading groups the saved judgment and one fixed excerpt without changing access or wording", () => {
   const item = { ...items[0], skill: "FastAPI", aiStatus: "validated", aiExplanation: "已保存的接口说明。", aiCitationIds: ["R1-E1"],
     evidenceList: [{ citationId: "R1-E1", filePath: "src/app.py", projectVersionId: "v1", projectFileId: "file-1",
@@ -267,7 +288,7 @@ test("requirement reading groups the saved judgment and one fixed excerpt withou
   assert.doesNotMatch(render(false), /查看完整文件/);
   const ruleItem = { ...item, aiStatus: "rules_only", explanation: "已保存的规则判断。", evidenceList: [] };
   const rules = render(true, { report: { ...report, analysisMode: "rules" }, item: ruleItem });
-  assert.match(rules, /已保存的规则判断。.*当前报告没有对应的可定位引用/s);
+  assert.match(rules, /已保存的规则判断。.*暂无可查看的材料片段/s);
   assert.doesNotMatch(rules, /已保存的接口说明。|查看完整文件|report-source-toggle|class="requirement-source-context min-w-0" hidden/);
   const gap = render(true, { item: { ...item, verdict: "partial", evidenceLevelGap: "已有测试代码，缺少执行结果。" } });
   assert.match(gap, /已保存的接口说明。.*当前缺口.*已有测试代码，缺少执行结果。/s);
@@ -347,6 +368,7 @@ test("shallow source disclosure is scoped to its citation and yields to the sele
     const modules = {
       react: hooks, "react/jsx-runtime": require("react/jsx-runtime"),
       "@/lib/evidence-workspace": evidenceWorkspace, "@/lib/report-workspace": workspace,
+      "@/lib/applicant-guidance": guidance,
       "@/lib/report-follow-up": followUp, "@/lib/report-reader": helpers, "@/lib/source-label": sourceLabels,
       "./ReportRequirementReader": { default: Reader, __esModule: true },
     };
@@ -688,6 +710,7 @@ async function mountApplicantReport(t, suffix = "") {
     "@/lib/report-review-session": await load("lib/report-review-session.ts"),
     "@/lib/report-navigation": await load("lib/report-navigation.ts"),
     "@/lib/report-timestamp": await load("lib/report-timestamp.ts"),
+    "@/lib/applicant-guidance": guidance,
     "@/lib/report-follow-up": await load("lib/report-follow-up.ts"), "@/lib/source-label": await load("lib/source-label.ts"),
     "@/lib/source-limits": await load("lib/source-limits.ts"),
     "@/lib/material-report-link": await load("lib/material-report-link.ts"),
@@ -696,10 +719,11 @@ async function mountApplicantReport(t, suffix = "") {
     "./RequirementSupplement": { RequirementSupplementTarget: () => null },
     "./ReportDetail.module.css": {}, "./ReportRequirementReading.module.css": {},
   };
-  for (const name of ["AccessGate", "ApplicationSubmit", "EvidenceLink", "McpAccessPanel", "PracticeEntry", "ProjectFileReader", "ReportAgentEvidence",
-    "ReportAiExplanation", "ReportCareerAdvice", "ReportComparisonPanel", "ReportEvidenceTimeline", "ReportExplanation", "ReportPaperHeader", "ReportSections", "ReportSourcePanel"]) {
+  for (const name of ["AccessGate", "ReportSupplementUpload", "EvidenceLink", "McpAccessPanel", "PracticeEntry", "ProjectFileReader", "ReportAgentEvidence",
+    "ReportAiExplanation", "ReportCareerAdvice", "ReportComparisonPanel", "ReportEvidenceTimeline", "ReportPaperHeader", "ReportSections", "ReportSourcePanel"]) {
     modules[`./${name}`] = { __esModule: true, default: () => null };
   }
+  modules["./ApplicationSubmit"] = { useReportDelivery: () => ({}), ReportAuthorization: () => null };
   for (const name of ["ReportScope", "ReportRequirementReader", "ReportEvidenceWorkspace", "ReportRequirementReading", "ReportRequirementHeatmap", "ReportDetail"]) {
     const source = readFileSync(path.join(SRC, "components", `${name}.tsx`), "utf8");
     const code = transform(source, { transforms: ["typescript", "jsx", "imports"], jsxRuntime: "automatic", production: true }).code;
@@ -1158,7 +1182,7 @@ test("report overview draws one asymmetric vertex per recorded measure, with no 
   assert.doesNotMatch(html, /项材料里有依据/);
   assert.doesNotMatch(html, /report-radar-isolated/);
   assert.match(html, /<h2 id="report-radar-heading">证据概览<\/h2><\/header><svg class="report-radar-chart"/);
-  assert.match(html, /每轴表示一项岗位要求的证据支持度，不是能力总分/);
+  assert.match(html, /点选技能查看依据。图中仅表示材料支持度/);
   assert.equal((html.match(/class="report-radar-axis"/g) ?? []).length, 5);
   assert.equal((html.match(/class="report-radar-vertex"/g) ?? []).length, 5);
   assert.match(html, /class="report-radar-vertex" data-kind="gap" cx="208" cy="190"/);
@@ -1190,7 +1214,7 @@ test("nine axes keep their own judgment and never plot unassessed or disputed me
     values.map(entry => React.createElement("article", { key: entry.requirementId }, entry.requirementTitle))));
   assert.equal(html.match(/class="report-accordion-status">证据不足<\/span>/g)?.length, 2);
   assert.doesNotMatch(html, /未找到证据|report-status-counts/);
-  for (const label of ["材料里有依据", "部分支持", "简历写过，缺项目佐证", "暂未自动识别", "尚未评估", "本人已驳回 · 需复核", "本人标记修正 · 需复核"]) {
+  for (const label of ["材料里有依据", "部分支持", "简历提过，项目佐证不足", "暂未自动识别", "尚未评估", "本人已驳回 · 需复核", "本人标记修正 · 需复核"]) {
     assert.ok(html.includes('class="report-accordion-status">' + label + '</span>'), label);
   }
   const axes = html.split('<a class="report-radar-link"').slice(1).map(axis => axis.split("</a>")[0]);
@@ -1228,7 +1252,7 @@ test("dense radar captions fit in separate boxes and facts stay available outsid
   }
 });
 
-test("a student sees one actionable gap by priority, never a disputed or unsupported item", () => {
+test("gaps retain their order and stay out of the student masthead", () => {
   const report = { candidateName: "林知远", jobTitle: "后端开发", createdAt: "2026-12-12T10:00:00Z",
     analysisMode:"rules", materials:[], items:[
       { ...items[0], verdict:"unsupported", weight:9 },
@@ -1238,11 +1262,10 @@ test("a student sees one actionable gap by priority, never a disputed or unsuppo
   const before = JSON.stringify(report);
   const {gaps} = evidenceWorkspace.evidenceWorkspace(report.items);
   const header = props => renderToStaticMarkup(React.createElement(PaperHeader,{report, ...props}));
-  const student = header({supportedCount:0, priority:gaps[0]});
-  assert.match(student, /建议先补充.*href="#requirement-tests"[^>]*>行为测试<\/a>/);
-  assert.equal(student.match(/href="#requirement-/g)?.length,1);
-  assert.doesNotMatch(header({priority:gaps[0]}), /建议先补充|href="#requirement-/);
-  assert.doesNotMatch(header({supportedCount:0}), /建议先补充|href="#requirement-/);
+  assert.equal(gaps[0].requirementId, "tests");
+  assert.equal(gaps.some(entry => entry.requirementId === "disputed"), false);
+  assert.doesNotMatch(header({student:true}), /建议先补充|href="#requirement-|报告信息/);
+  assert.doesNotMatch(header({}), /建议先补充|href="#requirement-/);
   assert.equal(JSON.stringify(report), before);
 });
 
@@ -1264,8 +1287,9 @@ test("shared report header keeps identity, fallback and both fixed versions acce
   assert.ok(!html.includes("模型耗时"));
   const compact = renderToStaticMarkup(React.createElement(PaperHeader, { report, compact: true }));
   assert.match(compact, /<h1[^>]*>后端开发<\/h1>.*AI 分析未完成.*href="\/reports".*<details><summary>岗位匹配报告<\/summary>.*林舟.*本次材料 2 份.*库存服务 · 第 2 版/s);
-  const student = renderToStaticMarkup(React.createElement(PaperHeader, { report, supportedCount: 1 }));
-  assert.match(student, /库存服务 v1 · 共 2 份材料.*报告信息.*AI 分析未完成/s);
+  const student = renderToStaticMarkup(React.createElement(PaperHeader, { report, student: true }));
+  assert.match(student, /我的报告.*求职者端.*后端开发/s);
+  assert.doesNotMatch(student, /报告信息|AI 分析未完成|库存服务|林舟|<details/);
   assert.doesNotMatch(student, /report-coverage-badge/);
   assert.doesNotMatch(student, /看每项要求的依据|建议先补充/);
   assert.equal(JSON.stringify(report), before);

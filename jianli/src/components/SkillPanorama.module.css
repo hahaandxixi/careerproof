@@ -32,6 +32,7 @@
 .groupNumber { color: var(--panorama-count-ink); font-size: 12px; font-variant-numeric: tabular-nums; }
 .statusToolbar { padding: 10px 0 12px; border-bottom: 1px solid var(--ink-line); }
 .filters { display: flex; flex-wrap: wrap; gap: 6px; }
+.filterHint { margin: 8px 0 0; color: var(--ink-secondary); font-size: 13px; line-height: 1.6; }
 .filters button { min-height: 34px; padding: 5px 11px; border: 1px solid var(--ink-line); border-radius: 4px; background: var(--bg-surface); color: var(--slate-ink); font-size: 12px; }
 .filters .statusDot { margin-right: 6px; }
 .filters button:hover { border-color: var(--brand-border); background: var(--brand-surface); }

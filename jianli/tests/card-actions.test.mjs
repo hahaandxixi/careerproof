@@ -34,7 +34,7 @@ registerHooks({
     return nextResolve(specifier, context);
   },
   load(url, context, nextLoad) {
-    if (["/ReportList.module.css", "/CandidateOverview.module.css", "/VerificationPrintPreview.module.css", "/ApplicantWorkbench.module.css"].some(file => url.endsWith(file))) return { format: "module", source: "export default {}", shortCircuit: true };
+    if (url.endsWith(".css")) return { format: "module", source: "export default {}", shortCircuit: true };
     if (url.endsWith(".json")) return { format: "module", source: `export default ${readFileSync(fileURLToPath(url), "utf8")}`, shortCircuit: true };
     if (url.endsWith(".ts") || url.endsWith(".tsx")) {
       const out = transform(readFileSync(fileURLToPath(url), "utf8"), {
@@ -120,7 +120,7 @@ test("empty candidate list distinguishes an applied filter and offers only real 
  assert.match(text(filtered),/没有符合筛选的投递/);nodes(filtered).find(n=>n.type==="button").props.onClick();assert.equal(cleared,1);
  const empty=ApplicationEmptyState({filtered:false,onClear(){throw Error("no filter");}});
  assert.equal(nodes(empty).filter(n=>n.type==="button").length,0);assert.match(text(empty),/暂无投递/);
- assert.match(render(empty),/href="\/demo\/heatmap"/);assert.match(text(empty),/候选人确认授权后/);
+ assert.match(render(empty),/href="\/jobs\/mine"/);assert.match(text(empty),/候选人确认授权后/);
 });
 test("the report title links to the saved report and both secondary actions stay independent", () => {
   let target;

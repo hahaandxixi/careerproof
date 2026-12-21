@@ -3,10 +3,12 @@
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { readWorkspace } from "@/lib/workspace";
 import { api, type CurrentUser } from "@/lib/api/client";
 import { currentSiteHref, enterpriseAccess, siteNavigation, type SiteGroup, type SiteLink } from "@/lib/site-navigation";
 import { useAuth } from "./AuthProvider";
 import SiteHeader from "./SiteHeader";
+import { ReviewNavigationContext } from "./ReviewNavigationContext";
 import styles from "./SiteSidebar.module.css";
 
 const desktopQuery = "(min-width: 1024px)";
@@ -28,12 +30,15 @@ function subscribeToHash(update: () => void) {
 // Bind the result to this exact session read. A tab switch, failed refresh or
 // account change must never carry the previous user's HR links into the next one.
 function useMembership(subject: CurrentUser | null) {
-  const [result, setResult] = useState<{ subject: CurrentUser; access?: ReturnType<typeof enterpriseAccess> }>();
+  const [result, setResult] = useState<{ subject: CurrentUser; company?: string; access?: ReturnType<typeof enterpriseAccess> }>();
   useEffect(() => {
     if (!subject) return;
     let active = true;
-    void api.listEnterprises().then(enterpriseAccess).then(access => {
-      if (active) setResult({ subject, access });
+    void api.listEnterprises().then(rows => {
+      const saved = readWorkspace(subject.id);
+      const selected = rows.find(row => row.id === saved?.id && row.role === saved.role)
+        ?? (rows.length === 1 ? rows[0] : undefined);
+      if (active) setResult({ subject, access: enterpriseAccess(selected ? [selected] : []), company: selected?.name });
     }, () => {
       if (active) setResult({ subject });
     });
@@ -71,15 +76,15 @@ function SidebarIcon({ icon }: { icon: SiteLink["icon"] }) {
   </svg>;
 }
 
-function SidebarGroup({ title, icon, active, children }: {
-  title: string; icon: SiteLink["icon"]; active: boolean; children: ReactNode;
+function SidebarGroup({ title, icon, active, defaultOpen, children }: {
+  title: string; icon: SiteLink["icon"]; active: boolean; defaultOpen: boolean; children: ReactNode;
 }) {
   const panelId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const hoverTimer = useRef<number | undefined>(undefined);
   const cancelHover = () => window.clearTimeout(hoverTimer.current);
   useEffect(() => () => window.clearTimeout(hoverTimer.current), []);
-  const [pinned, setPinned] = useState(false);
+  const [pinned, setPinned] = useState(defaultOpen);
   const [hovered, setHovered] = useState(false);
   const [focusInside, setFocusInside] = useState(false);
   const open = pinned || hovered || focusInside;
@@ -117,23 +122,25 @@ function SidebarGroup({ title, icon, active, children }: {
   </div>;
 }
 
-function Navigation({ groups }: { groups: SiteGroup[] }) {
+function Navigation({ groups, reviewer }: { groups: SiteGroup[]; reviewer: boolean }) {
   const path = usePathname();
   const query = useSearchParams();
   const hash = useSyncExternalStore(subscribeToHash, () => window.location.hash, () => "");
-  const current = currentSiteHref(path, query, hash);
+  const current = currentSiteHref(path, query, hash, reviewer);
   return <nav className={styles.navigation} aria-label="主导航" id="site-navigation">
-    {groups.map(({ title, links }) => {
+    {groups.map(({ title, links, expandWhenActive }) => {
       const items = links.map(({ href, label, icon }) => {
         const props = { href, title: label, className: styles.link, "aria-current": current === href ? "page" as const : undefined };
         const content = <><SidebarIcon icon={icon} /><span>{label}</span></>;
         // Native fragments drive the recruitment page's hashchange / Back cycle.
-        return href.includes("#") ? <a key={href} {...props}>{content}</a>
+        return href.includes("#") || (href === path && !!hash) ? <a key={href} {...props}>{content}</a>
           : <Link key={href} {...props} prefetch={false}>{content}</Link>;
       });
       const first = links[0];
+      const active = links.some(link => link.href === current);
+      const defaultOpen = !!expandWhenActive && active;
       return title && links.length > 1
-        ? <SidebarGroup key={title} title={title} icon={first.icon} active={links.some(link => link.href === current)}>
+        ? <SidebarGroup key={defaultOpen ? current : title} title={title} icon={first.icon} active={active} defaultOpen={defaultOpen}>
           {items}
         </SidebarGroup>
         : <div key={first.href} className={styles.group}>{items}</div>;
@@ -158,7 +165,7 @@ export default function SiteSidebar({ children }: { children: ReactNode }) {
       <Link className={styles.brand} href={account?.role === "student" ? "/applications" : "/"} aria-label="职证 CareerProof">
         职证 <span>CareerProof</span>
       </Link>
-      <Suspense fallback={null}><Navigation key={account?.id} groups={sidebar.groups} /></Suspense>
+      <Suspense fallback={null}><Navigation key={account?.id} groups={sidebar.groups} reviewer={membership?.access === "reviewer"} /></Suspense>
     </aside>}
     <div className={styles.content}>
       <SiteHeader compactLinks={compactLinks} workspaceTools={sidebar ? <div className={styles.tools}>
@@ -170,10 +177,14 @@ export default function SiteSidebar({ children }: { children: ReactNode }) {
             <path d={collapsed ? "M9 4v16m5-11 3 3-3 3" : "M9 4v16m8-11-3 3 3 3"} />
           </svg>
         </button>
+        {membership?.company && <span className="max-w-52 truncate" title={membership.company}>{membership.company}</span>}
         <span>{sidebar.label}</span>
+        {account?.role === "enterprise" && <Link className="text-sm underline-offset-4 hover:underline" href="/?switch=1">切换身份</Link>}
         {membership && !membership.access && <button type="button" onClick={() => void reload()}>重试读取企业身份</button>}
       </div> : undefined} />
-      {children}
+      <ReviewNavigationContext.Provider value={!!sidebar && !collapsed && membership?.access === "reviewer"}>
+        {children}
+      </ReviewNavigationContext.Provider>
     </div>
   </div>;
 }

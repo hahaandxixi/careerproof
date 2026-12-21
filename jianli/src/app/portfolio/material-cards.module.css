@@ -542,6 +542,7 @@
   padding-block: 4px;
   text-decoration: underline;
   text-underline-offset: 3px;
+  transition: color 200ms var(--ease-ui-out);
 }
 
 .historySummary:hover .historyLabel { color: var(--brand-primary); }
@@ -617,7 +618,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .historyRow :global(.transition-all), .detailPane :global(.transition-all) { transition: none; }
+  .historyRow :global(.transition-all), .detailPane :global(.transition-all), .historyLabel { transition: none; }
 }
 
 @media (max-width: 639px) {
@@ -629,3 +630,38 @@
   .pagination :global(nav) { grid-template-columns: minmax(0, 1fr) auto auto; }
   .history .historySummary::before { inset-inline-start: -12px; }
 }
+
+.resumePreview {
+  width: min(680px, calc(100vw - 32px));
+  max-height: 85dvh;
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--ink-line);
+  border-radius: 16px;
+  background: var(--bg-surface);
+  color: var(--ink-nav);
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.resumePreview[open] { display: flex; flex-direction: column; }
+.resumePreview::backdrop { background: color-mix(in srgb, var(--ink-nav) 32%, transparent); }
+.previewHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 24px;
+  border-bottom: 1px solid var(--ink-line);
+}
+.previewHead button { flex: none; }
+.previewText {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 24px;
+  font-size: 15px;
+  line-height: 1.8;
+  white-space: pre-wrap;
+}
+.previewText p + p { margin-top: 16px; }

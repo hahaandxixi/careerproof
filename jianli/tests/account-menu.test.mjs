@@ -81,8 +81,11 @@ test("header keeps each role's original navigation, including admin logout witho
     const html = render(Header);
     if (role === "enterprise") {
       assert.match(html, /企业账户/); assert.match(html, /通知（7 未读）/);
-      assert.match(html, /aria-current="page"[^>]*>企业对照/);
-      assert.doesNotMatch(html, /我的材料|岗位报告|工作台/);
+      assert.match(html, /href="\/"[^>]*>工作台/);
+      assert.match(html, /href="\/hr-team"[^>]*>团队成员与分工/);
+      assert.match(html, /href="\/\?switch=1"[^>]*>切换企业和身份/);
+      assert.doesNotMatch(html, /aria-current="page"/);
+      assert.doesNotMatch(html, /我的材料|岗位报告|企业对照|面试评分/);
     } else if (role === "student") {
       assert.match(html, /求职者账户/); assert.match(html, /href="\/applications"[^>]*>工作台/); assert.match(html, /href="\/applications\?messages=1"[^>]*>消息/); assert.doesNotMatch(html, /求职概览/);
       assert.doesNotMatch(html, /岗位管理|发布岗位/);

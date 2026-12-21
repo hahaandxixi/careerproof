@@ -131,7 +131,7 @@ test("a failed explanation returns to the saved source, never the query or a gen
   const view = renderTask({ 0: failedTask({ explanationSourceReportId: source }) }, {}, "compareTo=other");
   const tree = view.render();
   assert.equal(nodes(tree).find(node => text(node) === "返回原报告" && node.props.href)?.props.href,
-    `/reports/${source}#report-explanation`);
+    `/reports/${source}`);
   assert.doesNotMatch(text(tree), /重试此任务/);
   assert.deepEqual(view.calls, []);
 });

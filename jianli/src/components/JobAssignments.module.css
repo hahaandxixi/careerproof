@@ -1,0 +1,19 @@
+.sheet { background: var(--paper-bg); border: 1px solid var(--border-hairline); border-radius: 14px; padding: clamp(16px, 2.6vw, 24px); container-type: inline-size; }
+.sheet p { font-size: .9375rem; line-height: 1.6; }
+.sheet p:not([role=alert]) { color: var(--ink-secondary); }
+.top { display: flex; align-items: center; justify-content: space-between; gap: .75rem; margin-bottom: .75rem; }
+.top h2 { font-size: 1.2rem; font-weight: 650; }
+.status { color: var(--ink-secondary); font-size: 14px; }
+.job[data-dirty] .status { color: var(--tone-amber-ink); }
+.job { display: flex; flex-wrap: wrap; gap: .65rem 1rem; align-items: center; border-top: 1px solid var(--ink-line); padding: 1rem 0; }
+.job:last-child { padding-bottom: 0; }
+.job label { flex: 1 1 14rem; font-weight: 600; overflow-wrap: anywhere; }
+.job select { width: min(13rem, 100%); }
+.job button { min-height: 2.625rem; }
+.job p { flex-basis: 100%; }
+@container (max-width: 44rem) {
+  .job { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+  .job select { width: 100%; }
+  .job p { grid-column: 1 / -1; }
+  .status { text-align: end; }
+}

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import NotificationGroups from "./NotificationGroups";
 import type { NotificationItem, NotificationPage } from "@/lib/api/domain";
 import { displayJobCompany, displayJobTitle } from "@/lib/demo-display-identity.js";
 import { pageBounds } from "@/lib/list-pagination.js";
@@ -57,7 +58,9 @@ export default function StudentNoticeList({ data, busy, error, criteria, select,
     <div className="student-notice-scroll" key={`${criteria.page}-${pageSize}-${unread}`}>
       {busy && <p className="student-notice-status" role="status">正在更新消息…</p>}
       {error && <p className="student-notice-status" role="alert">{error}</p>}
-      {data && (data.items.length ? <ul aria-label="消息列表">{data.items.map(item => <NoticeRow key={item.id} item={item} busy={busy} open={() => open(item.id)} read={() => read(item.id)} />)}</ul> :
+      {data && (data.items.length ? <NotificationGroups items={data.items}>
+        {item => <NoticeRow key={item.id} item={item} busy={busy} open={() => open(item.id)} read={() => read(item.id)} />}
+      </NotificationGroups> :
         <div className="student-notice-status"><p>{unread ? "没有未读消息" : "还没有消息"}</p>{!unread && <Link href="/reports" onNavigate={onLeave}>查看我的报告</Link>}</div>)}
     </div>
     {data && bounds && <footer className="student-notice-footer">

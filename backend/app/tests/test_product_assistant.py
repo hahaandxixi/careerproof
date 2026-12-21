@@ -11,7 +11,7 @@ from app.core.config import settings
 from app.models.analysis import AiUsageLog, AnalysisTask
 from app.models.enums import TaskStatus
 from app.services import product_assistant
-from app.tests.test_jobs_api import register
+from app.tests.test_jobs_api import organization, register
 
 URL = "/api/v1/assistant/answer"
 QUESTION = {"question": "这个网站有什么用", "externalAiConsent": True}
@@ -88,6 +88,8 @@ async def test_unavailable_provider_and_rejected_output_never_return_local_answe
         transport=httpx.ASGITransport(app=app), base_url="http://test",
     ) as client:
         await register(client, "enterprise@example.com")
+        assert (await client.post(URL, json=QUESTION)).status_code == 403
+        await organization(client)
         # conftest sets the mock provider.
         assert (await client.post(URL, json=QUESTION)).status_code == 503
         monkeypatch.setattr(settings, "deepseek_api_key", None)

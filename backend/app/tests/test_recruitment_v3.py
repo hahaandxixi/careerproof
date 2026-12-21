@@ -19,9 +19,9 @@ from app.models.recruitment import Application, ApplicationEvent, HiringRound
 from app.services.application_scope import iso_utc
 from app.services.recruitment import _csv_text
 from app.services.recruitment_result import FINAL_RESULT_EVENT
-from app.tests.submission_helpers import application_payload
+from app.tests.submission_helpers import submit_receipt
 from app.tests.test_applications_api import close, setup
-from app.tests.test_jobs_api import organization, register
+from app.tests.test_jobs_api import add_role, admin_organization, register, seed_member
 from app.tests.test_z57_pagination import seed_owned_applications, source_scope
 
 
@@ -71,7 +71,7 @@ async def _hr_member(app, factory, job, email):
     client = AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
     user = await register(client, email)
     async with factory() as session:
-        session.add(
+        await seed_member(session,
             EnterpriseMembership(
                 enterprise_id=UUID(job["enterpriseId"]),
                 user_id=UUID(user["id"]),
@@ -83,12 +83,9 @@ async def _hr_member(app, factory, job, email):
     return client
 
 
-async def _submit(student, report_id):
-    response = await student.post(
-        "/api/v1/applications", json=await application_payload(student, report_id)
-    )
-    assert response.status_code == 201, response.text
-    return response.json()["data"]["id"]
+async def _submit(student, report_id, *, legacy_factory=None):
+    receipt = await submit_receipt(student, report_id, legacy_factory=legacy_factory)
+    return receipt["id"]
 
 
 async def _recruitment_entry(hr, application_id):
@@ -147,13 +144,72 @@ async def _withdraw(student, application_id):
     return response.json()["data"]
 
 
+async def test_hr_only_grades_survive_a_legacy_round_and_export(jobs_db, tmp_path, monkeypatch):
+    owner, student, other, job, report_id, _, _, factory = await setup(
+        jobs_db, tmp_path, monkeypatch
+    )
+    hr = await _hr_member(jobs_db[0], factory, job, "hr-grades@example.com")
+    try:
+        aid = await _submit(student, report_id, legacy_factory=factory)
+        url = f"/api/v1/applications/{aid}"
+        view = (await owner.post(f"{url}/view")).json()["data"]
+        await _handoff(owner, aid, view["workflowVersion"], True)
+        entry = await _recruitment_entry(hr, aid)
+        one = await _put_round(hr, aid, 1, entry["version"])
+        old_scores = [0, 70, 65, 100]
+        one = await _put_scores(hr, aid, 1, one["version"], old_scores, True)
+        two = await _put_round(hr, aid, 2, one["version"], 48)
+        old, current = two["rounds"]
+        assert old["scores"] == old_scores and current["scores"] is None
+        payload = {"version": two["version"], "levels": ["优秀", None, "正常", "较差"],
+                   "ratingNote": "交流时偏内向。", "submit": False}
+        endpoint = f"{url}/rounds/2/scores"
+        assert (await hr.put(endpoint, json={**payload, "submit": True})).status_code == 422
+        assert (await hr.put(endpoint, json={**payload, "scores": old_scores})).status_code == 422
+        assert (await hr.put(endpoint, json=payload)).status_code == 200
+        draft = await _recruitment_entry(hr, aid)
+        assert draft["rounds"][1]["hrReview"] == {
+            "levels": payload["levels"], "note": payload["ratingNote"]
+        }
+        assert draft["rounds"][1]["scores"] is None
+        payload.update(
+            version=draft["version"], submit=True, levels=["优秀", "良好", "正常", "较差"]
+        )
+        assert (await hr.put(endpoint, json=payload)).status_code == 200
+        done = await _recruitment_entry(hr, aid)
+        assert done["rounds"][0] == old
+        assert done["rounds"][1]["hrReview"]["levels"] == payload["levels"]
+        public = await _student_view(student, aid)
+        assert "hrReview" not in str(public) and "交流时偏内向" not in str(public)
+        async with factory() as session:
+            for i in (1, 2):
+                await session.execute(update(HiringRound).where(
+                    HiringRound.application_id == UUID(aid), HiringRound.round_number == i
+                ).values(starts_at=datetime.now(UTC) - timedelta(days=3-i)))
+            await session.commit()
+        result = await hr.post(
+            f"{url}/result", json={"version": done["version"], "kind": "passed", "confirmed": True}
+        )
+        assert result.status_code == 200
+        archived = await _archive(hr, aid, result.json()["data"]["version"])
+        exported = await hr.post(f"{url}/archive/export", json={"version": archived["version"]})
+        assert exported.status_code == 200
+        rows = list(csv.reader(exported.content.decode("utf-8-sig").splitlines()))
+        assert [r[6] for r in rows[1:5]] == list(map(str, old_scores))
+        assert [r[7] for r in rows[5:]] == payload["levels"]
+        assert all(len(r) == len(rows[0]) for r in rows)
+        assert all(r[5:7] == ["", ""] for r in rows[5:])
+    finally:
+        await close(owner, hr, student, other)
+
+
 async def test_handoff_rounds_scores_archive_happy_path(jobs_db, tmp_path, monkeypatch):
     owner, student, _outsider, job, report_id, _resume, _raw, factory = await setup(
         jobs_db, tmp_path, monkeypatch
     )
     hr = await _hr_member(jobs_db[0], factory, job, "hr-rounds@example.com")
     try:
-        application_id = await _submit(student, report_id)
+        application_id = await _submit(student, report_id, legacy_factory=factory)
         view = (await owner.post(f"/api/v1/applications/{application_id}/view")).json()["data"]
         assert isinstance(view["workflowVersion"], int)
         assert view["canTransfer"] is True and view["transferredToHr"] is False
@@ -329,7 +385,7 @@ async def test_handoff_false_and_student_withdraw_revoke_hr_access(jobs_db, tmp_
     )
     hr = await _hr_member(jobs_db[0], factory, job, "hr-revoke@example.com")
     try:
-        application_id = await _submit(student, report_id)
+        application_id = await _submit(student, report_id, legacy_factory=factory)
         view = (await owner.post(f"/api/v1/applications/{application_id}/view")).json()["data"]
         assert (await hr.get("/api/v1/notifications")).json()["data"]["items"] == []
         granted = await _handoff(owner, application_id, _version_of(view), True)
@@ -399,8 +455,8 @@ async def test_cross_enterprise_and_stale_version_denials(jobs_db, tmp_path, mon
     )
     hr = await _hr_member(jobs_db[0], factory, job, "hr-denied@example.com")
     try:
-        await organization(outsider)
-        application_id = await _submit(student, report_id)
+        await admin_organization(outsider)
+        application_id = await _submit(student, report_id, legacy_factory=factory)
         view = (await owner.post(f"/api/v1/applications/{application_id}/view")).json()["data"]
         version = _version_of(view)
 
@@ -520,7 +576,7 @@ async def room_candidates(jobs_db, tmp_path, monkeypatch):
                 select(StudentProfile.id).where(StudentProfile.user_id == UUID(other["id"]))
             )
         scope = await source_scope(factory, job["id"], str(rid))
-        a = await _submit(student, rid)
+        a = await _submit(student, rid, legacy_factory=factory)
         first = (await owner.post(f"/api/v1/applications/{a}/view")).json()["data"]
         await _handoff(owner, a, first["workflowVersion"], True)
         second = await seed_owned_applications(
@@ -619,27 +675,43 @@ async def test_room_conflicts_and_deactivated_membership(room_candidates):
         await session.commit()
     a, b = c.first["applicationId"], c.second["applicationId"]
     slot = {"version": c.second["version"], "location": "Room B", "startsAt": _slot(24)}
-    assert (await c.hr.get("/api/v1/recruitment")).status_code == 403
-    assert (await c.hr.get(f"/api/v1/applications/{b}")).status_code == 404
-    assert (await c.hr.put(f"/api/v1/applications/{b}/rounds/1", json=slot)).status_code == 404
-    assert (await c.hr.post(f"/api/v1/applications/{a}/resume-download")).status_code == 404
+    assert (await c.hr.get("/api/v1/recruitment")).status_code == 401
+    assert (await c.hr.get(f"/api/v1/applications/{b}")).status_code == 401
+    assert (await c.hr.put(f"/api/v1/applications/{b}/rounds/1", json=slot)).status_code == 401
+    assert (await c.hr.post(f"/api/v1/applications/{a}/resume-download")).status_code == 401
+
+
+async def _other_enterprise_scope(factory, scope, org, reviewer):
+    """Reuse the applicant, but resolve the second company's own department."""
+    eid, uid = UUID(org["id"]), UUID(reviewer)
+    async with factory() as session:
+        department_id = await session.scalar(select(EnterpriseMembership.department_id).where(
+            EnterpriseMembership.enterprise_id == eid,
+            EnterpriseMembership.user_id == uid,
+            EnterpriseMembership.role == MembershipRole.REVIEWER,
+            EnterpriseMembership.is_active,
+        ))
+    assert department_id and department_id != scope["department_id"]
+    return dict(scope, enterprise_id=eid, company_name="另一组织", created_by=uid,
+                reviewer_id=uid, department_id=department_id)
 
 
 async def test_cross_company_slots_share_no_interview_details(jobs_db, tmp_path, monkeypatch):
     owner, student, outsider, job, rid, _, _, factory = await setup(jobs_db, tmp_path, monkeypatch)
     hr = await _hr_member(jobs_db[0], factory, job, "hr-original@example.com")
-    org = await organization(outsider, "另一组织")
+    org = await admin_organization(outsider, "另一组织")
+    reviewer = await add_role(outsider, org, "reviewer")
     second_hr = await _hr_member(
         jobs_db[0], factory, {"enterpriseId": org["id"]}, "hr-second@example.com"
     )
     try:
         scope = await source_scope(factory, job["id"], str(rid))
-        a = await _submit(student, rid)
+        a = await _submit(student, rid, legacy_factory=factory)
         original = (await owner.post(f"/api/v1/applications/{a}/view")).json()["data"]
         await _handoff(owner, a, original["workflowVersion"], True)
         first = await _recruitment_entry(hr, a)
         booked = await _put_round(hr, a, 1, first["version"])
-        other_scope = dict(scope, enterprise_id=UUID(org["id"]), company_name="另一组织")
+        other_scope = await _other_enterprise_scope(factory, scope, org, reviewer)
         row = await seed_owned_applications(factory, other_scope, count=1, statuses=["viewed"])
         b = row[0]["application_id"]
         await _handoff(outsider, b, (await _student_view(student, b))["workflowVersion"], True)

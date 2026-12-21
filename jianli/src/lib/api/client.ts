@@ -1,3 +1,4 @@
+import { readWorkspace } from "../workspace.ts";
 import type { NotificationPage } from "./domain";
 import type { ApplicationEvidenceCounts } from "../application-evidence-counts";
 import { displayOriginalFilename } from "../demo-display-identity.js";
@@ -6,6 +7,7 @@ import type { ReportComparison, Page, JobOptions, Enterprise, JobSummary, JobDet
 const API_PREFIX = "/backend/api/v1";
 import type { VisualReview } from "./domain";
 import type { EnterpriseReplyContext, GrowthPlan, GrowthTask, InterviewSession, InterviewSessionSummary, PrivateAnswerDraft, PrivateAnswerReferenceOption, PrivateAnswerSave } from "./domain";
+import type { SupplementFile, SavedSupplement } from "../report-supplements";
 
 export type UserRole = "student" | "enterprise" | "admin";
 export type TaskStatus = "pending" | "running" | "completed" | "failed" | "cancelled";
@@ -298,7 +300,7 @@ function refreshSession(session: ApiSession): Promise<RefreshedSession> {
 const READ_CACHE_TTL_MS = 30_000;
 const DEFAULT_TIMEOUT_MS = 20_000;
 const LONG_REQUEST_TIMEOUT_MS = 180_000;
-const READ_CACHE_PATHS = new Set(["/resumes", "/projects", "/match-reports", "/jobs", "/jobs/mine"]);
+const READ_CACHE_PATHS = new Set(["/resumes", "/projects", "/match-reports", "/jobs"]);
 const PUBLIC_READ_PATHS = new Set(["/jobs", "/jobs/options"]);
 const LONG_RUNNING_PATHS = new Set(["/career-plans", "/job-recommendations", "/jobs/ai-draft", "/draft-requirements", "/assistant/answer"]);
 const LONG_RUNNING_PATTERNS = [
@@ -464,6 +466,18 @@ export async function request<T>(
     clearReadCache();
   }
 
+  // Scope business requests and their in-flight cache by the selected grant.
+  // Identity discovery must still work if a remembered grant has been removed.
+  const pathname = path.split("?")[0];
+  const workspace = session?.userId && /^\/(?:applications|interview-requests|workspace|recruitment|notifications|jobs|enterprises|analysis-tasks)(?:\/|$)/.test(pathname)
+    && !["/enterprises", "/enterprises/me", "/enterprises/resolve", "/enterprises/join", "/enterprises/join/preview"].includes(pathname)
+    ? readWorkspace(session.userId) : null;
+  if (workspace) {
+    const headers = new Headers(init.headers);
+    headers.set("X-Enterprise-Id", workspace.id);
+    headers.set("X-Enterprise-Role", workspace.role);
+    init = { ...init, headers };
+  }
   const cacheKey = readCacheKey(path, init, responseKind);
   if (cacheKey) {
     const cached = readCache.get(cacheKey);
@@ -471,7 +485,8 @@ export async function request<T>(
     if (cached) readCache.delete(cacheKey);
   }
 
-  const dedupeKey = inFlightKey(path, init, responseKind);
+  const sharedKey = inFlightKey(path, init, responseKind);
+  const dedupeKey = sharedKey && workspace ? `${sharedKey}#${workspace.id}:${workspace.role}` : sharedKey;
   if (dedupeKey) {
     const shared = inFlightReads.get(dedupeKey);
     if (shared) return shared as Promise<T>;
@@ -504,12 +519,12 @@ export interface McpGrant {
 }
 
 export interface ApplicationView {
+  technicalAxes?: import("../scheduling").TechnicalAxis[];
   id: string; jobId: string; jobTitle: string; companyName: string; candidateId: string; candidateName: string;
   jobAcceptingApplications?: boolean;
   workflowVersion?: number;
   canTransfer?: boolean;
   sharedMaterialIds?: string[];
-  partialShare?: boolean;
   canDownloadResume?: boolean;
   finalResult?: { kind: "passed" | "declined" | "closed_without_interview"; at: string } | null;
   transferredToHr?: boolean;
@@ -541,17 +556,20 @@ export const api = {
   readNotification(id: string) { return request<{ unreadCount: number }>(`/notifications/${id}/read`, { method: "POST" }); },
   readAllNotifications() { return request<{ unreadCount: number }>("/notifications/read-all", { method: "POST" }); },
   notificationTarget(id: string) { return request<{ href: string }>(`/notifications/${id}/target`); },
-  createApplication(reportId: string, expectedReviewRevision: number, sharedMaterialIds?: string[]) {
-    // Never let a legacy server silently discard an explicit material scope.
-    if (sharedMaterialIds !== undefined) return applicationEvent(request<ApplicationView>("/applications/scoped", {
-      method: "POST", ...jsonBody({ reportId, shareConsent: true, expectedReviewRevision, sharedMaterialIds }),
-    }));
+  createApplication(reportId: string, expectedReviewRevision: number) {
+    if (arguments.length !== 2) throw new Error("请刷新页面后重新核对完整报告授权");
     return applicationEvent(request<ApplicationView>("/applications", {
-      method: "POST", ...jsonBody({ reportId, shareConsent: true, expectedReviewRevision }),
+      method: "POST", ...jsonBody({ reportId, shareConsent: true, includeHr: true, expectedReviewRevision }),
     }));
   },
   applicationDetail(id: string) { return request<ApplicationView>(`/applications/${id}?scope=product`); },
-  myApplications(page = 1, pageSize = 20, jobId?: string, filters: { q?: string; view?: string } = {}) { const query = new URLSearchParams({ page: String(page), pageSize: String(pageSize), scope: "product" }); if (jobId) query.set("jobId", jobId); for (const [key, value] of Object.entries(filters)) if (value) query.set(key, value); return request<Page<ApplicationView>>(`/applications/mine?${query}`); },
+  myApplications(page = 1, pageSize = 20, jobId?: string, filters: { q?: string; view?: string } = {}) {
+    const query = new URLSearchParams({ page: String(page), pageSize: String(pageSize),
+      scope: jobId && filters.view === "active" ? "all" : "product" });
+    if (jobId) query.set("jobId", jobId);
+    for (const [key, value] of Object.entries(filters)) if (value) query.set(key, value);
+    return request<Page<ApplicationView>>(`/applications/mine?${query}`, { cache: "no-store" });
+  },
   jobApplications(jobId: string, page = 1, pageSize = 20, filters: { q?: string; status?: string; requirementId?: string; verdict?: string } = {}) { const query = new URLSearchParams({ page: String(page), pageSize: String(pageSize) }); for (const [key, value] of Object.entries(filters)) if (value) query.set(key, value); return request<Page<ApplicationView>>(`/jobs/${jobId}/applications?${query}`); },
   jobApplicationEvidenceCounts(jobId: string, filters: { q?: string; status?: string; requirementId?: string; verdict?: string }) {
     const query = new URLSearchParams();
@@ -603,7 +621,7 @@ export const api = {
   },
   listEnterprises() { return request<Enterprise[]>("/enterprises/me"); },
   createEnterprise(payload: { name: string; description: string }) {
-    return request<Enterprise>("/enterprises", { method: "POST", ...jsonBody(payload) });
+    return request<Enterprise & { identityKey?: string | null }>("/enterprises", { method: "POST", ...jsonBody(payload) });
   },
   createMatch(payload: { jobId: string; resumeVersionId: string; projectVersionIds: string[]; externalAiConsent: boolean; usePreviousReport?: boolean }) {
     return request<{ taskId: string; status: TaskStatus }>("/matches", { method: "POST", ...jsonBody(payload) });
@@ -629,6 +647,13 @@ export const api = {
   listReports(page = 1, pageSize = 20, filters: { q?: string; jobId?: string; candidateId?: string; scope?: "product" | "all"; view?: "reports" | "jobs" } = {}) { const query = new URLSearchParams({ page: String(page), pageSize: String(pageSize) }); for (const [key, value] of Object.entries(filters)) if (value) query.set(key, value); return request<Page<ReportSummary>>(`/match-reports?${query}`); },
   compareReports(baseId: string, targetId: string) { return request<ReportComparison>(`/match-reports/${baseId}/comparison/${targetId}`); },
   previousComparison(id: string) { return request<ReportComparison | null>(`/match-reports/${id}/previous-comparison`); },
+  reportSupplements(reportId: string) {
+    return request<SavedSupplement[]>(`/match-reports/${reportId}/supplements`, { cache: "no-store" });
+  },
+  addReportSupplements(reportId: string, files: SupplementFile[], binding: ApiSessionBinding) {
+    return request<SavedSupplement[]>(`/match-reports/${reportId}/supplements`,
+      { method: "POST", ...jsonBody({ files }) }, true, "json", binding);
+  },
   existingGrowthTask(reportId: string, requirementId: string) { return request<GrowthTask | null>(`/match-reports/${reportId}/growth-tasks/${requirementId}`); },
   enterpriseReplyContext(reportId: string, requirementId: string) { return request<EnterpriseReplyContext | null>(`/match-reports/${reportId}/enterprise-replies/${requirementId}`); },
   createGrowthTask(reportId: string, plan: GrowthPlan) { return request<GrowthTask>(`/match-reports/${reportId}/growth-tasks`, { method: "POST", ...jsonBody(plan) }); },
@@ -671,7 +696,9 @@ export const api = {
     });
   },
   retryTask(id: string) { return request<{ taskId: string; status: TaskStatus }>(`/analysis-tasks/${id}/retry`, { method: "POST" }); },
-  previewResume(id: string) { return request<ResumePreview>(`/resume-versions/${id}/preview`); },
+  previewResume(id: string, binding?: ApiSessionBinding) {
+    return request<ResumePreview>(`/resume-versions/${id}/preview`, { cache: "no-store" }, true, "json", binding);
+  },
   listProjectFiles(id: string) { return request<ProjectFileSummary[]>(`/project-versions/${id}/files`); },
   getProjectFile(id: string) { return request<ProjectFileContent>(`/project-files/${id}`); },
   register(payload: {
@@ -680,13 +707,25 @@ export const api = {
     displayName: string;
     role: Exclude<UserRole, "admin">;
   }) {
-    return changeApiSession(() => request<AuthData>("/auth/register", {
+    return changeApiSession(() => request<AuthData & { identityKey?: string }>("/auth/register", {
       method: "POST",
       ...jsonBody(payload),
     }), data => data.user.id);
   },
 
-  login(payload: { email: string; password: string }) {
+  previewRejoin(payload: { email: string; password: string; code: string }) {
+    return request<Pick<Enterprise, "name" | "role" | "departmentName">>("/auth/rejoin/preview", {
+      method: "POST", ...jsonBody(payload), cache: "no-store",
+    }, false);
+  },
+
+  rejoin(payload: { email: string; password: string; code: string }) {
+    return request<Enterprise & { identityKey: string }>("/auth/rejoin", {
+      method: "POST", ...jsonBody(payload), cache: "no-store",
+    }, false);
+  },
+
+  login(payload: { email: string; password: string; identityKey?: string }) {
     return changeApiSession(() => request<AuthData>("/auth/login", {
       method: "POST",
       ...jsonBody(payload),
@@ -711,6 +750,13 @@ export const api = {
     if (requestId) form.append("requestId", requestId);
     form.append("file", file);
     return request<ResumeUploadData>("/resumes", { method: "POST", body: form }, true, "json", binding);
+  },
+
+  uploadResumeVersion(resumeId: string, file: File, requestId: string, binding?: ApiSessionBinding) {
+    const form = new FormData();
+    form.append("requestId", requestId);
+    form.append("file", file);
+    return request<ResumeUploadData>(`/resumes/${resumeId}/versions`, { method: "POST", body: form }, true, "json", binding);
   },
 
   listResumes(includeArchived = false) {
@@ -769,8 +815,7 @@ export function errorMessage(error: unknown): string {
           : first?.msg
             ? `${String(field ?? "参数")}：${first.msg}`
             : error.message;
-    if (error.code === 4012) return friendly;
-    return error.requestId ? `${friendly}（请求编号：${error.requestId}）` : friendly;
+    return friendly;
   }
   if (error instanceof Error) return error.message;
   return "操作失败，请稍后重试";

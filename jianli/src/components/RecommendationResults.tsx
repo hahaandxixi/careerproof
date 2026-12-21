@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } 
 import { api } from "@/lib/api/client";
 import type { JobRecommendation, JobRecommendationResult } from "@/lib/api/domain";
 import { skippedProjectNotice, workbenchRecommendationError, type WorkbenchSummary } from "@/lib/applicant-workbench";
-import { displayFixtureText, displayJobCompany, displayJobTitle } from "@/lib/demo-display-identity.js";
+import { displayFixtureText, displayJobCompany, displayJobTitle, jobScenario } from "@/lib/demo-display-identity.js";
 import { jobAnalysisHref, recommendationJobReturnHref } from "@/lib/recommendation-selection";
 import { recommendationReports, recommendationVersions } from "@/lib/recommendation-reports";
 import { reportVersionHref } from "@/lib/report-navigation";
@@ -79,6 +79,7 @@ export function displayRecommendations(result: JobRecommendationResult) {
   return result.recommendations.map(job => ({
     ...job,
     jobTitle: displayJobTitle(job.jobTitle, job.jobId),
+    scenario: jobScenario(job.jobTitle, job.jobId),
     companyName: displayJobCompany(job.companyName, job.jobId),
     city: displayFixtureText(job.city),
     requirements: job.requirements?.map(row => ({
@@ -97,7 +98,7 @@ function Support({ job }: { job: JobRecommendation }) {
   const pending = core.filter(row => row.ruleVerdict === "not_evaluated").length;
   const detail = [
     missing.length ? `${skills.length && missing.every(row => row.skill) ? skills.join("、") : missing.length + " 项"} 还需说明` : "",
-    claimed ? `${claimed} 项简历写过，缺项目佐证` : "",
+    claimed ? `${claimed} 项简历提过，项目佐证不足` : "",
     unsupported ? `${unsupported} 项暂未自动识别` : "",
     pending ? `${pending} 项尚未核对` : "",
   ].filter(Boolean).join(" · ");
@@ -253,6 +254,7 @@ export function RecommendationRows({ result, origin, saved = false, planCitation
         <header className={styles.heading}>
           <div>
             <h1 ref={heading} tabIndex={-1}>{active.jobTitle}</h1>
+            {active.scenario && <span className="status-chip job-scenario">项目场景 · {active.scenario}</span>}
             <p className={styles.meta}>{[active.companyName, active.city, supportSummary(active)].filter(Boolean).join(" · ")}</p>
           </div>
           <div className={styles.actions}>{citations(active)}{jobLink(active, "detail")}</div>
@@ -283,6 +285,7 @@ export function RecommendationRows({ result, origin, saved = false, planCitation
               return <article className={saved ? `${styles.row} scroll-mt-24` : styles.row} key={job.jobId} data-job-id={job.jobId} id={jobAnchor(job)} tabIndex={-1}>
                 <div>
                   <h2>{jobLink(job, "title")}</h2>
+                  {job.scenario && <span className="status-chip job-scenario">项目场景 · {job.scenario}</span>}
                   <p className={styles.meta}>{[job.companyName, job.city].filter(Boolean).join(" · ")}</p>
                 </div>
                 <Support job={job} />

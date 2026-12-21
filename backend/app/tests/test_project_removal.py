@@ -7,7 +7,8 @@ from sqlalchemy import select
 from app.core.config import settings
 from app.models.portfolio import ProjectFile, ProjectVersion
 from app.tests.submission_helpers import application_payload
-from app.tests.test_jobs_api import register
+from app.tests.test_applications_api import claim_submissions
+from app.tests.test_jobs_api import add_role, register
 from app.tests.test_real_matching import (
     create_job,
     match_report,
@@ -20,6 +21,7 @@ async def test_project_removal_hides_all_versions_but_preserves_authorized_histo
     app, factory = matching_db
     async with (
         AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as hr,
+        AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as reviewer,
         AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as student,
         AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as other,
     ):
@@ -27,6 +29,9 @@ async def test_project_removal_hides_all_versions_but_preserves_authorized_histo
         await register(student, "owner@example.com", "student")
         await register(other, "other@example.com", "student")
         job = await create_job(hr)
+        await register(reviewer, "reviewer@example.com")
+        await add_role(reviewer, {"id": job["enterpriseId"]}, "reviewer")
+        claim_submissions(student, reviewer, job["id"])
         resume, project, first = await upload_materials(student)
         report = await match_report(student, job, resume, first)
         rid = report["id"]
@@ -35,7 +40,7 @@ async def test_project_removal_hides_all_versions_but_preserves_authorized_histo
         )
         assert created.status_code == 201, created.text
         aid = created.json()["data"]["id"]
-        before_snapshot = (await hr.get(f"/api/v1/applications/{aid}")).json()["data"]
+        before_snapshot = (await reviewer.get(f"/api/v1/applications/{aid}")).json()["data"]
         second = await student.post(
             f"/api/v1/projects/{project['id']}/versions",
             data={"requestId": str(uuid4())},
@@ -77,7 +82,7 @@ async def test_project_removal_hides_all_versions_but_preserves_authorized_histo
         old_report = await student.get(f"/api/v1/match-reports/{rid}")
         assert old_report.status_code == 200
         assert old_report.json()["data"] == report
-        snapshot = await hr.get(f"/api/v1/applications/{aid}")
+        snapshot = await reviewer.get(f"/api/v1/applications/{aid}")
         assert snapshot.status_code == 200
         assert snapshot.json()["data"] == before_snapshot
         for fid, preview in previews.items():

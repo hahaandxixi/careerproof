@@ -10,7 +10,7 @@ export type SiteLink = {
   icon: "desk" | "search" | "compass" | "radar" | "report" | "chart" | "mic" | "clock" | "folder" | "send"
     | "briefcase" | "plus" | "bell" | "people" | "calendar" | "score" | "results" | "feedback" | "archive";
 };
-export type SiteGroup = { title?: string; links: readonly SiteLink[] };
+export type SiteGroup = { title?: string; expandWhenActive?: boolean; links: readonly SiteLink[] };
 
 const discovery: SiteLink = { href: "/jobs", label: "岗位发现", icon: "search" };
 const workbench: SiteLink = { href: "/applications", label: "工作台", icon: "desk" };
@@ -25,7 +25,8 @@ const practiceHistory: SiteLink = { href: completedPractice, label: "练习记�
 const studentGroups: SiteGroup[] = [
   { links: [workbench] },
   { links: [portfolio] },
-  { title: "岗位中心", links: [discovery, recommendations, tracking] },
+  { links: [tracking] },
+  { title: "岗位中心", links: [discovery, recommendations] },
   { title: "能力中心", links: [skills, reports, growth] },
   { title: "面试中心", links: [interview, practiceHistory] },
 ];
@@ -44,8 +45,13 @@ const jobs: SiteGroup = { title: "岗位管理", links: [
   { href: "/jobs/new", label: "发布岗位", icon: "plus" },
   discovery,
 ] };
-const recruitment: SiteGroup = { title: "招聘管理", links: [
-  { href: "/recruitment#preview", label: "候选人预览", icon: "people" },
+const hrJobs: SiteGroup = { title: "岗位管理", expandWhenActive: true, links: [
+  { href: "/jobs/mine", label: "岗位列表", icon: "briefcase" },
+  { href: "/jobs/mine#assignments", label: "岗位分工", icon: "people" },
+  ...jobs.links.slice(1),
+] };
+const recruitment: SiteGroup = { title: "招聘管理", expandWhenActive: true, links: [
+  { href: "/recruitment", label: "候选人", icon: "people" },
   { href: "/recruitment#schedule", label: "面试预约", icon: "calendar" },
   { href: "/recruitment#score", label: "面试评分", icon: "score" },
   { href: "/recruitment#results", label: "面试结果", icon: "results" },
@@ -55,8 +61,8 @@ const recruitment: SiteGroup = { title: "招聘管理", links: [
 const notifications: SiteGroup = { links: [{ href: "/notifications", label: "通知", icon: "bell" }] };
 
 export function enterpriseAccess(memberships: readonly Pick<Enterprise, "role">[]) {
-  if (memberships.some(member => member.role === "hr")) return "hr";
-  if (memberships.some(member => member.role === "owner")) return "owner";
+  const identity = memberships.length === 1 ? memberships[0].role : null;
+  if (identity === "hr" || identity === "reviewer" || identity === "owner") return identity;
   return "member";
 }
 
@@ -69,19 +75,37 @@ export function siteNavigation(role: UserRole, access?: ReturnType<typeof enterp
       { href: "/admin/matching", label: "求职转化", icon: "chart" },
     ] }] satisfies SiteGroup[],
   };
-  return {
-    label: access === "hr" ? "企业端 · HR" : access === "owner" ? "企业端 · 用人部门" : "企业端",
-    groups: access === "hr" ? [dashboard, recruitment, jobs, notifications] : [dashboard, jobs, notifications],
-  };
+  const team: SiteGroup = { links: [
+    { href: "/hr-team", label: "团队成员与分工", icon: "people" },
+    { href: "/hr-team#invite", label: "邀请成员", icon: "plus" },
+    { href: "/hr-team#codes", label: "加入码管理", icon: "folder" },
+  ] };
+  const review: SiteGroup = { links: [{ href: "/jobs/mine", label: "负责的岗位", icon: "briefcase" }] };
+  if (access === "hr") return { label: "HR", groups: [recruitment, hrJobs, notifications] };
+  if (access === "owner") return { label: "企业管理员", groups: [team] };
+  if (access === "reviewer") return { label: "用人部门", groups: [
+    { links: [
+      { href: "/", label: "部门待办", icon: "desk" },
+      { href: "/#mine", label: "我负责的", icon: "people" },
+      { href: "/#rating", label: "待评分", icon: "score" },
+    ] }, review, notifications,
+  ] satisfies SiteGroup[] };
+  return { label: "企业空间", groups: [dashboard] };
 }
 
 /** Match the same tab filters and deep links that the destination pages read. */
-export function currentSiteHref(path: string, query: Pick<URLSearchParams, "has" | "get">, hash: string) {
+export function currentSiteHref(path: string, query: Pick<URLSearchParams, "has" | "get">, hash: string, reviewer = false) {
+  if (path === "/" && (hash === "#rating" || hash === "#mine")) return path + hash;
   if (path === "/applications") return isApplicationTracking(query, hash) ? TRACKING_HREF : path;
   if (path === "/interview" && query.get("practiceStatus") === "completed") return completedPractice;
   if (path === "/recruitment") {
-    const target = path + hash;
+    const target = path + (hash || (query.has("requestId") ? "#schedule" : ""));
     return recruitment.links.find(link => link.href === target)?.href ?? recruitment.links[0].href;
+  }
+  if (path === "/hr-team" && (hash === "#invite" || hash === "#codes")) return path + hash;
+  if (path === "/jobs/mine" && hash === "#assignments") return path + hash;
+  if (reviewer && query.get("applicationId") && /^\/jobs\/[^/]+\/applications$/.test(path)) {
+    return hash === "#technical-score" ? "/#rating" : "/#mine";
   }
   if (path === "/jobs/new") return path;
   if (path === "/jobs/manage" || path === "/jobs/mine" || /^\/jobs\/[^/]+\/(applications|edit)$/.test(path)) return "/jobs/mine";

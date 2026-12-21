@@ -1,0 +1,846 @@
+"use client";
+
+import { useCallback, useContext, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { ReviewNavigationContext } from "./ReviewNavigationContext";
+import { claimReview, reviewTickets, transferReview, type ReviewTicket } from "@/lib/departments";
+import { listRequests, staff, type MeetingRequest, type StaffMember } from "@/lib/scheduling";
+import { completedCount, completedLabel, interviewName, ratingStage } from "@/lib/interview-rounds";
+import type { Workspace } from "@/lib/workspace";
+import styles from "./ReviewQueue.module.css";
+
+const POLL_INTERVAL_MS = 15_000;
+
+const TABS = [
+  { key: "available", label: "部门待办" },
+  { key: "mine", label: "我负责的" },
+  { key: "rating", label: "待评分" },
+] as const;
+
+type Tab = (typeof TABS)[number]["key"];
+
+type InterviewProgress = { completed: number; request: MeetingRequest | null };
+
+const dateFormat = new Intl.DateTimeFormat("zh-CN", {
+  dateStyle: "medium",
+  timeStyle: "medium",
+  hour12: false,
+});
+
+function errorStatus(reason: unknown): number {
+  if (!reason || typeof reason !== "object") return 0;
+  const status = (reason as { status?: unknown }).status;
+  return typeof status === "number" ? status : 0;
+}
+
+function isReadAuthFailure(reason: unknown): boolean {
+  return [401, 403, 404, 410].includes(errorStatus(reason));
+}
+
+function isActionAuthFailure(reason: unknown): boolean {
+  return [401, 403, 410].includes(errorStatus(reason));
+}
+
+function failureText(reason: unknown): string {
+  const status = errorStatus(reason);
+  if (status === 409 || status === 404) {
+    const message = reason instanceof Error ? reason.message.trim() : "";
+    return message && !/^请求失败（HTTP/.test(message)
+      ? message
+      : "记录已更新，已刷新待办，请核对后再操作。";
+  }
+  if (status === 422) return "提交内容未通过校验，请核对。";
+  return "未能确认操作结果，请刷新核对后再继续。";
+}
+
+function formatTime(value?: string | null): string {
+  if (!value) return "";
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? dateFormat.format(date) : value;
+}
+
+function ticketHref(ticket: ReviewTicket, score = false): string {
+  const applicationId = encodeURIComponent(ticket.applicationId);
+  const jobId = encodeURIComponent(ticket.jobId);
+  const section = score ? "technical-score" : `application-${applicationId}`;
+  return `/jobs/${jobId}/applications?applicationId=${applicationId}#${section}`;
+}
+
+function navigate(path: string): void {
+  if (typeof window === "undefined" || !window.location) return;
+  try {
+    if (typeof window.location.assign === "function") {
+      window.location.assign(path);
+      return;
+    }
+  } catch {
+    // Fall back to href when assign is unavailable.
+  }
+  try {
+    window.location.href = path;
+  } catch {
+    // Navigation can be blocked in embedded frames; the visible link still works.
+  }
+}
+
+function normalizeTickets(value: unknown): ReviewTicket[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((row): row is ReviewTicket => {
+    if (!row || typeof row !== "object") return false;
+    const item = row as ReviewTicket;
+    return typeof item.applicationId === "string" &&
+      typeof item.jobId === "string" &&
+      (item.state === "available" || item.state === "mine");
+  });
+}
+
+function memberName(member: StaffMember): string {
+  const name = typeof member.displayName === "string" ? member.displayName.trim() : "";
+  return name || "未命名成员";
+}
+
+function sameDepartmentPeers(
+  rows: StaffMember[] | null,
+  workspace: Workspace,
+  userId: string,
+): StaffMember[] {
+  if (!Array.isArray(rows)) return [];
+  const seen = new Set<string>();
+  const result: StaffMember[] = [];
+  for (const row of rows) {
+    if (!row || row.role !== "reviewer" || !row.userId || row.userId === userId) continue;
+    const sameDepartment = workspace?.departmentId && row.departmentId
+      ? row.departmentId === workspace.departmentId
+      : Boolean(workspace?.departmentName) && row.departmentName === workspace.departmentName;
+    if (!sameDepartment || seen.has(row.userId)) continue;
+    seen.add(row.userId);
+    result.push(row);
+  }
+  return result;
+}
+
+// The API already scopes the batch to this reviewer. Keep only progress for
+// their visible applications, including any previous rounds of each one.
+function progressByApplication(tickets: ReviewTicket[], rows: MeetingRequest[]) {
+  const jobs = new Map(tickets.filter(ticket => ticket.state === "mine")
+    .map(ticket => [ticket.applicationId, ticket.jobId]));
+  const grouped = new Map<string, MeetingRequest[]>();
+  for (const row of rows) {
+    if (!row || !jobs.has(row.applicationId) || typeof row.status !== "string") continue;
+    if (row.jobId && row.jobId !== jobs.get(row.applicationId)) continue;
+    const group = grouped.get(row.applicationId);
+    if (group) group.push(row);
+    else grouped.set(row.applicationId, [row]);
+  }
+  const progress = new Map<string, InterviewProgress>();
+  for (const id of jobs.keys()) {
+    const meetings = grouped.get(id) ?? [];
+    progress.set(id, { completed: completedCount(meetings), request: currentRequest(meetings) });
+  }
+  return progress;
+}
+
+function timestamp(value?: string | null): number {
+  if (!value) return 0;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function currentRequest(rows: MeetingRequest[]): MeetingRequest | null {
+  if (!rows.length) return null;
+  return [...rows].sort((a, b) => {
+    const roundA = Number.isFinite(Number(a.roundNumber)) ? Number(a.roundNumber) : 0;
+    const roundB = Number.isFinite(Number(b.roundNumber)) ? Number(b.roundNumber) : 0;
+    if (roundA !== roundB) return roundB - roundA;
+    const created = timestamp(b.createdAt) - timestamp(a.createdAt);
+    if (created !== 0) return created;
+    return String(b.id ?? "").localeCompare(String(a.id ?? ""));
+  })[0] ?? null;
+}
+
+// No materials or internal comments are rendered on the shared queue.
+function interviewHint(request: MeetingRequest | null, now: number): {
+  label: string;
+  detail: string;
+  action: string | null;
+} {
+  if (!request) {
+    return { label: "待核验", detail: "", action: "核验证据" };
+  }
+  switch (request.status) {
+    case "queued":
+      return { label: "待 HR 认领", detail: "等待 HR 认领面试请求。", action: null };
+    case "claimed":
+      return { label: "已交给 HR", detail: "等待 HR 发出面试邀请。", action: null };
+    case "needs_update":
+      return { label: "待补充时间", detail: "HR 请求补充可约时间。", action: "补充可约时间" };
+    case "invited":
+    case "confirmed": {
+      if (request.ratings?.technical.status === "submitted") {
+        return { label: "待 HR 评分", detail: "技术分已提交。", action: null };
+      }
+      const startsAt = timestamp(request.startsAt);
+      return startsAt > 0 && startsAt <= now
+        ? { label: ratingStage(request.ratings), detail: "面试结束后填写评分。", action: "填写评分" }
+        : { label: "已邀请", detail: formatTime(request.startsAt) || "面试时间待安排", action: null };
+    }
+    case "reschedule":
+      return { label: "待改期", detail: "等待 HR 按新时间重新发出邀请。", action: null };
+    case "completed":
+      return { label: "已评分", detail: "", action: "查看评分" };
+    case "cancelled":
+      return { label: "已取消", detail: "本轮约面已取消。", action: null };
+    case "revoked":
+      return { label: "已撤回", detail: "本轮约面已撤回。", action: null };
+    default:
+      return { label: "面试状态待核对", detail: "请进入投递查看当前进度。", action: null };
+  }
+}
+
+function queueTab(): Tab {
+  const hash = window.location.hash;
+  return hash === "#rating" ? "rating" : hash === "#mine" ? "mine" : "available";
+}
+
+export default function ReviewQueue({
+  userId,
+  workspace,
+}: {
+  userId: string;
+  workspace: Workspace;
+}) {
+  const enterpriseId = workspace?.id ?? "";
+  const active = workspace?.role === "reviewer" && Boolean(enterpriseId) && Boolean(userId);
+
+  const [tickets, setTickets] = useState<ReviewTicket[] | null>(null);
+  const [staffList, setStaffList] = useState<StaffMember[]>([]);
+  const [tab, setTab] = useState<Tab>("available");
+  const showTabs = !useContext(ReviewNavigationContext);
+  const [checking, setChecking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [loadError, setLoadError] = useState("");
+  const [actionError, setActionError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [transferId, setTransferId] = useState("");
+  const [targetId, setTargetId] = useState("");
+  const [progress, setProgress] = useState<Map<string, InterviewProgress> | "error" | null>(null);
+
+  const mounted = useRef(false);
+  const operation = useRef(0);
+  const interviewOperation = useRef(0);
+  const mutation = useRef(0);
+  const refreshing = useRef(false);
+  const writeLock = useRef(false);
+  const busyRef = useRef(false);
+  const pendingRefresh = useRef(false);
+
+  const clearRevoked = useCallback((message: string) => {
+    operation.current++;
+    interviewOperation.current++;
+    mutation.current++;
+    refreshing.current = false;
+    pendingRefresh.current = false;
+    writeLock.current = false;
+    busyRef.current = false;
+    setTickets(null);
+    setStaffList([]);
+    setTransferId("");
+    setTargetId("");
+    setProgress(null);
+    setNotice("");
+    setActionError("");
+    setBusy(false);
+    setChecking(false);
+    setLoadError(message);
+  }, []);
+
+  const refresh = useCallback(async (options: { background?: boolean; clear?: boolean } = {}) => {
+    if (!active || !mounted.current) return false;
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return false;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return false;
+    if (writeLock.current) {
+      pendingRefresh.current = true;
+      return false;
+    }
+    if (options.background && refreshing.current) return false;
+
+    const ticket = ++operation.current;
+    refreshing.current = true;
+    if (!options.background) setChecking(true);
+    if (!options.background || options.clear) {
+      setTickets(null);
+      setTransferId("");
+      setTargetId("");
+    }
+    setLoadError("");
+    try {
+      const staffRequest = Promise.resolve().then(() => staff(enterpriseId)).catch(reason => {
+        if (isReadAuthFailure(reason)) throw reason;
+        return [] as StaffMember[];
+      });
+      const [nextTickets, nextStaff] = await Promise.all([
+        Promise.resolve().then(() => reviewTickets()),
+        staffRequest,
+      ]);
+      if (ticket !== operation.current || !mounted.current) return false;
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return false;
+      setTickets(normalizeTickets(nextTickets));
+      setStaffList(Array.isArray(nextStaff) ? nextStaff : []);
+      setChecking(false);
+      return true;
+    } catch (reason) {
+      if (ticket !== operation.current || !mounted.current) return false;
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return false;
+      if (isReadAuthFailure(reason)) {
+        clearRevoked("当前授权已失效，部门待办已隐藏。");
+      } else {
+        setTickets(null);
+        setStaffList([]);
+        setTransferId("");
+        setTargetId("");
+        setProgress(null);
+        setChecking(false);
+        setLoadError("暂时无法读取部门待办，请稍后重试。");
+      }
+      return false;
+    } finally {
+      if (ticket === operation.current) refreshing.current = false;
+    }
+  }, [active, enterpriseId, clearRevoked]);
+
+  useEffect(() => {
+    if (!active) {
+      operation.current++;
+      interviewOperation.current++;
+      mutation.current++;
+      refreshing.current = false;
+      pendingRefresh.current = false;
+      writeLock.current = false;
+      busyRef.current = false;
+      setTickets(null);
+      setStaffList([]);
+      setTransferId("");
+      setTargetId("");
+      setProgress(null);
+      setChecking(false);
+      setBusy(false);
+      setLoadError("");
+      setActionError("");
+      setNotice("");
+      return () => { mounted.current = false; };
+    }
+
+    mounted.current = true;
+    operation.current++;
+    interviewOperation.current++;
+    mutation.current++;
+    refreshing.current = false;
+    pendingRefresh.current = false;
+    writeLock.current = false;
+    busyRef.current = false;
+    setTickets(null);
+    setStaffList([]);
+    setTab(queueTab());
+    setTransferId("");
+    setTargetId("");
+    setProgress(null);
+    setChecking(false);
+    setBusy(false);
+    setLoadError("");
+    setActionError("");
+    setNotice("");
+    void refresh({ background: false });
+
+    const scheduler = typeof window !== "undefined" && typeof window.setInterval === "function"
+      ? window
+      : globalThis;
+    const interval = scheduler.setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+        void refresh({ background: true });
+      }
+    }, POLL_INTERVAL_MS);
+
+    const onFocus = () => {
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        void refresh({ background: false });
+      }
+    };
+    const onVisibility = () => {
+      if (typeof document === "undefined") return;
+      if (document.visibilityState === "hidden") {
+        operation.current++;
+        interviewOperation.current++;
+        mutation.current++;
+        refreshing.current = false;
+        pendingRefresh.current = false;
+        writeLock.current = false;
+        busyRef.current = false;
+        setTickets(null);
+        setStaffList([]);
+        setTransferId("");
+        setTargetId("");
+        setProgress(null);
+        setChecking(false);
+        setBusy(false);
+        setActionError("");
+        setNotice("");
+      } else {
+        void refresh({ background: false });
+      }
+    };
+    const onStorage = () => { void refresh({ background: false }); };
+
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener("focus", onFocus);
+      window.addEventListener("pageshow", onFocus);
+      window.addEventListener("online", onFocus);
+      window.addEventListener("storage", onStorage);
+    }
+    if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+      document.addEventListener("visibilitychange", onVisibility);
+    }
+
+    return () => {
+      mounted.current = false;
+      refreshing.current = false;
+      pendingRefresh.current = false;
+      writeLock.current = false;
+      busyRef.current = false;
+      scheduler.clearInterval(interval);
+      if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+        window.removeEventListener("focus", onFocus);
+        window.removeEventListener("pageshow", onFocus);
+        window.removeEventListener("online", onFocus);
+        window.removeEventListener("storage", onStorage);
+      }
+      if (typeof document !== "undefined" && typeof document.removeEventListener === "function") {
+        document.removeEventListener("visibilitychange", onVisibility);
+      }
+    };
+  }, [active, enterpriseId, userId, refresh]);
+
+  useEffect(() => {
+    function syncTab() {
+      setTab(queueTab());
+      setTransferId("");
+    }
+    window.addEventListener("hashchange", syncTab);
+    window.addEventListener("popstate", syncTab);
+    return () => {
+      window.removeEventListener("hashchange", syncTab);
+      window.removeEventListener("popstate", syncTab);
+    };
+  }, []);
+  const visible = (tickets ?? []).filter(ticket => {
+    if (tab !== "rating") return ticket.state === tab;
+    if (ticket.state !== "mine" || !progress || progress === "error") return false;
+    const activeRound = progress.get(ticket.applicationId)?.request;
+    return interviewHint(activeRound ?? null, Date.now()).action === "填写评分";
+  });
+
+  useEffect(() => {
+    if (!active || tab === "available" || !tickets?.some(ticket => ticket.state === "mine")) {
+      setProgress(null);
+      return;
+    }
+    const operation = interviewOperation;
+    const current = ++operation.current;
+    const stale = () => current !== operation.current || !mounted.current ||
+      (typeof document !== "undefined" && document.visibilityState === "hidden");
+    listRequests().then(rows => {
+      if (!stale()) setProgress(progressByApplication(tickets, rows));
+    }).catch(reason => {
+      if (stale()) return;
+      if (isReadAuthFailure(reason)) clearRevoked("当前授权已失效，部门待办已隐藏。");
+      else setProgress("error");
+    });
+    return () => { ++operation.current; };
+  }, [active, tab, tickets, clearRevoked]);
+
+  if (!active) return null;
+
+  async function claim(ticket: ReviewTicket) {
+    if (!active || busyRef.current || writeLock.current) return;
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      setActionError("网络连接已断开，请恢复连接后再操作。");
+      return;
+    }
+    const ticketId = ++mutation.current;
+    busyRef.current = true;
+    writeLock.current = true;
+    pendingRefresh.current = false;
+    setBusy(true);
+    setActionError("");
+    setNotice("");
+    try {
+      const claimed = await claimReview(ticket.applicationId, ticket.version);
+      if (!mounted.current || ticketId !== mutation.current) return;
+      const nextTicket: ReviewTicket = claimed && typeof claimed === "object" &&
+        claimed.applicationId === ticket.applicationId
+        ? { ...ticket, ...claimed, state: "mine" }
+        : { ...ticket, state: "mine" };
+      setTickets(previous => previous
+        ? previous.map(row => row.applicationId === ticket.applicationId ? nextTicket : row)
+        : previous);
+      navigate(ticketHref(ticket));
+    } catch (reason) {
+      if (!mounted.current || ticketId !== mutation.current) return;
+      if (isActionAuthFailure(reason)) {
+        clearRevoked("当前授权已失效，部门待办已隐藏。");
+        return;
+      }
+      const status = errorStatus(reason);
+      setActionError(failureText(reason));
+      if (status === 409 || status === 404) {
+        writeLock.current = false;
+        pendingRefresh.current = false;
+        await refresh({ background: false, clear: true });
+      }
+    } finally {
+      if (ticketId === mutation.current) {
+        writeLock.current = false;
+        busyRef.current = false;
+        if (mounted.current) {
+          setBusy(false);
+          if (pendingRefresh.current) {
+            pendingRefresh.current = false;
+            void refresh({ background: true });
+          }
+        }
+      }
+    }
+  }
+
+  async function transfer(ticket: ReviewTicket, reviewerId: string) {
+    if (!active || busyRef.current || writeLock.current) return;
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      setActionError("网络连接已断开，请恢复连接后再操作。");
+      return;
+    }
+    const target = staffList.find(member => member.userId === reviewerId);
+    if (!reviewerId || !target) {
+      setActionError("请选择同部门同事。");
+      return;
+    }
+    const ticketId = ++mutation.current;
+    busyRef.current = true;
+    writeLock.current = true;
+    pendingRefresh.current = false;
+    setBusy(true);
+    setActionError("");
+    setNotice("");
+    try {
+      await transferReview(ticket.applicationId, ticket.version, reviewerId);
+      if (typeof window.BroadcastChannel === "function") {
+        const tabs = new window.BroadcastChannel("careerproof-review-transfer");
+        tabs.postMessage(ticket.applicationId);
+        tabs.close();
+      }
+      if (!mounted.current || ticketId !== mutation.current) return;
+      setNotice(`已转交给 ${memberName(target)}。`);
+      setTransferId("");
+      setTargetId("");
+      writeLock.current = false;
+      pendingRefresh.current = false;
+      await refresh({ background: false });
+    } catch (reason) {
+      if (!mounted.current || ticketId !== mutation.current) return;
+      if (isActionAuthFailure(reason)) {
+        clearRevoked("当前授权已失效，部门待办已隐藏。");
+        return;
+      }
+      const status = errorStatus(reason);
+      setActionError(failureText(reason));
+      if (status === 409 || status === 404) {
+        setTransferId("");
+        setTargetId("");
+        writeLock.current = false;
+        pendingRefresh.current = false;
+        await refresh({ background: false, clear: true });
+      }
+    } finally {
+      if (ticketId === mutation.current) {
+        writeLock.current = false;
+        busyRef.current = false;
+        if (mounted.current) {
+          setBusy(false);
+          if (pendingRefresh.current) {
+            pendingRefresh.current = false;
+            void refresh({ background: true });
+          }
+        }
+      }
+    }
+  }
+
+  const peers = sameDepartmentPeers(staffList, workspace, userId);
+  const chosenTarget = peers.some(member => member.userId === targetId)
+    ? targetId
+    : peers[0]?.userId ?? "";
+
+  function selectTab(next: Tab) {
+    if (next === tab) return;
+    window.location.hash = next === "available" ? "" : next;
+    setTab(next);
+    setTransferId("");
+    setTargetId("");
+    setActionError("");
+  }
+
+  function onTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+    let nextIndex = index;
+    if (event.key === "ArrowRight") nextIndex = (index + 1) % TABS.length;
+    else if (event.key === "ArrowLeft") nextIndex = (index - 1 + TABS.length) % TABS.length;
+    else if (event.key === "Home") nextIndex = 0;
+    else if (event.key === "End") nextIndex = TABS.length - 1;
+    else return;
+    event.preventDefault();
+    const next = TABS[nextIndex];
+    selectTab(next.key);
+    if (typeof document !== "undefined") {
+      const element = document.getElementById?.(`review-queue-tab-${next.key}`);
+      if (element && typeof (element as HTMLElement).focus === "function") {
+        (element as HTMLElement).focus();
+      }
+    }
+  }
+
+  function openTransfer(nextTicket: ReviewTicket) {
+    if (busy || checking) return;
+    setActionError("");
+    setNotice("");
+    setTransferId(nextTicket.applicationId);
+    setTargetId(peers[0]?.userId ?? "");
+  }
+
+  function closeTransfer() {
+    if (busy) return;
+    setTransferId("");
+    setTargetId("");
+  }
+
+  const mine = tab !== "available";
+
+  return (
+    <section className={styles.desk} aria-labelledby="review-queue-title" data-review-queue>
+      <header className={styles.head}>
+        <h1 id="review-queue-title" className="page-title">{TABS.find(item => item.key === tab)!.label}</h1>
+        {!(tab === "available" && tickets !== null && !visible.length) && (
+          <button
+            className="btn-secondary btn-compact"
+            type="button"
+            disabled={checking || busy}
+            onClick={() => void refresh({ background: false })}
+          >
+            刷新待办
+          </button>
+        )}
+      </header>
+
+      {showTabs && <div className={styles.tabs} role="tablist" aria-label="核验待办">
+        {TABS.map((item, index) => {
+          const selected = item.key === tab;
+          return (
+            <button
+              key={item.key}
+              id={`review-queue-tab-${item.key}`}
+              type="button"
+              role="tab"
+              aria-selected={selected}
+              aria-controls="review-queue-panel"
+              tabIndex={selected ? 0 : -1}
+              disabled={busy}
+              onClick={() => selectTab(item.key)}
+              onKeyDown={event => onTabKeyDown(event, index)}
+            >
+              {item.label}
+            </button>
+          );
+        })}
+      </div>}
+
+      <div
+        id="review-queue-panel"
+        role={showTabs ? "tabpanel" : undefined}
+        aria-labelledby={showTabs ? `review-queue-tab-${tab}` : undefined}
+        className={styles.panel}
+      >
+        {actionError && <p role="alert" className={styles.alert}>{actionError}</p>}
+        {notice && <p role="status" className={styles.notice}>{notice}</p>}
+        {loadError && (
+          <div className={styles.errorBox} role="alert">
+            <p>{loadError}</p>
+            <button
+              className="btn-secondary btn-compact"
+              type="button"
+              disabled={checking || busy}
+              onClick={() => void refresh({ background: false })}
+            >
+              重新加载
+            </button>
+          </div>
+        )}
+        {checking && !tickets && !loadError && (
+          <p role="status" className={styles.empty}>正在读取待办…</p>
+        )}
+        {tickets && !visible.length && (
+          tab === "available" ? (
+            <div className={styles.empty}>
+              <p role="status">暂无部门待办。新投递会进入这里，认领后进入「我负责的」。</p>
+              <button
+                className="btn-secondary btn-compact"
+                type="button"
+                disabled={checking || busy}
+                onClick={() => void refresh({ background: false })}
+              >
+                刷新待办
+              </button>
+            </div>
+          ) : (
+            <p role="status" className={styles.empty}>
+              {tab === "rating" ?
+                progress === "error" ? "评分进度读取失败，请刷新待办。" :
+                progress === null && tickets.some(t => t.state === "mine") ? "正在读取评分进度…" : "暂无待评分的面试。"
+                : "暂无我负责的投递。"}
+            </p>
+          )
+        )}
+        {visible.length > 0 && (
+          <div className={styles.tableWrap}>
+            <table className={styles.queue} aria-label={mine ? "我负责的投递" : "部门待办"}>
+              <thead>
+                <tr>
+                  <th scope="col">候选人</th>
+                  <th scope="col">岗位</th>
+                  <th scope="col">投递时间</th>
+                  {mine && <th scope="col">面试进度</th>}
+                  <th scope="col">操作</th>
+                </tr>
+              </thead>
+              {visible.map((ticket, index) => {
+                const state = progress && progress !== "error" ? progress.get(ticket.applicationId) : null;
+                const hint = state ? interviewHint(state.request, Date.now()) : null;
+                const open = mine && transferId === ticket.applicationId && peers.length > 0;
+                return (
+                  <tbody key={ticket.applicationId}>
+                    <tr>
+                      <th scope="row" className={styles.number}>
+                        {ticket.state === "mine" && ticket.candidateName?.trim()
+                          ? <strong className={styles.candidateName}>{ticket.candidateName.trim()}</strong>
+                          : <span>候选人 {index + 1}<small className={styles.meta}>{ticket.state === "mine" ? "姓名未提供" : "认领后显示姓名"}</small></span>}
+                      </th>
+                      <td>
+                        <strong className={styles.jobTitle}>{ticket.jobTitle?.trim() || "未命名岗位"}</strong>
+                        <span className={styles.meta}>{ticket.departmentName?.trim()}</span>
+                      </td>
+                      <td><time dateTime={ticket.submittedAt}>{formatTime(ticket.submittedAt)}</time></td>
+                      {mine && (
+                        <td>
+                          {state && hint ? <>
+                            {state.request?.status === "completed" ? <strong>{completedLabel(state.completed)}</strong> : <>
+                              <strong>{state.request && `${interviewName(state.request.roundNumber)} · `}{hint.label}</strong>
+                              {state.completed > 0 && <span className={styles.meta}>{completedLabel(state.completed)}</span>}
+                            </>}
+                            {hint.detail && !hint.action && <span className={styles.meta}>{hint.detail}</span>}
+                          </> : progress === "error" ? "请进入投递查看" : "正在读取…"}
+                        </td>
+                      )}
+                      <td>
+                        {ticket.state === "available" ? (
+                          <div className={styles.actions}>
+                            <button
+                              className="btn btn-compact"
+                              type="button"
+                              disabled={busy || checking}
+                              onClick={() => void claim(ticket)}
+                            >
+                              认领并继续
+                            </button>
+                          </div>
+                        ) : (
+                          <div className={styles.actions}>
+                            {hint?.action && (
+                              <a className="btn btn-compact" href={ticketHref(ticket, hint.action === "填写评分")}>{hint.action}</a>
+                            )}
+                            {!hint?.action && <a className="btn-secondary btn-compact" href={ticketHref(ticket)}>查看投递</a>}
+                            {peers.length > 0 && <button
+                              className="btn-secondary btn-compact"
+                              type="button"
+                              aria-expanded={open}
+                              aria-controls={`review-transfer-${ticket.applicationId}`}
+                              disabled={busy || checking}
+                              onClick={() => open ? closeTransfer() : openTransfer(ticket)}
+                            >
+                              转交同事
+                            </button>}
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                    {open && <tr>
+                      <td colSpan={5}>
+                        <form
+                          id={`review-transfer-${ticket.applicationId}`}
+                          className={styles.transfer}
+                          aria-label="转交同事"
+                          onSubmit={event => {
+                            event.preventDefault();
+                            void transfer(ticket, chosenTarget);
+                          }}
+                          onKeyDown={event => {
+                            if (event.key !== "Escape") return;
+                            event.preventDefault();
+                            closeTransfer();
+                          }}
+                        >
+                          <label
+                            className={styles.transferField}
+                            htmlFor={`review-transfer-${ticket.applicationId}-reviewer`}
+                          >
+                            <span>转交给</span>
+                            <select
+                              id={`review-transfer-${ticket.applicationId}-reviewer`}
+                              className="field"
+                              name="reviewerId"
+                              value={chosenTarget}
+                              disabled={busy}
+                              onChange={event => setTargetId(event.target.value)}
+                            >
+                              {peers.map(member => (
+                                <option key={member.userId} value={member.userId}>
+                                  {memberName(member)}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <div className={styles.actions}>
+                            <button
+                              className="btn-secondary btn-compact"
+                              type="button"
+                              disabled={busy}
+                              onClick={closeTransfer}
+                            >
+                              取消
+                            </button>
+                            <button
+                              className="btn btn-compact"
+                              type="submit"
+                              disabled={busy || !chosenTarget}
+                            >
+                              确认转交
+                            </button>
+                          </div>
+                        </form>
+                      </td>
+                    </tr>}
+                  </tbody>
+                );
+              })}
+            </table>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}

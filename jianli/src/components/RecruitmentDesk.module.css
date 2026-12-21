@@ -27,7 +27,30 @@
 .mobileNav { display: none; margin-bottom: 22px; }
 .mobileNav a { padding-block: 6px; color: var(--ink-muted); }
 .mobileNav [aria-current] { color: var(--ink-nav); font-weight: 700; border-bottom: 2px solid; }
-.filters { margin-block: 20px; }
+.stages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block: 24px 16px;
+  padding: 8px;
+  border-radius: 16px;
+  background: var(--bg-surface);
+  border: 1px solid var(--workbench-line);
+}
+.stages button {
+  flex: 1 0 max-content;
+  padding: 8px 16px;
+  border-radius: 12px;
+  font-weight: 550;
+  color: var(--workbench-ink);
+  transition: background-color 200ms ease, color 200ms ease;
+}
+.stages button:hover { background: var(--bg-subtle); }
+.stages [aria-pressed="true"], .stages [aria-pressed="true"]:hover {
+  background: var(--ink-nav);
+  color: white;
+}
+.filters { margin-block: 16px; }
 .filters label { width: clamp(180px, 25%, 320px); max-width: 100%; }
 .filters :is(select,input), .stack :is(textarea,input,select) { width: 100%; }
 .filters select { text-overflow: ellipsis; }
@@ -70,6 +93,24 @@
   transition: transform 160ms ease, box-shadow 160ms ease, background-color 160ms ease;
 }
 .roster strong { font-size: 16px; }
+.directory .roster { margin: 1rem 0 0; padding: 0; gap: 0; background: var(--paper-bg); border-block: 1px solid var(--ink-line); }
+.directory .roster li + li { border-top: 1px solid var(--ink-line); }
+.directory .roster button {
+  display: grid;
+  grid-template-columns: minmax(8rem, 1fr) minmax(10rem, 2fr) minmax(8rem, 1fr);
+  align-items: center;
+  gap: 1rem;
+  border: 0;
+  border-radius: 0;
+  padding: 1rem 1.25rem;
+  background: transparent;
+  box-shadow: none;
+  overflow-wrap: anywhere;
+}
+.directory .roster button small { font-size: .9375rem; }
+@container desk (width < 520px) {
+  .directory .roster button { grid-template-columns: 1fr; gap: .35rem; }
+}
 .roster small { font-size: 13px; }
 .roster button[aria-pressed="true"] {
   border-color: var(--workbench-line);
@@ -82,7 +123,7 @@
   box-shadow: var(--surface-hover-shadow);
 }
 .roster button[aria-pressed="true"]:enabled:hover { box-shadow: inset 3px 0 var(--header-bg), var(--surface-hover-shadow); }
-.detail, .stack, .resultTools { min-width: 0; display: grid; align-content: start; gap: 16px; }
+.detail, .stack { min-width: 0; display: grid; align-content: start; gap: 16px; }
 .detail { padding: clamp(18px, 2.2vw, 32px); background: var(--bg-surface); border-radius: 12px; }
 .detail > * { min-width: 0; }
 .detail > section[aria-label="本次授权材料"] > section > h3 {
@@ -97,7 +138,7 @@
 .history { list-style: none; padding: 0; margin: 0; }
 .history li { padding-block: 12px; border-bottom: 1px solid var(--workbench-line); }
 .history li:first-child { padding-top: 0; }
-.history li:last-child { border-bottom: 0; }
+.history li:last-child { border-bottom: 0; padding-bottom: 0; }
 .ratings, .scores, .schedule { display: grid; gap: 14px 20px; }
 .ratings { grid-template-columns: repeat(auto-fit,minmax(min(140px,100%),1fr)); margin-top: 12px; }
 .ratings dd { font: 650 20px/1.6 var(--font-display); font-variant-numeric: tabular-nums; }
@@ -105,7 +146,7 @@
 .schedule { grid-template-columns: repeat(2,minmax(0,1fr)); }
 .schedule label:last-child { grid-column: 1/-1; }
 .stack label, .scores label { display: grid; gap: 6px; min-width: 0; font-weight: 550; }
-.actions { padding-top: 6px; }
+.actions { padding-top: 0; }
 .rounds { display: inline-flex; align-items: center; flex-wrap: wrap; padding: 4px; border-radius: 999px; background: var(--workbench-neutral); }
 .rounds button { padding: 6px 16px; border-radius: inherit; color: var(--ink-muted); }
 .rounds button[aria-pressed=true] { color: var(--bg-surface); background: var(--header-bg); }
@@ -115,26 +156,6 @@
 .choose[open] summary { margin-bottom: 10px; }
 .check, .checklist .check { display: flex; flex-wrap: nowrap; font-weight: 400; padding-block: 5px; gap: 8px; cursor: pointer; }
 .comparison { min-width: 0; }
-.presentation {
-  width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0;
-  padding: clamp(24px, 4vw, 72px);
-  background: var(--bg-anchor-dark); color: var(--nav-text);
-}
-.presentation::backdrop { background: var(--bg-anchor-dark); }
-.presentation header { justify-content: space-between; font: 700 26px/1.4 var(--font-display); margin-bottom: 24px; }
-.presentation > :last-child {
-  --ic-paper: var(--nav-raised);
-  --ic-frame: var(--nav-line);
-  --ic-rule: var(--source-dark-divider);
-  --ic-ink: var(--nav-text);
-  --ic-ink-soft: var(--nav-text);
-  --ic-muted: var(--nav-muted);
-  --ic-track: var(--nav-line);
-  --ic-accent: var(--nav-focus);
-  --ic-text: clamp(16px, 1.28vw, 22px);
-  --ic-label: clamp(9.5rem, 14vw, 15rem);
-  font-size: clamp(16px, 1.4vw, 25px);
-}
 /* Keep the current candidate in view alongside a long report. */
 @media screen and (min-width: 1024px) {
   @container desk (width > 690px) {

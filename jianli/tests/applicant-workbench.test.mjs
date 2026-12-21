@@ -184,10 +184,11 @@ test("workbench counts are scoped to the authenticated session and refresh real 
 test("a failed material parse never surfaces the worker file-format message as the workbench cause", () => {
   const workerFailure = new ApiError("文件处理失败，请检查文件格式、编码或是否损坏", 502, 4025, "6580f7ca-9539-40ab-870d-61aeca092ab5");
   const message = workbenchRecommendationError(workerFailure);
-  assert.equal(message, "暂时无法匹配推荐岗位。可以重试，或前往岗位发现。（请求编号：6580f7ca-9539-40ab-870d-61aeca092ab5）");
+  assert.equal(message, "暂时无法匹配推荐岗位。可以重试，或前往岗位发现。");
   assert.doesNotMatch(message, /文件格式|编码|损坏/);
   assert.match(workbenchRecommendationError(new ApiError("素材不可读", 409, 4095, "req-1")), /我的材料核对解析状态/);
-  assert.match(workbenchRecommendationError(new ApiError("素材不可读", 409, 4095, "req-1")), /请求编号：req-1/);
+  assert.doesNotMatch(workbenchRecommendationError(new ApiError("素材不可读", 409, 4095, "req-1")), /请求编号|req-1/);
+  assert.equal(workerFailure.requestId, "6580f7ca-9539-40ab-870d-61aeca092ab5");
 });
 
 const workbenchStyles = parse(readFileSync(new URL("../src/components/ApplicantWorkbench.module.css", import.meta.url), "utf8"));

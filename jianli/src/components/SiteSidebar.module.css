@@ -2,7 +2,7 @@
 .shell, .content { display: contents; }
 .shell[data-sidebar] {
   --workspace-width: 1520px;
-  --workspace-gutter: clamp(20px, 2.25vw, 40px);
+  --workspace-gutter: clamp(24px, 2.25vw, 32px);
   --sidebar-width: clamp(176px, 16vw, 232px);
   display: grid;
   grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
@@ -59,7 +59,7 @@
 
 .navigation {
   min-block-size: 0;
-  padding: 20px clamp(10px, 1vw, 16px) 24px;
+  padding: 24px clamp(10px, 1vw, 16px) 24px;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
@@ -71,7 +71,7 @@
   cursor: pointer;
   touch-action: manipulation;
 }
-.chevron { margin-inline-start: auto; color: var(--workbench-muted); transition: transform 160ms ease; }
+.chevron { margin-inline-start: auto; color: var(--workbench-muted); transition: transform 200ms ease; }
 .trigger[aria-expanded="true"] .chevron { transform: rotate(90deg); }
 .group[data-active] > .trigger { font-weight: 700; color: var(--workbench-ink); }
 .group[data-active] > .trigger[aria-expanded="false"] {
@@ -91,7 +91,7 @@
 }
 .inner { min-height: 0; overflow: hidden; }
 .shell:not([data-collapsed]) .inner { padding-inline-start: clamp(12px, 1.4vw, 20px); }
-.inner .link { min-block-size: 38px; margin-block-start: 3px; gap: 9px; font-size: 13px; }
+.inner .link { min-block-size: 38px; margin-block-start: 3px; gap: 8px; font-size: 14px; }
 .inner .link svg { width: 16px; height: 16px; }
 .trigger, .link {
   display: flex;

@@ -65,6 +65,20 @@ function render(state, handlers = {}) {
   return renderToStaticMarkup(React.createElement(JobApplicationStatusNotice, { state, onRetry: handlers.onRetry ?? (() => {}), ...handlers }));
 }
 
+test("求职者首屏展示岗位摘要，展开仍能查看全部原文、权重和引用", () => {
+  const description = "制作活动预约接口。岗位要求如下。\n使用 SQL 查询。";
+  const requirements = ["Python", "FastAPI", "SQL", "pytest", "Redis"].map((skillName, i) => ({
+    id: String(i), skillName, rawText: "使用 " + skillName, weight: i + 1, isRequired: i < 2,
+  }));
+  const html = renderToStaticMarkup(React.createElement(view.JobFocus, { description, requirements }));
+  const [intro, details] = html.split("<details>");
+  assert.match(intro, /制作活动预约接口。/);
+  assert.doesNotMatch(intro, /使用 SQL/);
+  assert.match(details, /岗位要求 · 5 项.*Python、FastAPI、SQL.*查看原文与权重/);
+  assert.ok(details.includes(description));
+  assert.match(details, /5\. 使用 Redis.*5 \/ 5.*加分项/);
+});
+
 test("job requirements keep ordered source text and independently labelled facts", () => {
   const requirements = [
     { id: "first", rawText: "Use SQL to check orders", skillName: "SQL", weight: 4, isRequired: true, sourceQuote: "Check the original order extract" },

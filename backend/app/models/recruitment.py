@@ -47,6 +47,9 @@ class Job(Base, UUIDPrimaryKeyMixin, TimestampMixin, VersionMixin):
     enterprise_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("enterprises.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    department_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("enterprise_departments.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     created_by: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     title: Mapped[str] = mapped_column(String(200), index=True)
     company_name: Mapped[str] = mapped_column(String(200))
@@ -66,6 +69,12 @@ class Job(Base, UUIDPrimaryKeyMixin, TimestampMixin, VersionMixin):
     )
     discovery_visible: Mapped[bool] = mapped_column(
         Boolean, default=True, server_default=true(), index=True
+    )
+    reviewer_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    hr_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
 
 
@@ -123,6 +132,12 @@ class Application(Base, UUIDPrimaryKeyMixin, TimestampMixin, VersionMixin):
     hr_enterprise_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("enterprises.id", ondelete="SET NULL"), index=True
     )
+    assigned_hr_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    assigned_reviewer_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     hr_archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
@@ -146,7 +161,13 @@ class HiringRound(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     location: Mapped[str] = mapped_column(String(120))
     status: Mapped[str] = mapped_column(String(16), default="pending")
     scores: Mapped[list | None] = mapped_column(JSON(none_as_null=True))
+    assessments: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
     assessed_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    duration_min: Mapped[int] = mapped_column(Integer, default=60, server_default="60")
+    interviewer_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    format: Mapped[str] = mapped_column(String(16), default="onsite", server_default="onsite")
 
 
 class ApplicationEvent(Base, UUIDPrimaryKeyMixin, TimestampMixin):

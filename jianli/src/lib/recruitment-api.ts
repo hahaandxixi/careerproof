@@ -1,14 +1,14 @@
 import { api, ApiError, bindApiSession, request, type ApplicationView } from "./api/client";
 import {
   canExportScores, displayEntry, finalResultOptions, recruitmentPageSize,
-  type FinalResultKind, type RecruitmentAccessPageInfo, type RecruitmentEntry,
+  type FinalResultKind, type HrLevel, type RecruitmentAccessPageInfo, type RecruitmentEntry,
   type RecruitmentJobOption, type RecruitmentPageInfo, type RecruitmentPageQuery,
 } from "./recruitment";
 
 export type RecruitmentAction =
   | { kind: "view" }
   | { kind: "schedule"; roundNumber: number; startsAt: string; location: string }
-  | { kind: "score"; roundNumber: number; scores: (number | null)[]; submit: boolean }
+  | { kind: "score"; roundNumber: number; levels: (HrLevel | null)[]; ratingNote: string; submit: boolean }
   | { kind: "reply"; replyKind: string; text: string }
   | { kind: "result"; resultKind: FinalResultKind; confirmed: true }
   | { kind: "export" }
@@ -78,9 +78,10 @@ export function watchRecruitmentAccess<T>(
   };
 }
 
-export async function boardAccess(userId: string, jobId: string, signal: AbortSignal) {
+export async function boardAccess(userId: string, jobId: string, signal: AbortSignal, applicationId?: string) {
   const session = bindApiSession(userId, "enterprise");
-  const data = await request<BoardAccess>(`/jobs/${encodeURIComponent(jobId)}/applications/access`,
+  const query = applicationId ? "?application_id=" + encodeURIComponent(applicationId) : "";
+  const data = await request<BoardAccess>(`/jobs/${encodeURIComponent(jobId)}/applications/access` + query,
     { signal, cache: "no-store" }, true, "json", session);
   session.assertCurrent();
   return data;
@@ -100,6 +101,8 @@ function pageQueryString(query: RecruitmentPageQuery, access: boolean) {
   if (text) params.set("q", text);
   const jobId = query.jobId?.trim();
   if (jobId) params.set("job_id", jobId);
+  if (query.stage) params.set("stage", query.stage);
+  if (query.applicationId) params.set("application_id", query.applicationId);
   return { search: params.toString(), page: query.page, pageSize };
 }
 
@@ -257,7 +260,8 @@ export async function updateRecruitment(
     session.assertCurrent();
     if (application.id !== entry.applicationId || application.jobId !== entry.jobId ||
         application.candidateId !== entry.candidateId || application.status === "withdrawn") throw mismatch();
-    if (application.workflowVersion === undefined || application.transferredToHr !== true) throw mismatch();
+    if (application.workflowVersion === undefined ||
+        (application.consentVersion !== "application-team-v3" && application.transferredToHr !== true)) throw mismatch();
     // ApplicationView has no HR scores or archive flag. Never attach its new
     // workflowVersion to earlier HR data, even after a successful reply.
     try {
@@ -308,7 +312,7 @@ export async function updateRecruitment(
           method: "PUT", headers, body: JSON.stringify({ version, startsAt: action.startsAt, location: action.location }),
         }, true, "json", session)
       : await request<RecruitmentEntry>(`/applications/${id}/rounds/${action.roundNumber}/scores`, {
-          method: "PUT", headers, body: JSON.stringify({ version, scores: action.scores, submit: action.submit }),
+          method: "PUT", headers, body: JSON.stringify({ version, levels: action.levels, ratingNote: action.ratingNote, submit: action.submit }),
         }, true, "json", session);
   if (updated.applicationId !== entry.applicationId || updated.jobId !== entry.jobId ||
       updated.candidateId !== entry.candidateId) throw mismatch();

@@ -60,7 +60,7 @@ function mount(overrides={}) {
   new Function('require','module','exports',transform(source,{transforms:['typescript','jsx','imports'],jsxRuntime:'automatic',production:true}).code)(id=>{assert.ok(id in modules,id);return modules[id];},mod,mod.exports);
   const render=()=>{cursor=0;return mod.exports.default({...props,report});};
   const settle=async()=>{for(let i=0;i<6;i++){render();while(effects.length)effects.shift()();await Promise.resolve();}return render();};
-  return {render,settle,setProps(next){const {reviewRevision,materials,reportId,...other}=next;props={...props,...other};if ("reviewRevision" in next) report={...report,reviewRevision};if ("materials" in next) report={...report,materials};if ("reportId" in next) report={...report,id:reportId};},get lookups(){return lookups;},get calls(){return calls;},get refreshes(){return refreshes;},check(tree){nodes(tree).find(n=>n.type==='input').props.onChange({target:{checked:true}});},submit(tree){return nodes(tree).find(n=>n.type==='button'&&text(n)==='确认投递');}};
+  return {render,settle,setProps(next){const {reviewRevision,materials,reportId,...other}=next;props={...props,...other};if ("reviewRevision" in next) report={...report,reviewRevision};if ("materials" in next) report={...report,materials};if ("reportId" in next) report={...report,id:reportId};},receipt(record){return mod.exports.ReportAuthorization({...props,report,delivery:{checking:false,record,reload(){}}});},get lookups(){return lookups;},get calls(){return calls;},get refreshes(){return refreshes;},check(tree){nodes(tree).find(n=>n.type==='input').props.onChange({target:{checked:true}});},submit(tree){return nodes(tree).find(n=>n.type==='button'&&text(n)==='确认投递');}};
 }
 
 test('missing/null/nonpositive/noninteger revision fails closed even if event is invoked',async()=>{
@@ -72,14 +72,14 @@ test('missing/null/nonpositive/noninteger revision fails closed even if event is
 });
 test('a synchronized consent submits the displayed revision exactly once while busy',async()=>{
   const h=mount();h.check(await h.settle());let tree=h.render();assert.equal(h.submit(tree).props.disabled,false);
-  h.submit(tree).props.onClick();h.submit(tree).props.onClick();tree=await h.settle();assert.deepEqual(h.calls,[['r', 3, ['older-resume', 'unrelated-project']]]);assert.match(text(tree),/投递已确认/);
+  h.submit(tree).props.onClick();h.submit(tree).props.onClick();tree=await h.settle();assert.deepEqual(h.calls,[['r', 3]]);assert.equal(h.calls[0].length,2);assert.match(text(tree),/投递已确认/);
   const progress=nodes(tree).find(n=>n.props?.href&&String(n.props.href).includes('#application-a'));assert.ok(progress,'成功入口必须定位新建投递');
 });
 test('review synchronization revokes consent; successful reread needs another explicit check',async()=>{
   const h=mount();h.check(await h.settle());h.setProps({blocked:true});let tree=await h.settle();
   assert.equal(h.submit(tree).props.disabled,true);assert.equal(nodes(tree).find(n=>n.type==='input').props.checked,false);
   h.submit(tree).props.onClick();h.setProps({blocked:false,reviewRevision:4});tree=await h.settle();assert.equal(h.submit(tree).props.disabled,true);assert.equal(h.calls.length,0);
-  h.check(tree);h.submit(h.render()).props.onClick();await h.settle();assert.deepEqual(h.calls,[['r', 4, ['older-resume', 'unrelated-project']]]);
+  h.check(tree);h.submit(h.render()).props.onClick();await h.settle();assert.deepEqual(h.calls,[['r', 4]]);
 });
 test('a revision change invalidates old consent without automatically submitting',async()=>{
   const h=mount();h.check(await h.settle());h.setProps({reviewRevision:5});const tree=await h.settle();assert.equal(h.submit(tree).props.disabled,true);assert.equal(h.calls.length,0);
@@ -93,8 +93,10 @@ test('version rejection offers read-only recovery and clears consent without a s
 test('the sharing section keeps explicit consent and actionable risks in the form', async () => {
   const h = mount();
   const tree = await h.settle();
-  assert.match(text(tree), /投递时固定的报告/);
-  assert.match(text(tree), /简历原文件/);
+  assert.match(text(tree), /投递后内容固定/);
+  assert.match(text(tree), /查看报告后可下载简历原件/);
+  assert.match(text(tree), /企业 HR 和负责核验的用人部门成员可查看/);
+  assert.match(text(tree), /我同意向绑定企业分享以上内容/);
   assert.match(text(tree), /已下载的副本无法收回/);
   assert.doesNotMatch(text(tree), /其他分享说明与限制|打开求职工作台/);
   assert.equal(nodes(tree).find(n => n.type === 'input').props.checked, false);
@@ -102,14 +104,18 @@ test('the sharing section keeps explicit consent and actionable risks in the for
 });
 
 
-test('the exact job shows fixed project citations separately from the only downloadable resume', async () => {
+test('the exact job shows every fixed material and only the resume is downloadable', async () => {
   const h=mount(), tree=await h.settle();
   assert.deepEqual(h.lookups,[['job','selected-job']]);
   assert.match(text(tree),/绑定企业 · 同名岗位/);
   assert.match(text(tree),/简历 · 第 2 版/);
-  assert.match(text(tree),/项目证据「项目」第 5 版/);
-  assert.match(text(tree),/可下载简历 · 第 2 版/);
-  assert.match(text(tree),/项目与参考资料不可下载/);
+  assert.match(text(tree),/简历 · 第 2 版.*联系方式.*查看报告后可下载简历原件/);
+  assert.match(text(tree),/项目 · 第 5 版.*仅供查阅引用.*仅看引用片段，不可下载/);
+  assert.match(text(tree),/匹配报告及综合评分.*全部报告评分.*可查看/);
+  assert.equal(nodes(tree).filter(n=>n.type==='button'&&n.props?.['aria-pressed']!==undefined).length,0);
+  assert.equal(nodes(tree).filter(n=>n.type==='input'&&n.props.type==='checkbox').length,1);
+  assert.doesNotMatch(text(tree),/已选|部分授权|不共享|本次不授权/);
+  assert.equal(text(tree).match(/同名岗位/g).length, 1);
   assert.doesNotMatch(text(tree),/可下载项目|报告第 3 版/);
   assert.equal(h.calls.length,0);
 });
@@ -135,7 +141,8 @@ test('switching reports with empty or unavailable materials clears the old resum
 
     h.setProps({ reportId, materials });
     const current = await h.settle();
-    assert.match(text(current), /简历版本信息不足/);
+    assert.match(text(current), /材料版本无法核对/);
+    assert.doesNotMatch(text(current), /可下载简历原件/);
     assert.doesNotMatch(text(current), /简历 · 第 2 版/);
     assert.equal(checkbox(current).props.checked, false);
     assert.equal(h.submit(current).props.disabled, true);
@@ -150,7 +157,7 @@ test('an existing same-report receipt opens the returned original application', 
   assert.match(text(tree),/该次授权时固定的内容/);
   assert.doesNotMatch(text(tree),/最新版|已更新/);
   assert.ok(nodes(tree).some(n=>n.props?.href==='/applications#application-existing'));
-  assert.deepEqual(h.calls,[['r', 3, ['older-resume', 'unrelated-project']]]);
+  assert.deepEqual(h.calls,[['r', 3]]);
 });
 
 test('unavailable recipients cannot be authorized even when the handler is called directly', async () => {
@@ -178,7 +185,8 @@ test('consent waits for recipient verification while optional report labels may 
   const lookup = new Promise(resolve => { verify = resolve; });
   const h = mount({ getJob: () => lookup, noResume:true, reportDate:'', reportTitle:'' });
   let tree = await h.settle();
-  assert.match(text(tree), /正在读取接收方.*生成时间未记录.*简历版本信息不足/);
+  assert.match(text(tree), /正在读取接收方.*仅看引用片段，不可下载.*生成时间未记录/);
+  assert.doesNotMatch(text(tree), /可下载简历原件/);
   assert.equal(checkbox(tree).props.disabled, true);
   h.check(tree);
   h.submit(tree).props.onClick();
@@ -190,7 +198,7 @@ test('consent waits for recipient verification while optional report labels may 
   h.check(tree);
   h.submit(h.render()).props.onClick();
   await h.settle();
-  assert.deepEqual(h.calls, [['r', 3, ['unrelated-project']]]);
+  assert.deepEqual(h.calls, [['r', 3]]);
 });
 
 test('when the response is unknown, the form links to progress without issuing another POST', async () => {
@@ -199,8 +207,9 @@ test('when the response is unknown, the form links to progress without issuing a
     h.check(await h.settle());h.submit(h.render()).props.onClick();const tree=await h.settle();
     assert.match(text(tree),/投递结果尚未确认/);
     assert.ok(nodes(tree).some(n=>n.props?.href===TRACKING_HREF&&text(n)==='查看投递记录'));
-    assert.equal(h.submit(tree).props.disabled,true);
-    assert.deepEqual(h.calls,[['r', 3, ['older-resume', 'unrelated-project']]]);
+    assert.equal(h.submit(tree), undefined);
+    assert.equal(nodes(tree).some(n => n.type === 'input'), false);
+    assert.deepEqual(h.calls,[['r', 3]]);
   }
 });
 
@@ -235,7 +244,7 @@ test('the bound job 4040 replaces consent with the original short message until 
   h.check(tree);
   h.submit(h.render()).props.onClick();
   await h.settle();
-  assert.deepEqual(h.calls, [['r', 3, ['older-resume', 'unrelated-project']]]);
+  assert.deepEqual(h.calls, [['r', 3]]);
 });
 
 test('a closure POST receipt clears verified consent and a fresh successful read requires consent again', async () => {
@@ -254,12 +263,12 @@ test('a closure POST receipt clears verified consent and a fresh successful read
   assert.doesNotMatch(text(tree), /岗位已关闭/);
   assert.equal(checkbox(tree).props.checked, false);
   assert.equal(h.submit(tree).props.disabled, true);
-  assert.deepEqual(h.calls, [['r', 3, ['older-resume', 'unrelated-project']]]);
+  assert.deepEqual(h.calls, [['r', 3]]);
   h.check(tree);
   h.submit(h.render()).props.onClick();
   tree = await h.settle();
   assert.match(text(tree), /投递已确认/);
-  assert.deepEqual(h.calls, [['r', 3, ['older-resume', 'unrelated-project']], ['r', 3, ['older-resume', 'unrelated-project']]]);
+  assert.deepEqual(h.calls, [['r', 3], ['r', 3]]);
 });
 
 test('the recipient uses the display alias for historical and fresh organization IDs', async () => {
@@ -269,7 +278,8 @@ test('the recipient uses the display alias for historical and fresh organization
   const verified = mount({...sample, organizationId:'015bf297-5cf8-46d1-94bb-cc1cb0e12a60'});
   const html = text(await verified.settle());
   assert.match(html,/云栈科技 · 数据工程实习生/);
-  assert.match(html,/报告数据工程实习生生成于/);
+  assert.equal(html.match(/数据工程实习生/g).length,1);
+  assert.match(html,/报告生成于/);
   assert.match(html,/数据工程方向简历 · 第 2 版/);
   assert.doesNotMatch(html,/本地合成验收|验收企业（合成）/);
   const namesake = mount({...sample, organizationId:'different-organization'});
@@ -277,55 +287,95 @@ test('the recipient uses the display alias for historical and fresh organization
   assert.match(namesakeText,/云栈科技 · 数据工程实习生/);
   assert.doesNotMatch(namesakeText,/验收企业（合成）/);
 });
-const materialButton = (tree, label) => nodes(tree).find(n =>
-  n.type === 'button' && n.props['aria-pressed'] !== undefined && text(n).includes(label));
-
-test('excluding a resume clears confirmation, hides download and submits only the project', async () => {
+test('no material switches or partial choices remain; one explicit consent covers the full report', async () => {
   const h = mount();
-  h.check(await h.settle());
-  let tree = h.render();
-  assert.equal(h.submit(tree).props.disabled, false);
-  materialButton(tree, '简历原件').props.onClick();
-  tree = await h.settle();
+  const tree = await h.settle();
+  assert.equal(nodes(tree).filter(n => n.type === 'button' && n.props?.['aria-pressed'] !== undefined).length, 0);
+  assert.equal(nodes(tree).filter(n => n.type === 'input').length, 1);
+  assert.equal(checkbox(tree).props.type, 'checkbox');
   assert.equal(checkbox(tree).props.checked, false);
-  assert.equal(h.submit(tree).props.disabled, true);
-  assert.match(text(tree), /本次不授权下载简历/);
-  assert.doesNotMatch(text(tree), /仅这版简历原文件可下载/);
+  assert.equal(checkbox(tree).props.disabled, false);
+  assert.match(text(tree), /简历 · 第 2 版.*联系方式.*查看报告后可下载简历原件/);
+  assert.match(text(tree), /项目 · 第 5 版.*仅供查阅引用.*仅看引用片段，不可下载/);
+  assert.match(text(tree), /匹配报告及综合评分.*全部报告评分.*可查看/);
+  assert.match(text(tree), /企业 HR 和负责核验的用人部门成员可查看/);
+  assert.match(text(tree), /投递后内容固定/);
+  assert.match(text(tree), /已下载的副本无法收回.*重新授权/);
+  assert.match(text(tree), /核对报告与引用范围/);
+  assert.doesNotMatch(text(tree), /已选|部分授权|不共享|本次不授权|取消选择材料后/);
   h.check(tree);
   h.submit(h.render()).props.onClick();
   await h.settle();
-  assert.deepEqual(h.calls, [['r', 3, ['unrelated-project']]]);
+  assert.deepEqual(h.calls, [['r', 3]]);
+  assert.equal(h.calls[0].length, 2);
 });
 
-test('empty and ambiguous material selections never fall back to sharing the whole report', async () => {
-  const h = mount();
-  materialButton(await h.settle(), '简历原件').props.onClick();
-  materialButton(h.render(), '项目证据').props.onClick();
-  for (const materials of [undefined, [], [
-    {kind:'resume',id:'same',versionNumber:1}, {kind:'project',id:'same',versionNumber:2}
-  ]]) {
-    if (materials) h.setProps({ materials });
+test('missing, invalid or duplicate materials fail closed and never fall back to partial sharing', async () => {
+  for (const materials of [
+    undefined, null, [], [null],
+    [{ kind: 'resume', id: '', title: '简历', versionNumber: 1 }],
+    [{ kind: 'resume', id: 'resume-x', title: '简历', versionNumber: 0 }],
+    [{ kind: 'resume', id: 'resume-x', title: '简历' }],
+    [{ kind: 'resume', id: 'same', title: '简历', versionNumber: 1 }, { kind: 'project', id: 'same', title: '项目', versionNumber: 2 }],
+  ]) {
+    const h = mount();
+    h.setProps({ materials });
     const tree = await h.settle();
     assert.equal(checkbox(tree).props.disabled, true);
+    assert.equal(checkbox(tree).props.checked, false);
+    assert.equal(h.submit(tree).props.disabled, true);
+    assert.match(text(tree), /材料版本无法核对/);
+    assert.doesNotMatch(text(tree), /已选|部分授权|不共享/);
     h.check(tree);
     h.submit(h.render()).props.onClick();
+    await h.settle();
     assert.deepEqual(h.calls, []);
   }
 });
 
-test('selection is bound to the material versions and never keeps consent after a scope change', async () => {
+test('full consent is bound to fixed material versions and clears after a scope change', async () => {
   const h = mount();
-  materialButton(await h.settle(), '项目证据').props.onClick();
-  h.check(h.render());
+  h.check(await h.settle());
   assert.equal(h.submit(h.render()).props.disabled, false);
-  h.setProps({materials: [{id:'new', kind:'resume', title:'简历', versionNumber:4}]});
-  const tree = await h.settle();
+  h.setProps({ materials: [{ id: 'new', kind: 'resume', title: '简历', versionNumber: 4 }] });
+  let tree = await h.settle();
   assert.equal(checkbox(tree).props.checked, false);
   assert.equal(h.submit(tree).props.disabled, true);
+  assert.match(text(tree), /简历 · 第 4 版/);
   h.check(tree);
   h.submit(h.render()).props.onClick();
   await h.settle();
-  assert.deepEqual(h.calls, [['r', 3, ['new']]]);
+  assert.deepEqual(h.calls, [['r', 3]]);
+});
+
+test('delivered receipt shows the complete fixed materials and never reports a partial share', async () => {
+  const h = mount();
+  const record = {
+    id: 'a1', reportId: 'r', jobId: 'selected-job', companyName: '绑定企业', jobTitle: '同名岗位',
+    canDownloadResume: true, sharedMaterialIds: ['older-resume', 'unrelated-project'],
+  };
+  const tree = h.receipt(record);
+  const shown = text(tree);
+  assert.match(shown, /已投递 · 查看授权/);
+  assert.match(shown, /简历 · 第 2 版.*可下载原件，可能含联系方式/);
+  assert.match(shown, /项目 · 第 5 版.*仅看引用片段，不可下载/);
+  assert.match(shown, /已共享本次固定版本的完整报告、全部材料与评分/);
+  assert.match(shown, /重新授权/);
+  assert.doesNotMatch(shown, /未共享|部分授权|不共享/);
+  assert.ok(nodes(tree).some(n => n.props?.href === `${TRACKING_HREF}#application-a1`));
+});
+
+test('an unmatched receipt never describes other versions as authorized', () => {
+  const h = mount();
+  for (const ids of [undefined, ['older-resume'], ['newer-resume', 'unrelated-project']]) {
+    const tree = h.receipt({
+      id: 'a1', reportId: 'r', jobId: 'selected-job', companyName: '绑定企业', jobTitle: '同名岗位',
+      canDownloadResume: true, sharedMaterialIds: ids,
+    });
+    assert.match(text(tree), /暂时无法核对投递版本/);
+    assert.doesNotMatch(text(tree), /已共享|可下载原件|简历 · 第/);
+    assert.ok(nodes(tree).some(n => n.props?.href === `${TRACKING_HREF}#application-a1`));
+  }
 });
 
 test('saved report timestamps preserve bare UTC across midnight and keep explicit offsets and invalid fallback', async () => {

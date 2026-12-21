@@ -36,7 +36,7 @@ registerHooks({
     return nextResolve(specifier, context);
   },
   load(url, context, nextLoad) {
-    if (url.endsWith("/CandidateOverview.module.css") || url.endsWith("/VerificationPrintPreview.module.css")) return { format: "module", source: "export default {}", shortCircuit: true };
+    if (url.endsWith(".css")) return { format: "module", source: "export default {}", shortCircuit: true };
     if (url.endsWith(".ts") || url.endsWith(".tsx")) {
       const out = transform(readFileSync(fileURLToPath(url), "utf8"), {
         transforms: ["typescript", "jsx"], jsxRuntime: "automatic", production: false, filePath: url,

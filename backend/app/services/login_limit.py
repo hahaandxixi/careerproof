@@ -65,6 +65,12 @@ class LoginLimiter:
                 code=4293, status_code=429, headers={"Retry-After": str(retry)},
             )
 
+    async def clear_verified_pair(self, key: str) -> None:
+        """Commit with a successful sign-in or re-enrollment, never with a preview."""
+        await self.session.execute(delete(LoginLimit).where(
+            LoginLimit.key_hash == key, LoginLimit.scope == "pair",
+        ))
+
     async def admit(self, email: str, host: str | None) -> str:
         """Use only in the clean HTTP-login session, before reading credentials."""
         now = int(time.time())

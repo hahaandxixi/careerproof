@@ -1,9 +1,58 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  learnerText, practiceQuestion, practiceFeedbackPreview,
   PRACTICE_DRAFT_PREFIX, activePracticeView, canRetryFeedback, canSubmit, consentItems, draftKey, issueBasisId, locatePracticeAnswerQuote, locatePracticeOriginAnswerQuote, newClientToken, openTurn,
   feedbackStatusLabel, practiceIssueSources, practiceKnowledgeCaption, practiceStatusLabel, practiceTurnSources, selectedPracticeTurn, questionRetryNote, savedSubmission, summaryLine, tokenKey, turnLabel, turnNotice, visibleSummaryNextStep,
 } from "../src/lib/interview-practice.ts";
+
+test("practice views separate context without losing conditions or splitting multiple questions", () => {
+  assert.deepEqual(practiceQuestion("只剩最后一个名额。你会如何防止超额报名？"), {
+    context: "只剩最后一个名额。", prompt: "你会如何防止超额报名？",
+  });
+  for (const prompt of ["如果扣减成功、写入失败，怎样回滚？", "如何校验？怎样测试？", "版本为 1.5。订单处理异常。"]) {
+    assert.deepEqual(practiceQuestion(prompt), { context: "", prompt });
+  }
+});
+
+test("feedback uses the recorded follow-up, prioritizes a conflict, and never invents a strength", () => {
+  const feedback = { covered: ["学生解释了并发。另有一个例子。", "学生提出条件更新。"], missing: ["学生还未说明回滚。"],
+    reviewSuggestion: "补充事务范围。说明回滚。", inconsistent: [] };
+  const before = structuredClone(feedback);
+  const next = { kind: "follow_up", question: "你提过事务。如果写入失败，如何回滚？" };
+  assert.deepEqual(practiceFeedbackPreview(feedback, next), {
+    strength: "你解释了并发。", nextLabel: "再想一步", improvement: "如果写入失败，如何回滚？",
+  });
+  assert.equal(practiceFeedbackPreview(feedback).improvement, "你还未说明回滚。");
+  const conflict = { ...feedback, covered: [], inconsistent: ["需核对"], conflictDetails: [{ reason: "事务边界不一致。" }] };
+  assert.deepEqual(practiceFeedbackPreview(conflict, next), {
+    strength: "", nextLabel: "先核对这一点", improvement: "事务边界不一致。",
+  });
+  assert.equal(learnerText("学生表里有学生编号。学生指出了冲突。"), "学生表里有学生编号。你指出了冲突。");
+  assert.deepEqual(feedback, before);
+  const empty = { covered: [], missing: [], inconsistent: [], reviewSuggestion: "" };
+  assert.equal(practiceFeedbackPreview({ ...feedback, missing: [] }, next).nextLabel, "拓展练习");
+  assert.equal(practiceFeedbackPreview(empty).strength, "");
+  assert.equal(practiceFeedbackPreview(empty).improvement, "");
+});
+
+test("feedback preview chooses an intact short point and keeps worked examples in the full text", () => {
+  const feedback = {
+    covered: [
+      "两个请求同时读到剩余名额为 1，都通过检查并各写入一条报名，最后都把名额写成 0，导致两人占用同一个名额。",
+      "同一用户连续点击两次可能写入两条记录。",
+    ],
+    missing: [], inconsistent: [],
+    reviewSuggestion: "建议补充说明事务隔离级别与锁行为：例如在可重复读下，条件更新会加排他锁，唯一约束冲突时回滚可以恢复名额。",
+  };
+  assert.deepEqual(practiceFeedbackPreview(feedback), {
+    strength: feedback.covered[1], nextLabel: "可以再补充", improvement: "建议补充说明事务隔离级别与锁行为。",
+  });
+  const next = { kind: "follow_up", question: "如果条件更新成功但写入失败，你怎么保证名额不丢失？请给出具体步骤。" };
+  assert.equal(practiceFeedbackPreview(feedback, next).improvement, "如果条件更新成功但写入失败，你怎么保证名额不丢失？");
+  assert.match(next.question, /请给出具体步骤/);
+  assert.match(feedback.reviewSuggestion, /条件更新会加排他锁/);
+});
 
 test("practice source caption lists the stored version and section once and keeps a distinct source label", () => {
   const source = { sourceLabel: "PostgreSQL 16 文档：聚合函数", sourceVersion: "PostgreSQL 16", section: "函数与运算符 · 聚合函数" };

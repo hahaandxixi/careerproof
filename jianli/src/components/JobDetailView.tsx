@@ -1,7 +1,7 @@
 "use client";
 import { matchedJob } from "@/lib/matching-funnel";
 
-import { experienceJobCopy, demoJobAlias, displayJobTitle } from "@/lib/demo-display-identity.js";
+import { experienceJobCopy, demoJobAlias, displayJobTitle, jobScenario } from "@/lib/demo-display-identity.js";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -37,6 +37,26 @@ export function JobRequirements({ requirements }: { requirements: JobDetail["req
       </table>
     </div>}
   </section>;
+}
+
+export function JobFocus({ description, requirements }: { description: string; requirements: JobDetail["requirements"] }) {
+  const skills = [...new Set(requirements.map(item => item.skillName).filter(Boolean))].slice(0, 3);
+  const text = description.trim();
+  const lead = text.split(/\r?\n|(?<=[。！？])/u)[0].trim();
+  const intro = lead.length > 88 ? lead.slice(0, 88) + "…" : lead;
+  return <div className="job-focus">
+    {intro && <p className="job-focus-intro">{intro}</p>}
+    <details>
+      <summary>
+        <span>岗位要求 · {requirements.length} 项</span>
+        {skills.length > 0 && <span>{skills.join("、")}</span>}
+        <span className="job-focus-open">查看原文与权重</span>
+        <span className="job-focus-close">收起</span>
+      </summary>
+      {text && <p className="whitespace-pre-wrap">{text}</p>}
+      <JobRequirements requirements={requirements} />
+    </details>
+  </div>;
 }
 
 function EnterpriseJobApplicationsLink({ jobId, enterpriseId }: { jobId: string; enterpriseId: string }) {
@@ -92,12 +112,32 @@ export default function JobDetailView({
   if (error) return <div className="space-y-6">{back}<ErrorNotice message={error} retry={() => setRevision(value => value + 1)} /></div>;
   if (!job) return <p className="py-12 text-center text-slate-500">正在加载岗位…</p>;
   const display = experienceJobCopy(job);
-  return <div className="space-y-6">
+  const matching = job.status === "published" && user?.role === "student";
+  const scenario = jobScenario(job.title, job.id);
+  const examples = <ScenarioMaterials title={job.title} companyName={job.companyName} isDemo={job.isDemo} />;
+  return <div className={matching ? "job-match-page" : "space-y-6"}>
     {back}
-    <section className="panel"><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-sm text-brand-primary">{CATEGORY_LABELS[job.category] ?? job.category} · {EMPLOYMENT_LABELS[job.employmentType] ?? job.employmentType}</p><h1 className="page-title job-detail-title mt-2">{displayJobTitle(job.title, job.id)}</h1><p className="mt-2 text-sm text-slate-500">{display.companyName} · {job.city || "城市未填写"}</p></div><span className="status-chip">{job.status === "published" ? (job.isDemo ? "体验岗位" : demoJobAlias(job.id) ? "已发布" : "招聘中") : job.status === "draft" ? "草稿" : "已关闭"}</span></div><p className="mt-5 whitespace-pre-wrap text-sm leading-7 text-slate-600 [overflow-wrap:anywhere]">{display.description || "暂无岗位描述"}</p>{user?.role === "enterprise" && job.enterpriseId && job.recordProvenance !== "test_fixture" && <EnterpriseJobApplicationsLink key={`${user.id}:${job.enterpriseId}`} jobId={job.id} enterpriseId={job.enterpriseId} />}</section>
-    <ScenarioMaterials title={job.title} companyName={job.companyName} isDemo={job.isDemo} />
-    <JobRequirements requirements={job.requirements} />
-    {job.status === "published" && (!user || user.role === "student") && <AccessGate roles={["student"]}><MatchForm key={user?.id} job={job} initialResumeVersionId={initialResumeVersionId} initialProjectVersionIds={initialProjectVersionIds} compareTo={compareTo} sourceRequirement={sourceRequirement} /></AccessGate>}
+    <section className="panel">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <p className="text-sm text-brand-primary">{CATEGORY_LABELS[job.category] ?? job.category} · {EMPLOYMENT_LABELS[job.employmentType] ?? job.employmentType}</p>
+          <h1 className="page-title job-detail-title mt-2">{displayJobTitle(job.title, job.id)}</h1>
+          {scenario && <span className="status-chip job-scenario">项目场景 · {scenario}</span>}
+          <p className="mt-2 text-sm text-slate-500">{display.companyName} · {job.city || "城市未填写"}</p>
+        </div>
+        <span className="status-chip">{job.status === "published" ? (job.isDemo ? "体验岗位" : demoJobAlias(job.id) ? "已发布" : "招聘中") : job.status === "draft" ? "草稿" : "已关闭"}</span>
+      </div>
+      {matching
+        ? <JobFocus description={display.description || ""} requirements={job.requirements} />
+        : <p className="mt-5 whitespace-pre-wrap text-sm leading-7 text-slate-600 [overflow-wrap:anywhere]">{display.description || "暂无岗位描述"}</p>}
+      {user?.role === "enterprise" && job.enterpriseId && job.recordProvenance !== "test_fixture" &&
+        <EnterpriseJobApplicationsLink key={`${user.id}:${job.enterpriseId}`} jobId={job.id} enterpriseId={job.enterpriseId} />}
+    </section>
+    {!matching && <>{examples}<JobRequirements requirements={job.requirements} /></>}
+    {job.status === "published" && (!user || matching) && <AccessGate roles={["student"]}>
+      <MatchForm key={user?.id} job={job} initialResumeVersionId={initialResumeVersionId} initialProjectVersionIds={initialProjectVersionIds} compareTo={compareTo} sourceRequirement={sourceRequirement} />
+    </AccessGate>}
+    {matching && examples}
     {job.status !== "published" && <p className="panel text-sm text-amber-700">该岗位尚未发布或已关闭，目前不能创建新的匹配任务。</p>}
   </div>;
 }
@@ -199,12 +239,12 @@ function MatchForm({
     finally { submitting.current = false; if (mounted.current) setBusy(false); }
   }
   return <section ref={matchSection} tabIndex={-1} id="job-match" className="match-form-area" aria-labelledby="match-title">
-    <header><h2 id="match-title">看看我和这个岗位有多匹配</h2><p>报告只有你能看，投递时再确认。</p></header>
+    <header><h2 id="match-title">选择匹配材料</h2><p>报告仅你可见，投递时再确认。</p></header>
     <JobApplicationStatusNotice state={applicationStatus} onRetry={() => void statusSession.refresh(job.id)} />
     {error && <ErrorNotice message={error} retry={() => setRevision(value => value + 1)} />}
     {loading ? <p role="status">正在读取材料…</p> : <form className="match-form-sheet" onSubmit={submit}>
       <fieldset disabled={busy}>
-        <legend>这次用哪些材料</legend>
+        <legend className="sr-only">这次用哪些材料</legend>
         {unavailable.length > 0 && <p role="status" className="rec-empty">上次选的{unavailable.join("、")}未载入，请核对版本。</p>}
         <div className="rec-stack">
           <ResumeVersionPicker compact resumes={resumes} selectedId={resumeVersionId} onChange={setResumeVersionId} returnJob={job.id} jobTitle={displayJobTitle(job.title, job.id)} projectVersionIds={projectVersionIds} />
@@ -218,6 +258,9 @@ function MatchForm({
         </div>
       </fieldset>
     </form>}
-    <PublicMatchExample />
+    <details className="job-read-example">
+      <summary>查看公开示例，了解一条要求如何核对</summary>
+      <PublicMatchExample />
+    </details>
   </section>;
 }

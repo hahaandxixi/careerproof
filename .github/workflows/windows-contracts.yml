@@ -16,8 +16,10 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          & ./scripts/v1-accepted-build.test.ps1
-          & ./scripts/v1-profile-contract.test.ps1
+          & ./scripts/local-launcher-database.test.ps1
+          & ./scripts/local-launcher-recovery.test.ps1
+          & ./scripts/local-launcher-single.test.ps1
+          & ./scripts/local-launcher-entry.test.ps1
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.12'

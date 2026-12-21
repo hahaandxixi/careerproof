@@ -18,6 +18,13 @@ class RegisterRequest(APIModel):
 class LoginRequest(APIModel):
     email: EmailStr
     password: str = Field(min_length=1, max_length=128)
+    identity_key: str | None = Field(default=None, max_length=128, repr=False)
+
+
+class RejoinRequest(APIModel):
+    email: EmailStr
+    password: str = Field(min_length=1, max_length=128, repr=False)
+    code: str = Field(min_length=1, max_length=64, repr=False)
 
 
 class UserView(APIModel):
@@ -31,6 +38,10 @@ class UserView(APIModel):
 class AuthData(APIModel):
     user: UserView
     access_token_expires_in: int
+
+
+class RegistrationData(AuthData):
+    identity_key: str | None = Field(default=None, repr=False)
 
 
 class RefreshData(APIModel):

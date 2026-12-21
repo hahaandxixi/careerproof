@@ -16,7 +16,10 @@ export function FinalResultRecord({ entry }: { entry: RecruitmentEntry }) {
   return (
     <div className={styles.notice} aria-label="已确认的最终结果">
       <strong>最终结果 · {finalResultLabels[kind]}</strong>
-      <p>已在站内确认{Number.isFinite(Date.parse(at)) && <> · <time dateTime={at}>{dateFormat.format(new Date(at))}</time></>}</p>
+      <p>
+        已在站内确认{Number.isFinite(Date.parse(at)) && <> · <time dateTime={at}>{dateFormat.format(new Date(at))}</time></>}
+        {" · "}求职者可在站内查看，内部评分和评语不会发送。
+      </p>
     </div>
   );
 }
@@ -41,6 +44,9 @@ function ResultChoice({ entry, busy, act }: Props) {
   const choice = selected && options.includes(selected) ? selected : null;
   return (
     <>
+      <p className={styles.warning} role="note">
+        确认后会通知求职者，无法更改结果、调整面试或追加回复。
+      </p>
       <fieldset disabled={busy}>
         <legend className={styles.muted}>
           {options.includes("closed_without_interview")
@@ -72,6 +78,7 @@ function ResultChoice({ entry, busy, act }: Props) {
           <button type="button" className="btn" disabled={!confirmed || busy}
             onClick={() => {
               if (!confirmed || busy) return;
+              if (!window.confirm(`确认向【${entry.name}】发送最终结果？\n${entry.jobTitle} · ${finalResultLabels[choice]}\n发出后无法更改。内部评分不会发送。`)) return;
               setConfirmed(false);
               void act({ kind: "result", resultKind: choice, confirmed: true });
             }}>

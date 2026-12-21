@@ -47,7 +47,8 @@ async def test_review_and_submission_have_one_serial_order(
                     json={"status": "rejected", "note": "Synthetic concurrent correction"},
                 )
             return await student.post("/api/v1/applications", json={
-                "reportId": str(rid), "shareConsent": True, "expectedReviewRevision": 1,
+                "reportId": str(rid), "shareConsent": True, "includeHr": True,
+                "expectedReviewRevision": 1,
             })
         finally:
             operation.reset(token)

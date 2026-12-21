@@ -7,10 +7,13 @@ import { useRouter } from "next/navigation";
 import { api, ApiError, errorMessage } from "@/lib/api/client";
 import { CATEGORY_LABELS, EMPLOYMENT_LABELS, type Enterprise, type JobDraftResult, type JobOptions, type RequirementInput } from "@/lib/api/domain";
 import { ErrorNotice } from "./AccessGate";
+import { useAuth } from "./AuthProvider";
+import { readWorkspace } from "@/lib/workspace";
 import { combineDraftRequirements, createDraftRequestGuard, currentDraftSource, quoteStillMatches, sourceSelectionRange } from "@/lib/job-draft";
 
 export default function JobForm({ jobId, managementHref = "/jobs/mine" }: { jobId?: string; managementHref?: string }) {
   const router = useRouter();
+  const { user } = useAuth();
   const [organizations, setOrganizations] = useState<Enterprise[]>([]);
   const [options, setOptions] = useState<JobOptions | null>(null);
   const [enterpriseId, setEnterpriseId] = useState("");
@@ -31,8 +34,6 @@ export default function JobForm({ jobId, managementHref = "/jobs/mine" }: { jobI
   const [requirements, setRequirements] = useState<RequirementInput[]>([{ rawText: "", skillName: "", weight: 3, isRequired: true }]);
   const lastRequirementInput = useRef<HTMLInputElement>(null);
   const focusAddedRequirement = useRef(false);
-  const [organizationName, setOrganizationName] = useState("");
-  const [organizationDescription, setOrganizationDescription] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
@@ -40,16 +41,16 @@ export default function JobForm({ jobId, managementHref = "/jobs/mine" }: { jobI
   const [lockedJobId, setLockedJobId] = useState<string>();
   const requirementsLocked = !!jobId && lockedJobId === jobId;
   const needsRequirementRestore = requirementsLocked && requirements !== originalRequirements.current;
-  const [organizationBusy, setOrganizationBusy] = useState(false);
   const [error, setError] = useState("");
+  const [scopeProblem, setScopeProblem] = useState("");
   const errorSummary = useRef<HTMLDivElement>(null);
   const saveButton = useRef<HTMLButtonElement>(null);
-  const [organizationError, setOrganizationError] = useState("");
   const [revision, setRevision] = useState(0);
   const initializedFor = useRef<string | null>(null);
 
   useEffect(() => {
-    const loadKey = jobId ?? "";
+    const workspace = user?.role === "enterprise" && user?.id ? readWorkspace(user.id) : null;
+    const loadKey = `${user?.id ?? ""}:${user?.role ?? ""}:${workspace?.id ?? ""}:${workspace?.role ?? ""}:${jobId ?? ""}`;
     if (initializedFor.current === loadKey) {
       // A save/validation error retry must not replace edits already in the form.
       setLoading(false);
@@ -60,21 +61,51 @@ export default function JobForm({ jobId, managementHref = "/jobs/mine" }: { jobI
     setLockedJobId(undefined);
     setDraftBusy(false);
     let current = true;
-    setLoading(true); setError(""); setOptions(null);
-    Promise.all([api.listEnterprises(), api.jobOptions(), jobId ? api.getJob(jobId) : Promise.resolve(null)])
-      .then(([orgs, choices, job]) => {
-        if (!current) return;
-        setOrganizations(orgs); setOptions(choices); setEnterpriseId(job?.enterpriseId ?? orgs[0]?.id ?? "");
-        if (job) {
-          setTitle(job.title); setDescription(job.description); setCategory(job.category); setCity(job.city); setEmploymentType(job.employmentType); setJobStatus(job.status);
-          const rows = job.requirements.map(({ rawText, skillName, weight, isRequired, sourceQuote, sourceStart, sourceEnd }) => ({ rawText, skillName, weight, isRequired, sourceQuote, sourceStart, sourceEnd }));
-          setRequirements(rows); originalRequirements.current = rows;
+    setLoading(true); setError(""); setScopeProblem(""); setOptions(null);
+    async function load() {
+      let orgs: Enterprise[];
+      if (user?.role === "enterprise") {
+        if (workspace) {
+          if (workspace.role !== "hr") {
+            if (current) setScopeProblem("当前身份不是 HR，不能发布或编辑岗位。请切换到 HR 身份后再操作。");
+            return;
+          }
+          orgs = [{ id: workspace.id, name: workspace.name, code: workspace.code, description: "", isVerified: false, role: "hr" }];
+        } else {
+          const list = await api.listEnterprises();
+          const rows = Array.isArray(list) ? list : [];
+          if (rows.length !== 1) {
+            if (current) setScopeProblem(rows.length > 1
+              ? "你有多个企业身份，请先选择当前 HR 身份。"
+              : "尚未加入可管理的企业，请先通过邀请加入后再试。");
+            return;
+          }
+          const sole = rows[0];
+          if (!sole || sole.role !== "hr" || !sole.id) {
+            if (current) setScopeProblem("当前身份不是 HR，不能发布或编辑岗位。请切换到 HR 身份后再操作。");
+            return;
+          }
+          orgs = [sole];
         }
-        initializedFor.current = loadKey;
-      }).catch(reason => { if (current) setError(errorMessage(reason)); })
+      } else {
+        const list = await api.listEnterprises();
+        orgs = Array.isArray(list) ? list : [];
+      }
+      const [choices, job] = await Promise.all([api.jobOptions(), jobId ? api.getJob(jobId) : Promise.resolve(null)]);
+      if (!current) return;
+      setOrganizations(orgs); setOptions(choices);
+      setEnterpriseId(user?.role === "enterprise" ? orgs[0]?.id ?? "" : (job?.enterpriseId ?? orgs[0]?.id ?? ""));
+      if (job) {
+        setTitle(job.title); setDescription(job.description); setCategory(job.category); setCity(job.city); setEmploymentType(job.employmentType); setJobStatus(job.status);
+        const rows = job.requirements.map(({ rawText, skillName, weight, isRequired, sourceQuote, sourceStart, sourceEnd }) => ({ rawText, skillName, weight, isRequired, sourceQuote, sourceStart, sourceEnd }));
+        setRequirements(rows); originalRequirements.current = rows;
+      }
+      initializedFor.current = loadKey;
+    }
+    void load().catch(reason => { if (current) setError(errorMessage(reason)); })
       .finally(() => { if (current) setLoading(false); });
     return () => { current = false; requestGuard.invalidate(); };
-  }, [jobId, revision]);
+  }, [jobId, revision, user?.id, user?.role]);
 
   useEffect(() => {
     if (!focusAddedRequirement.current) return;
@@ -82,14 +113,6 @@ export default function JobForm({ jobId, managementHref = "/jobs/mine" }: { jobI
     lastRequirementInput.current?.focus();
   }, [requirements.length]);
 
-  async function createOrganization(event: React.FormEvent) {
-    event.preventDefault(); if (organizationBusy) return; setOrganizationBusy(true); setOrganizationError("");
-    try {
-      const organization = await api.createEnterprise({ name: organizationName.trim(), description: organizationDescription.trim() });
-      setOrganizations(value => [...value, organization]); setEnterpriseId(organization.id); setOrganizationName(""); setOrganizationDescription("");
-    } catch (reason) { setOrganizationError(errorMessage(reason)); }
-    finally { setOrganizationBusy(false); }
-  }
   async function generateDraft() {
     if (!draftConsent || description.trim().length < 20 || description.length > 6000) return;
     if (draftBusy) return;
@@ -167,27 +190,28 @@ export default function JobForm({ jobId, managementHref = "/jobs/mine" }: { jobI
     setRequirements(value => value.map((row, i) => i === index ? { ...row, ...patch } : row));
   }
   if (loading) return <p className="py-12 text-center text-slate-500">正在加载企业与岗位配置…</p>;
-  const header = <div><Link className="btn-secondary btn-compact" href={managementHref}>← 我的岗位</Link><h1 className="page-title mt-2">{jobId ? "编辑岗位" : "发布岗位"}</h1></div>;
+  const header = <div className="flex flex-wrap items-start justify-between gap-3">
+    <div><Link className="btn-secondary btn-compact" href={managementHref}>← 我的岗位</Link><h1 className="page-title mt-2">{jobId ? "编辑岗位" : "发布岗位"}</h1></div>
+    {user?.role === "enterprise" && <Link className="btn-secondary btn-compact" href="/?switch=1">切换企业或身份</Link>}
+  </div>;
+  if (scopeProblem) return <div className="space-y-6">
+    {header}
+    <div className="panel space-y-3">
+      <p className="text-sm leading-6 text-slate-600">{scopeProblem}</p>
+    </div>
+  </div>;
   if (!options) return <div className="space-y-6">
     {header}
     <ErrorNotice message={error} retry={() => setRevision(value => value + 1)} />
   </div>;
   return <div className="space-y-6">
     {header}
-    {!jobId && <details className="panel" open={!organizations.length}>
-      <summary className="cursor-pointer font-semibold">{organizations.length ? "创建另一个企业组织" : "先创建你的企业组织"}</summary>
-      <p className="mt-2 text-sm text-slate-500">创建后你成为该组织的负责人。自建组织尚未经平台认证。</p>
-      <form onSubmit={createOrganization} className="mt-4 space-y-3">
-        <label className="form-label block">企业名称<input className="field mt-1" required maxLength={200} disabled={organizationBusy} value={organizationName} onChange={e => setOrganizationName(e.target.value)} /></label>
-        <label className="form-label block">企业说明<textarea className="field mt-1" maxLength={5000} disabled={organizationBusy} value={organizationDescription} onChange={e => setOrganizationDescription(e.target.value)} /></label>
-        {organizationError && <ErrorNotice message={organizationError} />}
-        <button className="btn-secondary" disabled={organizationBusy}>{organizationBusy ? "创建中…" : "创建并选择企业"}</button>
-      </form>
-    </details>}
     <form onSubmit={submit} className="space-y-6">
       <fieldset disabled={busy || !organizations.length} className="space-y-6">
         <div className="panel grid gap-4 sm:grid-cols-2">
-          <label className="form-label">所属企业<select className="field mt-1" required disabled={!!jobId} value={enterpriseId} onChange={e => setEnterpriseId(e.target.value)}><option value="">请选择</option>{organizations.map(org => <option key={org.id} value={org.id}>{displayOrganizationName(org.name, org.id)}{org.isVerified ? " · 已认证" : " · 未认证"}</option>)}</select></label>
+          {user?.role === "enterprise"
+            ? <label className="form-label">所属企业<input className="field mt-1" readOnly value={displayOrganizationName(organizations[0]?.name ?? "", enterpriseId)} /></label>
+            : <label className="form-label">所属企业<select className="field mt-1" required disabled={!!jobId} value={enterpriseId} onChange={e => setEnterpriseId(e.target.value)}><option value="">请选择</option>{organizations.map(org => <option key={org.id} value={org.id}>{displayOrganizationName(org.name, org.id)}{org.isVerified ? " · 已认证" : " · 未认证"}</option>)}</select></label>}
           <label className="form-label">岗位名称<input className="field mt-1" required maxLength={200} value={title} onChange={e => setTitle(e.target.value)} /></label>
           <label className="form-label">岗位方向<select className="field mt-1" value={category} onChange={e => setCategory(e.target.value)}>{Object.entries(CATEGORY_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
           <label className="form-label">工作城市<input className="field mt-1" maxLength={100} value={city} onChange={e => setCity(e.target.value)} placeholder="如：杭州 / 远程" /></label>

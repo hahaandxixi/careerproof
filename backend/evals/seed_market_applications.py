@@ -150,7 +150,7 @@ def run(runtime_path):
                     raise ValueError("Report must come from the actual rules workflow")
                 if "applicationId" not in slot:
                     delivery = _payload(student.post("/applications", json={
-                        "reportId": slot["reportId"], "shareConsent": True,
+                        "reportId": slot["reportId"], "shareConsent": True, "includeHr": True,
                         "expectedReviewRevision": report["reviewRevision"],
                     }))
                     slot["applicationId"] = delivery["id"]

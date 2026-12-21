@@ -36,15 +36,17 @@ def test_offline_openapi_contract_script_passes() -> None:
     assert violations == []
 
 
-def test_promote_script_and_cross_platform_ui_smoke_exist() -> None:
-    promote = REPO_ROOT / "scripts" / "Promote-V1Build.ps1"
+def test_product_build_and_cross_platform_ui_smoke_exist() -> None:
+    launcher = REPO_ROOT / "Start-Local.ps1"
     smoke = REPO_ROOT / "scripts" / "e2e" / "ui-smoke.mjs"
-    assert promote.is_file()
+    assert launcher.is_file()
     assert smoke.is_file()
-    promote_text = promote.read_text(encoding="utf-8")
-    assert "BACKEND_ORIGIN" in promote_text
-    assert "candidate-artifact.mjs" in promote_text
-    assert "tsconfig.json" in promote_text
+    launcher_text = launcher.read_text(encoding="utf-8")
+    assert "BACKEND_ORIGIN" in launcher_text
+    assert "local-build-cache.mjs" in launcher_text
+    cache = (REPO_ROOT / "scripts" / "local-build-cache.mjs").read_text(encoding="utf-8")
+    assert "tsconfig.json" in cache
+    assert "BACKEND_ORIGIN=http://127.0.0.1:8000" in cache
     smoke_text = smoke.read_text(encoding="utf-8")
     assert 'process.platform === "win32"' in smoke_text
     assert "--auth-email" in smoke_text

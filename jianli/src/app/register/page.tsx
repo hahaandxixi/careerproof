@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import IdentityKeyReceipt from "@/components/IdentityKeyReceipt";
 import { useAuth } from "@/components/AuthProvider";
 import { api, errorMessage, type UserRole } from "@/lib/api/client";
 import { authEntry, checkedReturnPath, registrationDefaultRole, safeReturnPath } from "@/lib/auth-return";
@@ -12,11 +13,11 @@ type PublicRole = Exclude<UserRole, "admin">;
 function registrationHint(initialRole: PublicRole, role: PublicRole) {
   if (initialRole === "enterprise") {
     return role === "enterprise"
-      ? "注册后返回企业端的岗位页面。只能查看本企业获授权的投递。"
+      ? "先保存个人身份密钥，再加入或创建企业。"
       : "你选择了求职者账号，注册后将进入「我的材料」。管理岗位请选择企业账号。";
   }
   return role === "enterprise"
-    ? "你选择了企业账号。如果原页面仅限求职者，注册后将进入岗位管理。"
+    ? "先保存个人身份密钥，再加入或创建企业。"
     : "注册后返回刚才的页面。仅能查看自己有权访问的内容。";
 }
 
@@ -32,6 +33,7 @@ export default function RegisterPage() {
   const [selectedRole, setRole] = useState<PublicRole | null>(null);
   const initialRole = registrationDefaultRole(returnTo);
   const role = selectedRole ?? initialRole;
+  const [issuedKey, setIssuedKey] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
@@ -48,12 +50,18 @@ export default function RegisterPage() {
     }
     setSubmitting(true);
     try {
-      const user = await register({
+      const { user, identityKey } = await register({
         displayName: displayName.trim(),
         email: email.trim(),
         password,
         role,
       });
+      if (identityKey) {
+        setPassword("");
+        setConfirmPassword("");
+        setIssuedKey(identityKey);
+        return;
+      }
       router.replace(await checkedReturnPath(returnTo, user.role, api));
       router.refresh();
     } catch (reason) {
@@ -61,6 +69,11 @@ export default function RegisterPage() {
       setSubmitting(false);
     }
   }
+
+  if (issuedKey) return <div className="centered-page">
+    <IdentityKeyReceipt secret={issuedKey} title="加入或创建企业后，密钥会绑定你的第一个工作身份。"
+      nextLabel="已保存，前往企业空间" onContinue={() => window.location.replace("/")} />
+  </div>;
 
   return (
     <div className="centered-page">
@@ -78,7 +91,7 @@ export default function RegisterPage() {
             <div className="mt-2 grid grid-cols-2 gap-3">
               {[
                 { value: "student" as const, title: "求职者", detail: "上传简历与项目" },
-                { value: "enterprise" as const, title: "企业", detail: "发布岗位与核对候选人" },
+                { value: "enterprise" as const, title: "企业", detail: "加入或创建企业" },
               ].map((item) => (
                 <label
                   key={item.value}

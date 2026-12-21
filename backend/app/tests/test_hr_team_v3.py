@@ -1,36 +1,26 @@
-"""HR team invitation and membership flow tests on temporary SQLite."""
+"""HR team roster, suspension and join-code boundary tests on temporary SQLite."""
 
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
-from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select, update
+from sqlalchemy import select
 
 from app.models.audit import AuditLog
+from app.models.enums import MembershipRole
 from app.models.identity import EnterpriseMembership, HrInvitation
-from app.tests.test_jobs_api import organization
-
-API = "/api/v1"
-PASSWORD = "jobs-test-password"
-
-
-def make_client(jobs_db):
-    app, _ = jobs_db
-    return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
-
-
-async def register(client, email, role="enterprise", display_name="测试用户"):
-    response = await client.post(
-        f"{API}/auth/register",
-        json={
-            "email": email,
-            "password": PASSWORD,
-            "displayName": display_name,
-            "role": role,
-        },
-    )
-    assert response.status_code == 201, response.text
-    return response.json()["data"]["user"]
+from app.tests.test_jobs_api import admin_organization, sign_in
+from app.tests.test_team_codes import (
+    API,
+    assert_join_code,
+    assert_secret_free,
+    assert_workspace,
+    codes_of,
+    issue,
+    make_client,
+    redeem,
+    register,
+    scope,
+)
 
 
 def assert_uuid(value):
@@ -44,39 +34,51 @@ def parse_time(value):
 
 
 def assert_team_shape(team, account_id):
-    assert isinstance(team, dict), team
-    assert {"accountId", "owned", "invitations", "joined"} <= set(team), team
+    assert set(team) == {"accountId", "owned", "joined", "invitations"}
     assert team["accountId"] == account_id
     assert_uuid(team["accountId"])
     assert isinstance(team["owned"], list)
-    assert isinstance(team["invitations"], list)
     assert isinstance(team["joined"], list)
+    assert team["invitations"] == []
 
     for owned in team["owned"]:
-        assert isinstance(owned["enterpriseId"], str)
+        assert set(owned) == {"enterpriseId", "name", "role", "members", "pending"}
+        assert owned["role"] == "owner"
         assert_uuid(owned["enterpriseId"])
         assert isinstance(owned["name"], str)
-        assert isinstance(owned["members"], list)
-        assert isinstance(owned["pending"], list)
+        assert owned["pending"] == []
         for member in owned["members"]:
+            assert set(member) == {
+                "membershipId",
+                "userId",
+                "role",
+                "displayName",
+                "departmentName",
+            }
             assert_uuid(member["membershipId"])
-            assert isinstance(member["displayName"], str)
             assert_uuid(member["userId"])
-        for pending in owned["pending"]:
-            assert_uuid(pending["invitationId"])
-            assert isinstance(pending["displayName"], str)
-            assert_uuid(pending["userId"])
-            parse_time(pending["expiresAt"])
-
-    for invitation in team["invitations"]:
-        assert_uuid(invitation["invitationId"])
-        assert_uuid(invitation["enterpriseId"])
-        assert isinstance(invitation["name"], str)
-        parse_time(invitation["expiresAt"])
+            assert member["role"] in {"owner", "hr", "reviewer"}
+            assert isinstance(member["displayName"], str)
+            assert member["departmentName"] is None or isinstance(
+                member["departmentName"], str
+            )
 
     for joined in team["joined"]:
+        assert set(joined) == {"enterpriseId", "name", "role"}
         assert_uuid(joined["enterpriseId"])
         assert isinstance(joined["name"], str)
+        assert joined["role"] in {"hr", "reviewer"}
+
+
+async def get_team(client, account_id, org, role="owner"):
+    response = await client.get(
+        f"{API}/enterprises/hr-team", headers=scope(org, role)
+    )
+    assert response.status_code == 200, response.text
+    assert "no-store" in response.headers["cache-control"]
+    data = response.json()["data"]
+    assert_team_shape(data, account_id)
+    return data
 
 
 def owned_for(team, enterprise_id):
@@ -85,568 +87,689 @@ def owned_for(team, enterprise_id):
     return matches[0]
 
 
-async def get_team(client, account_id):
-    response = await client.get(f"{API}/enterprises/hr-team")
-    assert response.status_code == 200, response.text
-    assert "no-store" in response.headers["cache-control"]
-    data = response.json()["data"]
-    assert_team_shape(data, account_id)
-    return data
+def member_for(team, enterprise_id, user_id):
+    members = [
+        m
+        for m in owned_for(team, enterprise_id)["members"]
+        if m["userId"] == user_id
+    ]
+    assert len(members) == 1, team
+    return members[0]
 
 
-async def invite(client, enterprise_id, user_id):
-    response = await client.post(
-        f"{API}/enterprises/{enterprise_id}/hr-invitations",
-        json={"userId": user_id},
-    )
-    assert response.status_code == 200, response.text
-    return response.json()["data"]
-
-
-async def decide(client, invitation_id, decision):
-    response = await client.post(
-        f"{API}/enterprises/hr-invitations/{invitation_id}/decision",
-        json={"decision": decision},
-    )
-    assert response.status_code == 200, response.text
-    return response.json()["data"]
-
-
-async def deactivate(client, enterprise_id, membership_id):
-    response = await client.post(
-        f"{API}/enterprises/{enterprise_id}/hr-members/{membership_id}/deactivate",
-        json={},
-    )
-    assert response.status_code == 200, response.text
-    return response.json()["data"]
-
-
-def assert_client_error(response):
-    assert 400 <= response.status_code < 500, response.text
-
-
-def assert_gone_or_missing(response):
-    assert response.status_code in {404, 409}, response.text
-
-
-async def expire_invitation(jobs_db, invitation_id):
-    _, factory = jobs_db
-    async with factory() as session:
-        await session.execute(
-            update(HrInvitation)
-            .where(HrInvitation.id == UUID(invitation_id))
-            .values(expires_at=datetime.now(UTC) - timedelta(days=1))
-        )
-        await session.commit()
-
-
-async def test_hr_team_requires_enterprise_and_starts_empty(jobs_db):
+async def test_owner_roster_and_non_owner_views(jobs_db):
     async with (
-        make_client(jobs_db) as owner_client,
-        make_client(jobs_db) as hr_client,
-        make_client(jobs_db) as student_client,
+        make_client(jobs_db) as owner,
+        make_client(jobs_db) as hr,
+        make_client(jobs_db) as reviewer,
+        make_client(jobs_db) as student,
     ):
-        owner = await register(owner_client, "owner@example.com", display_name="企业所有者")
-        org = await organization(owner_client, "甲企业")
-        hr = await register(hr_client, "hr@example.com", display_name="人事成员")
-        student = await register(
-            student_client, "student@example.com", role="student", display_name="学生"
+        owner_user = await register(
+            owner, "roster-owner@example.com", display_name="企业所有者"
+        )
+        org = await admin_organization(owner, "甲企业")
+        hr_user = await register(hr, "roster-hr@example.com", display_name="人事成员")
+        reviewer_user = await register(
+            reviewer, "roster-reviewer@example.com", display_name="技术评审"
+        )
+        student_user = await register(
+            student, "roster-student@example.com", role="student", display_name="学生"
         )
 
-        team = await get_team(owner_client, owner["id"])
+        hr_code = await issue(owner, org)
+        assert_join_code(hr_code, with_code=True)
+        assert hr_code["role"] == "hr" and hr_code["maxUses"] == 1
+        assert hr_code["departmentId"] is None and hr_code["departmentName"] is None
+        assert parse_time(hr_code["expiresAt"]) > datetime.now(UTC)
+        response = await redeem(hr, hr_code["code"])
+        assert response.status_code == 200, response.text
+        assert_workspace(response.json()["data"], org, "hr")
+
+        tech_code = await issue(owner, org, role="reviewer", departmentName="技术部")
+        assert_join_code(tech_code, with_code=True)
+        response = await redeem(reviewer, tech_code["code"])
+        assert response.status_code == 200, response.text
+        assert_workspace(
+            response.json()["data"],
+            org,
+            "reviewer",
+            (tech_code["departmentId"], "技术部"),
+        )
+
+        team = await get_team(owner, owner_user["id"], org)
         owned = owned_for(team, org["id"])
-        assert owned["name"] == "甲企业"
-        assert all(m["userId"] != hr["id"] for m in owned["members"])
+        assert owned["name"] == org["name"]
+        members = {member["userId"]: member for member in owned["members"]}
+        assert set(members) == {owner_user["id"], hr_user["id"], reviewer_user["id"]}
+        assert members[owner_user["id"]]["role"] == "owner"
+        assert members[owner_user["id"]]["departmentName"] is None
+        assert members[hr_user["id"]]["role"] == "hr"
+        assert members[hr_user["id"]]["displayName"] == "人事成员"
+        assert members[hr_user["id"]]["departmentName"] is None
+        assert members[reviewer_user["id"]]["role"] == "reviewer"
+        assert members[reviewer_user["id"]]["displayName"] == "技术评审"
+        assert members[reviewer_user["id"]]["departmentName"] == "技术部"
+
+        hr_team = await get_team(hr, hr_user["id"], org, "hr")
+        assert hr_team["owned"] == []
+        assert hr_team["joined"] == [
+            {"enterpriseId": org["id"], "name": org["name"], "role": "hr"}
+        ]
+        reviewer_team = await get_team(reviewer, reviewer_user["id"], org, "reviewer")
+        assert reviewer_team["owned"] == []
+        assert reviewer_team["joined"] == [
+            {"enterpriseId": org["id"], "name": org["name"], "role": "reviewer"}
+        ]
+
+        response = await student.get(f"{API}/enterprises/hr-team")
+        assert response.status_code == 403, response.text
+        assert student_user["role"] == "student"
+
+
+async def test_two_active_hr_and_independent_replacement(jobs_db):
+    async with (
+        make_client(jobs_db) as owner,
+        make_client(jobs_db) as first,
+        make_client(jobs_db) as second,
+    ):
+        owner_user = await register(
+            owner, "hrlimit-owner@example.com", display_name="所有者"
+        )
+        org = await admin_organization(owner, "甲企业")
+        first_user = await register(
+            first, "hrlimit-first@example.com", display_name="首任人事"
+        )
+        second_user = await register(
+            second, "hrlimit-second@example.com", display_name="继任人事"
+        )
+
+        code1 = await issue(owner, org)
+        assert_join_code(code1, with_code=True)
+        assert code1["role"] == "hr" and code1["maxUses"] == 1
+        assert code1["usedCount"] == 0
+        assert code1["departmentId"] is None and code1["departmentName"] is None
+
+        joined = await redeem(first, code1["code"])
+        assert joined.status_code == 200, joined.text
+        assert_workspace(joined.json()["data"], org, "hr")
+        listed = await codes_of(owner, org)
+        assert listed[code1["id"]]["usedCount"] == 1
+        assert listed[code1["id"]]["status"] == "full"
+
+        full = await redeem(second, code1["code"])
+        assert full.status_code == 404, full.text
+        assert (await second.get(f"{API}/enterprises/me")).json()["data"] == []
+
+        # Owner cannot take an HR seat in their own enterprise.
+        self_join = await redeem(owner, code1["code"])
+        assert self_join.status_code in {403, 409}, self_join.text
+
+        code2 = await issue(owner, org)
+        assert_join_code(code2, with_code=True)
+        assert code2["id"] != code1["id"] and code2["role"] == "hr"
+        assert code2["maxUses"] == 1
+        listed = await codes_of(owner, org)
+        assert listed[code1["id"]]["status"] == "revoked"
+        assert listed[code2["id"]]["status"] == "active"
+        assert listed[code2["id"]]["usedCount"] == 0
+
+        joined = await redeem(second, code2["code"])
+        assert joined.status_code == 200, joined.text
+        assert_workspace(joined.json()["data"], org, "hr")
+        assert (await codes_of(owner, org))[code2["id"]]["usedCount"] == 1
+        duplicate = await redeem(second, code2["code"])
+        assert duplicate.status_code == 200, duplicate.text
+        assert (await codes_of(owner, org))[code2["id"]]["usedCount"] == 1
+
+        roster = await get_team(owner, owner_user["id"], org)
+        assert {m["userId"] for m in owned_for(roster, org["id"])["members"]} == {
+            owner_user["id"], first_user["id"], second_user["id"],
+        }
+        first_membership = member_for(roster, org["id"], first_user["id"])[
+            "membershipId"
+        ]
+        deactivated = await owner.post(
+            f"{API}/enterprises/{org['id']}/hr-members/{first_membership}/deactivate",
+            json={},
+            headers=scope(org),
+        )
+        assert deactivated.status_code == 200, deactivated.text
+        deactivated_team = deactivated.json()["data"]
+        assert_team_shape(deactivated_team, owner_user["id"])
+        assert all(
+            member["userId"] != first_user["id"]
+            for member in owned_for(deactivated_team, org["id"])["members"]
+        )
+
+        old = await redeem(first, code1["code"])
+        assert old.status_code == 401, old.text
+        assert (await first.get(f"{API}/enterprises/me")).status_code == 401
+
+        roster = await get_team(owner, owner_user["id"], org)
+        assert {m["userId"] for m in owned_for(roster, org["id"])["members"]} == {
+            owner_user["id"],
+            second_user["id"],
+        }
+        assert member_for(roster, org["id"], second_user["id"])["role"] == "hr"
+        again = await owner.post(
+            f"{API}/enterprises/join-codes", json={"role": "hr"}, headers=scope(org)
+        )
+        assert again.status_code == 200 and again.json()["data"]["id"] != code2["id"]
+
+
+async def test_membership_suspension_and_rejoin_via_new_code(jobs_db):
+    async with (
+        make_client(jobs_db) as owner,
+        make_client(jobs_db) as first,
+        make_client(jobs_db) as second,
+    ):
+        owner_user = await register(
+            owner, "rejoin-owner@example.com", display_name="所有者"
+        )
+        org = await admin_organization(owner, "甲企业")
+        first_user = await register(
+            first, "rejoin-first@example.com", display_name="技术评审甲"
+        )
+        second_user = await register(
+            second, "rejoin-second@example.com", display_name="技术评审乙"
+        )
+
+        code1 = await issue(
+            owner, org, role="reviewer", departmentName="技术部", maxUses=3
+        )
+        assert_join_code(code1, with_code=True)
+        assert code1["departmentId"] and code1["departmentName"] == "技术部"
+
+        joined = await redeem(first, code1["code"])
+        assert joined.status_code == 200, joined.text
+        assert_workspace(
+            joined.json()["data"],
+            org,
+            "reviewer",
+            (code1["departmentId"], "技术部"),
+        )
+        roster = await get_team(owner, owner_user["id"], org)
+        membership_id = member_for(roster, org["id"], first_user["id"])[
+            "membershipId"
+        ]
+        assert (
+            member_for(roster, org["id"], first_user["id"])["departmentName"]
+            == "技术部"
+        )
+
+        deactivated = await owner.post(
+            f"{API}/enterprises/{org['id']}/hr-members/{membership_id}/deactivate",
+            json={},
+            headers=scope(org),
+        )
+        assert deactivated.status_code == 200, deactivated.text
+        assert all(
+            member["userId"] != first_user["id"]
+            for member in owned_for(deactivated.json()["data"], org["id"])["members"]
+        )
+        assert (await first.get(f"{API}/enterprises/me")).status_code == 401
+
+        # A code issued before suspension cannot be reused by the disabled member.
+        async def rejoin(code):
+            return await first.post(f"{API}/auth/rejoin", json={
+                "email": first.test_login["email"], "password": first.test_login["password"],
+                "code": code,
+            })
+
+        reused = await rejoin(code1["code"])
+        assert reused.status_code == 409, reused.text
+        assert (await codes_of(owner, org))[code1["id"]]["usedCount"] == 1
+
+        # The same code still works for another person in that department.
+        peer = await redeem(second, code1["code"])
+        assert peer.status_code == 200, peer.text
+        assert_workspace(
+            peer.json()["data"],
+            org,
+            "reviewer",
+            (code1["departmentId"], "技术部"),
+        )
+        assert (await codes_of(owner, org))[code1["id"]]["usedCount"] == 2
+
+        code2 = await issue(owner, org, role="reviewer", departmentName="技术部")
+        assert code2["id"] != code1["id"]
+        listed = await codes_of(owner, org)
+        assert listed[code1["id"]]["status"] == "revoked"
+        assert listed[code2["id"]]["status"] == "active"
+        roster = await get_team(owner, owner_user["id"], org)
+        assert member_for(roster, org["id"], second_user["id"])["role"] == "reviewer"
+
+        payload = {
+            "email": first.test_login["email"], "password": first.test_login["password"],
+            "code": code2["code"],
+        }
+        confirm_path = f"{API}/auth/rejoin/preview"
+        wrong = await first.post(confirm_path, json={**payload, "password": "invalid"})
+        assert wrong.status_code == 401 and org["name"] not in wrong.text
+        preview = await first.post(confirm_path, json=payload)
+        assert preview.status_code == 200 and "no-store" in preview.headers["cache-control"]
+        assert preview.json()["data"] == {
+            "name": org["name"], "role": "reviewer", "departmentName": "技术部",
+        }
+        assert "set-cookie" not in preview.headers
+        assert (await codes_of(owner, org))[code2["id"]]["usedCount"] == 0
+        rejoined = await rejoin(code2["code"])
+        assert rejoined.status_code == 200, rejoined.text
+        assert_workspace(
+            rejoined.json()["data"],
+            org,
+            "reviewer",
+            (code2["departmentId"], "技术部"),
+        )
+        roster = await get_team(owner, owner_user["id"], org)
+        assert not rejoined.cookies
+        assert (await first.post(f"{API}/auth/login", json=first.test_login)).status_code == 401
+        await sign_in(first, rejoined.json()["data"]["identityKey"])
+        new_member = member_for(roster, org["id"], first_user["id"])
+        assert new_member["membershipId"] != membership_id
+        assert new_member["departmentName"] == "技术部"
+        assert {m["userId"] for m in owned_for(roster, org["id"])["members"]} == {
+            owner_user["id"],
+            first_user["id"],
+            second_user["id"],
+        }
+        mine = (await first.get(f"{API}/enterprises/me")).json()["data"]
+        assert [(v["id"], v["role"], v["departmentName"]) for v in mine] == [
+            (org["id"], "reviewer", "技术部")
+        ]
+
+        stale = await owner.post(
+            f"{API}/enterprises/{org['id']}/hr-members/{membership_id}/deactivate",
+            json={},
+            headers=scope(org),
+        )
+        assert stale.status_code == 404, stale.text
+
+
+async def test_expired_old_invitation_api_is_unavailable(jobs_db):
+    async with (
+        make_client(jobs_db) as owner,
+        make_client(jobs_db) as target,
+    ):
+        owner_user = await register(
+            owner, "legacy-owner@example.com", display_name="所有者"
+        )
+        org = await admin_organization(owner, "甲企业")
+        target_user = await register(
+            target, "legacy-target@example.com", display_name="旧邀请对象"
+        )
+        old_invitation_id = uuid4()
+        async with jobs_db[1]() as db:
+            db.add(
+                HrInvitation(
+                    id=old_invitation_id,
+                    enterprise_id=UUID(org["id"]),
+                    inviter_id=UUID(owner_user["id"]),
+                    user_id=UUID(target_user["id"]),
+                    role=MembershipRole.HR,
+                    status="pending",
+                    expires_at=datetime.now(UTC) - timedelta(days=1),
+                )
+            )
+            await db.commit()
+
+        for client, path, body in (
+            (
+                owner,
+                f"{API}/enterprises/{org['id']}/hr-invitations",
+                {"userId": target_user["id"]},
+            ),
+            (
+                owner,
+                f"{API}/enterprises/hr-invitations/{old_invitation_id}/decision",
+                {"decision": "accept"},
+            ),
+            (
+                target,
+                f"{API}/enterprises/hr-invitations/{old_invitation_id}/decision",
+                {"decision": "accept"},
+            ),
+            (
+                target,
+                f"{API}/enterprises/{org['id']}/hr-invitations",
+                {"userId": target_user["id"]},
+            ),
+        ):
+            response = await client.post(path, json=body)
+            assert response.status_code == 404, (path, response.text)
+
+        team = await get_team(owner, owner_user["id"], org)
+        owned = owned_for(team, org["id"])
         assert owned["pending"] == []
         assert team["invitations"] == []
-        assert team["joined"] == []
-
-        hr_team = await get_team(hr_client, hr["id"])
-        assert hr_team["owned"] == []
-        assert hr_team["invitations"] == []
-        assert hr_team["joined"] == []
-
-        response = await student_client.get(f"{API}/enterprises/hr-team")
-        assert response.status_code == 403, response.text
-
-        response = await student_client.post(
-            f"{API}/enterprises/{org['id']}/hr-invitations",
-            json={"userId": hr["id"]},
+        assert all(
+            member["userId"] != target_user["id"] for member in owned["members"]
         )
-        assert response.status_code == 403, response.text
-        assert (await get_team(hr_client, hr["id"]))["invitations"] == []
-
-        response = await student_client.post(
-            f"{API}/enterprises/hr-invitations/{uuid4()}/decision",
-            json={"decision": "accept"},
-        )
-        assert response.status_code == 403, response.text
-        assert student["id"] != owner["id"]
+        assert (await target.get(f"{API}/enterprises/me")).json()["data"] == []
+        async with jobs_db[1]() as db:
+            actions = (await db.scalars(select(AuditLog.action))).all()
+        assert all("invit" not in action for action in actions)
 
 
-async def test_owner_invites_and_invitee_accepts_after_confirmation(jobs_db):
+async def test_owner_cannot_deactivate_self(jobs_db):
     async with (
-        make_client(jobs_db) as owner_client,
-        make_client(jobs_db) as hr_client,
+        make_client(jobs_db) as owner,
+        make_client(jobs_db) as other,
     ):
-        owner = await register(owner_client, "owner@example.com", display_name="企业所有者")
-        org = await organization(owner_client, "甲企业")
-        hr = await register(hr_client, "hr@example.com", display_name="人事成员")
-
-        returned = await invite(owner_client, org["id"], hr["id"])
-        assert_team_shape(returned, owner["id"])
-        pending = owned_for(returned, org["id"])["pending"]
-        assert len(pending) == 1
-        invitation = pending[0]
-        assert invitation["userId"] == hr["id"]
-        assert invitation["displayName"] == "人事成员"
-        assert_uuid(invitation["invitationId"])
-        parse_time(invitation["expiresAt"])
-        assert returned == await get_team(owner_client, owner["id"])
-
-        hr_team = await get_team(hr_client, hr["id"])
-        assert hr_team["owned"] == []
-        assert hr_team["joined"] == []
-        assert len(hr_team["invitations"]) == 1
-        visible = hr_team["invitations"][0]
-        assert visible["invitationId"] == invitation["invitationId"]
-        assert visible["enterpriseId"] == org["id"]
-        assert visible["name"] == "甲企业"
-        parse_time(visible["expiresAt"])
-
-        accepted = await decide(hr_client, invitation["invitationId"], "accept")
-        assert_team_shape(accepted, hr["id"])
-        assert accepted["invitations"] == []
-        assert len(accepted["joined"]) == 1
-        assert accepted["joined"][0] == {"enterpriseId": org["id"], "name": "甲企业"}
-        assert accepted == await get_team(hr_client, hr["id"])
-
-        owner_team = await get_team(owner_client, owner["id"])
-        owned = owned_for(owner_team, org["id"])
-        assert owned["pending"] == []
-        members = [m for m in owned["members"] if m["userId"] == hr["id"]]
-        assert len(members) == 1
-        membership = members[0]
-        assert_uuid(membership["membershipId"])
-        assert membership["displayName"] == "人事成员"
-
-        repeat = await hr_client.post(
-            f"{API}/enterprises/hr-invitations/{invitation['invitationId']}/decision",
-            json={"decision": "accept"},
+        owner_user = await register(
+            owner, "self-owner@example.com", display_name="所有者"
         )
-        assert_gone_or_missing(repeat)
-        assert (
-            len(
-                [
-                    m
-                    for m in owned_for(await get_team(owner_client, owner["id"]), org["id"])[
-                        "members"
-                    ]
-                    if m["userId"] == hr["id"]
-                ]
+        org = await admin_organization(owner, "甲企业")
+        other_user = await register(
+            other, "self-owner-peer@example.com", display_name="另一所有者"
+        )
+        async with jobs_db[1]() as db:
+            db.add(
+                EnterpriseMembership(
+                    enterprise_id=UUID(org["id"]),
+                    user_id=UUID(other_user["id"]),
+                    role=MembershipRole.OWNER,
+                    is_active=True,
+                )
             )
-            == 1
+            await db.commit()
+
+        team = await get_team(owner, owner_user["id"], org)
+        membership_id = member_for(team, org["id"], owner_user["id"])[
+            "membershipId"
+        ]
+        response = await owner.post(
+            f"{API}/enterprises/{org['id']}/hr-members/{membership_id}/deactivate",
+            json={},
+            headers=scope(org),
         )
+        assert response.status_code == 409, response.text
+        assert response.json()["code"] == 4098
+        team = await get_team(owner, owner_user["id"], org)
+        assert member_for(team, org["id"], owner_user["id"])["role"] == "owner"
+        mine = (await owner.get(f"{API}/enterprises/me")).json()["data"]
+        assert [(v["id"], v["role"]) for v in mine] == [(org["id"], "owner")]
 
 
-async def test_owner_only_controls_isolation_and_student_forbidden(jobs_db):
+async def test_student_and_foreign_workspace_are_rejected(jobs_db):
     async with (
-        make_client(jobs_db) as owner_client,
-        make_client(jobs_db) as member_client,
-        make_client(jobs_db) as other_client,
-        make_client(jobs_db) as other_owner_client,
-        make_client(jobs_db) as student_client,
+        make_client(jobs_db) as owner,
+        make_client(jobs_db) as hr,
+        make_client(jobs_db) as foreign,
+        make_client(jobs_db) as student,
     ):
-        owner = await register(owner_client, "owner@example.com", display_name="所有者")
-        org = await organization(owner_client, "甲企业")
-        member = await register(member_client, "member@example.com", display_name="人事成员")
-        target = await register(other_client, "target@example.com", display_name="待邀请成员")
-        other_owner = await register(
-            other_owner_client, "other-owner@example.com", display_name="乙企业所有者"
+        owner_user = await register(
+            owner, "foreign-owner@example.com", display_name="甲所有者"
         )
-        other_org = await organization(other_owner_client, "乙企业")
-        student = await register(
-            student_client, "student@example.com", role="student", display_name="学生"
+        org = await admin_organization(owner, "甲企业")
+        hr_user = await register(
+            hr, "foreign-hr@example.com", display_name="甲人事"
         )
-
-        accepted_invite = await invite(owner_client, org["id"], member["id"])
-        invitation_id = owned_for(accepted_invite, org["id"])["pending"][0]["invitationId"]
-        await decide(member_client, invitation_id, "accept")
-        owned = owned_for(await get_team(owner_client, owner["id"]), org["id"])
-        membership_id = next(
-            m["membershipId"] for m in owned["members"] if m["userId"] == member["id"]
+        await register(
+            foreign, "foreign-other@example.com", display_name="乙所有者"
+        )
+        foreign_org = await admin_organization(foreign, "乙企业")
+        await register(
+            student, "foreign-student@example.com", role="student", display_name="学生"
         )
 
-        pending_team = await invite(owner_client, org["id"], target["id"])
-        pending_id = owned_for(pending_team, org["id"])["pending"][0]["invitationId"]
+        hr_code = await issue(owner, org)
+        joined = await redeem(hr, hr_code["code"])
+        assert joined.status_code == 200, joined.text
+        reviewer_code = await issue(
+            owner, org, role="reviewer", departmentName="技术部"
+        )
+        team = await get_team(owner, owner_user["id"], org)
+        hr_membership = member_for(team, org["id"], hr_user["id"])["membershipId"]
 
-        # Non-owner member cannot invite, cancel or deactivate.
-        response = await member_client.post(
-            f"{API}/enterprises/{org['id']}/hr-invitations",
-            json={"userId": student["id"]},
-        )
-        assert_client_error(response)
-        response = await member_client.post(
-            f"{API}/enterprises/hr-invitations/{pending_id}/decision",
-            json={"decision": "cancel"},
-        )
-        assert_client_error(response)
-        response = await member_client.post(
-            f"{API}/enterprises/hr-invitations/{pending_id}/decision",
-            json={"decision": "accept"},
-        )
-        assert_client_error(response)
-        response = await member_client.post(
-            f"{API}/enterprises/{org['id']}/hr-members/{membership_id}/deactivate",
+        student_calls = [
+            await redeem(student, reviewer_code["code"]),
+            await student.get(f"{API}/enterprises/hr-team"),
+            await student.post(
+                f"{API}/enterprises/{org['id']}/hr-members/{hr_membership}/deactivate",
+                json={},
+            ),
+            await student.get(f"{API}/enterprises/join-codes", headers=scope(org)),
+            await student.post(
+                f"{API}/enterprises/join-codes",
+                json={"role": "hr"},
+                headers=scope(org),
+            ),
+        ]
+        assert all(response.status_code == 403 for response in student_calls), [
+            response.text for response in student_calls
+        ]
+
+        foreign_calls = [
+            await foreign.get(
+                f"{API}/enterprises/join-codes", headers=scope(org)
+            ),
+            await foreign.post(
+                f"{API}/enterprises/join-codes",
+                json={"role": "hr"},
+                headers=scope(org),
+            ),
+            await foreign.post(
+                f"{API}/enterprises/join-codes/{hr_code['id']}/revoke",
+                json={},
+                headers=scope(org),
+            ),
+        ]
+        assert all(response.status_code == 403 for response in foreign_calls), [
+            response.text for response in foreign_calls
+        ]
+        response = await foreign.post(
+            f"{API}/enterprises/{org['id']}/hr-members/{hr_membership}/deactivate",
             json={},
-        )
-        assert_client_error(response)
-
-        # Other organization gets 404 for every organization-scoped action.
-        response = await other_owner_client.post(
-            f"{API}/enterprises/{org['id']}/hr-invitations",
-            json={"userId": target["id"]},
+            headers=scope(foreign_org),
         )
         assert response.status_code == 404, response.text
-        response = await other_owner_client.post(
-            f"{API}/enterprises/hr-invitations/{pending_id}/decision",
-            json={"decision": "cancel"},
+        response = await foreign.get(
+            f"{API}/enterprises/{org['id']}/staff", headers=scope(foreign_org)
         )
         assert response.status_code == 404, response.text
-        response = await other_owner_client.post(
-            f"{API}/enterprises/hr-invitations/{pending_id}/decision",
-            json={"decision": "accept"},
-        )
-        assert response.status_code == 404, response.text
-        response = await other_owner_client.post(
-            f"{API}/enterprises/{org['id']}/hr-members/{membership_id}/deactivate",
-            json={},
-        )
+        response = await redeem(foreign, org["code"])
         assert response.status_code == 404, response.text
 
-        # Owner cannot accept or decline an invitation addressed to someone else.
-        response = await owner_client.post(
-            f"{API}/enterprises/hr-invitations/{pending_id}/decision",
-            json={"decision": "accept"},
-        )
-        assert_client_error(response)
-        response = await owner_client.post(
-            f"{API}/enterprises/hr-invitations/{pending_id}/decision",
-            json={"decision": "decline"},
-        )
-        assert_client_error(response)
-
-        # Student remains forbidden on write endpoints.
-        response = await student_client.post(
-            f"{API}/enterprises/{org['id']}/hr-invitations",
-            json={"userId": target["id"]},
-        )
-        assert response.status_code == 403, response.text
-        response = await student_client.post(
-            f"{API}/enterprises/hr-invitations/{pending_id}/decision",
-            json={"decision": "accept"},
-        )
-        assert response.status_code == 403, response.text
-        response = await student_client.post(
-            f"{API}/enterprises/{org['id']}/hr-members/{membership_id}/deactivate",
-            json={},
-        )
-        assert response.status_code == 403, response.text
-
-        # None of the rejected calls changed state.
-        target_team = await get_team(other_client, target["id"])
-        assert [i["invitationId"] for i in target_team["invitations"]] == [pending_id]
-        assert target_team["joined"] == []
-        member_team = await get_team(member_client, member["id"])
-        assert member_team["joined"] == [{"enterpriseId": org["id"], "name": "甲企业"}]
-        assert other_owner["id"] != owner["id"]
-        assert other_org["id"] != org["id"]
+        listed = await codes_of(owner, org)
+        assert listed[hr_code["id"]]["status"] == "full"
+        assert listed[reviewer_code["id"]]["usedCount"] == 0
+        assert listed[reviewer_code["id"]]["status"] == "active"
+        team = await get_team(owner, owner_user["id"], org)
+        assert member_for(team, org["id"], hr_user["id"])["role"] == "hr"
+        mine = (await foreign.get(f"{API}/enterprises/me")).json()["data"]
+        assert [(v["id"], v["role"]) for v in mine] == [
+            (foreign_org["id"], "owner")
+        ]
 
 
-async def test_decline_and_cancel_are_single_use(jobs_db):
+async def test_selected_workspace_isolates_roster_and_codes(jobs_db):
     async with (
-        make_client(jobs_db) as owner_client,
-        make_client(jobs_db) as decliner_client,
-        make_client(jobs_db) as cancel_client,
+        make_client(jobs_db) as owner_a,
+        make_client(jobs_db) as hr_a,
+        make_client(jobs_db) as dual,
     ):
-        owner = await register(owner_client, "owner@example.com", display_name="所有者")
-        org = await organization(owner_client, "甲企业")
-        decliner = await register(decliner_client, "decline@example.com", display_name="拒绝者")
-        canceller = await register(cancel_client, "cancel@example.com", display_name="待取消者")
+        owner_a_user = await register(
+            owner_a, "scope-a-owner@example.com", display_name="甲所有者"
+        )
+        org_a = await admin_organization(owner_a, "甲企业")
+        hr_a_user = await register(
+            hr_a, "scope-a-hr@example.com", display_name="甲人事"
+        )
+        dual_user = await register(
+            dual, "scope-dual@example.com", display_name="双身份成员"
+        )
+        org_b = await admin_organization(dual, "乙企业")
 
-        decliner_team = await invite(owner_client, org["id"], decliner["id"])
-        decline_id = next(
-            p["invitationId"]
-            for p in owned_for(decliner_team, org["id"])["pending"]
-            if p["userId"] == decliner["id"]
+        code_hr_a = await issue(owner_a, org_a)
+        joined = await redeem(hr_a, code_hr_a["code"])
+        assert joined.status_code == 200, joined.text
+        code_rev_a = await issue(
+            owner_a, org_a, role="reviewer", departmentName="技术部"
         )
-        declined = await decide(decliner_client, decline_id, "decline")
-        assert_team_shape(declined, decliner["id"])
-        assert declined["invitations"] == []
-        assert declined["joined"] == []
-        assert declined == await get_team(decliner_client, decliner["id"])
-        assert all(
-            p["invitationId"] != decline_id
-            for p in owned_for(await get_team(owner_client, owner["id"]), org["id"])["pending"]
+        joined = await redeem(dual, code_rev_a["code"])
+        assert joined.status_code == 200, joined.text
+        assert_workspace(
+            joined.json()["data"],
+            org_a,
+            "reviewer",
+            (code_rev_a["departmentId"], "技术部"),
         )
-        response = await decliner_client.post(
-            f"{API}/enterprises/hr-invitations/{decline_id}/decision",
-            json={"decision": "accept"},
-        )
-        assert_gone_or_missing(response)
-        response = await decliner_client.post(
-            f"{API}/enterprises/hr-invitations/{decline_id}/decision",
-            json={"decision": "decline"},
-        )
-        assert_gone_or_missing(response)
 
-        cancel_team = await invite(owner_client, org["id"], canceller["id"])
-        cancel_id = next(
-            p["invitationId"]
-            for p in owned_for(cancel_team, org["id"])["pending"]
-            if p["userId"] == canceller["id"]
-        )
-        # Invitee cannot cancel; only owner may cancel.
-        response = await cancel_client.post(
-            f"{API}/enterprises/hr-invitations/{cancel_id}/decision",
-            json={"decision": "cancel"},
-        )
-        assert_client_error(response)
-        cancelled = await decide(owner_client, cancel_id, "cancel")
-        assert_team_shape(cancelled, owner["id"])
-        assert all(
-            p["invitationId"] != cancel_id for p in owned_for(cancelled, org["id"])["pending"]
-        )
-        canceller_team = await get_team(cancel_client, canceller["id"])
-        assert canceller_team["invitations"] == []
-        assert canceller_team["joined"] == []
-        response = await owner_client.post(
-            f"{API}/enterprises/hr-invitations/{cancel_id}/decision",
-            json={"decision": "cancel"},
-        )
-        assert_gone_or_missing(response)
-        response = await cancel_client.post(
-            f"{API}/enterprises/hr-invitations/{cancel_id}/decision",
-            json={"decision": "accept"},
-        )
-        assert_gone_or_missing(response)
+        mine = (await dual.get(f"{API}/enterprises/me")).json()["data"]
+        assert [(v["id"], v["role"]) for v in mine] == [(org_b["id"], "owner")]
+        assert (await dual.get(
+            f"{API}/enterprises/hr-team", headers=scope(org_a, "reviewer")
+        )).status_code == 403
+        await sign_in(dual, joined.json()["data"]["identityKey"])
+        mine = (await dual.get(f"{API}/enterprises/me")).json()["data"]
+        assert [(v["id"], v["role"]) for v in mine] == [(org_a["id"], "reviewer")]
+        assert (await dual.get(f"{API}/enterprises/join-codes")).status_code == 403
+        assert (
+            await dual.get(
+                f"{API}/enterprises/hr-team", headers=scope(org_a, "owner")
+            )
+        ).status_code == 403
+        assert (
+            await dual.get(
+                f"{API}/enterprises/hr-team", headers=scope(org_b, "reviewer")
+            )
+        ).status_code == 403
+
+        reviewer_team = await get_team(dual, dual_user["id"], org_a, "reviewer")
+        assert reviewer_team["owned"] == []
+        assert reviewer_team["joined"] == [
+            {"enterpriseId": org_a["id"], "name": org_a["name"], "role": "reviewer"}
+        ]
+        denied = [
+            await dual.get(
+                f"{API}/enterprises/join-codes", headers=scope(org_a, "reviewer")
+            ),
+            await dual.post(
+                f"{API}/enterprises/join-codes",
+                json={"role": "hr"},
+                headers=scope(org_a, "reviewer"),
+            ),
+            await dual.post(
+                f"{API}/enterprises/join-codes/{code_rev_a['id']}/revoke",
+                json={},
+                headers=scope(org_a, "reviewer"),
+            ),
+        ]
+        assert all(response.status_code == 403 for response in denied), [
+            response.text for response in denied
+        ]
+
+        await sign_in(dual)
+        owner_b_team = await get_team(dual, dual_user["id"], org_b, "owner")
+        owned_b = owned_for(owner_b_team, org_b["id"])
+        assert {m["userId"] for m in owned_b["members"]} == {dual_user["id"]}
+        assert [o["enterpriseId"] for o in owner_b_team["owned"]] == [org_b["id"]]
+        code_hr_b = await issue(dual, org_b)
+        assert_join_code(code_hr_b, with_code=True)
+        listed_b = await codes_of(dual, org_b)
+        assert set(listed_b) == {code_hr_b["id"]}
+        listed_a = await codes_of(owner_a, org_a)
+        assert set(listed_a) == {code_hr_a["id"], code_rev_a["id"]}
+
+        roster_a = await get_team(owner_a, owner_a_user["id"], org_a)
+        hr_membership = member_for(roster_a, org_a["id"], hr_a_user["id"])[
+            "membershipId"
+        ]
+        for headers, expected in ((scope(org_a, "reviewer"), 403), (scope(org_b, "owner"), 404)):
+            response = await dual.post(
+                f"{API}/enterprises/{org_a['id']}/hr-members/{hr_membership}/deactivate",
+                json={},
+                headers=headers,
+            )
+            assert response.status_code == expected, response.text
+
+        listed_a = await codes_of(owner_a, org_a)
+        assert {k: v["status"] for k, v in listed_a.items()} == {
+            code_hr_a["id"]: "full",
+            code_rev_a["id"]: "active",
+        }
+        roster_a = await get_team(owner_a, owner_a_user["id"], org_a)
+        assert {m["userId"] for m in owned_for(roster_a, org_a["id"])["members"]} == {
+            owner_a_user["id"],
+            hr_a_user["id"],
+            dual_user["id"],
+        }
 
 
-async def test_duplicate_invite_and_deactivate_then_reinvite(jobs_db):
+async def test_audit_records_actions_without_code_secrets(jobs_db):
     async with (
-        make_client(jobs_db) as owner_client,
-        make_client(jobs_db) as hr_client,
+        make_client(jobs_db) as owner,
+        make_client(jobs_db) as first,
+        make_client(jobs_db) as second,
     ):
-        owner = await register(owner_client, "owner@example.com", display_name="所有者")
-        org = await organization(owner_client, "甲企业")
-        hr = await register(hr_client, "hr@example.com", display_name="人事成员")
-
-        first = await invite(owner_client, org["id"], hr["id"])
-        pending_id = owned_for(first, org["id"])["pending"][0]["invitationId"]
-        duplicate = await owner_client.post(
-            f"{API}/enterprises/{org['id']}/hr-invitations",
-            json={"userId": hr["id"]},
+        owner_user = await register(
+            owner, "audit-owner@example.com", display_name="所有者"
         )
-        assert_gone_or_missing(duplicate)
-        assert len(owned_for(await get_team(owner_client, owner["id"]), org["id"])["pending"]) == 1
+        org = await admin_organization(owner, "甲企业")
+        first_user = await register(
+            first, "audit-first@example.com", display_name="首任人事"
+        )
+        await register(second, "audit-second@example.com", display_name="继任人事")
 
-        await decide(hr_client, pending_id, "accept")
-        owned = owned_for(await get_team(owner_client, owner["id"]), org["id"])
-        membership_id = next(m["membershipId"] for m in owned["members"] if m["userId"] == hr["id"])
-
-        deactivated = await deactivate(owner_client, org["id"], membership_id)
-        assert_team_shape(deactivated, owner["id"])
-        owned = owned_for(deactivated, org["id"])
-        assert all(m["userId"] != hr["id"] for m in owned["members"])
-        assert deactivated == await get_team(owner_client, owner["id"])
-        hr_team = await get_team(hr_client, hr["id"])
-        assert hr_team["joined"] == []
-
-        repeat = await owner_client.post(
+        first_code = await issue(owner, org)
+        assert (await redeem(first, first_code["code"])).status_code == 200
+        roster = await get_team(owner, owner_user["id"], org)
+        membership_id = member_for(roster, org["id"], first_user["id"])[
+            "membershipId"
+        ]
+        deactivated = await owner.post(
             f"{API}/enterprises/{org['id']}/hr-members/{membership_id}/deactivate",
             json={},
+            headers=scope(org),
         )
-        assert_gone_or_missing(repeat)
-
-        # Deactivated member can be invited again and must accept again.
-        reinvited = await invite(owner_client, org["id"], hr["id"])
-        pending = owned_for(reinvited, org["id"])["pending"]
-        assert len(pending) == 1
-        assert pending[0]["userId"] == hr["id"]
-        new_invitation_id = pending[0]["invitationId"]
-        assert new_invitation_id != pending_id
-        assert [
-            i["invitationId"] for i in (await get_team(hr_client, hr["id"]))["invitations"]
-        ] == [new_invitation_id]
-
-        accepted_again = await decide(hr_client, new_invitation_id, "accept")
-        assert_team_shape(accepted_again, hr["id"])
-        assert {"enterpriseId": org["id"], "name": "甲企业"} in accepted_again["joined"]
-
-        final_owned = owned_for(await get_team(owner_client, owner["id"]), org["id"])
-        final_members = [m for m in final_owned["members"] if m["userId"] == hr["id"]]
-        assert len(final_members) == 1
-        assert_uuid(final_members[0]["membershipId"])
-        assert final_owned["pending"] == []
-        assert final_members[0]["membershipId"] != membership_id
-        stale = await owner_client.post(
-            f"{API}/enterprises/{org['id']}/hr-members/{membership_id}/deactivate",
+        assert deactivated.status_code == 200, deactivated.text
+        second_code = await issue(owner, org)
+        assert (await redeem(second, second_code["code"])).status_code == 200
+        reviewer_code = await issue(
+            owner, org, role="reviewer", departmentName="技术部"
+        )
+        revoked = await owner.post(
+            f"{API}/enterprises/join-codes/{reviewer_code['id']}/revoke",
             json={},
+            headers=scope(org),
         )
-        assert stale.status_code == 404
-        assert (await get_team(hr_client, hr["id"]))["joined"] == accepted_again["joined"]
+        assert revoked.status_code == 200, revoked.text
+        assert revoked.json()["data"]["status"] == "revoked"
+        assert parse_time(revoked.json()["data"]["revokedAt"])
+
+        await assert_secret_free(
+            jobs_db,
+            [first_code["code"], second_code["code"], reviewer_code["code"]],
+        )
         async with jobs_db[1]() as db:
             events = (
                 await db.scalars(
-                    select(AuditLog)
-                    .where(AuditLog.action.like("hr_team.%"))
-                    .order_by(AuditLog.created_at)
+                    select(AuditLog).order_by(AuditLog.created_at, AuditLog.id)
                 )
             ).all()
-        assert [event.action for event in events] == [
-            "hr_team.invite",
-            "hr_team.accept",
-            "hr_team.deactivate",
-            "hr_team.invite",
-            "hr_team.accept",
-        ]
-        assert all(
-            event.details == {"enterpriseId": org["id"], "userId": hr["id"]} for event in events
+        actions = [event.action for event in events]
+        assert sorted(actions) == sorted(
+            [
+                "join_codes.issue",
+                "join_codes.redeem",
+                "hr_team.deactivate",
+                "join_codes.issue",
+                "join_codes.redeem",
+                "join_codes.issue",
+                "join_codes.revoke",
+            ]
         )
-
-
-async def test_expired_invitation_cannot_be_decided(jobs_db):
-    async with (
-        make_client(jobs_db) as owner_client,
-        make_client(jobs_db) as hr_client,
-        make_client(jobs_db) as hr2_client,
-    ):
-        owner = await register(owner_client, "owner@example.com", display_name="所有者")
-        org = await organization(owner_client, "甲企业")
-        hr = await register(hr_client, "hr@example.com", display_name="人事成员")
-        hr2 = await register(hr2_client, "hr2@example.com", display_name="另一成员")
-
-        first = await invite(owner_client, org["id"], hr["id"])
-        first_id = next(
-            p["invitationId"]
-            for p in owned_for(first, org["id"])["pending"]
-            if p["userId"] == hr["id"]
-        )
-        await expire_invitation(jobs_db, first_id)
-
-        for decision in ("accept", "decline"):
-            response = await hr_client.post(
-                f"{API}/enterprises/hr-invitations/{first_id}/decision",
-                json={"decision": decision},
-            )
-            assert_gone_or_missing(response)
-        assert (await get_team(hr_client, hr["id"]))["joined"] == []
-
-        second = await invite(owner_client, org["id"], hr2["id"])
-        second_id = next(
-            p["invitationId"]
-            for p in owned_for(second, org["id"])["pending"]
-            if p["userId"] == hr2["id"]
-        )
-        await expire_invitation(jobs_db, second_id)
-        response = await owner_client.post(
-            f"{API}/enterprises/hr-invitations/{second_id}/decision",
-            json={"decision": "cancel"},
-        )
-        assert_gone_or_missing(response)
-        assert all(
-            m["userId"] not in {hr["id"], hr2["id"]}
-            for m in owned_for(await get_team(owner_client, owner["id"]), org["id"])["members"]
-        )
-        assert (await get_team(hr2_client, hr2["id"]))["joined"] == []
-        renewed = await invite(owner_client, org["id"], hr["id"])
-        renewed_id = owned_for(renewed, org["id"])["pending"][0]["invitationId"]
-        assert renewed_id != first_id
-        async with jobs_db[1]() as db:
-            await db.execute(
-                update(EnterpriseMembership)
-                .where(EnterpriseMembership.user_id == UUID(owner["id"]))
-                .values(is_active=False)
-            )
-            await db.commit()
-        stale = await hr_client.post(
-            f"{API}/enterprises/hr-invitations/{renewed_id}/decision", json={"decision": "accept"}
-        )
-        assert stale.status_code == 404
-        assert (await get_team(hr_client, hr["id"]))["joined"] == []
-
-
-async def test_invalid_inputs_do_not_mutate_team(jobs_db):
-    async with (
-        make_client(jobs_db) as owner_client,
-        make_client(jobs_db) as hr_client,
-        make_client(jobs_db) as student_client,
-    ):
-        owner = await register(owner_client, "owner@example.com", display_name="所有者")
-        org = await organization(owner_client, "甲企业")
-        hr = await register(hr_client, "hr@example.com", display_name="人事成员")
-        student = await register(
-            student_client, "student@example.com", role="student", display_name="学生"
-        )
-
-        response = await owner_client.post(
-            f"{API}/enterprises/{org['id']}/hr-invitations",
-            json={"userId": str(uuid4())},
-        )
-        assert_client_error(response)
-        response = await owner_client.post(
-            f"{API}/enterprises/{org['id']}/hr-invitations",
-            json={"userId": student["id"]},
-        )
-        assert_client_error(response)
-        response = await owner_client.post(
-            f"{API}/enterprises/{org['id']}/hr-invitations",
-            json={"userId": "not-a-uuid"},
-        )
-        assert_client_error(response)
-        response = await owner_client.post(
-            f"{API}/enterprises/{org['id']}/hr-invitations",
-            json={},
-        )
-        assert_client_error(response)
-
-        team = await get_team(owner_client, owner["id"])
-        assert owned_for(team, org["id"])["pending"] == []
-
-        invited = await invite(owner_client, org["id"], hr["id"])
-        invitation_id = owned_for(invited, org["id"])["pending"][0]["invitationId"]
-        response = await hr_client.post(
-            f"{API}/enterprises/hr-invitations/{invitation_id}/decision",
-            json={"decision": "invalid"},
-        )
-        assert_client_error(response)
-        response = await hr_client.post(
-            f"{API}/enterprises/hr-invitations/{invitation_id}/decision",
-            json={},
-        )
-        assert_client_error(response)
-        response = await hr_client.post(
-            f"{API}/enterprises/hr-invitations/{uuid4()}/decision",
-            json={"decision": "accept"},
-        )
-        assert_gone_or_missing(response)
-
-        # Invalid requests left the pending invitation intact.
-        hr_team = await get_team(hr_client, hr["id"])
-        assert [i["invitationId"] for i in hr_team["invitations"]] == [invitation_id]
-        assert hr_team["joined"] == []
-
-        response = await owner_client.post(
-            f"{API}/enterprises/{org['id']}/hr-members/{uuid4()}/deactivate",
-            json={},
-        )
-        assert_client_error(response)
-        response = await owner_client.post(
-            f"{API}/enterprises/{org['id']}/hr-members/not-a-uuid/deactivate",
-            json={},
-        )
-        assert_client_error(response)
-
-        # Valid acceptance still works after rejected attempts.
-        accepted = await decide(hr_client, invitation_id, "accept")
-        assert {"enterpriseId": org["id"], "name": "甲企业"} in accepted["joined"]
+        for event in events:
+            if event.action.startswith("join_codes."):
+                assert event.details == {"enterpriseId": org["id"]}
+                assert event.resource_type == "team_join_codes"
+                assert_uuid(event.resource_id)
+            else:
+                assert event.action == "hr_team.deactivate"
+                assert event.details == {
+                    "enterpriseId": org["id"],
+                    "userId": first_user["id"],
+                }
+                assert event.resource_type == "enterprise_memberships"
+                assert_uuid(event.resource_id)

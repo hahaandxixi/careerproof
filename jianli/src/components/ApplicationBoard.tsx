@@ -2,7 +2,10 @@
 import { displayJobTitle, displayMaterialTitle } from "@/lib/demo-display-identity.js";
 import IdentityName from "./IdentityName";
 import ApplicationReply from "./ApplicationReply";
+import type { RatingEdit } from "./InterviewRatings";
+import TechnicalReview, { ReviewerWorkspace } from "./TechnicalReview";
 import ApplicationHandoff from "./ApplicationHandoff";
+import type { ReviewInterviewStore } from "./ReviewInterview";
 import { updateApplicationHandoff } from "@/lib/application-handoff";
 import ApplicationFixedReport, { CompleteFixedRequirements, frozenReport, SelectedRequirementEvidence } from "./ApplicationFixedReport";
 import { identityLabel } from "@/lib/demo-display-identity.js";
@@ -16,6 +19,7 @@ import CandidateOverview, { SingleReadingSwitch, type EvidenceDrawer, type Scree
 import { otherEvidenceBuckets, primaryEvidenceBuckets, type ApplicationEvidenceCounts, type EvidenceCandidate } from "@/lib/application-evidence-counts";
 import { api, ApiError, errorMessage, request } from "@/lib/api/client";
 import type { ApplicationView } from "@/lib/api/client";
+import { enterpriseAccess } from "@/lib/site-navigation";
 import { applicationAnchorId, clearApplicationAnchor, includeApplicationTarget } from "@/lib/notification-session";
 import { createApplicationAnchorRevealer } from "@/lib/application-anchor";
 import AccessGate from "./AccessGate";
@@ -32,8 +36,7 @@ import { boardAccess, watchRecruitmentAccess } from "@/lib/recruitment-api";
 import { trackReadRetryFocus } from "@/lib/read-retry-focus";
 import { applicationBoardHistoryState, readApplicationBoardHistory, type ApplicationBoardFilters } from "@/lib/application-board-history";
 import ApplicationVerification from "./ApplicationVerification";
-import VerificationPrintPreview from "./VerificationPrintPreview";
-import VerificationPrintSheet from "./VerificationPrintSheet";
+import VerificationPrintSheet, { verificationSnapshot } from "./VerificationPrintSheet";
 import { activeVerificationReplyReferences, appendVerificationReplyQuestion, type VerificationReplyQuestion } from "@/lib/verification-reply-draft";
 
 import { REVIEW_STATUS as RADAR_STATUS, radarRequirementLabels } from "@/lib/skill-radar";
@@ -59,7 +62,7 @@ function evidenceTrigger(workspace: HTMLElement | null, drawer: EvidenceDrawer |
 }
 
 function hasUnconfirmedBasis(app: ApplicationView) {
-  return app.partialShare||app.fixedRequirementBasisComplete!==true||!app.comparisonBasis;
+  return app.fixedRequirementBasisComplete!==true||!app.comparisonBasis;
 }
 
 function pairComparisonHint(comparison: ApplicationView[], pairNeedsSelection: boolean, pair: ApplicationView[]) {
@@ -155,7 +158,7 @@ function renderCandidateFilterRail({ busy, onSubmit, filterControls, headingRef,
       {filterControls}
       <section className="enterprise-candidate-groups" aria-label="候选人分组与选择">
         <h3 ref={headingRef} tabIndex={-1} className="scroll-mt-24">候选人选择</h3>
-        <ul>{matrixItems.map(i=><li key={i.id} data-candidate-id={i.id}><button type="button" className="candidate-select" aria-pressed={selectedId===i.id} disabled={busy} onClick={()=>onOpenCandidate(i.id)}><span className="candidate-roster-name"><IdentityName name={i.candidateName} identityId={i.candidateId}/></span></button><div className="candidate-roster-meta"><span className="candidate-roster-status">{STATUS[i.status]??i.status}</span><label><input type="checkbox" aria-label={`加入对照：${identityLabel(i.candidateName,i.candidateId)}`} checked={compareIds.includes(i.id)} disabled={busy||(!compareIds.includes(i.id)&&compareIds.length>=4)} onChange={()=>onToggleCompare(i.id)}/>加入对照</label></div></li>)}{excludedBasisItems.map(app=><li key={app.id} className="is-isolated"><button type="button" className="candidate-select" disabled={busy} aria-label={`${identityLabel(app.candidateName,app.candidateId)} · 打开这份固定报告`} onClick={()=>onOpenExcluded(app)}><IdentityName name={app.candidateName} identityId={app.candidateId}/></button><small>{app.partialShare?"部分授权":hasUnconfirmedBasis(app)?"依据未确认":"不同依据"} · 逐份核对</small></li>)}</ul>
+        <ul>{matrixItems.map(i=><li key={i.id} data-candidate-id={i.id}><button type="button" className="candidate-select" aria-pressed={selectedId===i.id} disabled={busy} onClick={()=>onOpenCandidate(i.id)}><span className="candidate-roster-name"><IdentityName name={i.candidateName} identityId={i.candidateId}/></span></button><div className="candidate-roster-meta"><span className="candidate-roster-status">{STATUS[i.status]??i.status}</span><label><input type="checkbox" aria-label={`加入对照：${identityLabel(i.candidateName,i.candidateId)}`} checked={compareIds.includes(i.id)} disabled={busy||(!compareIds.includes(i.id)&&compareIds.length>=4)} onChange={()=>onToggleCompare(i.id)}/>加入对照</label></div></li>)}{excludedBasisItems.map(app=><li key={app.id} className="is-isolated"><button type="button" className="candidate-select" disabled={busy} aria-label={`${identityLabel(app.candidateName,app.candidateId)} · 打开这份固定报告`} onClick={()=>onOpenExcluded(app)}><IdentityName name={app.candidateName} identityId={app.candidateId}/></button><small>{hasUnconfirmedBasis(app)?"依据未确认":"不同依据"} · 逐份核对</small></li>)}</ul>
       </section>
     </form>;
 }
@@ -164,7 +167,7 @@ function renderUncomparableApplications({ applications, mode, busy, onOpen }: {
   applications: ApplicationView[]; mode: "matrix"|"radar"|"compare"; busy: boolean; onOpen: (id: string) => void;
 }) {
   return <section className="enterprise-uncomparable-list space-y-3"><div className="review-section-heading"><div><h2 className="section-title">其他报告 · 逐份核对</h2></div></div><ul className="divide-y divide-brand-line border-y border-brand-line">{applications.map(app=><li key={app.id} className="space-y-2 py-4"><div className="flex flex-wrap items-baseline justify-between gap-2"><span className="font-semibold"><IdentityName name={app.candidateName} identityId={app.candidateId}/></span><span className="text-sm text-slate-600">{STATUS[app.status] ?? app.status}</span></div>
-      {mode==="compare"&&<p className="enterprise-basis-status">{app.partialShare?"部分授权":hasUnconfirmedBasis(app)?"依据未确认":"不同依据"}</p>}
+      {mode==="compare"&&<p className="enterprise-basis-status">{hasUnconfirmedBasis(app)?"依据未确认":"不同依据"}</p>}
       <p className="text-sm leading-6 text-slate-700">投递于 <time dateTime={app.createdAt}>{new Date(app.createdAt).toLocaleString("zh-CN")}</time> · {app.dimensions.length} 项岗位要求</p><p className="break-words text-sm leading-6 text-slate-600">固定材料：{app.report?.materials?.map(material=>`${displayMaterialTitle(material.title, material.id)} v${material.versionNumber}`).join(" · ") || "未记录材料版本"}</p><button type="button" className="btn-secondary" disabled={busy} onClick={()=>onOpen(app.id)}>打开这份固定报告</button></li>)}</ul></section>;
 }
 
@@ -213,16 +216,21 @@ function renderReplyComposer({ selected, replyDraftNotice, busy, handoffBusy, re
   onKindChange: (value: string) => void; onTextChange: (text: string) => void;
   onConfirmChange: (checked: boolean) => void; onRemoveReference: (requirementId: string) => void; onSend: () => void;
 }) {
-  return <div className="space-y-3 border-t pt-4">
-        <h3 className="font-semibold">发送站内回复</h3>
+  return <div className="space-y-3 pt-4">
         <p className="rounded-lg bg-slate-50 p-3 text-sm">收件人：<strong><IdentityName name={selected.candidateName} identityId={selected.candidateId}/></strong></p>
-        <p className="text-xs text-slate-500">发送后将直接显示在该候选人的求职者端，本期不可覆盖。</p>
+        <p className="text-xs text-slate-500">这是发给求职者的消息。企业只能回复一次，请先与 HR 核对。</p>
         {replyDraftNotice&&<p role="status" className="text-sm text-slate-700">{replyDraftNotice}</p>}
-        <label className="block text-sm">回应类型<select className="field mt-1" disabled={busy} value={replyKind} onChange={e=>onKindChange(e.target.value)}><option value="continue">继续沟通</option><option value="interview">面试邀请</option><option value="declined">暂不推进</option></select></label>
+        <label className="block text-sm">回应类型<select className="field mt-1" disabled={busy} value={replyKind} onChange={e=>onKindChange(e.target.value)}><option value="continue">继续沟通</option><option value="declined">暂不推进</option></select></label>
         <label className="block text-sm">回复正文<textarea className="field mt-1" maxLength={2000} disabled={busy} value={replyText} onChange={e=>onTextChange(e.target.value)}/></label>
         {replyReferences.length>0&&<div className="rounded-lg bg-slate-50 p-3 text-xs leading-6"><p>将随回复保存的原报告定位（企业人工确认后才发送）：</p><ul className="mt-1 space-y-1">{replyReferences.map(reference=><li key={reference.requirementId} className="flex flex-wrap items-center gap-2"><span>{`第${selected.report!.items.findIndex(item=>item.requirementId===reference.requirementId)+1}项：`}{selected.report!.items.find(item=>item.requirementId===reference.requirementId)?.requirementTitle || "岗位要求"} · {reference.citationIds.length ? reference.citationIds.join("、") : "暂无支持引用"}</span><button type="button" className="btn-quiet btn-compact shrink-0" onClick={()=>onRemoveReference(reference.requirementId)}>移除定位</button></li>)}</ul><p className="text-slate-500">删除正文中的要求名称或引用编号后，对应定位会自动移除。</p></div>}
         <label className="flex gap-2 text-sm"><input type="checkbox" checked={confirmReply} disabled={busy} onChange={e=>onConfirmChange(e.target.checked)}/>我已核对正文，确认发送给该候选人</label>
-        <button type="button" className="btn" disabled={busy||handoffBusy||!confirmReply||!replyText.trim()} onClick={onSend}>确认发送站内回复</button>
+        <button type="button" className="btn" disabled={busy||handoffBusy||!confirmReply||!replyText.trim()} onClick={() => {
+          if (busy || handoffBusy || !confirmReply || !replyText.trim()) return;
+          const recipient = identityLabel(selected.candidateName, selected.candidateId);
+          const title = displayJobTitle(selected.jobTitle, selected.jobId);
+          const kind = replyKind === "declined" ? "暂不推进" : "继续沟通";
+          if (window.confirm(`确认向【${recipient}】发送站内回复？\n${title} · ${kind}\n发出后无法修改。\n\n${replyText.trim()}`)) return onSend();
+        }}>确认发送站内回复</button>
       </div>;
 }
 
@@ -230,6 +238,7 @@ export function ApplicationEmptyState({ filtered, onClear }: { filtered: boolean
   return <section className="panel space-y-3" data-application-empty="">
     <h2 className="section-title">{filtered ? "没有符合筛选的投递" : "暂无投递"}</h2>
     <p className="text-sm text-slate-600">{filtered ? "清除筛选后，可查看本岗位的全部授权投递。" : "候选人确认授权后，投递会显示在这里。"}</p>
+    {!filtered && <Link className="btn" href="/jobs/mine">查看我的岗位</Link>}
     <div className="flex flex-wrap gap-2">{filtered ? <button type="button" className="btn" onClick={onClear}>清除筛选</button> : <Link className="btn-secondary" href="/demo/heatmap">查看交互示例</Link>}</div>
   </section>;
 }
@@ -284,7 +293,7 @@ function useVerificationPrint({ jobId, mountedRef, selected, session, onRevoke }
         revokePrintAccess();
         return;
       }
-      if (fresh.id !== id || fresh.jobId !== jobId || fresh.reportId !== reportId || !frozenReport(fresh)) {
+      if (fresh.id !== id || fresh.jobId !== jobId || fresh.reportId !== reportId || fresh.candidateId !== selected.candidateId || !verificationSnapshot(fresh)) {
         throw new Error("固定报告不可用，无法打印核验摘要。");
       }
       if (!source.isConnected) return;
@@ -398,12 +407,59 @@ function boardListLoader({ jobId, filters, page, listRevision, mountedRef, works
 
 export default function ApplicationBoard({jobId}:{jobId:string}){
   const {user}=useAuth();
-  return <AccessGate roles={["enterprise"]}><Workspace key={`${user?.id}:${jobId}`} jobId={jobId} ownerId={user?.id??""}/></AccessGate>;
+  return <AccessGate roles={["enterprise"]}><BoardEntry key={`${user?.id}:${jobId}`} jobId={jobId} ownerId={user?.id??""}/></AccessGate>;
 }
-function Workspace({jobId,ownerId}:{jobId:string;ownerId:string}){
+function BoardEntry({jobId,ownerId}:{jobId:string;ownerId:string}) {
+  const [access, setAccess] = useState<ReturnType<typeof enterpriseAccess>>();
+  const [reviewId, setReviewId] = useState<string | null>(null);
+  const [unverified, setUnverified] = useState("");
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let active = true;
+    const readTarget = () => {
+      const query = new URLSearchParams(location.search).get("applicationId");
+      const anchor = applicationAnchorId();
+      const target = query ? applicationAnchorId(`#application-${query}`) : anchor;
+      setReviewId(anchor && anchor !== target ? null : target);
+    };
+    readTarget();
+    window.addEventListener("hashchange", readTarget);
+    window.addEventListener("popstate", readTarget);
+    void api.listEnterprises().then(rows => {
+      if (active) setAccess(enterpriseAccess(rows));
+    }, reason => { if (active) setError(errorMessage(reason)); });
+    return () => {
+      active = false;
+      window.removeEventListener("hashchange", readTarget);
+      window.removeEventListener("popstate", readTarget);
+    };
+  }, []);
+  if (error) return <p role="alert">{error} <Link href="/">返回工作台</Link></p>;
+  if (!access) return <p role="status">正在确认工作身份…</p>;
+  if (access === "reviewer") {
+    if (!reviewId) return <Link className="action-link" href="/">去部门待办选择候选人</Link>;
+    if (unverified === reviewId) return <section className="space-y-4">
+      <p role="alert">授权已变化或暂时无法确认，已隐藏名单和材料。</p>
+      <div className="flex items-center gap-4">
+        <button type="button" className="btn-secondary" onClick={() => setUnverified("")}>重新核对权限</button>
+        <Link className="action-link" href="/">返回部门待办</Link>
+      </div>
+    </section>;
+    return <ReviewerWorkspace jobId={jobId} selected={reviewId} onSelect={id => {
+      setReviewId(id);
+      window.scrollTo({ top: 0, behavior: "instant" });
+    }}>
+      <Workspace key={reviewId} jobId={jobId} ownerId={ownerId} reviewId={reviewId} onUnverified={setUnverified}/>
+    </ReviewerWorkspace>;
+  }
+  if (access !== "hr") return <p role="status">当前身份不能查看投递。<Link href="/">返回工作台</Link></p>;
+  return <Workspace jobId={jobId} ownerId={ownerId}/>;
+}
+function Workspace({jobId,ownerId,reviewId,onUnverified}:{jobId:string;ownerId:string;reviewId?:string;onUnverified?:(id:string)=>void}){
   const workspace=useRef<HTMLDivElement>(null);
   const viewTrack = useRef<HTMLElement>(null);
   const [view,setView]=useState<"list"|"report">("list");
+  const [queueEntry, setQueueEntry] = useState("");
   const [jobTitle,setJobTitle]=useState("");
   useEffect(()=>{let active=true;api.getJob(jobId).then(job=>{if(active)setJobTitle(job.title);}).catch(()=>{if(active)setJobTitle("");});return()=>{active=false;};},[jobId]);
   const [heldHeight,setHeldHeight]=useState<number|undefined>(undefined);
@@ -423,11 +479,16 @@ function Workspace({jobId,ownerId}:{jobId:string;ownerId:string}){
       {page:page.current,filters:filters.current,comparisonIds:comparisonBookmark.current,pairIds:manualPairBookmark.current}),"",window.location.href);
   },[ownerId,jobId]);
   const [state,setState]=useState(initialApplicationBoardState);
+  const [ratingEdit, setRatingEdit] = useState<RatingEdit | null>(null);
   const [anchorNotice,setAnchorNotice]=useState("");
   const [handoffWarning, setHandoffWarning] = useState("");
   const [handoffBusy, setHandoffBusy] = useState(false);
   const writingHandoff = useRef(false);
   const mountedRef = useRef(false);
+  const reviewStore = useRef<ReviewInterviewStore>({
+    key: "", dialogOpen: false, dialogDraft: null, dialogError: "",
+    scoreDrafts: {}, scoreTouched: {}, notice: "", error: "",
+  });
   useEffect(() => {
     mountedRef.current = true;
     return () => { mountedRef.current = false; };
@@ -437,7 +498,13 @@ function Workspace({jobId,ownerId}:{jobId:string;ownerId:string}){
   const evidenceCounts=statistics ?? undefined;
   const listRevision=useRef(0);
   const session=useMemo(()=>createApplicationBoardSession({
-    list:boardListLoader({jobId,filters,page,listRevision,mountedRef,workspace,setStatistics,setAnchorNotice}),
+    list:reviewId ? async () => {
+      const item = await api.applicationDetail(reviewId);
+      if (item.id !== reviewId || item.jobId !== jobId || !item.canTransfer || item.status === "withdrawn") {
+        throw new Error("当前投递已不可核对，请返回部门待办。");
+      }
+      return [item];
+    } : boardListLoader({jobId,filters,page,listRevision,mountedRef,workspace,setStatistics,setAnchorNotice}),
     open:api.openApplication,
     detail:async id=>{const item=await api.applicationDetail(id);if(item.jobId!==jobId)throw new Error("投递不属于当前岗位");return item;},
     download:api.downloadApplicationResume, reply:api.replyApplication, errorMessage,
@@ -456,7 +523,7 @@ function Workspace({jobId,ownerId}:{jobId:string;ownerId:string}){
       rememberNavigation();
     }
     setState(value);
-  }),[jobId,rememberNavigation,updateManualPair]);
+  }),[jobId,reviewId,rememberNavigation,updateManualPair]);
   // B-15：只对新出现的显式锚点导航（进入页面或 hashchange）滚动一次；目标被筛选条件排除时给出可执行提示，不静默失败。
   // 提示存为 string（""=无提示）：filtered-out 期间每次渲染都会重放同一 outcome，依赖 Object.is 去重，避免对象身份引发循环渲染。
   const [anchorFilterTarget,setAnchorFilterTarget]=useState("");
@@ -485,7 +552,8 @@ function Workspace({jobId,ownerId}:{jobId:string;ownerId:string}){
   const returnToEvidence = useRef(false);
   const returnToBucket = useRef<EvidenceDrawer | null>(null);
   const anchoredEvidence = useRef("");
-  const comparison=state.comparison??[];const compareIdsRef=useRef(compareIds);
+  const comparison = useMemo(() => state.comparison ?? [], [state.comparison]);
+  const compareIdsRef = useRef(compareIds);
   useEffect(()=>{if(busy||state.paused)return;const ids=(state.comparison??[]).map(c=>c.id);compareIdsRef.current=ids;setCompareIds(previous=>previous.join()===ids.join()?previous:ids);},[state.comparison,state.paused,busy]);
   comparisonBookmark.current=compareIds;
   const [radarSelectionId,setRadarSelectionId]=useState("");
@@ -500,30 +568,43 @@ function Workspace({jobId,ownerId}:{jobId:string;ownerId:string}){
     useVerificationQuestion, changeReplyKind, changeReplyText, removeReplyReference } = useBoardReply(session);
   const { printError, printBusy, printApplication, printFeedback, printing, printVerification, clearPrintApplication } = useVerificationPrint({
     jobId, mountedRef, selected, session,
-    onRevoke: () => { setView("list"); setEvidenceDrawer(null); resetReply(); session.clear(); },
+    onRevoke: () => { if (reviewId) onUnverified?.(reviewId); setRatingEdit(null); setView("list"); setEvidenceDrawer(null); resetReply(); session.clear(); },
   });
   const verificationUnavailable=useCallback(()=>{resetReply();void session.refresh();},[resetReply,session]);
   useEffect(() => {
     if (busy || state.paused || handoffBusy || printBusy) return;
-    const opened = [...items, ...(state.comparison ?? []), ...(selected ? [selected] : [])];
-    const people = statistics?.people ?? [];
+    const individual = view === "report" && selected?.id === queueEntry ? selected : null;
+    const opened = individual ? [individual] : [...items, ...(state.comparison ?? []), ...(selected ? [selected] : [])];
+    const people = individual ? [] : statistics?.people ?? [];
     if (!opened.length && !people.length) return;
     const revision = listRevision.current;
     const current = () => mountedRef.current && revision === listRevision.current &&
       !writingHandoff.current && !printing.current && document.visibilityState === "visible";
     function closeAccess(reload: boolean) {
+      setRatingEdit(null);
       resetReply();
       clearPrintApplication();
       setEvidenceDrawer(null);
       setView("list");
       session.clear();
+      if (reviewId && onUnverified) {
+        // A stale rail can identify a withdrawn applicant even after the report
+        // has been cleared. Remount both pieces only after a deliberate retry.
+        onUnverified(reviewId);
+        return;
+      }
       if (reload) void session.refresh();
       setHandoffWarning(reload
         ? "投递授权已变化，已关闭原报告并重新读取名单。"
         : "暂时无法确认投递授权，已清除名单和报告。请刷新授权投递。");
     }
-    return watchRecruitmentAccess(
-      signal => boardAccess(ownerId, jobId, signal),
+    const channel = typeof window.BroadcastChannel === "function"
+      ? new window.BroadcastChannel("careerproof-review-transfer") : null;
+    if (channel) channel.onmessage = ({ data }) => {
+      if (current() && opened.some(row => row.id === data)) closeAccess(true);
+    };
+    const stop = watchRecruitmentAccess(
+      signal => boardAccess(ownerId, jobId, signal, individual?.id),
       ({ versions, canTransfer }) => {
         if (!current()) return;
         // The evidence drawer and cross-page comparison can expose candidates
@@ -537,10 +618,19 @@ function Workspace({jobId,ownerId}:{jobId:string;ownerId:string}){
         }
       },
       () => { if (current()) closeAccess(false); },
+      individual ? { intervalMs: 700, timeoutMs: 3_000 } : undefined,
     );
-  }, [busy, state.paused, state.comparison, handoffBusy, printBusy, items, selected, statistics, ownerId, jobId, resetReply, session,
+    return () => {
+      channel?.close();
+      stop();
+    };
+  }, [view, queueEntry, reviewId, onUnverified, busy, state.paused, state.comparison, handoffBusy, printBusy, items, selected, statistics, ownerId, jobId, resetReply, session,
       clearPrintApplication, printing, cancelReplyConfirmation]);
 
+  const refreshSelectedAfterRequest = useCallback(async () => {
+    if (!mountedRef.current || writingHandoff.current || printing.current) return;
+    await session.filter();
+  }, [session, printing]);
   async function confirmHandoff() {
     if (!selected || writingHandoff.current || busy || printBusy || !session.targetsSelection(selected.id)) return;
     writingHandoff.current = true;
@@ -595,6 +685,7 @@ function Workspace({jobId,ownerId}:{jobId:string;ownerId:string}){
   }
   useEffect(()=>{
     const restoreNavigation=()=>{
+      if (reviewId) return;
       const saved=readApplicationBoardHistory(window.history.state,ownerId,jobId);
       page.current=saved.page;filters.current=saved.filters;comparisonBookmark.current=saved.comparisonIds;
       setQuery(saved.filters.q);setStatus(saved.filters.status);setFocus(saved.filters.requirementId);setFocusLabel("");setVerdict(saved.filters.verdict);
@@ -665,13 +756,13 @@ function Workspace({jobId,ownerId}:{jobId:string;ownerId:string}){
     window.addEventListener("hashchange",refresh);
     window.addEventListener("popstate",historyReturn);
     return ()=>{alive=false;navigationReady.current=false;if(releaseFrame!==undefined)cancelAnimationFrame(releaseFrame);session.dispose();document.removeEventListener("visibilitychange",visibility);window.removeEventListener("focus",focusWindow);window.removeEventListener("blur",blurWindow);window.removeEventListener("pageshow",gate.trigger);window.removeEventListener("hashchange",refresh);window.removeEventListener("popstate",historyReturn);};
-  },[session,ownerId,jobId,resetReply,updateManualPair,replyAttempted,replyDraftGeneration,cancelReplyConfirmation]);
+  },[session,ownerId,jobId,reviewId,resetReply,updateManualPair,replyAttempted,replyDraftGeneration,cancelReplyConfirmation]);
   const dimensions=Array.from(new Map(items.flatMap(i=>i.dimensions).map(d=>[d.requirementId,d])).values());
   // Use the server's filtered, chronological page, including any authorized notification target.
   const visible=items;
   const matrixSource=visible;
   const basisGroup=comparableApplicationGroup(matrixSource);
-  const splitBasis=matrixSource.some(app=>app.partialShare)||(matrixSource.length>1&&basisGroup.comparable.length!==matrixSource.length);
+  const splitBasis=matrixSource.length>1&&basisGroup.comparable.length!==matrixSource.length;
   const matrixItems=splitBasis ? basisGroup.comparable : matrixSource;
   const excludedBasisItems=splitBasis ? basisGroup.excluded : [];
   const pairIds=manualPair??comparison.slice(0,2).map(candidate=>candidate.id);
@@ -888,8 +979,8 @@ function Workspace({jobId,ownerId}:{jobId:string;ownerId:string}){
   },[activeView,selected?.id]);
   const blockedDraft=unconfirmedReply||(replyResult?.write==="rejected"&&replyResult.refresh!=="complete"&&!replyResult.accessLost);
   const replyNeedsRead=!!replyResult&&replyResult.refresh!=="complete"&&!replyResult.accessLost;
-  async function open(id: string, requirementId = "", stay = false, expectedReportId?: string,
-    origin?: { returnTo?: SingleReportReturn["trigger"] }) {
+  const open = useCallback(async (id: string, requirementId = "", stay = false, expectedReportId?: string,
+    origin?: { returnTo?: SingleReportReturn["trigger"] }) => {
     const candidate = selected?.id === id ? selected : visible.find(item => item.id === id) ?? comparison.find(item => item.id === id);
     // Some historical requirements have no saved item. A deliberate row
     // selection must never fall through to the previous or first radar axis.
@@ -907,7 +998,18 @@ function Workspace({jobId,ownerId}:{jobId:string;ownerId:string}){
       setView("report");
     }
     return true;
-  }
+  }, [selected, visible, comparison, radarSelectionId, focus, resetReply, session]);
+
+  useEffect(() => {
+    if (busy || state.paused || queueEntry || activeView !== "list") return;
+    const id = reviewId ?? new URLSearchParams(window.location.search).get("applicationId");
+    if (!id || (!reviewId && id !== applicationAnchorId())) return;
+    const row = items.find(item => item.id === id);
+    if (!row) return;
+    setQueueEntry(id);
+    setEvidenceDrawer(null);
+    void open(id, "", false, row.reportId);
+  }, [reviewId, activeView, items, busy, state.paused, queueEntry, open]);
 
   function openFixedReport(application: ApplicationView, requirementId: string) {
     pairReportEntry.current = null;
@@ -965,6 +1067,67 @@ function Workspace({jobId,ownerId}:{jobId:string;ownerId:string}){
             pairIds, pairNeedsSelection, onChooseMore: chooseMoreCandidates, onClear: clearComparison,
             onRemove: removeComparison, onChoosePair: choosePair,
           });
+  const feedback = <>
+    {printError && <p ref={printFeedback} tabIndex={-1} role="alert" className="panel verification-print-error">{printError}</p>}
+    {handoffWarning && <p role="alert" className="border-l-2 border-amber-500 bg-amber-50 px-3 py-2 text-sm text-amber-900">{handoffWarning}</p>}
+    <section ref={readFeedback} tabIndex={-1} aria-label="读取结果" hidden={!busy&&!error&&!replyResult&&!readComplete} className="rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-primary">
+      {blockedDraft?<UnconfirmedReplyDraft text={replyText} rejected={replyResult?.write==="rejected"} busy={busy} error={error} onRefresh={source=>void refreshReply(source)} onEdit={changeReplyText}/>:replyResult?<ReplyReadFeedback result={replyResult} busy={busy} error={error} scope={state.errorScope??(readRetrying?retryScope.current:undefined)} onRefresh={source=>void refreshReply(source)}/>:<ApplicationReadFeedback busy={busy} error={error} scope={state.errorScope??state.loadingScope} retrying={readRetrying} complete={readComplete} onRefresh={source=>void refreshList(source)}/>}
+    </section>
+  </>;
+  const reportActions = selected?.report && <>
+      <div className="verification-export-actions">
+        {selected.canDownloadResume
+          ? <button type="button" className="btn-secondary" disabled={busy || handoffBusy} onClick={()=>void download()}>下载本次授权简历</button>
+          : <p className="text-sm text-slate-600">本次未授权下载简历。</p>}
+        {verificationSnapshot(selected) && <button type="button" className="btn-secondary"
+          title="仅打印逐项判断、材料名称和引用位置，不含材料原文"
+          disabled={busy || printBusy || handoffBusy}
+          onClick={event => void printVerification(event.currentTarget)}>打印核验摘要</button>}
+      </div>
+      <ApplicationReply application={selected} sent/>
+      {printApplication?.id === selected.id && printApplication.report && createPortal(
+        <VerificationPrintSheet application={printApplication} report={printApplication.report} />, document.body,
+      )}
+      {<details className="rounded-xl border border-slate-200 p-4"><summary className="cursor-pointer text-sm font-medium text-brand-hover">企业核验建议</summary><div className="mt-4"><ApplicationVerification key={`${selected.id}:${selected.report.id}`} applicationId={selected.id} report={selected.report} requirementComparison={selected.requirementComparison} onUnavailable={verificationUnavailable} onUseQuestion={!selected.finalResult&&selected.status!=="replied"&&!busy ? useVerificationQuestion : undefined}/></div></details>}
+      {!selected.finalResult&&selected.status!=="replied"&&replyResult?.write!=="confirmed"&&
+        <details key={selected.id} className="rounded-xl border border-slate-200 p-4" open={replyDraftNotice ? true : undefined}>
+          <summary className="cursor-pointer text-sm font-medium text-brand-hover">发送站内回复 · 求职者可见</summary>
+          {renderReplyComposer({
+            selected, replyDraftNotice, busy, handoffBusy, replyKind, replyText, confirmReply,
+            replyReferences, onKindChange: changeReplyKind, onTextChange: changeReplyText,
+            onConfirmChange: setConfirmReply, onRemoveReference: removeReplyReference, onSend: sendReply,
+          })}
+        </details>}
+  </>;
+  if (reviewId && activeView === "report" && selected?.id === reviewId) {
+    const report = frozenReport(selected);
+    if (!report || !selected.canTransfer) {
+      return <p role="alert">无法读取本次投递的岗位要求。<Link className="action-link" href="/#mine">返回待办</Link></p>;
+    }
+    return <div ref={workspace}>
+      {feedback}
+      {notice && <p role="status">{notice}</p>}
+      <TechnicalReview key={selected.id} application={selected} report={report} buffer={[ratingEdit, setRatingEdit]}
+        disabled={busy || printBusy || replyNeedsRead} onRefresh={refreshSelectedAfterRequest}
+        legacyHandoff={selected.consentVersion === "application-team-v3" ? undefined :
+          <ApplicationHandoff application={selected} disabled={busy || printBusy || replyNeedsRead}
+            saving={handoffBusy} onConfirm={confirmHandoff} onRefreshSelected={refreshSelectedAfterRequest}
+            stateStore={reviewStore.current} />}>
+        {reportActions}
+        {<details><summary>投递时的完整报告</summary>
+          <CompleteFixedRequirements report={report} />
+        </details>}
+      </TechnicalReview>
+    </div>;
+  }
+  if (reviewId) {
+    return <div ref={workspace} className="space-y-4">
+      <Link className="action-link" href="/">返回部门待办</Link>
+      <p role={error ? "alert" : "status"}>{error || notice || (busy || !queueEntry ? "正在读取投递…" : "暂时无法核对这份投递。")}</p>
+      {!busy && (queueEntry || error) && <button type="button" className="btn-secondary"
+        onClick={() => window.location.reload()}>重新核对权限</button>}
+    </div>;
+  }
   return <div ref={workspace} style={heldHeight?{minHeight:heldHeight}:undefined} className="review-workspace enterprise-recording-layout enterprise-review-page"><header className="enterprise-compact-head">
     {renderBoardHeading({
       activeView, mode, evidenceCounts, filterActive, listPage, singlePage, jobTitle, items, jobId,
@@ -996,11 +1159,7 @@ function Workspace({jobId,ownerId}:{jobId:string;ownerId:string}){
                        onOpenExcluded: openExcludedCandidate, onToggleCompare: toggleCompare,
                      })}
     <div className="board-main min-w-0 space-y-4">
-    {printError && <p ref={printFeedback} tabIndex={-1} role="alert" className="panel verification-print-error">{printError}</p>}
-    {handoffWarning && <p role="alert" className="border-l-2 border-amber-500 bg-amber-50 px-3 py-2 text-sm text-amber-900">{handoffWarning}</p>}
-    <section ref={readFeedback} tabIndex={-1} aria-label="读取结果" hidden={!busy&&!error&&!replyResult&&!readComplete} className="rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-primary">
-      {blockedDraft?<UnconfirmedReplyDraft text={replyText} rejected={replyResult?.write==="rejected"} busy={busy} error={error} onRefresh={source=>void refreshReply(source)} onEdit={changeReplyText}/>:replyResult?<ReplyReadFeedback result={replyResult} busy={busy} error={error} scope={state.errorScope??(readRetrying?retryScope.current:undefined)} onRefresh={source=>void refreshReply(source)}/>:<ApplicationReadFeedback busy={busy} error={error} scope={state.errorScope??state.loadingScope} retrying={readRetrying} complete={readComplete} onRefresh={source=>void refreshList(source)}/>}
-    </section>
+    {feedback}
     {activeView==="list"&&mode==="matrix"&&<CandidateOverview
       evidence={evidenceCounts} drawer={evidenceDrawer} busy={busy} filterActive={filterActive} compareIds={compareIds}
       filters={<form className="enterprise-overview-filters" aria-label="筛选投递" onSubmit={event=>{event.preventDefault();applyFilters();}}>{filterControls}</form>}
@@ -1027,7 +1186,8 @@ function Workspace({jobId,ownerId}:{jobId:string;ownerId:string}){
         onReadingChange={rememberPairReading}
         onOpen={()=>void session.openComparison(pairIds)} onOpenReport={openPairReport}
       />}
-      {mode==="radar"&&<section className="enterprise-radar-workspace" aria-label="个人材料支持雷达">{selected?<><div className="enterprise-radar-heading"><div className="min-w-0"><h2>{selected.dimensions.find(d=>d.requirementId===radarSelectionId)?.title || "选择要求查看来源"}</h2></div><label className="enterprise-radar-select"><span>按文字选择要求</span><select className="field" value={radarSelectionId||selected.dimensions[0]?.requirementId||""} onChange={event=>setRadarSelectionId(event.target.value)}>{Array.from(radarRequirementLabels(selected.dimensions), ([id,label])=><option key={id} value={id}>{label.fullTitle}</option>)}</select></label><ul className="enterprise-radar-legend" aria-label="雷达图例"><li><i className="dot-supported" />{RADAR_STATUS.supported}</li><li><i className="dot-claimed" />{RADAR_STATUS.claimed_only}</li><li><i className="dot-gap" />{RADAR_STATUS.gap}</li><li>— {RADAR_STATUS.unsupported}</li></ul></div>{selected.partialShare?<p className="text-sm">本次仅授权部分材料，暂不展示雷达。</p>:selected.report?<div className="enterprise-radar-embed"><SkillRadar labels={RADAR_STATUS} key={`${selected.id}:${selected.report.id}:${radarSelectionId}`} dimensions={selected.dimensions} items={selected.report.items} initialRequirementId={radarSelectionId||selected.dimensions[0]?.requirementId||""} onRequirementChange={id=>{setRadarSelectionId(id);}} materials={selected.report.materials} aiFallbackUsed={selected.report.aiFallbackUsed} variant="overview"/></div>:<p className="text-sm text-slate-600">正在读取固定报告。读取完成后可点选雷达要求。</p>}</>:<p className="text-sm text-slate-600">选择一名候选人，查看个人雷达。</p>}</section>}{mode==="radar"&&<aside className="enterprise-source-pane" data-empty={sourceCandidate?.report ? "false" : "true"} aria-label="当前要求来源">{pairComparable&&<fieldset className="enterprise-source-tabs" aria-label="A/B 来源切换">{pair.map((candidate,index)=><button key={candidate.id} type="button" aria-pressed={sourceCandidate?.id===candidate.id} disabled={busy} onClick={()=>void open(candidate.id,radarSelectionId||candidate.dimensions[0]?.requirementId||"",true)}>{index===0?"A":"B"} · {identityLabel(candidate.candidateName,candidate.candidateId)}</button>)}</fieldset>}{sourceCandidate?.partialShare?<p>请打开本次授权材料逐份核对。</p>:sourceCandidate?.report?<SelectedRequirementEvidence application={sourceCandidate} requirementId={radarSelectionId||sourceCandidate.dimensions[0]?.requirementId||""} onOpenReport={()=>openFixedReport(sourceCandidate, radarSelectionId||sourceCandidate.dimensions[0]?.requirementId||"")}/>:<p className="text-sm text-slate-600">选择候选人和要求查看材料。</p>}</aside>}</div>}
+      {mode==="radar"&&<section className="enterprise-radar-workspace" aria-label="个人材料支持雷达">{selected?<><div className="enterprise-radar-heading"><div className="min-w-0"><h2>{selected.dimensions.find(d=>d.requirementId===radarSelectionId)?.title || "选择要求查看来源"}</h2></div><label className="enterprise-radar-select"><span>按文字选择要求</span><select className="field" value={radarSelectionId||selected.dimensions[0]?.requirementId||""} onChange={event=>setRadarSelectionId(event.target.value)}>{Array.from(radarRequirementLabels(selected.dimensions), ([id,label])=><option key={id} value={id}>{label.fullTitle}</option>)}</select></label><ul className="enterprise-radar-legend" aria-label="雷达图例"><li><i className="dot-supported" />{RADAR_STATUS.supported}</li><li><i className="dot-claimed" />{RADAR_STATUS.claimed_only}</li><li><i className="dot-gap" />{RADAR_STATUS.gap}</li><li>— {RADAR_STATUS.unsupported}</li></ul></div>{selected.report?<div className="enterprise-radar-embed"><SkillRadar labels={RADAR_STATUS} key={`${selected.id}:${selected.report.id}:${radarSelectionId}`} dimensions={selected.dimensions} items={selected.report.items} initialRequirementId={radarSelectionId||selected.dimensions[0]?.requirementId||""} onRequirementChange={id=>{setRadarSelectionId(id);}} materials={selected.report.materials} aiFallbackUsed={selected.report.aiFallbackUsed} variant="overview"/></div>:<p className="text-sm text-slate-600">正在读取固定报告。读取完成后可点选雷达要求。</p>}</>:<p className="text-sm text-slate-600">选择一名候选人，查看个人雷达。</p>}</section>}
+      {mode==="radar"&&<aside className="enterprise-source-pane" data-empty={sourceCandidate?.report ? "false" : "true"} aria-label="当前要求来源">{pairComparable&&<fieldset className="enterprise-source-tabs" aria-label="A/B 来源切换">{pair.map((candidate,index)=><button key={candidate.id} type="button" aria-pressed={sourceCandidate?.id===candidate.id} disabled={busy} onClick={()=>void open(candidate.id,radarSelectionId||candidate.dimensions[0]?.requirementId||"",true)}>{index===0?"A":"B"} · {identityLabel(candidate.candidateName,candidate.candidateId)}</button>)}</fieldset>}{sourceCandidate?.report?<SelectedRequirementEvidence application={sourceCandidate} requirementId={radarSelectionId||sourceCandidate.dimensions[0]?.requirementId||""} onOpenReport={()=>openFixedReport(sourceCandidate, radarSelectionId||sourceCandidate.dimensions[0]?.requirementId||"")}/>:<p className="text-sm text-slate-600">选择候选人和要求查看材料。</p>}</aside>}</div>}
 
     {activeView==="list"&&mode!=="matrix"&&excludedBasisItems.length>0&&renderUncomparableApplications({
             applications: excludedBasisItems, mode, busy, onOpen: openUncomparable,
@@ -1035,32 +1195,17 @@ function Workspace({jobId,ownerId}:{jobId:string;ownerId:string}){
     {activeView==="report" && mode==="matrix" && selected && evidenceCounts?.people.length === 1 &&
       evidenceCounts.people[0].id === selected.id && evidenceCounts.people[0].reportId === selected.reportId &&
       <SingleReadingSwitch technical busy={busy} onScreen={returnFromReport} onVerify={() => reportSummary.current?.focus()} />}
-    {activeView==="report"&&selected?.report&&<details key={`${selected.id}:${selected.report.id}`} id="selected-application-report" open className="panel scroll-mt-28 space-y-4"><summary ref={reportSummary} className="scroll-mt-28 cursor-pointer py-1 font-semibold text-brand-hover">固定报告与回复</summary>{selectedOutside&&<CandidateFilterNotice empty={false} selectedName={identityLabel(selected.candidateName,selected.candidateId)} onClear={clearFilters}/>}
+    {activeView==="report"&&selected?.report&&<details key={`${selected.id}:${selected.report.id}`} id="selected-application-report" open className="panel scroll-mt-28 space-y-4"><summary ref={reportSummary} className="scroll-mt-28 cursor-pointer py-1 font-semibold text-brand-hover">投递材料与处理</summary>{selectedOutside&&<CandidateFilterNotice empty={false} selectedName={identityLabel(selected.candidateName,selected.candidateId)} onClear={clearFilters}/>}
+      <ApplicationHandoff key={`${selected.id}:${selected.report.id}`}
+        application={selected} disabled={busy || printBusy || replyNeedsRead} saving={handoffBusy}
+        onConfirm={confirmHandoff} onRefreshSelected={refreshSelectedAfterRequest}
+        stateStore={reviewStore.current} />
       <ApplicationFixedReport application={selected} requirementId={radarSelectionId}>
         {radarSelectionId && (!selected.dimensions.length || selected.dimensions.some(axis => axis.requirementId === radarSelectionId)) &&
           <SkillRadar labels={RADAR_STATUS} key={`${selected.id}:${selected.report.id}:${radarSelectionId}`} dimensions={selected.dimensions} items={selected.report.items} initialRequirementId={radarSelectionId} onRequirementChange={id=>{setRadarSelectionId(id);}} materials={selected.report.materials} aiFallbackUsed={selected.report.aiFallbackUsed} variant="overview"/>}
       </ApplicationFixedReport>
-      <ApplicationHandoff key={`${selected.id}:${selected.report.id}:${selected.workflowVersion}`}
-        application={selected} disabled={busy || printBusy || replyNeedsRead} saving={handoffBusy} onConfirm={confirmHandoff} />
-      <ApplicationReply application={selected} sent/>
-      <div className="verification-export-actions">
-        {(selected.canDownloadResume ?? !selected.partialShare)
-          ? <button type="button" className="btn-secondary" disabled={busy || handoffBusy} onClick={()=>void download()}>下载本次授权简历</button>
-          : <p className="text-sm text-slate-600">本次未授权下载简历。</p>}
-      </div>
-      {!selected.partialShare && <VerificationPrintPreview application={selected}>
-        <button type="button" className="btn-secondary" disabled={busy || printBusy || handoffBusy} onClick={event => void printVerification(event.currentTarget)}>打印核验摘要</button>
-      </VerificationPrintPreview>}
-      {printApplication?.id === selected.id && printApplication.report && createPortal(
-        <VerificationPrintSheet application={printApplication} report={printApplication.report} />, document.body,
-      )}
-      {!selected.partialShare && <details className="rounded-xl border border-slate-200 p-4"><summary className="cursor-pointer text-sm font-medium text-brand-hover">企业核验建议</summary><div className="mt-4"><ApplicationVerification key={`${selected.id}:${selected.report.id}`} applicationId={selected.id} report={selected.report} requirementComparison={selected.requirementComparison} onUnavailable={verificationUnavailable} onUseQuestion={!selected.finalResult&&selected.status!=="replied"&&!busy ? useVerificationQuestion : undefined}/></div></details>}
-      {!selected.partialShare && <CompleteFixedRequirements report={selected.report} />}
-      {!selected.finalResult&&selected.status!=="replied"&&replyResult?.write!=="confirmed"&&renderReplyComposer({
-            selected, replyDraftNotice, busy, handoffBusy, replyKind, replyText, confirmReply,
-            replyReferences, onKindChange: changeReplyKind, onTextChange: changeReplyText,
-            onConfirmChange: setConfirmReply, onRemoveReference: removeReplyReference, onSend: sendReply,
-          })}
+      <CompleteFixedRequirements report={selected.report} />
+      {reportActions}
     </details>}
     </div>
     </div>

@@ -1,5 +1,6 @@
 import type { MatchReport, ReportItem } from "./api/domain.ts";
-import { validatedGrowthAdvice } from "./analysis-status";
+import { sourceContextVerified, validatedGrowthAdvice, validatedItemAdvice } from "./analysis-status";
+import { invalidNarrativeCitations } from "./report-citations";
 import { effectiveReportStatus, evidenceWorkspace } from "./evidence-workspace";
 import { VERDICT_LABELS } from "./verdict-display.js";
 
@@ -64,17 +65,36 @@ export function requirementSummary(item: ReportItem): string {
   return text.length > 90 ? `${text.slice(0, 90)}…` : text;
 }
 
+// Only the applicant can read a specifically retained item after a partial repair.
+// A generic fallback, an older snapshot or another requirement's references do not qualify.
+function retainedApplicantItem(report: MatchReport, item: ReportItem): boolean {
+  const stage = report.aiProcess?.failureStage;
+  const citations = item.aiCitationIds;
+  return report.aiFallbackUsed === true && report.analysisMode === "ai_evidence"
+    && report.aiProvider === "deepseek" && (stage === "salvage" || stage === "repair")
+    && sourceContextVerified(report.evidenceContextVersion)
+    && item.aiStatus === "validated" && !!item.aiExplanation?.trim()
+    && !["rejected", "corrected"].includes(item.confirmationStatus ?? "")
+    && !!citations?.length && new Set(citations).size === citations.length
+    && !report.guardAudit?.interceptions.some(hit => hit.requirementId === item.requirementId && hit.action === "blocked_fallback")
+    && invalidNarrativeCitations(item).length === 0;
+}
+
 /** Action-plan entries are bounded suggestions, not another list of requirements. */
-export function savedRequirementGuidance(report: MatchReport, item: ReportItem) {
-  const advice = validatedGrowthAdvice(report, item);
-  const action = report.actionPlan?.find(value => value.requirementId === item.requirementId);
+export function savedRequirementGuidance(report: MatchReport, item: ReportItem, applicant = false) {
+  const partial = applicant && retainedApplicantItem(report, item);
+  const advice = partial ? validatedItemAdvice(item) : validatedGrowthAdvice(report, item);
+  const action = report.actionPlan?.find(value => value.requirementId === item.requirementId
+    && (!partial || value.source !== "ai_suggestion" || (value.action.trim() === advice?.suggestion
+      && value.citationIds.every(id => item.aiCitationIds.includes(id)))));
   const allowed = action && (action.source === "rules" || action.source === "review"
     || (action.source === "ai_suggestion" && advice));
   return { advice, action: allowed ? action : null };
 }
 
 /** Visibility only: saved ratings and explanations are never recomputed. */
-export function adoptedReportExplanation(report: MatchReport, item: ReportItem): string | null {
+export function adoptedReportExplanation(report: MatchReport, item: ReportItem, applicant = false): string | null {
+  if (applicant && retainedApplicantItem(report, item)) return item.aiExplanation!.trim();
   if (!["ai_evidence", "ai_evidence_manual"].includes(report.analysisMode)
     || report.aiProvider?.startsWith("mock") || report.aiFallbackUsed
     || item.aiStatus !== "validated"

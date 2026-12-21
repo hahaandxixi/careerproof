@@ -24,7 +24,7 @@ Check 'cmd entry is a thin forwarder to Start-Local.ps1 with argument passthroug
 }
 
 Check 'launcher scripts parse without syntax errors' {
-    foreach ($relative in @('Start-Local.ps1', 'Start-Demo.ps1', 'Stop-Local.ps1', 'scripts\local-runtime.ps1')) {
+    foreach ($relative in @('Start-Local.ps1', 'scripts\Initialize-Examples.ps1', 'Stop-Local.ps1', 'scripts\local-runtime.ps1')) {
         $tokens = $null; $errors = $null
         [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $projectRoot $relative), [ref]$tokens, [ref]$errors)
         if ($errors.Count) { throw "$relative has syntax errors: $($errors[0].Message)" }
@@ -48,7 +48,10 @@ Check 'normal entry prints no secret values' {
     if ($text -match 'Write-Output[^\r\n]*\$envPath') { throw 'Start-Local.ps1 prints the env file path.' }
     if ($text -match 'Write-Output[^\r\n]*(DATABASE_URL\s*=|postgresql(\+asyncpg)?://)') { throw 'Start-Local.ps1 prints a database URL.' }
     if ($text -notmatch 'http://127\.0\.0\.1:3000/register') { throw 'ready message does not point at the registration page.' }
-    if ($text -notmatch 'APP_ENV') { throw 'ready message does not state the environment.' }
+    if ($text -notmatch 'Show-LocalAiConfiguration') { throw 'Missing provider check.' }
+    if ($text -match 'Read-Host|WithDemo|NoDemo|Reseed|seed_demo|Initialize-Examples') { throw 'Startup must never prompt for a mode or seed data.' }
+    if (($text -split '/api/v1/ready').Length -ne 3) { throw 'Both initial startup and reuse must check the dispatcher and database.' }
+    if ($text -notmatch "Start-Process -FilePath 'http://127.0.0.1:3000/'") { throw 'Missing automatic homepage.' }
 }
 
 Check 'preflight either passes without starting services or names every failed path' {

@@ -23,9 +23,14 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.core.database import Base, get_session
 from app.main import create_app
 from app.models.analysis import MatchReport
-from app.models.identity import StudentProfile, User
+from app.models.identity import (
+    EnterpriseMembership,
+    StudentProfile,
+    TeamJoinCode,
+    User,
+)
 from app.models.notification import Notification
-from app.models.recruitment import Application, ApplicationEvent, JobRequirement
+from app.models.recruitment import Application, ApplicationEvent, Job, JobRequirement
 from evals.seed_e2e import (
     DEFAULT_STATE_DIR,
     IsolationError,
@@ -370,10 +375,12 @@ async def test_seed_creates_two_students_three_frozen_deliveries_and_notificatio
     assert result["mode"] == "created"
     state = await load_state(tmp_path)
     assert set(state["accounts"]) == {"student", "studentA2", "enterprise"}
+    assert "identityKey" not in state["accounts"]["student"]
     counts = await fixture_counts(factory)
-    # Three users, three deliveries, one submitted event each, two notices per event
-    # (one for the delivering student, one for the enterprise manager).
-    assert counts == {"users": 3, "applications": 3, "events": 3, "notifications": 6}
+    # Five users (two students, the reviewer, plus the ephemeral owner and temporary HR),
+    # three deliveries, one submitted event each, three notices per event
+    # (one for the delivering student, one for the department reviewer).
+    assert counts == {"users": 5, "applications": 3, "events": 3, "notifications": 9}
     # Citation fidelity: each frozen snapshot cites the real line in the stored file.
     for slot, student_key in (("A", "student"), ("B", "student"), ("A2", "studentA2")):
         material = state["materials"][student_key]
@@ -390,6 +397,50 @@ async def test_seed_creates_two_students_three_frozen_deliveries_and_notificatio
             assert normalized_snapshot_hash(row.report_snapshot) == state["applications"][slot][
                 "snapshotSha256"
             ]
+            assert row.consent_version == "application-team-v3"
+            assert str(row.assigned_reviewer_id) == state["accounts"]["enterprise"]["userId"]
+            notice_rows = await session.scalars(
+                select(Notification.recipient_id)
+                .join(ApplicationEvent, Notification.event_id == ApplicationEvent.id)
+                .where(
+                    ApplicationEvent.application_id == row.id,
+                    ApplicationEvent.event_type == "submitted",
+                )
+            )
+            notice_recipients = {str(uid) for uid in notice_rows}
+            assert notice_recipients == {
+                state["accounts"][student_key]["userId"],
+                state["accounts"]["enterprise"]["userId"],
+                state["enterprise"]["hrId"],
+            }
+    async with factory() as session:
+        memberships = list(await session.scalars(select(EnterpriseMembership)))
+        assert sorted(member.role.value for member in memberships) == [
+            "hr",
+            "owner",
+            "reviewer",
+        ]
+        reviewer = next(member for member in memberships if member.role.value == "reviewer")
+        assert str(reviewer.user_id) == state["accounts"]["enterprise"]["userId"]
+        assert reviewer.department_id is not None
+        jobs = list(
+            await session.scalars(
+                select(Job).where(
+                    Job.id.in_(
+                        [
+                            UUID(state["enterprise"]["jobIdA"]),
+                            UUID(state["enterprise"]["jobIdB"]),
+                        ]
+                    )
+                )
+            )
+        )
+        assert len(jobs) == 2
+        assert all(job.department_id == reviewer.department_id for job in jobs)
+        join_codes = list(await session.scalars(select(TeamJoinCode)))
+        assert len(join_codes) == 2
+        assert all(code.max_uses == 1 and code.used_count == 1 for code in join_codes)
+        assert all(len(code.code_hash) == 64 for code in join_codes)
     async with factory() as session:
         rows = list(await session.scalars(select(Application).order_by(Application.created_at)))
         materials_by_slot = {
@@ -528,20 +579,29 @@ async def test_deleted_state_file_blocks_account_adoption(e2e_app, tmp_path):
     with pytest.raises(IsolationError):
         await run_seed(app, factory, tmp_path)
     counts = await fixture_counts(factory)
-    assert counts["users"] == 3 and counts["applications"] == 3
+    assert counts["users"] == 5 and counts["applications"] == 3
 
 
 async def test_credentials_never_reach_stdout_and_state_dir_stays_ignored(
     e2e_app, tmp_path, capsys
 ):
     app, factory = e2e_app
-    await run_seed(app, factory, tmp_path)
+    result = await run_seed(app, factory, tmp_path)
     state = await load_state(tmp_path)
     captured = capsys.readouterr()
+    result_text = json.dumps(result, ensure_ascii=False)
     for role in ("student", "studentA2", "enterprise"):
         password = state["accounts"][role]["password"]
         assert password not in captured.out
         assert password not in captured.err
+        assert password not in result_text
+    key = state["accounts"]["enterprise"]["identityKey"]
+    assert key and all(key not in value for value in (captured.out, captured.err, result_text))
+    # Only the three persistent logins are persisted; ephemeral accounts stay unexposed.
+    assert set(state["accounts"]) == {"student", "studentA2", "enterprise"}
+    state_text = (Path(tmp_path) / "state" / f"{RUN_ID}.json").read_text(encoding="utf-8")
+    assert f"e2e-{RUN_ID}-admin@" not in state_text
+    assert f"e2e-{RUN_ID}-hr@" not in state_text
     # The default state directory lives under the gitignored backend/.tmp tree.
     assert DEFAULT_STATE_DIR.name == "e2e"
     assert DEFAULT_STATE_DIR.parent.name == ".tmp"

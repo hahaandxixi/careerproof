@@ -11,6 +11,7 @@ from app.core.exceptions import AppError
 from app.core.security import decode_token, session_version_matches
 from app.models.identity import User
 from app.repositories.users import UserRepository
+from app.services.workspace import bind_workspace
 
 bearer = HTTPBearer(auto_error=False)
 
@@ -33,4 +34,5 @@ async def get_current_user(
         raise AppError("账号不存在或已停用", code=4017, status_code=401)
     if not session_version_matches(payload, user.version):
         raise AppError("登录凭证已失效", code=4010, status_code=401)
+    await bind_workspace(request, session, user, payload)
     return user

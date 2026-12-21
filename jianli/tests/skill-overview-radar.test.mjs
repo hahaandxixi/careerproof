@@ -30,7 +30,7 @@ test('polygon grid uses current assessed counts and preserves unknown and review
  assert.equal(nodes.filter(n=>n.type==='circle'&&n.props.className==='radarZeroPoint').length,2);
  assert.equal(nodes.some(n=>n.type==='polygon'),true);
  const axes=nodes.filter(n=>n.type==='g'&&n.props.role==='button');assert.equal(axes.length,3);
- assert.match(axes[0].props['aria-label'],/Python，项目里有依据 1\/1 条，另有 1 条暂未自动识别或尚未核对，需复核 1 条/);
+ assert.match(axes[0].props['aria-label'],/Python，项目里有依据 1\/1 条，另有 1 项还没识别或核对，需复核 1 条/);
  assert.ok(!axes.some(axis=>/^(SQL|Git)，/.test(axis.props['aria-label'])));
  const fastApi=axes.find(axis=>axis.props['aria-label'].startsWith('FastAPI，'));
  const focusFrame=f.nodes(fastApi).find(node=>node.props.className==='radarAxisFocus');
@@ -88,7 +88,7 @@ test('窄屏读数与当前雷达共用技能顺序、选中项、完整名称�
   assert.equal(f.picked, axisKey);
   const text = status.props.children.join('');
   if (name.props.children === longName) {
-   assert.match(text, /50% · 项目里有依据 1\/2 条 · 另有 1 条暂未自动识别或尚未核对 · 需复核 1 条/);
+   assert.match(text, /50% · 项目里有依据 1\/2 条 · 另有 1 项还没识别或核对 · 需复核 1 条/);
   } else if (name.props.children === 'SQL') {
    assert.equal(button.props['aria-pressed'], true);
    assert.match(text, /0% · 项目里有依据 0\/1 条/);

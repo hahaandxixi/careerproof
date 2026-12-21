@@ -1,0 +1,140 @@
+.singleSummary {
+  display: grid;
+  gap: 8px;
+  padding: 16px;
+  background: var(--bg-paper);
+  border: 1px solid var(--workbench-line);
+  border-radius: 12px;
+}
+
+.singleTitle {
+  margin: 0;
+  color: var(--workbench-ink);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.45;
+}
+
+.hint {
+  margin: 0;
+  color: var(--workbench-muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.comparePanel {
+  display: grid;
+  gap: 16px;
+  padding: 24px;
+  background: var(--bg-paper);
+  border: 1px solid var(--workbench-line);
+  border-radius: 16px;
+}
+
+.compareHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.compareTitle {
+  margin: 0;
+  color: var(--workbench-ink);
+  font-size: 16px;
+  line-height: 1.4;
+}
+
+.list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
+  gap: 8px 16px;
+  margin: 0;
+  padding: 8px;
+  background: var(--bg-surface);
+  border: 1px solid var(--workbench-line);
+  border-radius: 12px;
+}
+
+.item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px;
+  color: var(--workbench-ink);
+  border: 1px solid transparent;
+  border-radius: 12px;
+  cursor: pointer;
+  transition: background-color 200ms ease, border-color 200ms ease;
+}
+
+.item:hover {
+  background: var(--bg-surface);
+}
+
+.item[data-selected="true"] {
+  background: var(--bg-surface);
+  border-color: var(--workbench-line);
+}
+
+.item input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  accent-color: var(--header-bg);
+}
+
+.itemText {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.itemText strong {
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.itemText span {
+  color: var(--workbench-muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.currentBadge {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  padding: 0 8px;
+  color: var(--tone-blue-ink);
+  background: var(--tone-blue-bg);
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.primaryRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid var(--workbench-line);
+  border-radius: 12px;
+  background: var(--bg-surface);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .item {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .item[data-selected="true"],
+  .primaryRow {
+    outline: 2px solid Highlight;
+  }
+}

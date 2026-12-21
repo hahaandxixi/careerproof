@@ -3,17 +3,22 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import IdentityKeyReceipt from "@/components/IdentityKeyReceipt";
 import { useAuth } from "@/components/AuthProvider";
 import { api, errorMessage } from "@/lib/api/client";
+import { confirmJoin } from "@/lib/departments";
 
-import { authEntry, checkedReturnPath, registrationDefaultRole, roleReturnPath, safeReturnPath } from "@/lib/auth-return";
+import { authEntry, checkedReturnPath, registrationDefaultRole, safeReturnPath } from "@/lib/auth-return";
 
 export default function LoginPage() {
   const router = useRouter();
   const [returnTo, setReturnTo] = useState<string | null>(null);
   useEffect(() => { setReturnTo(safeReturnPath(new URLSearchParams(window.location.search).get("next"))); }, []);
-  const enterpriseEntry = registrationDefaultRole(returnTo) === "enterprise";
-  const applicantEntry = returnTo && roleReturnPath(returnTo, "enterprise") !== returnTo;
+  const [enterpriseMode, setEnterpriseMode] = useState<boolean | null>(null);
+  const enterpriseEntry = enterpriseMode ?? (registrationDefaultRole(returnTo) === "enterprise");
+  const [identityKey, setIdentityKey] = useState("");
+  const [rejoining, setRejoining] = useState(false);
+  const [replacement, setReplacement] = useState<{ secret: string; title: string } | null>(null);
   const { login } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -25,8 +30,25 @@ export default function LoginPage() {
     setError("");
     setSubmitting(true);
     try {
-      const user = await login(email.trim(), password);
-      router.replace(await checkedReturnPath(returnTo, user.role, api));
+      if (enterpriseEntry && rejoining) {
+        const payload = { email: email.trim(), password, code: identityKey.trim() };
+        if (!confirmJoin(await api.previewRejoin(payload))) {
+          setSubmitting(false);
+          return;
+        }
+        const joined = await api.rejoin(payload);
+        setPassword("");
+        setIdentityKey("");
+        setReplacement({ secret: joined.identityKey, title: `${joined.name} · ${joined.departmentName || "HR"}` });
+        setSubmitting(false);
+        return;
+      }
+      const user = await login(email.trim(), password, enterpriseEntry ? identityKey.trim() : undefined);
+      setIdentityKey("");
+      setPassword("");
+      const target = user.role === "enterprise" && ["/jobs/manage", "/hr-team"].includes(returnTo ?? "")
+        ? "/" : await checkedReturnPath(returnTo, user.role, api);
+      router.replace(target);
       router.refresh();
     } catch (reason) {
       setError(errorMessage(reason));
@@ -34,25 +56,35 @@ export default function LoginPage() {
     }
   }
 
+  if (replacement) return <div className="centered-page">
+    <IdentityKeyReceipt {...replacement} nextLabel="已保存，返回登录" onContinue={() => {
+      setRejoining(false);
+      setReplacement(null);
+    }} />
+  </div>;
   return (
     <div className="centered-page">
       <div className="page-card">
         <div className="page-card-header">
           <h1 className="page-title">登录</h1>
-          <div className="mt-2 space-y-1 text-sm leading-6 text-slate-600">
-            {!enterpriseEntry && <p><strong className="font-medium">求职者端</strong> · 整理材料、分析岗位、练习面试和授权投递</p>}
-            {!applicantEntry && <p><strong className="font-medium">企业端</strong> · 发布岗位、核对授权报告、对照候选人和回复</p>}
-          </div>
         </div>
-
-        {returnTo && <p className="mb-4 rounded-lg bg-slate-50 p-3 text-sm text-slate-600">
-          {enterpriseEntry
-            ? "请登录企业账号，返回刚才的岗位页面。只能查看本企业获授权的投递。"
-            : applicantEntry
-              ? "请登录求职者账号，返回刚才的页面。仅能查看自己有权访问的内容。"
-              : "登录后返回刚才的页面。仅能查看自己有权访问的内容。"}
-        </p>}
         <form onSubmit={onSubmit} className="centered-form">
+          <fieldset className="flex border-b border-slate-200" disabled={submitting}>
+            <legend className="sr-only">登录身份</legend>
+            {["求职者", "企业"].map((label, i) => (
+              <label key={label} className={`flex-1 cursor-pointer border-b-2 py-3 text-center focus-within:ring-2 focus-within:ring-brand-primary ${enterpriseEntry === !!i
+                ? "border-brand-primary font-semibold text-brand-ink" : "border-transparent text-slate-600"}`}>
+                <input type="radio" name="accountType" className="sr-only"
+                  checked={enterpriseEntry === !!i} onChange={() => {
+                    setEnterpriseMode(!!i);
+                    setRejoining(false);
+                    setIdentityKey("");
+                    setError("");
+                  }} />
+                {label}
+              </label>
+            ))}
+          </fieldset>
           <label className="block">
             <span className="text-sm font-medium text-slate-700">账号（邮箱）</span>
             <input
@@ -79,6 +111,14 @@ export default function LoginPage() {
             />
           </label>
 
+          {enterpriseEntry && <label className="block">
+            <span className="text-sm font-medium text-slate-700">{rejoining ? "新部门加入码" : "企业身份密钥"}</span>
+            <input type="password" className="field" value={identityKey} required maxLength={128}
+              autoComplete="off" spellCheck={false} placeholder={rejoining ? "输入管理员重新生成的加入码" : "输入个人身份密钥"}
+              onChange={event => setIdentityKey(event.target.value)} />
+            <span className="mt-1 block text-sm text-slate-600">{rejoining ? "仅限原身份已停用的同事。重新加入后请保存新密钥。" : "请使用个人密钥。部门加入码用于加入团队。"}</span>
+          </label>}
+
           {error && (
             <div role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">
               {error}
@@ -90,13 +130,18 @@ export default function LoginPage() {
             disabled={submitting}
             className="btn w-full"
           >
-            {submitting ? "登录中…" : "登录"}
+            {rejoining ? submitting ? "正在核对…" : "核对信息并重新加入" : submitting ? "登录中…" : "登录"}
           </button>
+          {enterpriseEntry && <button type="button" disabled={submitting}
+            className="text-sm text-brand-primary underline underline-offset-4"
+            onClick={() => { setIdentityKey(""); setError(""); setRejoining(value => !value); }}>
+            {rejoining ? "返回企业登录" : "转岗后重新加入"}
+          </button>}
         </form>
 
         <p className="mt-5 text-center text-sm text-slate-500">
           还没有账号？
-          <Link href={authEntry("/register", returnTo)} className="ml-1 font-medium text-brand-primary hover:text-brand-ink">
+          <Link href={authEntry("/register", enterpriseEntry ? "/jobs/manage" : returnTo)} className="ml-1 font-medium text-brand-primary hover:text-brand-ink">
             立即注册
           </Link>
         </p>

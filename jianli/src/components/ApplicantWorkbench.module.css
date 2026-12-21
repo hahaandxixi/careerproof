@@ -155,17 +155,6 @@
   padding-block: clamp(32px, 7vh, 72px);
   border-block: 1px solid var(--workbench-line);
 }
-.start::after {
-  background-image: linear-gradient(var(--workbench-line) 1px, transparent 1px), linear-gradient(90deg, var(--workbench-line) 1px, transparent 1px);
-  background-size: 32px 32px;
-  opacity: .42;
-  mask-image: linear-gradient(90deg, transparent, var(--ink-nav));
-  content: "";
-  position: absolute;
-  inset: 0 0 0 35%;
-  z-index: -1;
-  pointer-events: none;
-}
 .kicker, .privacy { font-size: 14px; color: var(--workbench-muted); line-height: 1.65; }
 .start h1 { margin: 15px 0; font: 700 clamp(32px, 4vw, 60px)/1.3 var(--font-display); color: var(--ink-nav); }
 .intro { font-size: clamp(16px, 1.4vw, 20px); line-height: 1.7; }
@@ -391,14 +380,14 @@
    keeps one fixed height until results replace it, so report links never
    appear and then move while matching is still preparing. */
 .matchSlot {
-  --first-match-height: 164px;
+  --first-match-height: 112px;
   --other-match-height: 74px;
-  min-block-size: 312px;
+  min-block-size: 260px;
 }
 .matchSkeleton {
   display: grid;
   grid-template-rows: var(--first-match-height) repeat(2, var(--other-match-height));
-  block-size: 312px;
+  block-size: 260px;
   overflow: hidden;
   border-block-start: 1px solid var(--workbench-line);
 }
@@ -412,7 +401,7 @@
 }
 
 .matchSkeletonRow {
-  grid-template-columns: minmax(0, 1fr) 132px;
+  grid-template-columns: minmax(0, 1fr) 110px;
   gap: 24px;
   padding-block: 14px;
   border-block-end: 1px solid var(--workbench-line);
@@ -509,3 +498,9 @@
   .tabIndicator::before { background: Highlight; }
   .evidenceBar { forced-color-adjust: none; }
 }
+
+.overview [data-workbench-priorities] {
+  margin-block: 24px;
+  border-inline-start: 4px solid var(--status-success);
+}
+.overview [data-workbench-priorities] .primary { background: var(--ink-primary); color: var(--bg-surface); }

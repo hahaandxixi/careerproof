@@ -1,0 +1,224 @@
+.desk {
+  container: reviewqueue / inline-size;
+  box-sizing: border-box;
+  color: var(--workbench-ink);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.desk *,
+.desk *::before,
+.desk *::after {
+  box-sizing: border-box;
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  margin-top: 12px;
+  border-bottom: 1px solid var(--workbench-line);
+}
+
+.tabs button {
+  padding: 7px 2px;
+  color: var(--workbench-muted);
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tabs button[aria-selected="true"] {
+  color: var(--header-bg);
+  border-bottom-color: var(--header-bg);
+}
+
+.tabs button:enabled:hover {
+  color: var(--workbench-ink);
+}
+
+.panel {
+  padding: clamp(14px, 2vw, 22px);
+  background: var(--bg-surface);
+  border: 1px solid var(--workbench-line);
+  border-top: 3px solid var(--header-bg);
+  border-radius: 12px;
+  box-shadow: var(--workbench-shadow);
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin-top: 12px;
+}
+
+.tableWrap {
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.queue {
+  width: 100%;
+  min-width: 610px;
+  border-collapse: collapse;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+
+.queue :is(th, td) {
+  padding: 13px 12px;
+  text-align: left;
+  vertical-align: middle;
+  border-bottom: 1px solid var(--workbench-line);
+}
+
+.queue thead th {
+  padding-block: 9px;
+  color: var(--ink-secondary);
+  background: var(--bg-paper);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.queue thead th:last-child { text-align: right; }
+.queue tbody:last-child tr:last-child > * { border-bottom: none; }
+.queue tbody:is(:hover, :focus-within) { background: var(--bg-paper); }
+
+.number {
+  width: 1%;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--workbench-muted);
+  font-weight: 500;
+  letter-spacing: .035em;
+}
+
+.candidateName {
+  display: block;
+  color: var(--workbench-ink);
+  font-size: 16px;
+  max-width: 12em;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.jobTitle {
+  display: block;
+  min-width: 9em;
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.meta {
+  display: block;
+  margin-top: 2px;
+  color: var(--workbench-muted);
+  font-size: 13px;
+}
+
+.queue time {
+  display: inline-block;
+  color: var(--ink-secondary);
+  overflow-wrap: normal;
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.transfer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 12px;
+}
+
+.transferField {
+  display: grid;
+  gap: 4px;
+  min-width: min(200px, 100%);
+  color: var(--ink-secondary);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.transferField select {
+  width: 100%;
+  min-width: 0;
+}
+
+.alert,
+.notice,
+.errorBox {
+  margin: 0;
+  padding: 10px 12px;
+  border-inline-start: 3px solid var(--header-bg);
+  border-radius: 0 6px 6px 0;
+}
+
+.alert {
+  color: var(--sem-revoked-fg);
+  background: var(--sem-revoked-bg);
+  border-color: var(--sem-revoked-fg);
+}
+
+.notice {
+  color: var(--tone-blue-ink);
+  background: var(--tone-blue-bg);
+  border-color: var(--tone-blue-edge);
+}
+
+.errorBox {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--sem-revoked-fg);
+  background: var(--sem-revoked-bg);
+  border-color: var(--sem-revoked-fg);
+}
+
+.errorBox p {
+  margin: 0;
+}
+
+.empty {
+  margin: 0;
+  padding: 20px 8px;
+  color: var(--workbench-muted);
+  text-align: center;
+}
+
+.desk :is(button, a, select):focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
+@container reviewqueue (max-width: 840px) {
+  .queue :is(th, td) { padding-inline: 8px; }
+  .queue time { max-width: 10em; }
+  .jobTitle { min-width: 7em; }
+  .actions { min-width: 7em; }
+}
+
+@media (forced-colors: active) {
+  .tabs button[aria-selected="true"] {
+    outline: 2px solid Highlight;
+  }
+}

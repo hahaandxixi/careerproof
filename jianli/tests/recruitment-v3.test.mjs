@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { transform } from "sucrase";
-import * as identity from "../src/lib/demo-display-identity.js";
+import * as desk from "../src/lib/recruitment.ts";
 import * as notifications from "../src/lib/notification-session.ts";
 
 function load(name, bindings) {
@@ -16,24 +16,41 @@ function load(name, bindings) {
   return mod.exports;
 }
 const nav = load("site-navigation", { "./notification-session": notifications });
-const desk = load("recruitment", { "./demo-display-identity.js": identity });
 const entry = {
   applicationId: "a", candidateId: "s", jobId: "j", version: 1, name: "张桐",
   jobTitle: "研发", reviewed: true, replyKind: null, replyText: null, rounds: [], archived: false,
 };
 
-test("role-specific navigation maps all six recruitment steps and existing deep links", () => {
-  assert.equal(nav.siteNavigation("student").groups.length, 5);
-  const list = role => nav.siteNavigation("enterprise", nav.enterpriseAccess([{ role }]))
-    .groups.flatMap(g => g.links).filter(item => item.href.startsWith("/recruitment"));
+test("HR navigation separates the new queue from legacy recruitment steps and keeps deep links", () => {
+  const recruitmentLinks = menu => menu.groups.flatMap(g => g.links).filter(item => item.href.startsWith("/recruitment"));
+  const list = role => recruitmentLinks(nav.siteNavigation("enterprise", nav.enterpriseAccess([{ role }])));
+  assert.deepEqual(recruitmentLinks(nav.siteNavigation("student")), []);
   assert.deepEqual(list("owner"), []);
   assert.deepEqual(list("reviewer"), []);
-  assert.equal(list("hr").length, 6);
-  for (const { label, href } of list("hr")) {
+  const hrLinks = list("hr");
+  assert.deepEqual(hrLinks.map(item => item.href), [
+    "/recruitment",
+    "/recruitment#schedule",
+    "/recruitment#score",
+    "/recruitment#results",
+    "/recruitment#feedback",
+    "/recruitment#archive",
+  ]);
+  const queueLink = hrLinks[0];
+  assert.equal(queueLink.label, "候选人");
+  assert.equal(nav.currentSiteHref("/recruitment", new URLSearchParams(), "#preview"), queueLink.href);
+  assert.equal(nav.currentSiteHref("/recruitment", new URLSearchParams(), ""), queueLink.href);
+  const legacyLinks = hrLinks.filter(item => item.href.includes("#"));
+  assert.equal(legacyLinks.length, 5);
+  for (const { label, href } of legacyLinks) {
     const hash = href.slice(href.indexOf("#"));
     assert.equal(desk.recruitmentSteps[desk.recruitmentStep(hash)], label);
     assert.equal(nav.currentSiteHref("/recruitment", new URLSearchParams(), hash), href);
   }
+  assert.equal(desk.recruitmentStep("#schedule"), "schedule");
+  assert.equal(desk.recruitmentSteps[desk.recruitmentStep("#schedule")], "面试预约");
+  assert.equal(desk.recruitmentStep("#score"), "score");
+  assert.equal(desk.recruitmentSteps[desk.recruitmentStep("#score")], "面试评分");
   assert.equal(desk.recruitmentStep("#constructor"), "preview");
   assert.equal(nav.currentSiteHref("/applications", new URLSearchParams("page=2"), ""), notifications.TRACKING_HREF);
   assert.equal(nav.currentSiteHref("/jobs/j/applications", new URLSearchParams(), ""), "/jobs/mine");

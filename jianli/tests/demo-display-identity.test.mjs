@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
-import {demoJobAlias,experienceJobCopy,displayJobCompany,displayOrganizationName,displayIdentity,displayJobTitle,displayMaterialTitle,displayOriginalFilename,identityLabel,isSampleProjectDescription,sampleProjectDescription} from "../src/lib/demo-display-identity.js";
+import {demoJobAlias,experienceJobCopy,displayJobCompany,displayOrganizationName,displayIdentity,displayJobTitle,jobScenario,displayMaterialTitle,displayOriginalFilename,identityLabel,isSampleProjectDescription,sampleProjectDescription} from "../src/lib/demo-display-identity.js";
 test("ordinary identity names retain their original display",()=>{
  for(const name of ["真实姓名","小江","林晓（研发）"]){
   assert.deepEqual(displayIdentity(name,"unregistered"),{name,originalName:name,isExample:false});
@@ -229,4 +229,16 @@ test("synthetic account and studio names only match as complete names", () => {
   });
   assert.equal(displayJobTitle("合成求职人", id), "合成求职人");
   assert.equal(displayMaterialTitle("合成岗位方", id), "合成岗位方");
+});
+
+test("岗位名只拆分明确的项目场景，保留普通括号里的招聘条件", () => {
+  for (const suffix of ["（场地预约）", " (项目场景: 场地预约)", " · 项目场景：场地预约"]) {
+    const title = "Python 后端开发实习生" + suffix;
+    assert.equal(displayJobTitle(title), "Python 后端开发实习生");
+    assert.equal(jobScenario(title), "场地预约");
+  }
+  for (const title of ["数据工程师（校招）", "运维（夜班）", "算法工程师（视觉方向）", "客服（场地预约）", "项目场景设计师"]) {
+    assert.equal(displayJobTitle(title), title);
+    assert.equal(jobScenario(title), "");
+  }
 });

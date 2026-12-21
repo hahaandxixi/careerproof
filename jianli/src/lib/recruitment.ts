@@ -1,7 +1,9 @@
+import type { TeamRatings } from "./scheduling";
+import { roundLabel } from "./interview-rounds.ts";
 import { displayJobTitle, identityLabel } from "./demo-display-identity.js";
 
 export const recruitmentSteps = {
-  preview: "候选人预览",
+  preview: "候选人",
   schedule: "面试预约",
   score: "面试评分",
   results: "面试结果",
@@ -10,15 +12,34 @@ export const recruitmentSteps = {
 } as const;
 export type RecruitmentStep = keyof typeof recruitmentSteps;
 
+export const recruitmentStages = {
+  verify: "待核验",
+  arrange: "待约面",
+  interview: "待面试",
+  rate: "待评分",
+  feedback: "待反馈",
+  archived: "已归档",
+} as const;
+export type RecruitmentStage = keyof typeof recruitmentStages;
+
 export function recruitmentStep(hash: string): RecruitmentStep {
   const step = hash.replace(/^#/, "");
   return Object.hasOwn(recruitmentSteps, step) ? step as RecruitmentStep : "preview";
 }
 
 export const scoreLabels = ["底层软素质", "心理成熟度与稳定性", "学习与适应潜力", "成果与价值契合"] as const;
-export const roundStatus = {
-  pending: "待评分", draft: "评分草稿", submitted: "已提交", cancelled: "已取消",
-} as const;
+export const hrLabels = ["沟通与协作", "压力与应变", "学习与适应", "责任与价值观"] as const;
+export const hrLevels = ["较差", "正常", "良好", "优秀"] as const;
+export type HrLevel = typeof hrLevels[number];
+export type HrReview = { levels: (HrLevel | null)[]; note: string };
+
+export function isHrLevel(value: unknown): value is HrLevel {
+  return hrLevels.some(level => level === value);
+}
+
+export function completeLevels(values: unknown): values is HrLevel[] {
+  return Array.isArray(values) && values.length === hrLabels.length && hrLabels.every((_, i) => isHrLevel(values[i]));
+}
 
 export const finalResultLabels = {
   passed: "面试通过",
@@ -32,11 +53,14 @@ export interface InterviewRound {
   roundNumber: number;
   startsAt: string;
   location: string;
-  status: keyof typeof roundStatus;
+  status: "pending" | "draft" | "submitted" | "cancelled";
   scores: (number | null)[] | null;
+  ratings?: TeamRatings | null;
+  hrReview?: HrReview;
 }
 
 export interface RecruitmentEntry {
+  stage?: RecruitmentStage;
   applicationId: string;
   candidateId: string;
   jobId: string;
@@ -44,6 +68,8 @@ export interface RecruitmentEntry {
   jobTitle: string;
   version: number;
   archived: boolean;
+  teamReview?: boolean;
+  managedByAnotherHr?: boolean;
   awaitingInterviewStart?: boolean;
   finalResult?: { kind: FinalResultKind; at: string } | null;
   rounds: InterviewRound[];
@@ -64,16 +90,49 @@ export function displayEntry(entry: RecruitmentEntry): RecruitmentEntry {
 export const recruitmentPageSize = 25;
 
 export interface RecruitmentPageQuery {
+  stage?: RecruitmentStage;
   page: number;
   pageSize?: number;
   q?: string;
   jobId?: string;
+  applicationId?: string;
 }
 
 export interface RecruitmentViewQuery {
+  stage?: RecruitmentStage;
+  applicationId?: string;
   page: number;
   q: string;
   jobId: string;
+}
+
+// Only navigation metadata survives a trip to another page. Always re-read the
+// authorized roster, even when a candidate was selected before leaving.
+export function recruitmentContext(value: unknown) {
+  const saved = value && typeof value === "object" ? value as Record<string, unknown> : {};
+  const stage = typeof saved.stage === "string" && Object.hasOwn(recruitmentStages, saved.stage)
+    ? saved.stage as RecruitmentStage : undefined;
+  const page = Number(saved.page);
+  const view: RecruitmentViewQuery = {
+    page: Number.isInteger(page) && page > 0 && page <= 1_000_000 ? page : 1,
+    q: typeof saved.q === "string" ? saved.q.slice(0, 200) : "",
+    jobId: typeof saved.jobId === "string" ? saved.jobId : "",
+    ...(stage ? { stage } : {}),
+  };
+  const tops: Partial<Record<RecruitmentStep, number>> = {};
+  if (saved.tops && typeof saved.tops === "object") {
+    for (const [name, offset] of Object.entries(saved.tops)) {
+      if (Object.hasOwn(recruitmentSteps, name) && Number.isFinite(offset) && offset > 0) {
+        tops[name as RecruitmentStep] = offset;
+      }
+    }
+  }
+  return {
+    view, picked: typeof saved.picked === "string" ? saved.picked : "", tops,
+    openedVersion: typeof saved.openedVersion === "number" && Number.isSafeInteger(saved.openedVersion) &&
+      saved.openedVersion > 0 ? saved.openedVersion : null,
+    scroll: typeof saved.scroll === "number" && saved.scroll > 0 ? saved.scroll : 0,
+  };
 }
 
 export interface RecruitmentPageInfo {
@@ -147,9 +206,26 @@ export function scoreValid(value: unknown): value is number {
 
 export function submittedScores(round?: InterviewRound) {
   const scores = round?.scores;
-  return round?.status === "submitted" && Array.isArray(scores) &&
+  return round?.status === "submitted" && !round.ratings && !round.hrReview && Array.isArray(scores) &&
     scores.length === scoreLabels.length && scores.every(scoreValid)
     ? scores : null;
+}
+
+export function validTeamRatings(round?: InterviewRound) {
+  const ratings = round?.ratings;
+  if (round?.status !== "submitted" || !ratings || round.hrReview || round.scores != null) return false;
+  const { technical, hr } = ratings;
+  if (technical.status !== "submitted" || hr.status !== "submitted" || hr.axes.length !== hrLabels.length ||
+      !technical.axes.length || technical.levels != null || technical.scores?.length !== technical.axes.length ||
+      !technical.scores.every(scoreValid)) return false;
+  return hr.levels != null
+    ? hr.scores == null && completeLevels(hr.levels)
+    : hr.scores?.length === hr.axes.length && hr.scores.every(scoreValid);
+}
+
+export function submittedHrReview(round?: InterviewRound) {
+  return round?.status === "submitted" && round.scores == null && !round.ratings &&
+    completeLevels(round.hrReview?.levels) ? round.hrReview : null;
 }
 
 export function comparisonRows(entries: RecruitmentEntry[], selected: ReadonlySet<string>, roundNumber: number) {
@@ -160,7 +236,10 @@ export function comparisonRows(entries: RecruitmentEntry[], selected: ReadonlySe
       name: item.name,
       jobTitle: item.jobTitle,
       status: round?.status ?? ("not_scheduled" as const),
+      stage: round ? roundLabel(round) : "尚未安排",
       scores: submittedScores(round),
+      ...(submittedHrReview(round) ? { hrReview: round?.hrReview } : {}),
+      ...(validTeamRatings(round) ? { ratings: round?.ratings } : {}),
     };
   });
 }
@@ -179,7 +258,7 @@ function inspectRounds(rounds: InterviewRound[]) {
   for (const round of rounds) {
     switch (round?.status) {
       case "submitted":
-        if (submittedScores(round) === null) return "invalid";
+        if (!validTeamRatings(round) && !submittedHrReview(round) && submittedScores(round) === null) return "invalid";
         hasSubmitted = true;
         break;
       case "pending":
@@ -208,7 +287,7 @@ export function finalResultOptions(entry: RecruitmentEntry): FinalResultKind[] {
 
 export function canExportScores(entry: RecruitmentEntry): boolean {
   return entry.archived && entry.finalResult?.kind !== "closed_without_interview" &&
-    entry.rounds.some(round => submittedScores(round) !== null);
+    entry.rounds.some(round => validTeamRatings(round) || submittedHrReview(round) || submittedScores(round) !== null);
 }
 
 export function archiveStep(

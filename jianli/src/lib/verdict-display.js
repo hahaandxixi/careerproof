@@ -3,7 +3,7 @@
 export const VERDICT_LABELS = {
   supported: "材料里有依据",
   partial: "材料待补充",
-  claimed_only: "简历写过，缺项目佐证",
+  claimed_only: "简历提过，项目佐证不足",
   gap: "材料待补充",
   unsupported: "暂未自动识别",
   verified: "材料里有依据",

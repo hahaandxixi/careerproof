@@ -1,4 +1,4 @@
-"""Company-scoped handoff, scheduled interviews and HR-only scores."""
+"""Company-scoped handoff, scheduled interviews and archived assessments."""
 
 import csv
 import io
@@ -14,14 +14,20 @@ from app.models.enums import MembershipRole, UserRole
 from app.models.identity import Enterprise, EnterpriseMembership, StudentProfile, User
 from app.models.notification import Notification
 from app.models.recruitment import Application, ApplicationEvent, HiringRound, Job
+from app.models.scheduling import SchedulingRequest
 from app.services.application_scope import (
+    TEAM_CONSENT,
+    full_report_clause,
     granted_to_hr,
     iso_utc,
+    managed_by_another_hr,
     member_role,
     memberships,
     revoke_handoff,
 )
 from app.services.applications import ApplicationService
+from app.services.interview_assessments import HR_AXES, rating_view
+from app.services.meeting_read import OPEN, active_hr_ids
 from app.services.recruitment_result import (
     FINAL_RESULT_EVENT,
     INTERVIEW_RESULTS,
@@ -31,6 +37,8 @@ from app.services.recruitment_result import (
     result_options,
     submitted_rounds_started,
 )
+from app.services.recruitment_stage import RecruitmentStage, recruitment_stage
+from app.services.workspace import current_workspace, lock_enterprise
 from app.tools.fixture_provenance import fixture_job_ids
 
 
@@ -58,6 +66,7 @@ def _summary(item, job, candidate, rounds, result_event=None):
         "jobTitle": job.title,
         "version": item.version,
         "archived": item.hr_archived_at is not None,
+        "teamReview": item.consent_version == TEAM_CONSENT,
         "awaitingInterviewStart": not submitted_rounds_started(
             (row for row in rounds if row.enterprise_id == job.enterprise_id), _now()
         ),
@@ -71,7 +80,15 @@ def _summary(item, job, candidate, rounds, result_event=None):
                 "startsAt": "" if r.status == "cancelled" else iso_utc(r.starts_at),
                 "location": r.location if r.status != "cancelled" else "",
                 "status": r.status,
-                "scores": r.scores if r.status in {"draft", "submitted"} else None,
+                "ratings": rating_view(item, r) if r.assessments else None,
+                **({"hrReview": r.assessments["hrOnly"]} if (
+                    r.assessments and "hrOnly" in r.assessments
+                    and item.consent_version != TEAM_CONSENT and r.status != "cancelled"
+                ) else {}),
+                "scores": r.scores if (
+                    r.status == "submitted"
+                    or r.status == "draft" and item.consent_version != TEAM_CONSENT
+                ) else None,
             }
             for r in rounds
             if r.enterprise_id == job.enterprise_id
@@ -85,6 +102,9 @@ class RecruitmentService:
         self.applications = ApplicationService(session)
 
     async def _locked(self, application_id, actor, payload, role, *, export=False, archive=False):
+        scope = current_workspace(actor.id)
+        if scope:
+            await lock_enterprise(self.session, scope[0])
         item, job = await self.applications._access(
             application_id, actor, enterprise=True, lock=True
         )
@@ -92,6 +112,7 @@ class RecruitmentService:
             raise AppError("投递不存在或无权访问", status_code=404, code=4049)
         _require(item.version == payload.version, "投递已更新，请刷新后再试")
         if role == MembershipRole.HR and not export:
+            _require(not managed_by_another_hr(item, actor.id), "这份投递由其他 HR 跟进")
             _require(not item.hr_archived_at, "已归档的面试记录不可修改")
             if not archive:
                 _require(
@@ -136,7 +157,7 @@ class RecruitmentService:
             self.session.add(event)
             await self.session.flush()
             student = await self.session.get(StudentProfile, item.student_id)
-            recipients = {student.user_id}
+            recipients = set() if action in {"handoff", "revoked"} else {student.user_id}
             if action == "handoff":
                 members = await self.session.scalars(
                     select(EnterpriseMembership.user_id).where(
@@ -150,12 +171,25 @@ class RecruitmentService:
                 self.session.add(Notification(event_id=event.id, recipient_id=recipient))
         await self.session.flush()
 
+    async def _check_request(self, item, *, legacy=False):
+        if legacy:
+            _require(item.consent_version != TEAM_CONSENT, "请由用人部门先发起约面，HR 再发送邀请")
+        query = select(SchedulingRequest.id).where(SchedulingRequest.application_id == item.id)
+        if not legacy:
+            query = query.where(SchedulingRequest.status.in_(OPEN))
+        _require(not await self.session.scalar(query.limit(1)), "请先在约面请求中处理本次面试")
+
     async def handoff(self, application_id, actor, payload):
-        item, job = await self._locked(application_id, actor, payload, MembershipRole.OWNER)
+        item, job = await self._locked(application_id, actor, payload, MembershipRole.REVIEWER)
+        await self._check_request(item)
+        _require(item.consent_version != TEAM_CONSENT, "HR 已可查看本次授权内容，请直接发起约面")
         active = item.hr_enterprise_id == job.enterprise_id
         if payload.transferred != active:
             if payload.transferred:
                 _require(item.status in {"viewed", "downloaded", "replied"}, "请先核对本次授权报告")
+                _require(
+                    await active_hr_ids(self.session, job.enterprise_id), "请联系管理员先配置 HR"
+                )
                 item.hr_enterprise_id = job.enterprise_id
                 action, text = "handoff", "用人部门已将本次投递转交 HR"
             else:
@@ -184,7 +218,8 @@ class RecruitmentService:
         return by_id
 
     async def roster(
-        self, actor, *, access_only=False, page=None, page_size=25, q=None, job_id=None
+        self, actor, *, access_only=False, page=None, page_size=25, q=None, job_id=None,
+        application_id=None, stage: RecruitmentStage | None = None,
     ):
         allowed = memberships(actor.id, MembershipRole.HR)
         if (
@@ -197,6 +232,7 @@ class RecruitmentService:
             Application.status.is_not(None),
             Application.status != "withdrawn",
             Application.consent_at.is_not(None),
+            full_report_clause(),
             Application.report_snapshot.is_not(None),
             # Empty snapshots serialize as '{}', or 'null' for a JSON null.
             cast(Application.report_snapshot, Text).notin_(
@@ -204,7 +240,7 @@ class RecruitmentService:
             ),
             Job.enterprise_id.is_not(None),
             Job.enterprise_id.in_(allowed),
-            granted_to_hr(Job.enterprise_id),
+            granted_to_hr(Job.enterprise_id, actor.id),
             Job.id.not_in(fixture_job_ids()),
         )
         filters = list(authorized)
@@ -218,6 +254,11 @@ class RecruitmentService:
             )
         if job_id is not None:
             filters.append(Application.job_id == job_id)
+        if application_id is not None:
+            filters.append(Application.id == application_id)
+        stage_value = recruitment_stage(_now())
+        if stage:
+            filters.append(stage_value == stage)
 
         def scoped(statement, conditions, *, events=False):
             statement = (
@@ -265,7 +306,7 @@ class RecruitmentService:
             return {"versions": versions}
         statement = (
             scoped(
-                select(Application, Job, User, ApplicationEvent), filters, events=True
+                select(Application, Job, User, ApplicationEvent, stage_value), filters, events=True
             )
             .order_by(Application.created_at.desc(), Application.id.asc())
         )
@@ -274,8 +315,12 @@ class RecruitmentService:
         rows = (await self.session.execute(statement)).all()
         grouped = await self._rounds([item.id for item, *_ in rows])
         items = [
-            _summary(item, job, user, grouped.get(item.id, []), event)
-            for item, job, user, event in rows
+            {
+                **_summary(item, job, user, grouped.get(item.id, []), event),
+                "stage": current,
+                **({"managedByAnotherHr": True} if managed_by_another_hr(item, actor.id) else {}),
+            }
+            for item, job, user, event, current in rows
         ]
         if paged:
             options = (
@@ -309,12 +354,20 @@ class RecruitmentService:
         student = await self.session.get(StudentProfile, item.student_id)
         candidate = await self.session.get(User, student.user_id)
         rounds = (await self._rounds([item.id])).get(item.id, [])
+        await self.session.flush()
         result = _summary(item, job, candidate, rounds, await self._result_event(item.id))
+        result["stage"] = await self.session.scalar(
+            select(recruitment_stage(_now()))
+            .select_from(Application)
+            .join(Job, Application.job_id == Job.id)
+            .where(Application.id == item.id)
+        )
         await self.session.commit()
         return result
 
     async def schedule(self, application_id, number, actor, payload):
         item, job = await self._locked(application_id, actor, payload, MembershipRole.HR)
+        await self._check_request(item, legacy=True)
         start = payload.starts_at.astimezone(UTC)
         _require(start > _now(), "预约时间必须晚于当前时间")
         # Serialize room checks within one organization, including different applications.
@@ -391,6 +444,7 @@ class RecruitmentService:
 
     async def score(self, application_id, number, actor, payload):
         item, job = await self._locked(application_id, actor, payload, MembershipRole.HR)
+        await self._check_request(item, legacy=True)
         current = await self.session.scalar(
             select(HiringRound).where(
                 HiringRound.application_id == item.id,
@@ -399,6 +453,14 @@ class RecruitmentService:
             )
         )
         _require(current and current.status in {"pending", "draft"}, "该轮尚未预约或已结束")
+        if payload.levels is not None:
+            # Legacy applications have no technical card. Never count a lone HR
+            # evaluation as a completed two-party interview.
+            current.assessments = {
+                "hrOnly": {"levels": payload.levels, "note": payload.rating_note}
+            }
+        else:
+            _require(not current.assessments, "请刷新后选择 HR 评价档位")
         current.status = "submitted" if payload.submit else "draft"
         current.scores = payload.scores
         current.assessed_by = actor.id
@@ -407,6 +469,7 @@ class RecruitmentService:
 
     async def confirm_result(self, application_id, actor, payload):
         item, job = await self._locked(application_id, actor, payload, MembershipRole.HR)
+        await self._check_request(item)
         # Serialize this irreversible decision with membership deactivation.
         membership = await self.session.scalar(
             select(EnterpriseMembership.id)
@@ -469,30 +532,43 @@ class RecruitmentService:
         _require(any(r.status == "submitted" for r in rounds), "没有可导出的正式面试评分")
         output = io.StringIO(newline="")
         writer = csv.writer(output, quoting=csv.QUOTE_ALL)
-        writer.writerow(
-            [
-                "姓名",
-                "岗位",
-                "轮次",
-                "底层软素质",
-                "心理成熟度与稳定性",
-                "学习与适应潜力",
-                "成果与价值契合",
-                "归档时间（UTC）",
-            ]
+        dual = any(r.assessments and r.status == "submitted" for r in rounds)
+        legacy_columns = ["底层软素质", "心理成熟度与稳定性", "学习与适应潜力", "成果与价值契合"]
+        with_levels = any(
+            r.status == "submitted" and r.assessments
+            and ("hrOnly" in r.assessments or "levels" in r.assessments.get("hr", {}))
+            for r in rounds
         )
+        columns = ["评分方", "评分项", "材料参考分", "面试分"] if dual else legacy_columns
+        if with_levels:
+            columns.append("HR 评价")
+        writer.writerow(["姓名", "岗位", "轮次", *columns, "归档时间（UTC）"])
         for entry in rounds:
             if entry.enterprise_id != job.enterprise_id or entry.status != "submitted":
                 continue
-            writer.writerow(
-                [
-                    _csv_text(candidate.display_name),
-                    _csv_text(job.title),
-                    entry.round_number,
-                    *entry.scores,
-                    iso_utc(item.hr_archived_at),
-                ]
-            )
+            prefix = [_csv_text(candidate.display_name), _csv_text(job.title), entry.round_number]
+            archived = iso_utc(item.hr_archived_at)
+            if entry.assessments and "hrOnly" in entry.assessments:
+                levels = entry.assessments["hrOnly"]["levels"]
+                for label, level in zip(HR_AXES, levels, strict=True):
+                    writer.writerow([*prefix, "HR", label, "", "", level, archived])
+            elif entry.assessments:
+                for role, name in (("technical", "用人部门"), ("hr", "HR")):
+                    card = entry.assessments[role]
+                    for index, axis in enumerate(card["axes"]):
+                        score = card["scores"][index] if "scores" in card else None
+                        level = card["levels"][index] if "levels" in card else None
+                        writer.writerow([
+                            *prefix, name, _csv_text(axis["label"]),
+                            axis["base"] if role == "technical" else None, score,
+                            *([level] if with_levels else []), archived,
+                        ])
+            elif dual:
+                for label, score in zip(legacy_columns, entry.scores, strict=True):
+                    writer.writerow([*prefix, "历史评分", label, "", score,
+                                     *([""] if with_levels else []), archived])
+            else:
+                writer.writerow([*prefix, *entry.scores, archived])
         self.session.add(
             AuditLog(
                 actor_id=actor.id,

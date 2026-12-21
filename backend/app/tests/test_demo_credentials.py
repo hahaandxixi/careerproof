@@ -19,6 +19,22 @@ def test_demo_credentials_require_local_configuration():
         demo_credentials.get_demo_credentials("student")
 
 
+def test_example_identity_persists_only_for_its_account(tmp_path, monkeypatch, capsys):
+    from evals.seed_demo import example_identity
+
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.delenv("DEMO_ENTERPRISE_IDENTITY_KEY", raising=False)
+    email = "team@example.com"
+    secret = "synthetic-personal-key"
+    assert example_identity(email, {"identityKey": secret}) == secret
+    assert secret not in capsys.readouterr().out
+    assert example_identity(email, None) == secret
+    with pytest.raises(RuntimeError, match="DEMO_ENTERPRISE_IDENTITY_KEY"):
+        example_identity("other@example.com", None)
+    monkeypatch.setenv("DEMO_ENTERPRISE_IDENTITY_KEY", "supplied")
+    assert example_identity(email, None) == "supplied"
+
+
 def test_demo_credentials_read_local_file_and_reject_partial_override(monkeypatch):
     demo_credentials.CREDENTIALS_PATH.write_text(json.dumps({
         "studentEmail": "student-test@example.com",

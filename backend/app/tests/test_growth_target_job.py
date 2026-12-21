@@ -12,7 +12,9 @@ from app.models.analysis import AnalysisTask
 from app.models.evidence_growth import EvidenceGrowthTask
 from app.services.report_comparison import compare_views
 from app.tests.submission_helpers import application_payload
+from app.tests.test_applications_api import claim_submissions
 from app.tests.test_evidence_growth import newer, plan
+from app.tests.test_jobs_api import add_role
 from app.tests.test_real_matching import (
     create_job,
     match_report,
@@ -29,6 +31,7 @@ async def test_explicit_target_change_real_reports_and_original_application(matc
     transport = ASGITransport(app=app)
     async with (
         AsyncClient(transport=transport, base_url="http://test") as hr,
+        AsyncClient(transport=transport, base_url="http://test") as reviewer,
         AsyncClient(transport=transport, base_url="http://test") as student,
     ):
         await register(hr, "target-job-hr@example.com")
@@ -37,6 +40,9 @@ async def test_explicit_target_change_real_reports_and_original_application(matc
             await create_job(hr, skills=("SQL",)) if change != "materials" else original_job
         )
         await register(student, "target-job-student@example.com", "student")
+        await register(reviewer, "target-job-reviewer@example.com")
+        await add_role(reviewer, {"id": original_job["enterpriseId"]}, "reviewer")
+        claim_submissions(student, reviewer, original_job["id"])
         resume, project, version = await upload_materials(student)
         base = await match_report(student, original_job, resume, version)
         application = await student.post(
@@ -44,7 +50,7 @@ async def test_explicit_target_change_real_reports_and_original_application(matc
         )
         assert application.status_code == 201, application.text
         application_url = f"/api/v1/applications/{application.json()['data']['id']}/view"
-        original = deepcopy((await hr.post(application_url)).json()["data"]["report"])
+        original = deepcopy((await reviewer.post(application_url)).json()["data"]["report"])
         created = await student.post(
             f"/api/v1/match-reports/{base['id']}/growth-tasks", json=plan(base)
         )
@@ -86,7 +92,7 @@ async def test_explicit_target_change_real_reports_and_original_application(matc
             "resumeVersionId": resume["versionId"], "projectVersionIds": [selected],
             "targetJobId": original_job["id"],
         })).status_code == 409
-        assert (await hr.post(application_url)).json()["data"]["report"] == original
+        assert (await reviewer.post(application_url)).json()["data"]["report"] == original
         async with factory() as session:
             persisted = await session.get(EvidenceGrowthTask, UUID(task["id"]))
             analysis = await session.get(AnalysisTask, persisted.analysis_task_id)

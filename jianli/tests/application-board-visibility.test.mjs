@@ -1,3 +1,5 @@
+import { applicationAnchorId } from "../src/lib/notification-session.ts";
+import * as roundNames from "../src/lib/interview-rounds.ts";
 import * as evidenceCounts from "../src/lib/application-evidence-counts.ts";
 import * as verdicts from "../src/lib/verdict-display.js";
 const { EVIDENCE_FILTERS } = verdicts;
@@ -46,6 +48,7 @@ function fixture(count=2,editRow=value=>value,options={}){
   useEffect(fn,deps){const i=cursor++;if(!cells[i]||!same(cells[i].deps,deps)){const old=cells[i]?.cleanup;cells[i]={deps};effects.push(()=>{old?.();cells[i].cleanup=fn();});}}};
  hooks.useLayoutEffect = hooks.useEffect;
  const win=new EventTarget(),doc=Object.assign(new EventTarget(),{visibilityState:"visible",getElementById:()=>null});
+ win.confirm = () => true;
  const intervals = new Map(), deadlines = new Map();
  let timerId = 0;
  win.setInterval = (fn, ms) => { intervals.set(++timerId, { fn, ms }); return timerId; };
@@ -53,12 +56,12 @@ function fixture(count=2,editRow=value=>value,options={}){
  win.setTimeout = (fn, ms) => { deadlines.set(++timerId, { fn, ms }); return timerId; };
  win.clearTimeout = id => deadlines.delete(id);
  const jobId=options.jobId??"job-a",ownerId=options.ownerId??"enterprise-a";
- win.location={pathname:`/jobs/${jobId}/applications`,hash:"",href:`http://localhost/jobs/${jobId}/applications`};
+ win.location={search:options.search??"",pathname:`/jobs/${jobId}/applications`,hash:"",href:`http://localhost/jobs/${jobId}/applications`};
  win.scrollY=0;win.scrollTo=(_x,y)=>{win.scrollY=y;};
  win.history={state:structuredClone(options.historyState??null),replaceState(state){this.state=state;}};
  globalThis.window=win;globalThis.document=doc;globalThis.location=win.location;
  globalThis.requestAnimationFrame=fn=>{frames.set(++frame,fn);return frame;};globalThis.cancelAnimationFrame=id=>frames.delete(id);
- const counts={list:0,open:0,reply:0,detail:0};const queries=[];let authorized=true,waiter=null,prints=0;
+ const counts={list:0,open:0,reply:0,detail:0};const queries=[];const interviewCalls=[];let authorized=true,waiter=null,prints=0;
  const reads = {};
  win.print=()=>{prints++;};
  const report={id:"report-a",summary:"合成固定报告",createdAt:"2026-10-27T00:00:00Z",items:[],materials:options.materials??[],aiFallbackUsed:false};
@@ -81,14 +84,26 @@ function fixture(count=2,editRow=value=>value,options={}){
   }
   return { people, requirements:[...requirements.values()], unplaced };
  };
- const api={getJob:async()=>({id:jobId,title:"测试岗位"}),jobApplications:async(_job,page,size,filters)=>{counts.list++;queries.push({page,size,...filters});return waiter?waiter:pageResult(page);},jobApplicationEvidenceCounts:async(_job,filters)=>projection(filters),applicationDetail:async id=>{counts.detail++;if(reads.detail)return reads.detail;if(id==="a"&&!authorized){if(options.printRevocation==="status")return {...row(id),status:"withdrawn"};if(options.printRevocation)throw new ApiError(options.printRevocation);throw Error("已撤回授权");}if(counts.reply&&options.confirmedReplyReadFails)throw Error("回执后的读取失败");return row(id);},
+ const api={listEnterprises:async()=>[{role:options.role??"hr"}],getJob:async()=>({id:jobId,title:"测试岗位"}),jobApplications:async(_job,page,size,filters)=>{counts.list++;queries.push({page,size,...filters});return waiter?waiter:pageResult(page);},jobApplicationEvidenceCounts:async(_job,filters)=>projection(filters),applicationDetail:async id=>{counts.detail++;if(reads.detail)return reads.detail;if(id==="a"&&!authorized){if(options.printRevocation==="status")return {...row(id),status:"withdrawn"};if(options.printRevocation)throw new ApiError(options.printRevocation);throw Error("已撤回授权");}if(counts.reply&&options.confirmedReplyReadFails)throw Error("回执后的读取失败");return row(id);},
   openApplication:async id=>{counts.open++;if(reads.open)return reads.open;return {...row(id),report:{...report,id:`report-${id}`,jobId,items:options.fixedItems?.(id)??[]}};},
   replyApplication:async id=>{counts.reply++;if(options.confirmedReplyReadFails)return {...row(id),status:"replied"};throw Error("test must not send");},downloadApplicationResume:async()=>{throw Error("test must not download");}};
  const stub=name=>Object.assign(()=>null,{testName:name});const Radar=stub("radar");
  const modules={"./ReportMaterialVersions":{__esModule:true,default:stub("materials")},"@/lib/demo-display-identity.js":demoIdentity,"./IdentityName":{__esModule:true,default:Object.assign(({name})=>name,{testName:"identity"})},"@/lib/report-citations":{invalidNarrativeCitations,readableCitationText},react:hooks,"react/jsx-runtime":require("react/jsx-runtime"),"next/dynamic":{default:()=>Radar,__esModule:true},"next/link":{default:stub("link"),__esModule:true},
+  "./TechnicalReview":{ReviewerWorkspace:stub("reviewer-workspace"),default:stub("technical-review"),__esModule:true},
   "./ApplicationReply":{default:stub("reply"),__esModule:true},"./CandidatePairComparison":{default:stub("pair"),PairReadingSwitch:stub("pair-reading-switch"),__esModule:true},"./SourceIdentity":{default:stub("source"),SourceIdentityDetails:stub("source-details"),__esModule:true},"./EvidenceSnippet":{default:stub("evidence"),__esModule:true},"./ListPagination":{default:stub("pagination"),__esModule:true},
-  "@/lib/application-evidence-counts":evidenceCounts,"./CandidateOverview.module.css": { __esModule: true, default: new Proxy({}, { get: (_, key) => String(key) }) },
-  "@/lib/api/client":{api,ApiError,errorMessage:e=>e.message,request:options.writeHandoff},"@/lib/notification-session":{applicationAnchorId:()=>null,clearApplicationAnchor:()=>{},includeApplicationTarget:async rows=>rows},
+  "@/lib/interview-rounds":roundNames,"@/lib/application-evidence-counts":evidenceCounts,"./CandidateOverview.module.css": { __esModule: true, default: new Proxy({}, { get: (_, key) => String(key) }) },
+  "./ReviewInterview.module.css": { __esModule: true, default: new Proxy({}, { get: (_, key) => String(key) }) },
+  "@/lib/api/client":{api,ApiError,errorMessage:e=>e.message,request:(path,init={},...rest)=>{
+    const isScheduling = path === "/workspace/jobs" ||
+      path.startsWith("/interview-requests") ||
+      /^\/enterprises\/[^/]+\/staff$/.test(path) ||
+      (path.startsWith("/applications/") && path.endsWith("/interview-requests"));
+    if (!isScheduling) return options.writeHandoff(path, init, ...rest);
+    interviewCalls.push({path,method:init?.method??"GET",body:typeof init?.body==="string"?JSON.parse(init.body):undefined});
+    return options.interviewRequest
+      ? options.interviewRequest(path,init,...rest)
+      : Promise.resolve(path === "/interview-requests" || path.startsWith("/interview-requests?") ? [] : path === "/workspace/jobs" ? [] : /^\/enterprises\/[^/]+\/staff$/.test(path) ? [] : {});
+  }},"@/lib/notification-session":{applicationAnchorId,clearApplicationAnchor:()=>{},includeApplicationTarget:async rows=>rows},
   "@/lib/application-anchor":{createApplicationAnchorRevealer},"./AccessGate":{default:stub("gate"),__esModule:true},"./AuthProvider":{useAuth:()=>({user:{id:ownerId}})},
   "@/lib/application-comparison":{applicationFilterView:(items)=>({visible:items,empty:false,selectedOutside:false}),mixedComparisonBasis:options.checkMixedBasis?mixedComparisonBasis:()=>false,comparableApplicationGroup,comparableRadarAxes},
   "@/lib/support-index.js":supportIndex,"./SupportMeasureDetails":{default:stub("measure-details"),__esModule:true},"@/lib/evidence-workspace":{evidenceWorkspace},"@/lib/evidence-display":{RULE_SCORE_CAP_NOTE:"规则说明",evidenceLevelName:String},"@/lib/report-display":{reportModeLabel:()=>"规则",reportSummaryText:String},
@@ -115,13 +130,29 @@ function fixture(count=2,editRow=value=>value,options={}){
  }, access, access.exports);
  modules["@/lib/recruitment-api"] = access.exports;
  modules["@/lib/application-handoff"]=handoff;
+ const scheduling = { exports: {} };
+ const schedulingCode = transform(readFileSync(new URL("../src/lib/scheduling.ts", import.meta.url), "utf8"), { transforms: ["typescript", "imports"] }).code;
+ new Function("require", "module", "exports", schedulingCode)(key => {
+  assert.ok(key in modules, key);
+  return modules[key];
+ }, scheduling, scheduling.exports);
+ modules["@/lib/scheduling"] = scheduling.exports;
+ modules["./ReviewInterview"]=loadComponent("ReviewInterview");
  modules["./ApplicationHandoff"]=loadComponent("ApplicationHandoff");
  modules["./CandidateOverview"]=loadComponent("CandidateOverview");
  modules["./VerificationPrintSheet"]=loadComponent("VerificationPrintSheet");
- modules["./VerificationPrintPreview.module.css"]={preview:"preview",scope:"scope",paper:"paper"};
- modules["./VerificationPrintPreview"]=loadComponent("VerificationPrintPreview");
+ const navigation = {exports:{}};
+ const navCode = transform(readFileSync(new URL("../src/lib/site-navigation.ts", import.meta.url), "utf8"), {transforms:["typescript","imports"]}).code;
+ new Function("require", "module", "exports", navCode)(key => {
+  assert.equal(key,"./notification-session");
+  return modules["@/lib/notification-session"];
+ },navigation,navigation.exports);
+ modules["@/lib/site-navigation"] = navigation.exports;
  const board=loadComponent("ApplicationBoard");
- const render=()=>{cursor=0;const outer=board.default({jobId});const tree=outer.props.children.type(outer.props.children.props);tree.props.ref.current={getBoundingClientRect:()=>({height:2400}),querySelector:options.workspaceQuery??(()=>null),querySelectorAll:options.workspaceQueryAll??(()=>[])};return tree;};
+ const render=()=>{cursor=0;const outer=board.default({jobId});const shell=outer.props.children.type(outer.props.children.props);
+  const entry=shell.type?.testName==="reviewer-workspace"?shell.props.children:shell;
+  if(typeof entry.type!=="function"||entry.type.name!=="Workspace")return entry;
+  const tree=entry.type(entry.props);tree.props.ref.current={getBoundingClientRect:()=>({height:2400}),querySelector:options.workspaceQuery??(()=>null),querySelectorAll:options.workspaceQueryAll??(()=>[])};return tree;};
  const settle=async()=>{for(let i=0;i<25;i++){render();while(effects.length)effects.shift()();await Promise.resolve();}for(const[id,fn]of frames){frames.delete(id);fn();}return render();};
  function reveal(tree,id){
   const overview=walk(tree).find(node=>node.type?.name==="CandidateOverview");
@@ -133,7 +164,7 @@ function fixture(count=2,editRow=value=>value,options={}){
   return render();
  }
  cleanups.push(()=>cells.forEach(cell=>{cell?.cleanup?.();}));
- return{render,settle,counts,queries,Radar,nodes:walk,row,reveal,CompleteFixedRequirements:fixedReport.CompleteFixedRequirements,
+ return{render,settle,counts,queries,interviewCalls,Radar,nodes:walk,row,reveal,CompleteFixedRequirements:fixedReport.CompleteFixedRequirements,
   poll(){assert.equal(intervals.size,1); for(const {fn,ms} of intervals.values()){assert.equal(ms,15000);fn();}},
   expire(){assert.equal(deadlines.size,1);for(const {fn,ms} of deadlines.values()){assert.equal(ms,10000);fn();}},
   printSheet(tree){return walk(tree).find(node=>node.type===modules["./VerificationPrintSheet"].default);},
@@ -157,6 +188,20 @@ function fixture(count=2,editRow=value=>value,options={}){
 const handoffControl = tree => walk(tree).find(node => node.type?.name === "ApplicationHandoff");
 const reviewed = row => ({ ...row, jobTitle: "数据工程师", canTransfer: true, workflowVersion: 3, transferredToHr: false });
 
+test("部门直达只取一份投递，管理员与没有目标的部门成员都不读取整份名单", async () => {
+  for(const role of ["owner","reviewer"]) {
+    const h=fixture(2,value=>value,{role});
+    await h.settle();
+    assert.equal(h.counts.list,0);
+    assert.equal(h.counts.detail,0);
+  }
+  const id="a8ca7fea-b85a-40e4-8b65-83493f2ea164";
+  const h=fixture(2,row=>({...row,canTransfer:true}),{role:"reviewer",search:"?applicationId="+id});
+  const tree=await h.settle();
+  assert.equal(h.counts.list,0);
+  assert.ok(h.counts.detail>=1);
+  assert.equal(h.nodes(tree).some(item=>item.type?.testName==="overview"),false);
+});
 test("可见岗位页定期复核，权限不变不刷新，失权后关闭已打开的报告", async () => {
  let checks = 0;
  const h = fixture(2, row => ({...reviewed(row), canTransfer:false, transferredToHr:true}), {
@@ -258,15 +303,15 @@ test("首次点击交接仅展示收件人与影响，取消不写入", async ()
    const control = handoffControl(h.render());
    return control.type(control.props);
   };
-  const action = revoke ? "撤销转交" : "转交 HR";
-  assert.doesNotMatch(text(render()), /确认转交|确认撤销/);
+  const action = revoke ? "撤销转交" : "仅转交沟通";
+  assert.doesNotMatch(text(render()), /确认仅转交|确认撤销/);
   h.button(render(), action).props.onClick();
   const prompt = render();
   assert.match(text(prompt), /候选人a · 数据工程师/);
-  assert.match(text(prompt), revoke ? /本企业 HR 将无法继续查看.*面试将取消/ : /本企业 HR 可查看.*不会自动发送面试邀请/);
+  assert.match(text(prompt), revoke ? /本企业 HR 将无法继续查看.*面试将取消/ : /本企业 HR 可查看.*不会自动安排面试或发送面试邀请/);
   assert.ok(h.button(prompt, "确认" + action));
   h.button(prompt, "取消").props.onClick();
-  assert.doesNotMatch(text(render()), /确认转交|确认撤销/);
+  assert.doesNotMatch(text(render()), /确认仅转交|确认撤销/);
   assert.equal(writes, 0);
  }
 });
@@ -364,11 +409,8 @@ async function openPrintableReport(h) {
  let tree=await h.settle();
  h.button(tree,"候选人a").props.onClick();
  tree=await h.settle();
- const preview=walk(tree).find(node=>node.type?.name==="VerificationPrintPreview");
- assert.ok(preview);
- const markup=renderToStaticMarkup(preview);
- assert.match(markup,/<h2>摘要<\/h2>/);
- assert.doesNotMatch(markup,/PRIVATE_SNIPPET/);
+ assert.equal(h.printSheet(tree),undefined,"平时只显示固定报告，打印时才创建摘要");
+ assert.equal(walk(tree).filter(node=>node.type==="button" && text(node)==="打印核验摘要").length,1);
  const print=h.button(tree,"打印核验摘要");
  return async()=>{print.props.onClick({currentTarget:{isConnected:true}});return h.settle();};
 }
@@ -463,7 +505,7 @@ test("verification questions preserve the selected reply type and stay with the 
  const question={requirementId:"r1",requirementIndex:0,requirementTitle:"Python要求",question:"请说明测试范围。",citationIds:["R1-E1"]};
  const h=fixture(2,value=>value,{fixedItems:()=>[{requirementId:"r1",requirementTitle:"Python要求",skill:"Python",evidenceList:[]}]});
  let tree=await h.settle();h.button(tree,"候选人a").props.onClick();tree=await h.settle();
- const kind=()=>walk(tree).find(node=>node.type==="select"&&walk(node).some(child=>child.type==="option"&&child.props.value==="interview"));
+ const kind=()=>walk(tree).find(node=>node.type==="select"&&walk(node).some(child=>child.type==="option"&&child.props.value==="continue"));
  const editor=()=>walk(tree).find(node=>node.type==="textarea");
  const confirmation=()=>walk(walk(tree).find(node=>node.type==="label"&&text(node).includes("我已核对正文"))).find(node=>node.type==="input");
  const verification=()=>walk(tree).find(node=>node.type?.testName==="verification");
@@ -476,8 +518,9 @@ test("verification questions preserve the selected reply type and stay with the 
   tree=h.render();
  }
  assert.equal(kind().props.value,"continue");
+ assert.deepEqual(walk(kind()).filter(node=>node.type==="option").map(node=>node.props.value),["continue","declined"]);
  assert.equal(verification().props.report.id,"report-a");
- for(const replyKind of ["continue","interview","declined"]){
+ for(const replyKind of ["continue","declined"]){
   kind().props.onChange({target:{value:replyKind}});
   editor().props.onChange({target:{value:"招聘者原稿"}});
   tree=h.render();
@@ -610,7 +653,7 @@ test("technical review opens only the chosen fixed item and restores its focus a
  assert.equal(h.button(tree,"技术核验").props["aria-pressed"],true);
  assert.equal(h.nodes(tree).find(n=>n.type?.name==="ApplicationFixedReport").props.requirementId,"r2");
  h.radar(tree).props.onRequirementChange("r1");tree=h.render();
- h.button(tree,"HR 初筛").props.onClick();tree=await h.settle();
+ h.button(tree,"候选人概览").props.onClick();tree=await h.settle();
  assert.equal(row().props["aria-pressed"],true);
  assert.deepEqual(calls,[{preventScroll:true},{block:"nearest"}]);
  assert.match(text(profile()),/入库练习 · 第 2 版/);
@@ -716,6 +759,11 @@ test("a draft involved in an unconfirmed send is not restored as a new unsent dr
  h.nodes(tree).find(n=>n.type==="textarea").props.onChange({target:{value:"等待核对的回复"}});tree=h.render();
  const confirm=h.nodes(tree).find(n=>n.type==="label"&&text(n).includes("我已核对正文"));
  h.nodes(confirm).find(n=>n.type==="input").props.onChange({target:{checked:true}});tree=h.render();
+ window.confirm = body => {assert.match(body,/候选人a[\s\S]*等待核对的回复/); return false;};
+ await h.button(tree,"确认发送站内回复").props.onClick();tree=await h.settle();
+ assert.equal(h.counts.reply,0);
+ assert.equal(h.nodes(tree).find(n=>n.type==="textarea").props.value,"等待核对的回复");
+ window.confirm = () => true;
  await h.button(tree,"确认发送站内回复").props.onClick();tree=await h.settle();
  assert.ok(h.nodes(tree).some(n=>n.type?.name==="UnconfirmedReplyDraft"&&n.props.text==="等待核对的回复"));
  h.hide();h.show();tree=await h.settle();

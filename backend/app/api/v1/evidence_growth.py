@@ -1,21 +1,44 @@
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_current_user
 from app.core.database import get_session
 from app.models.identity import User
 from app.schemas.common import ApiResponse, success
-from app.schemas.evidence_growth import GrowthAnalyze, GrowthCreate, GrowthMaterials
+from app.schemas.evidence_growth import (
+    GrowthAnalyze,
+    GrowthCreate,
+    GrowthMaterials,
+    ReportSupplements,
+)
 from app.schemas.growth_answer import AnswerDraftSave
 from app.schemas.pagination import GrowthTaskPage
 from app.services.analysis import execute_match_task
 from app.services.evidence_growth import EvidenceGrowthService
 from app.services.growth_answer import GrowthAnswerService
+from app.services.report_supplements import report_supplements
 from app.services.task_runner import FastAPIBackgroundTaskRunner, TaskSubmissionService
 
 router = APIRouter()
+
+
+@router.get("/match-reports/{report_id}/supplements", response_model=ApiResponse[list[dict]])
+async def supplements(
+    report_id: UUID, response: Response,
+    user: User = Depends(get_current_user), session: AsyncSession = Depends(get_session),
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    return success(await report_supplements(session, report_id, user))
+
+
+@router.post("/match-reports/{report_id}/supplements", response_model=ApiResponse[list[dict]])
+async def add_supplements(
+    report_id: UUID, payload: ReportSupplements,
+    user: User = Depends(get_current_user), session: AsyncSession = Depends(get_session),
+):
+    return success(await report_supplements(session, report_id, user, payload))
 
 
 @router.post(

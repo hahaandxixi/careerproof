@@ -26,7 +26,7 @@ import {
   type ResumeHistory,
   type ProjectView,
 } from "@/lib/api/client";
-import type { MatchReport } from "@/lib/api/domain";
+import type { MatchReport, ResumePreview } from "@/lib/api/domain";
 import {
   newProjectAttempt, newResumeAttempt, readAttempt, readResumeAttempt, resumeAttemptMatches, submitProjectAttempt, writeAttempt, writeResumeAttempt,
   type ProjectAttempt, type ResumeAttempt,
@@ -141,6 +141,63 @@ function rememberProjectPreview(ownerId: string, { versionId, versionNumber }: U
     rememberPreview({ ownerId, versionId, versionNumber, title }, signal));
 }
 
+function ResumeContentPreview({ ownerId, item, title, historical = false }: {
+  ownerId: string; item: UploadRecord; title: string; historical?: boolean;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const generation = useRef(0);
+  const [preview, setPreview] = useState<ResumePreview | null>(null);
+  const [error, setError] = useState("");
+
+  function clear() {
+    generation.current++;
+    setPreview(null);
+    setError("");
+  }
+
+  async function show() {
+    const panel = dialog.current;
+    if (!panel) return;
+    clear();
+    const current = generation.current;
+    if (!panel.open) panel.showModal();
+    try {
+      const binding = bindApiSession(ownerId, "student");
+      const result = await api.previewResume(item.versionId, binding);
+      if (current !== generation.current || !panel.open) return;
+      if (result.id !== item.versionId || result.versionNumber !== item.versionNumber) {
+        throw new Error("版本信息已变更，请刷新材料库后重试。");
+      }
+      setPreview(result);
+    } catch (reason) {
+      if (current === generation.current && panel.open) setError(errorMessage(reason));
+    }
+  }
+
+  const label = `${title} · 第 ${item.versionNumber} 版`;
+  return <>
+    <button type="button" className={historical ? "btn-ghost" : "btn-secondary"}
+      aria-label={`预览「${title}」第 ${item.versionNumber} 版`} aria-haspopup="dialog" onClick={show}>
+      {historical ? "查看此版本" : "查看内容"}
+    </button>
+    <dialog className={styles.resumePreview} aria-label={label} ref={dialog} onClose={clear}>
+      <div className={styles.previewHead}>
+        <div className="min-w-0">
+          <h3 className="text-lg font-semibold">{label}</h3>
+          <p className="text-sm text-slate-600">{item.filename}</p>
+        </div>
+        <button type="button" className="btn-ghost" onClick={() => dialog.current?.close()}>关闭</button>
+      </div>
+      <div className={styles.previewText} tabIndex={0}>
+        {error ? <div role="alert">{error} <button type="button" className="btn-secondary" onClick={show}>重试</button></div>
+          : !preview ? <p role="status">正在读取简历…</p>
+          : preview.sections.length ? preview.sections.map(part => <p key={part.id}>{part.content}</p>)
+          : <p>本版未提取到可预览的文字。</p>}
+      </div>
+    </dialog>
+  </>;
+}
+
 /** A historic version keeps the established progress, error and task behavior. */
 function UploadProgress({ item, previewQuery, historical, ownerId }: {
   item: UploadRecord; previewQuery: string; historical: boolean; ownerId: string;
@@ -165,7 +222,9 @@ function UploadProgress({ item, previewQuery, historical, ownerId }: {
       </div>
       {!complete && materialProgressFields(item, title)}
       <div className={styles.actions}>
+        {complete && item.kind === "resume" && <ResumeContentPreview ownerId={ownerId} item={item} title={title} historical />}
         {complete && item.kind === "project" && <Link className="btn-ghost" href={`/materials/project/${item.versionId}?${previewQuery}`}
+          aria-label={`预览「${title}」第 ${item.versionNumber} 版`}
           onNavigate={() => rememberProjectPreview(ownerId, item, title)}>查看此版本</Link>}
         {!complete && item.taskId && <Suspense fallback={<Link className={failed ? "btn" : "btn-secondary"} href={`/tasks/${item.taskId}`}>{failed ? "查看原因 / 重试任务" : "查看处理记录"}</Link>}><JobReturnTaskLink taskId={item.taskId} failed={failed} /></Suspense>}
       </div>
@@ -192,9 +251,11 @@ function MaterialDetailPane({ ownerId, item, history, title, previewQuery, repor
         </div>
         <h2 className={styles.detailTitle}>{title}</h2>
         <div className={styles.detailActions}>
+          {complete && item.kind === "resume" && <ResumeContentPreview key={item.versionId} ownerId={ownerId} item={item} title={title} />}
           {complete && item.kind === "project" && <Link className="btn-secondary" href={`/materials/project/${item.versionId}?${previewQuery(item.versionId)}`}
+            aria-label={`预览「${title}」第 ${item.versionNumber} 版`}
             onNavigate={() => rememberProjectPreview(ownerId, item, title)}>查看内容</Link>}
-          {onUploadVersion && <button type="button" className="btn-ghost" disabled={uploadDisabled} onClick={event => onUploadVersion(event.currentTarget)}>上传新版</button>}
+          {onUploadVersion && !isTarget && <button type="button" className="btn-ghost" disabled={uploadDisabled} onClick={event => onUploadVersion(event.currentTarget)}>上传新版</button>}
           {!complete && item.taskId && <Suspense fallback={<Link className={failed ? "btn" : "btn-secondary"} href={`/tasks/${item.taskId}`}>{failed ? "查看原因 / 重试任务" : "查看处理记录"}</Link>}><JobReturnTaskLink taskId={item.taskId} failed={failed} /></Suspense>}
         </div>
         {item.materialRole === "reference" && <p className={styles.detailNote}>第三方参考</p>}
@@ -415,10 +476,11 @@ function useMaterialRegister({ filter, page, uploads, projects, reportVersions, 
   const filteredUploads = listedUploads.filter(item =>
     (materialFilter === "all" || item.kind === materialFilter) && searchedResources.has(`${item.kind}:${item.resourceId}`),
   );
+  const emptyProjects = listedProjects.filter(project => !project.versions.length);
   const materialFilterCounts = {
-    all: listedUploads.length,
+    all: listedUploads.length + emptyProjects.length,
     resume: listedUploads.filter(item => item.kind === "resume").length,
-    project: listedUploads.filter(item => item.kind === "project").length,
+    project: listedUploads.filter(item => item.kind === "project").length + emptyProjects.length,
   } satisfies Record<MaterialFilter, number>;
 
   useEffect(() => {
@@ -437,24 +499,23 @@ function useMaterialRegister({ filter, page, uploads, projects, reportVersions, 
       materialPage: String(materialPageCurrent), materialSearch, materialVersion: versionId }).toString();
   }
 
-  const materialPageCount = Math.max(1, Math.ceil(filteredUploads.length / MATERIAL_PAGE_SIZE));
-  // Refreshes and archive restore can shrink the list while page > 1; fall
-  // back to the last valid page at render time instead of showing a blank page.
+  // Use one offset for empty projects and uploaded resources. A history entry
+  // stays under its parent and never consumes a separate page slot.
+  const filteredEmpty = materialFilter === "resume" ? [] : emptyProjects.filter(project =>
+    displayMaterialTitle(project.name, project.id).toLocaleLowerCase().includes(query));
+  const filteredCount = filteredEmpty.length + filteredUploads.length;
+  const materialPageCount = Math.max(1, Math.ceil(filteredCount / MATERIAL_PAGE_SIZE));
   const materialPageCurrent = Math.min(materialPage, materialPageCount);
-  const pagedUploads = filteredUploads.slice(
-    (materialPageCurrent - 1) * MATERIAL_PAGE_SIZE,
-    materialPageCurrent * MATERIAL_PAGE_SIZE,
-  );
-  const hasCompletedMaterial = historyLoaded && !historyError && listedUploads.some(item => item.status === "completed");
-
-  // One compact, selectable row per owned material, in the existing page order:
-  // projects without a file first, then the newest version of each uploaded material.
-  const emptyRows: EmptyMaterialRow[] = listedProjects.filter(project => !project.versions.length && materialFilter !== "resume" &&
-    displayMaterialTitle(project.name, project.id).toLocaleLowerCase().includes(query)
-  ).map(project => ({
+  const start = (materialPageCurrent - 1) * MATERIAL_PAGE_SIZE;
+  const end = start + MATERIAL_PAGE_SIZE;
+  const emptyRows: EmptyMaterialRow[] = filteredEmpty.slice(start, end).map(project => ({
     key: materialResourceKey("project", project.id), kind: "project", resourceId: project.id, versioned: false, project,
     title: displayMaterialTitle(project.name, project.id),
   }));
+  const pagedUploads = filteredUploads.slice(
+    Math.max(0, start - filteredEmpty.length), Math.max(0, end - filteredEmpty.length),
+  );
+  const hasCompletedMaterial = historyLoaded && !historyError && listedUploads.some(item => item.status === "completed");
   const versionRows: SavedMaterialRow[] = pagedUploads.map(item => ({
     key: materialResourceKey(item.kind, item.resourceId), kind: item.kind, resourceId: item.resourceId, versioned: true, item,
     title: displayMaterialTitle(item.title, item.versionId),
@@ -475,6 +536,13 @@ function useMaterialRegister({ filter, page, uploads, projects, reportVersions, 
     if (!historyLoaded || !returnVersion || restoredVersion.current === returnVersion) return;
     const returned = uploads.find(item => item.versionId === returnVersion);
     if (!returned) return;
+    const index = filteredUploads.findIndex(item => item.kind === returned.kind && item.resourceId === returned.resourceId);
+    if (index < 0) return;
+    const targetPage = Math.floor((filteredEmpty.length + index) / MATERIAL_PAGE_SIZE) + 1;
+    if (targetPage !== materialPageCurrent) {
+      setMaterialPage(targetPage);
+      return;
+    }
     const key = materialResourceKey(returned.kind, returned.resourceId);
     // A different material may have been selected first; switch to the returned
     // material. The returned row is already painted when this effect can find it.
@@ -487,12 +555,12 @@ function useMaterialRegister({ filter, page, uploads, projects, reportVersions, 
     restoredVersion.current = returnVersion;
     version.scrollIntoView({ block: "nearest" });
     version.querySelector<HTMLElement>("a[href*='/materials/project/']")?.focus({ preventScroll: true });
-  }, [historyLoaded, returnVersion, selectedKey, selected?.key, uploads]);
+  }, [historyLoaded, returnVersion, selectedKey, selected?.key, uploads, filteredUploads, filteredEmpty.length, materialPageCurrent, setMaterialPage]);
 
   return {
     materialFilter, materialPage, materialPageCount, materialPageCurrent, materialSearch,
     materialSearchField, setMaterialFilter, setMaterialPage, setMaterialSearch,
-    listedProjects, listedUploads, filteredUploads, materialFilterCounts, hasCompletedMaterial,
+    listedProjects, listedUploads, filteredCount, materialFilterCounts, hasCompletedMaterial,
     newestUploads, previewQuery, emptyRows, versionRows, query, selected, setSelectedKey,
   };
 }
@@ -535,12 +603,13 @@ function renderMaterialFilterTabs({ active, counts, onChange }: {
   );
 }
 
-function renderMaterialListRows({ emptyRows, versionRows, selectedKey, uploadOpen, targetProject, onSelect }: {
+function renderMaterialListRows({ emptyRows, versionRows, selectedKey, uploadOpen, targetProject, resumeTargetId, onSelect }: {
   emptyRows: EmptyMaterialRow[];
   versionRows: SavedMaterialRow[];
   selectedKey: string | null;
   uploadOpen: boolean;
   targetProject: ProjectView | null;
+  resumeTargetId?: string;
   onSelect: (key: string) => void;
 }) {
   return (
@@ -563,15 +632,17 @@ function renderMaterialListRows({ emptyRows, versionRows, selectedKey, uploadOpe
       {versionRows.map(row => {
         const { item } = row;
         const uploaded = new Date(item.createdAt);
+        const isTarget = uploadOpen && (item.kind === "project" ? targetProject?.id : resumeTargetId) === row.resourceId;
         return <li key={row.key} className={styles.listItem}>
           <button type="button" className={styles.row} aria-pressed={selectedKey === row.key}
             data-material-row={row.resourceId} data-material-kind={item.kind}
-            data-material-version={item.versionId} onClick={() => onSelect(row.key)}>
+            data-material-version={item.versionId} data-upload-target={isTarget || undefined}
+            onClick={() => onSelect(row.key)}>
             <MaterialIcon kind={item.kind} />
             <span className={styles.rowBody}>
               <span className={styles.rowTitle}>{row.title}</span>
               <span className={styles.rowMeta}>
-                第 {item.versionNumber} 版
+                {isTarget && "当前上传目标 · "}第 {item.versionNumber} 版
                 {!Number.isNaN(uploaded.valueOf()) && <> · <time dateTime={item.createdAt} title={materialTime.format(uploaded)}>{materialDay.format(uploaded)}</time></>}
                 {item.status !== "completed" && <> · {statusText(item.status)}</>}
               </span>
@@ -584,9 +655,10 @@ function renderMaterialListRows({ emptyRows, versionRows, selectedKey, uploadOpe
   );
 }
 
-function renderResumeUploadForm({ matching, returning, title, file, busy, error, onTitleChange, onFileChange, onError, onSubmit }: {
+function renderResumeUploadForm({ matching, returning, currentVersion, title, file, busy, error, onTitleChange, onFileChange, onError, onSubmit }: {
   matching: boolean;
   returning?: boolean;
+  currentVersion?: number;
   title: string;
   file: File | null;
   busy: boolean;
@@ -599,7 +671,8 @@ function renderResumeUploadForm({ matching, returning, title, file, busy, error,
   return (
     <form onSubmit={onSubmit} className="min-w-0">
       <div className="space-y-4">
-        {!matching && !returning && <label className="block">
+        {currentVersion && <p className="text-sm leading-6">为「{title}」上传新版，当前为第 {currentVersion} 版。已有报告和投递保留原版。</p>}
+        {!matching && !returning && !currentVersion && <label className="block">
           <span className="text-sm font-medium text-slate-700">简历名称</span>
           <input
             required
@@ -617,7 +690,7 @@ function renderResumeUploadForm({ matching, returning, title, file, busy, error,
         disabled={busy}
         className="mt-5 w-full rounded-lg bg-brand-primary px-4 py-2.5 text-sm font-medium text-white hover:bg-brand-hover disabled:opacity-60"
       >
-        {busy ? "正在上传…" : returning ? "上传简历并返回岗位" : matching ? "上传并查看匹配岗位" : "上传并解析简历"}
+        {busy ? "正在上传…" : currentVersion ? "上传新版本" : returning ? "上传简历并返回岗位" : matching ? "上传并查看匹配岗位" : "上传并解析简历"}
       </button>
     </form>
   );
@@ -836,9 +909,11 @@ function PortfolioWorkspace({ userId, matching = false, router }: { userId: stri
   const {
     materialFilter, materialPageCount, materialPageCurrent, materialSearch,
     materialSearchField, setMaterialFilter, setMaterialPage, setMaterialSearch,
-    listedProjects, listedUploads, filteredUploads, materialFilterCounts, hasCompletedMaterial,
+    listedProjects, listedUploads, filteredCount, materialFilterCounts, hasCompletedMaterial,
     newestUploads, previewQuery, emptyRows, versionRows, query, selected, setSelectedKey,
   } = useMaterialRegister({ filter, page, uploads, projects, reportVersions, historyLoaded, historyError, targetProject });
+  const [resumeTargetId, setResumeTargetId] = useState<string>();
+  const resumeTarget = newestUploads.find(item => item.kind === "resume" && item.resourceId === resumeTargetId);
   const uploadTarget = targetProject && newestUploads.find(item => item.kind === "project" && item.resourceId === targetProject.id);
   const targetReportVersions = uploadTarget ? reportVersions.get(`project:${uploadTarget.resourceId}`) : undefined;
   useActiveAnalysisTasks(uploads, loadHistory);
@@ -854,10 +929,14 @@ function PortfolioWorkspace({ userId, matching = false, router }: { userId: stri
     }
     const invalid = materialFileError("resume", resumeFile);
     if (invalid) { setResumeError(invalid); return; }
+    if (resumeTargetId && !resumeTarget) {
+      setResumeError("找不到当前简历，请刷新材料库后重新选择。");
+      return;
+    }
     const title = resumeTitle.trim();
-    const attempt = resumeAttemptMatches(resumeAttempt.current, title, resumeFile)
+    const attempt = resumeAttemptMatches(resumeAttempt.current, title, resumeFile, resumeTargetId)
       ? resumeAttempt.current
-      : newResumeAttempt(title, resumeFile);
+      : newResumeAttempt(title, resumeFile, resumeTargetId);
     resumeAttempt.current = attempt;
     writeResumeAttempt(window.sessionStorage, userId, attempt);
     const pendingReturn = returnTarget && !matching && historyLoaded && !historyError
@@ -867,7 +946,12 @@ function PortfolioWorkspace({ userId, matching = false, router }: { userId: stri
     setResumeBusy(true);
     const tracking = pendingReturn || followUp ? undefined : submittedMaterial("resume", attempt.requestId);
     try {
-      const saved = await api.uploadResume(title, resumeFile, attempt.requestId);
+      const binding = bindApiSession(userId, "student");
+      const saved = resumeTargetId
+        ? await api.uploadResumeVersion(resumeTargetId, resumeFile, attempt.requestId, binding)
+        : await api.uploadResume(title, resumeFile, attempt.requestId, binding);
+      if (resumeTargetId && saved.resumeId !== resumeTargetId) throw new Error("请刷新材料库核对本次上传。");
+      setResumeTargetId(undefined);
       uploadOutcome(tracking, saved.versionId);
       resumeAttempt.current = null;
       writeResumeAttempt(window.sessionStorage, userId, null);
@@ -937,6 +1021,10 @@ function PortfolioWorkspace({ userId, matching = false, router }: { userId: stri
     if (trigger) uploadOpener.current = trigger;
     setUploadOpen(true);
     setUploadKind(kind);
+    setResumeTargetId(undefined);
+    setResumeTitle("求职简历");
+    setResumeFile(null);
+    setResumeError("");
     requestAnimationFrame(() => { const target = document.getElementById("upload-workspace-title"); target?.scrollIntoView({ block: "nearest" }); target?.focus({ preventScroll: true }); });
     setSelectedProject(project);
     setResumingUpload(resumeAttempt);
@@ -948,8 +1036,18 @@ function PortfolioWorkspace({ userId, matching = false, router }: { userId: stri
     setProjectError("");
   }
 
+  function openResumeVersion(id: string, title: string, trigger?: HTMLButtonElement) {
+    if (projectSubmitting.current || deletingProject.current || resumeBusy) return;
+    openUpload("resume", null, false, trigger);
+    setResumeTargetId(id);
+    setResumeTitle(title);
+    setSelectedKey(materialResourceKey("resume", id));
+  }
+
   function closeUpload() {
     setUploadOpen(false);
+    setResumeTargetId(undefined);
+    setResumeFile(null);
     const trigger = uploadOpener.current;
     uploadOpener.current = null;
     (trigger?.isConnected ? trigger : addMaterialButton.current)?.focus();
@@ -962,7 +1060,7 @@ function PortfolioWorkspace({ userId, matching = false, router }: { userId: stri
   }
 
   async function archiveMaterial(kind: UploadRecord["kind"], resourceId: string, name: string) {
-    if (projectSubmitting.current || deletingProject.current) return;
+    if (projectSubmitting.current || deletingProject.current || resumeBusy) return;
     if (kind === "project" && attemptRef.current?.project?.id === resourceId) {
       setDeleteError("请先继续或放弃该项目的未完成上传，再移出材料库。");
       return;
@@ -984,6 +1082,7 @@ function PortfolioWorkspace({ userId, matching = false, router }: { userId: stri
           setProjectFile(null);
         }
       } else {
+        if (resumeTargetId === resourceId) closeUpload();
         setResumes(current => current.filter(resume => resume.id !== resourceId));
       }
       setNotice("已移出材料库。历史报告、已授权投递和引用文件均保留。");
@@ -1025,10 +1124,10 @@ function PortfolioWorkspace({ userId, matching = false, router }: { userId: stri
 
   const form = <section id="add-materials" className="material-upload-surface">
           <div className="material-upload-heading">
-            <h2 id="upload-workspace-title" tabIndex={-1} className="scroll-mt-24 text-lg font-semibold">{uploadKind === "resume" ? "上传简历" : uploadKind === "project" ? (activeAttempt ? "继续上次上传" : uploadTarget ? "上传新版本" : "上传项目") : "添加材料"}</h2>
+            <h2 id="upload-workspace-title" tabIndex={-1} className="scroll-mt-24 text-lg font-semibold">{uploadKind === "resume" ? (resumeTargetId ? "上传简历新版" : "上传简历") : uploadKind === "project" ? (activeAttempt ? "继续上次上传" : uploadTarget ? "上传新版本" : "上传项目") : "添加材料"}</h2>
             {!matching && <button type="button" className="btn-quiet" disabled={resumeBusy || projectBusy} onClick={closeUpload}>收起</button>}
           </div>
-          {!targetProject && !activeAttempt && <div className="material-upload-kind-switch" role="group" aria-label="上传材料类型">
+          {!targetProject && !resumeTargetId && !activeAttempt && <div className="material-upload-kind-switch" role="group" aria-label="上传材料类型">
             <button type="button" disabled={projectBusy || resumeBusy} aria-pressed={uploadKind === "resume"} onClick={() => { setUploadKind("resume"); setResumeError(""); }}>上传简历</button>
             <button type="button" disabled={projectBusy || resumeBusy} aria-pressed={uploadKind === "project"} onClick={() => { setUploadKind("project"); setProjectError(""); }}>上传项目</button>
           </div>}
@@ -1042,7 +1141,7 @@ function PortfolioWorkspace({ userId, matching = false, router }: { userId: stri
           </div>}
       <div className="max-w-3xl">
         {uploadKind === "resume" && renderResumeUploadForm({
-            matching, title: resumeTitle, file: resumeFile, busy: resumeBusy, error: resumeError,
+            matching, currentVersion: resumeTarget?.versionNumber, title: resumeTitle, file: resumeFile, busy: resumeBusy, error: resumeError,
             onTitleChange: setResumeTitle, onFileChange: setResumeFile, onError: setResumeError,
             onSubmit: submitResume,
           })}
@@ -1101,12 +1200,8 @@ function PortfolioWorkspace({ userId, matching = false, router }: { userId: stri
       <Suspense fallback={null}><PortfolioJobReturnBanner resumes={resumes} /></Suspense>
       <Suspense fallback={null}><MaterialUploadIntent projects={projects} resumes={resumes} ready={historyLoaded && attemptReady} onOpen={intent => {
         if ((intent.kind === "project" && attemptRef.current) || projectSubmitting.current || deletingProject.current || resumeBusy) return false;
-        openUpload(intent.kind, intent.kind === "project" ? intent.project ?? null : null);
-        if (intent.kind === "resume") {
-          setResumeTitle(intent.title || "求职简历");
-          setResumeFile(null);
-          setResumeError("");
-        }
+        if (intent.kind === "resume" && intent.resumeId) openResumeVersion(intent.resumeId, intent.title || "求职简历");
+        else openUpload(intent.kind, intent.kind === "project" ? intent.project ?? null : null);
         return true;
       }} /></Suspense>
       <header className="flex flex-wrap items-start justify-between gap-3">
@@ -1115,7 +1210,7 @@ function PortfolioWorkspace({ userId, matching = false, router }: { userId: stri
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Link href="/demo" className="shrink-0 whitespace-nowrap text-sm font-medium text-brand-ink underline-offset-4 hover:underline">示例材料库</Link>
-          {hasCompletedMaterial && <Link href="/jobs" className="btn-ghost">浏览岗位</Link>}
+          {hasCompletedMaterial && !recentUpload && <Link href="/applications" className="btn-secondary">查看匹配岗位</Link>}
           <button data-match-start="true" ref={addMaterialButton} type="button" className={followUp || recentUpload || uploadOpen ? "btn-secondary" : "btn"} disabled={projectBusy || resumeBusy || !!deletingProjectId} onClick={event => openUpload(null, null, false, event.currentTarget)}>添加材料</button>
         </div>
       </header>
@@ -1128,7 +1223,17 @@ function PortfolioWorkspace({ userId, matching = false, router }: { userId: stri
             <span className="min-w-0 flex-1">材料已解析，可以查看匹配岗位。</span>
             <Link className="btn shrink-0" href={uploadedMatchHref}>查看该材料的匹配岗位</Link>
           </> : uploaded?.status === "failed" || uploaded?.status === "cancelled"
-            ? "这份材料没能解析。请检查文件后重新上传。"
+            ? <>
+              <span className="min-w-0 flex-1">这份材料没能解析。请检查文件后重新上传。</span>
+              <button type="button" className="btn-secondary shrink-0" disabled={locked} onClick={event => {
+                if (uploaded?.kind === "project") openUpload("project", projects.find(project => project.id === uploaded.resourceId) ?? null, false, event.currentTarget);
+                else if (uploaded?.kind === "resume") {
+                  const resume = resumes.find(resume => resume.id === uploaded.resourceId);
+                  if (resume) openResumeVersion(resume.id, resume.title, event.currentTarget);
+                  else openUpload("resume", null, false, event.currentTarget);
+                }
+              }}>重新选择文件</button>
+            </>
             : "材料已保存，正在解析…"}
         </div>}
       </div>}
@@ -1144,7 +1249,7 @@ function PortfolioWorkspace({ userId, matching = false, router }: { userId: stri
           onChange: value => { setMaterialSearch(value); setMaterialPage(1); },
           onClear: () => { setMaterialSearch(""); setMaterialPage(1); materialSearchField.current?.focus(); },
         })}
-        {listedUploads.length > 0 && (
+        {materialFilterCounts.all > 0 && (
           renderMaterialFilterTabs({
             active: materialFilter, counts: materialFilterCounts,
             onChange: key => { setMaterialFilter(key); setMaterialPage(1); },
@@ -1159,15 +1264,15 @@ function PortfolioWorkspace({ userId, matching = false, router }: { userId: stri
         {deleteError && <p role="alert" className={styles.errorNotice}>{deleteError}</p>}
         {deletingProjectId && <p role="status" className={styles.listMessage}>正在移除材料…</p>}
         {renderMaterialListRows({
-          emptyRows, versionRows, selectedKey: selected?.key ?? null, uploadOpen, targetProject,
+          emptyRows, versionRows, selectedKey: selected?.key ?? null, uploadOpen, targetProject, resumeTargetId,
           onSelect: setSelectedKey,
         })}
-        {listedUploads.length > 0 && !filteredUploads.length && (
-          <p className={styles.listMessage}>{query ? "没有匹配的已上传材料。" : "当前筛选类型暂无材料。"}</p>
+        {materialFilterCounts.all > 0 && !filteredCount && (
+          <p className={styles.listMessage}>{query ? "没有匹配的材料。" : "当前筛选类型暂无材料。"}</p>
         )}
         {materialPageCount > 1 && (
           <div className={styles.pagination}>
-            <ListPagination label="材料分页" value={{ total: filteredUploads.length, page: materialPageCurrent, pageSize: MATERIAL_PAGE_SIZE }} busy={false} onPage={setMaterialPage} />
+            <ListPagination label="材料分页" value={{ total: filteredCount, page: materialPageCurrent, pageSize: MATERIAL_PAGE_SIZE }} busy={false} onPage={setMaterialPage} />
           </div>
         )}
         {historyLoaded && !historyError && !listedUploads.length && !listedProjects.length && (
@@ -1180,17 +1285,20 @@ function PortfolioWorkspace({ userId, matching = false, router }: { userId: stri
         ? <MaterialDetailPane key={selected.key} item={selected.item} history={selected.history} title={selected.title}
             ownerId={userId} previewQuery={previewQuery}
             reportVersions={reportVersions.get(`${selected.item.kind}:${selected.item.resourceId}`)}
-            isTarget={uploadOpen && targetProject?.id === selectedProjectRecord?.id && !!selectedProjectRecord}
-            onUploadVersion={selectedProjectRecord ? trigger => openUpload("project", selectedProjectRecord, false, trigger) : undefined}
+            isTarget={uploadOpen && (selected.item.kind === "resume"
+              ? resumeTargetId === selected.item.resourceId : targetProject?.id === selected.item.resourceId)}
+            onUploadVersion={selected.item.kind === "resume"
+              ? trigger => openResumeVersion(selected.item.resourceId, selected.title, trigger)
+              : selectedProjectRecord ? trigger => openUpload("project", selectedProjectRecord, false, trigger) : undefined}
             uploadDisabled={locked}
             onArchive={() => void archiveMaterial(selected.item.kind, selected.item.resourceId, selected.title)}
-            archiveDisabled={projectBusy || !!deletingProjectId} />
+            archiveDisabled={locked} />
         : <EmptyMaterialPane key={selected.key} project={selected.project} title={selected.title}
             isTarget={uploadOpen && targetProject?.id === selected.project.id}
             locked={locked}
             onUpload={trigger => openUpload("project", selected.project, false, trigger)}
             onArchive={() => void archiveMaterial("project", selected.project.id, selected.title)}
-            archiveDisabled={projectBusy || !!deletingProjectId} />)}
+            archiveDisabled={locked} />)}
       </aside>
       </div>
 

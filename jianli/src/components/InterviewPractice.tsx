@@ -10,14 +10,15 @@ import { interviewHref, skillPracticeOrigin } from "@/lib/report-navigation";
 import { skillPracticeTarget } from "@/lib/skill-evidence";
 import {
   activePracticeView, canSubmit, consentItems, draftKey, locatePracticeAnswerQuote, locatePracticeOriginAnswerQuote, newClientToken, openTurn, practiceIssueSources, practiceStatusLabel, practiceTurnSources,
-  canRetryFeedback, generationPending, practiceKnowledgeCaption, questionRetryNote, savedSubmission, tokenKey, turnLabel, turnNotice,
+  canRetryFeedback, generationPending, learnerText, practiceFeedbackPreview, practiceKnowledgeCaption, practiceQuestion,
+  questionRetryNote, savedSubmission, tokenKey, turnLabel, turnNotice,
 } from "@/lib/interview-practice";
 import { useAuth } from "./AuthProvider";
 import { ErrorNotice } from "./AccessGate";
 import EditorialPageHeader from "./EditorialPageHeader";
 import EvidenceSnippet from "./EvidenceSnippet";
 import { SpeechDictationButton, SpeechReadButton } from "./InterviewVoiceControls";
-import { appendDictatedText, buildFeedbackSpeechText, buildQuestionSpeechText } from "@/lib/speech-practice";
+import { appendDictatedText, buildQuestionSpeechText } from "@/lib/speech-practice";
 import styles from "./InterviewPractice.module.css";
 
 const MAX_ANSWER = 4000;
@@ -224,6 +225,7 @@ function PracticeWorkspace({ id, userId, from }: { id: string; userId?: string; 
     if (!token) { token = newClientToken(); try { window.sessionStorage.setItem(key, token); } catch { /* private mode */ } }
     const ticket = ++requestEpoch.current;
     setBusy(turn.turnIndex);
+    setSelectedView(turn.turnIndex);
     setActionError("");
     setNotice("正在提交回答…");
     const clearSavedDraft = () => {
@@ -286,6 +288,7 @@ function PracticeWorkspace({ id, userId, from }: { id: string; userId?: string; 
   const retry = async (turn: PracticeTurn) => {
     const ticket = ++requestEpoch.current;
     setBusy(turn.turnIndex);
+    setSelectedView(turn.turnIndex);
     setActionError("");
     setNotice("正在重新生成点评…");
     try {
@@ -301,7 +304,7 @@ function PracticeWorkspace({ id, userId, from }: { id: string; userId?: string; 
       const savedTurn = latest?.turns.find(item => item.turnIndex === turn.turnIndex);
       if (!latest) setFeedbackReadTurn(turn.turnIndex);
       if (savedTurn && canRetryFeedback(savedTurn)) {
-        setActionError(`暂时无法重新生成点评，回答已保存。${errorMessage(error)}`);
+        setActionError(`暂时无法重新生成点评。${errorMessage(error)}`);
       }
     } finally {
       if (active.current) {
@@ -336,35 +339,34 @@ function PracticeWorkspace({ id, userId, from }: { id: string; userId?: string; 
   return <div className={`interview-practice-page ${styles.page}`}>
     {loadError && <ErrorNotice message={loadError} retry={() => void load()} />}
     <EditorialPageHeader kicker="职证 / 求职者端" title="面试练习"
-      subtitle={<>{jobTitle || "岗位名称未记录"} / 第 {String((session.currentTurn ?? 0) + 1).padStart(2, "0")} 题</>}
+      subtitle={jobTitle || "岗位名称未记录"}
       aside={skillReturn.checking ? <span role="status">正在核对原报告…</span> :
         <Link className="action-link" href={reportHref}>{returnLabel} <span aria-hidden="true">→</span></Link>} />
-    <div className={styles.metaRow}>
-      <span className={styles.status}>{practiceStatusLabel(session.status)}</span>
-      <p className={styles.requirement}>
-        <span>{jobTitle ? `${jobTitle} · 本项岗位要求` : "本项岗位要求"}</span>
-        <strong>{session.requirementTitle || session.skill}</strong>
-      </p>
-    </div>
+    <div className={styles.practiceNav}>
+      <div className={styles.metaRow}>
+        <span className={styles.status}>{practiceStatusLabel(session.status)}</span>
+        <p className={styles.requirement}>
+          <span>岗位要求</span>
+          <strong>{session.requirementTitle || session.skill}</strong>
+        </p>
+      </div>
 
-    {!!session.turns.length && <fieldset className={styles.turnTrack} aria-label="练习视图">
-      <ol className={styles.rounds} aria-label="面试轮次">
-        {session.turns.map(item => <li key={item.turnIndex}>
-          <button type="button" className={styles.roundButton} aria-pressed={view === item.turnIndex}
-            data-answered={item.state !== "question"} onClick={() => {
-              setSelectedView(item === current ? null : item.turnIndex);
-              document.getElementById(`practice-turn-${item.turnIndex}`)?.scrollIntoView({ block: "start" });
-            }}>
-            <span className={styles.roundMarker} aria-hidden="true">{item.state !== "question" && "✓"}</span>
-            第 {item.turnIndex + 1} 轮
-          </button>
-        </li>)}
-      </ol>
-      {session.summary && <button type="button" aria-pressed={view === "summary"} onClick={() => {
-        restoreSummaryAnswerRound.current = openingAnswer ? selectedView.answerRound : null;
-        setSelectedView("summary");
-      }}>练习小结</button>}
-    </fieldset>}
+      {!!session.turns.length && <fieldset className={styles.turnTrack} aria-label="练习视图">
+        <ol className={styles.rounds} aria-label="面试轮次">
+          {session.turns.map(item => <li key={item.turnIndex}>
+            <button type="button" className={styles.roundButton} aria-pressed={view === item.turnIndex}
+              data-answered={item.state !== "question"} onClick={() => setSelectedView(item.turnIndex)}>
+              <span className={styles.roundMarker} aria-hidden="true">{item.state !== "question" && "✓"}</span>
+              第 {item.turnIndex + 1} 轮
+            </button>
+          </li>)}
+        </ol>
+        {session.summary && <button type="button" aria-pressed={view === "summary"} onClick={() => {
+          restoreSummaryAnswerRound.current = openingAnswer ? selectedView.answerRound : null;
+          setSelectedView("summary");
+        }}>练习小结</button>}
+      </fieldset>}
+    </div>
 
     <div className={styles.workspace}>
       {progressError && <ErrorNotice message={progressError} retry={() => void load()} />}
@@ -417,37 +419,37 @@ function PracticeWorkspace({ id, userId, from }: { id: string; userId?: string; 
         </div>
       </section>}
 
-      {!!session.turns.length && <ol className={styles.thread} aria-label="面试对话">
+      {turn && <ol className={styles.thread} aria-label="面试对话">
         {session.turns.map((round, index) => {
+          if (round !== turn) return null;
           const roundFocus = practiceFocusPoints(round);
+          const { context, prompt } = practiceQuestion(round.question);
           const nextRound = session.turns[index + 1];
           const isCurrent = round === current;
           const roundBusy = busy === round.turnIndex;
-          return <li key={round.turnIndex} className={styles.threadItem} data-selected={view === round.turnIndex || undefined}>
+          return <li key={round.turnIndex} className={styles.threadItem}>
             <article id={`practice-turn-${round.turnIndex}`} className={styles.turn} aria-label={turnLabel(round)}>
-              <header className={styles.turnHead}>
-                <h2><span className={styles.turnRound}>第 {round.turnIndex + 1} 轮</span>{round.kind === "follow_up" ? "追问" : "首问"}</h2>
-                <span className={styles.turnState} data-saved={round.state !== "question"}>{round.state === "question" ? "待回答" : "回答已保存"}</span>
-              </header>
-
-              <section className={styles.interviewer} aria-labelledby={`practice-interviewer-${round.turnIndex}`}>
-                <div className={styles.interviewerMark} aria-hidden="true">AI</div>
-                <div className={styles.prompt}>
-                  <div className={styles.promptHead}>
-                    <h3 id={`practice-interviewer-${round.turnIndex}`}>AI 面试官</h3>
-                    <SpeechReadButton text={buildQuestionSpeechText(round.question, round.focus)} label="朗读题目" />
-                  </div>
-                  <p className={styles.question}>{round.question}</p>
+              <section className={styles.prompt} aria-labelledby={`practice-interviewer-${round.turnIndex}`}>
+                <div className={styles.promptHead}>
+                  <h2 id={`practice-interviewer-${round.turnIndex}`}>AI 面试官 · {round.kind === "follow_up" ? "追问" : "首问"}</h2>
+                  <span className={styles.turnState} data-saved={round.state !== "question"}>{round.state === "question" ? "待回答" : "回答已保存"}</span>
+                  <SpeechReadButton text={buildQuestionSpeechText(round.question, round.focus)} label="朗读题目" />
+                </div>
+                {context && context.length <= 160 && <p className={styles.context}>{context}</p>}
+                <p className={styles.question}>{prompt}</p>
+                {((context && context.length > 160) || roundFocus.length > 0) && <details className={styles.questionDetails}>
+                  <summary>{context && context.length > 160 ? "题目背景" : "查看关注点"}</summary>
+                  {context && context.length > 160 && <p>{context}</p>}
                   {!!roundFocus.length && <div className={styles.focusRow}>
                     <span aria-hidden="true">关注点</span>
                     <ul className={styles.focus} aria-label="关注点">
                       {keyedPracticeItems(roundFocus, point => point).map(({ item, key }) => <li key={key}>{item}</li>)}
                     </ul>
                   </div>}
-                </div>
+                </details>}
               </section>
 
-              {!!round.answerText && <SavedPracticeAnswer answer={round.answerText} openInitially quote={round === turn ? openedQuote : null} />}
+              {!!round.answerText && <SavedPracticeAnswer answer={round.answerText} quote={openedQuote} failed={round.state === "failed"} />}
 
               {round.state !== "question" && !round.feedback && <div className={`${styles.actions} ${styles.turnActions}`}>
                 <span role="status" className={styles.notice} data-tone={round.state === "failed" ? "failed" : "info"}>{feedbackReadTurn === round.turnIndex ? "暂时无法确认点评重试结果，请读取保存状态。" : turnNotice(round)}</span>
@@ -455,43 +457,13 @@ function PracticeWorkspace({ id, userId, from }: { id: string; userId?: string; 
                 <button type="button" className="btn-quiet" disabled={!busyIdle} onClick={() => void load()}>读取保存状态</button>
               </div>}
 
-              {round.feedback && <section className={styles.feedback} aria-label="本轮点评">
-                <div className={styles.voiceRow}>
-                  <h3>回答诊断</h3>
-                  <SpeechReadButton text={buildFeedbackSpeechText(round.feedback)} label="朗读点评" />
-                </div>
-                <div className={styles.diagnosis}>
-                  {!!round.feedback.covered.length && <div className={styles.feedbackBlock} data-kind="covered">
-                    <h4>✓ 已讲清 · {round.feedback.covered.length}</h4>
-                    <ul>{keyedPracticeItems(round.feedback.covered, line => line).map(({ item, key }) => <li key={key}>{item}</li>)}</ul>
-                  </div>}
-                  {!!round.feedback.missing.length && <div className={styles.feedbackBlock} data-kind="missing">
-                    <h4>○ 待补充 · {round.feedback.missing.length}</h4>
-                    <ul>{keyedPracticeItems(round.feedback.missing, line => line).map(({ item, key }) => <li key={key}>{item}</li>)}</ul>
-                  </div>}
-                  {!!round.feedback.inconsistent.length && <div className={styles.feedbackBlock} data-kind="inconsistent">
-                    <h4>! 需修正 · {round.feedback.inconsistent.length}</h4>
-                    <ul>{round.feedback.conflictDetails?.length ? keyedPracticeItems(round.feedback.conflictDetails,
-                      conflict => JSON.stringify([conflict.basisId, conflict.answerQuote, conflict.reason]),
-                    ).map(({ item: conflict, key }) => {
-                      const file = round.feedback?.citations.find(item => item.citationId === conflict.basisId);
-                      const principle = round.feedback?.knowledge.find(item => item.knowledgeId === conflict.basisId);
-                      return <li key={key}>
-                        <q>{conflict.answerQuote}</q> {conflict.reason}
-                        {file && <p>{file.filePath.split("/").pop()} · 第 {file.lineStart}–{file.lineEnd} 行</p>}
-                        {principle && <p>{principle.title}</p>}
-                      </li>;
-                    }) : keyedPracticeItems(round.feedback.inconsistent, line => line).map(({ item, key }) => <li key={key}>{item}</li>)}</ul>
-                  </div>}
-                </div>
-                {!round.feedback.covered.length && !round.feedback.inconsistent.length && !round.feedback.missing.length &&
-                  <p className={styles.empty}>本轮点评没有保存诊断条目。</p>}
-                {!!round.feedback.reviewSuggestion && <div className={styles.suggestion}><strong>改进建议：</strong>{round.feedback.reviewSuggestion}</div>}
-              </section>}
+              {round.feedback && <PracticeFeedbackReview feedback={round.feedback} next={nextRound} />}
 
-              {nextRound && <p className={styles.transition}>
-                <span aria-hidden="true">↓</span> 第 {round.turnIndex + 2} 轮 · {nextRound.kind === "follow_up" ? "追问" : "下一问"}
-              </p>}
+              {nextRound ? <button type="button" className={`btn ${styles.nextTurn}`} onClick={() => {
+                focusResumedAnswer.current = nextRound === current;
+                setSelectedView(nextRound.turnIndex);
+              }}>{nextRound.state !== "question" ? `查看第 ${nextRound.turnIndex + 1} 轮` : nextRound.kind === "follow_up" ? "继续追问" : "回答下一题"} <span aria-hidden="true">→</span></button>
+                : session.summary && <button type="button" className={`btn ${styles.nextTurn}`} onClick={() => setSelectedView("summary")}>查看练习小结 <span aria-hidden="true">→</span></button>}
 
               {isCurrent && <form className={styles.composer} aria-busy={roundBusy} onSubmit={event => {
                 event.preventDefault();
@@ -512,7 +484,7 @@ function PracticeWorkspace({ id, userId, from }: { id: string; userId?: string; 
                     {roundBusy ? "正在提交回答…" : "提交回答并获取点评"}
                   </button>
                 </div>
-                <p id="practice-answer-hint" className={styles.hint}>可直接输入并提交回答。草稿按账号暂存在此标签页，提交后先保存回答，再生成点评。</p>
+                <p id="practice-answer-hint" className={styles.hint}>可直接输入并提交回答。草稿按账号暂存在此标签页。</p>
               </form>}
 
               {round === turn && roundSources && !!(roundSources.citations.length || roundSources.knowledge.length) &&
@@ -550,12 +522,60 @@ function PracticeWorkspace({ id, userId, from }: { id: string; userId?: string; 
   </div>;
 }
 
-function SavedPracticeAnswer({ answer, openInitially, quote }: { answer: string; openInitially: boolean; quote: AnswerQuote | null }) {
-  const [defaultOpen] = useState(openInitially || !!quote);
+function PracticeFeedbackReview({ feedback, next }: {
+  feedback: NonNullable<PracticeTurn["feedback"]>; next?: PracticeTurn;
+}) {
+  const { strength, nextLabel, improvement } = practiceFeedbackPreview(feedback, next);
+  const { covered, missing, inconsistent, conflictDetails, reviewSuggestion } = feedback;
+  const complete = covered.length + missing.length + inconsistent.length > 0 || !!reviewSuggestion;
+  const spoken = [strength, improvement && `${nextLabel}。${improvement}`].filter(Boolean).join(" ");
+  return <section className={styles.feedback} aria-label="本轮点评">
+    <div className={styles.promptHead}>
+      <h3>回答点评</h3>
+      {!!spoken && <SpeechReadButton text={spoken} label="朗读点评" />}
+    </div>
+    {strength && <div className={styles.takeaway}>
+      <h4>讲得好的地方</h4>
+      <p>{strength}</p>
+    </div>}
+    {improvement && <div className={styles.takeaway} data-conflict={!!inconsistent.length}>
+      <h4>{nextLabel}</h4>
+      <p>{improvement}</p>
+    </div>}
+    {complete ? <details className={styles.diagnosis}>
+      <summary>查看完整点评{covered.length > 0 && ` · 已讲清 ${covered.length} 项`}{missing.length > 0 && ` · 待补充 ${missing.length} 项`}{inconsistent.length > 0 && ` · 需修正 ${inconsistent.length} 项`}</summary>
+      {covered.length > 0 && <div className={styles.feedbackBlock} data-kind="covered">
+        <h4>已讲清</h4>
+        <ul>{keyedPracticeItems(covered, line => line).map(({ item, key }) => <li key={key}>{learnerText(item)}</li>)}</ul>
+      </div>}
+      {missing.length > 0 && <div className={styles.feedbackBlock} data-kind="missing">
+        <h4>待补充</h4>
+        <ul>{keyedPracticeItems(missing, line => line).map(({ item, key }) => <li key={key}>{learnerText(item)}</li>)}</ul>
+      </div>}
+      {inconsistent.length > 0 && <div className={styles.feedbackBlock} data-kind="inconsistent">
+        <h4>需修正</h4>
+        <ul>{conflictDetails?.length ? keyedPracticeItems(conflictDetails,
+          conflict => JSON.stringify([conflict.basisId, conflict.answerQuote, conflict.reason]),
+        ).map(({ item: conflict, key }) => {
+          const file = feedback.citations.find(item => item.citationId === conflict.basisId);
+          const principle = feedback.knowledge.find(item => item.knowledgeId === conflict.basisId);
+          return <li key={key}>
+            <q>{conflict.answerQuote}</q> {learnerText(conflict.reason)}
+            {file && <p>{file.filePath.split("/").pop()} · 第 {file.lineStart}–{file.lineEnd} 行</p>}
+            {principle && <p>{principle.title}</p>}
+          </li>;
+        }) : keyedPracticeItems(inconsistent, line => line).map(({ item, key }) => <li key={key}>{learnerText(item)}</li>)}</ul>
+      </div>}
+      {!!reviewSuggestion && <div className={styles.suggestion}><h4>改进建议</h4>{learnerText(reviewSuggestion)}</div>}
+    </details> : <p className={styles.empty}>本轮点评没有保存诊断条目。</p>}
+  </section>;
+}
+
+function SavedPracticeAnswer({ answer, quote, failed }: { answer: string; quote: AnswerQuote | null; failed: boolean }) {
   const mark = useRef<HTMLElement>(null);
   useEffect(() => { mark.current?.focus(); }, []);
-  return <details className={styles.savedDetails} open={defaultOpen}>
-    <summary><strong>你的回答</strong><span>已保存 · 可收起</span></summary>
+  return <details className={styles.savedDetails} open={failed || !!quote}>
+    <summary><strong>你的回答</strong></summary>
     <div className={styles.answerSaved}>{quote ? <>
       {answer.slice(0, quote.start)}<mark className={styles.answerMark} ref={mark} tabIndex={-1}>{quote.text}</mark>{answer.slice(quote.start + quote.text.length)}
     </> : answer}</div>
@@ -571,7 +591,9 @@ function PracticeSummaryReview({ summary, selectedIssueId, onSelectIssue, quote,
     if (button) answerButtons.current.set(turnIndex, button);
     else answerButtons.current.delete(turnIndex);
   }} onClick={() => onOpenAnswer(turnIndex)}>第 {turnIndex + 1} 轮原回答</button>;
-  const issues = summary.issueTrail;
+  const issues = summary.issueTrail?.length ? summary.issueTrail : null;
+  const covered = [...new Set(summary.covered.map(learnerText).filter(Boolean))];
+  const nextStep = summary.nextStep?.trim() ? learnerText(summary.nextStep) : "";
   const legacyItems = [
     ...summary.remaining.map(text => ({ text, state: "missing", status: "仍待补" })),
     ...summary.inconsistent.map(text => ({ text, state: "inconsistent", status: "需修正" })),
@@ -579,6 +601,14 @@ function PracticeSummaryReview({ summary, selectedIssueId, onSelectIssue, quote,
   ];
   return <section className={styles.summary} aria-label="练习小结">
     <header className={styles.summaryHeader}><h2>练习小结</h2><span>已回答 {summary.answeredTurns} 轮</span></header>
+    {!!covered.length && <div className={styles.takeaway}>
+      <h3>讲清了什么</h3>
+      <p>{covered[0]}</p>
+      {covered.length > 1 && <details className={styles.diagnosis}>
+        <summary>其余 {covered.length - 1} 项</summary>
+        <ul className={styles.summaryPoints}>{covered.slice(1).map(point => <li key={point}>{point}</li>)}</ul>
+      </details>}
+    </div>}
     {(issues?.length ?? legacyItems.length) > 0 ? <ul className={styles.issueTrail}>
       {issues ? issues.map(issue => {
         const resolved = Boolean(issue.answerQuote);
@@ -588,7 +618,7 @@ function PracticeSummaryReview({ summary, selectedIssueId, onSelectIssue, quote,
         return <li key={issue.issueId}>
           <button type="button" className={styles.issueLine} aria-pressed={selected}
             onClick={() => onSelectIssue(selected ? null : issue.issueId)}>
-            <strong>{issue.origin.point || issue.origin.text}</strong>
+            <strong>{learnerText(issue.origin.point || issue.origin.text)}</strong>
             <span className={styles.issueStatus} data-kind={state} data-resolved={resolved}>{status}</span>
           </button>
           {selected && (quote || originQuote) && <div className={styles.issueAnswer}>
@@ -597,10 +627,11 @@ function PracticeSummaryReview({ summary, selectedIssueId, onSelectIssue, quote,
           </div>}
         </li>;
       }) : keyedPracticeItems(legacyItems, item => JSON.stringify([item.state, item.text])).map(({ item: { text, state, status }, key }) => <li key={key} className={styles.issueLine}>
-        <strong>{text}</strong>
+        <strong>{learnerText(text)}</strong>
         <span className={styles.issueStatus} data-kind={state}>{status}</span>
       </li>)}
-    </ul> : <p className={styles.empty}>本次点评没有记录待补问点。</p>}
+    </ul> : !covered.length && !nextStep && <p className={styles.empty}>本次点评没有记录待补问点。</p>}
+    {nextStep && <div className={styles.takeaway}><h3>下一步</h3><p>{nextStep}</p></div>}
   </section>;
 }
 

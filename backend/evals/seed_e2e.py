@@ -17,8 +17,16 @@ point and enforces the isolation guards itself:
   (own PID plus start time, run id, database name, storage directory, forced mock
   AI); the backend PID must be alive with a matching creation time. Every refusal
   happens before the first HTTP request or database connection.
-- Account passwords come from ``secrets`` and are written only to the ignored local
-  state file (``backend/.tmp/e2e/<run-id>.json``); they are never printed or logged.
+- Account passwords come from ``secrets`` and only the three persistent accounts
+  (the department reviewer and two students) are written to the ignored local state
+  file (``backend/.tmp/e2e/<run-id>.json``); passwords and join codes are never
+  printed or logged.
+- The fixture uses product APIs only: an ephemeral owner creates the organization and
+  issues a one-seat HR join code plus a reviewer department code; a temporary HR
+  redeems the HR code, then publishes and assigns both jobs to the reviewer
+  department; the persistent enterprise account redeems the reviewer code, and the
+  reviewer claims each submission. The student, department reviewer and sole
+  HR receive the submission notice under the full team consent.
 - A run id seeds exactly once. Re-running with the same run id only verifies the
   recorded fixture (business HTTP GETs plus fixture-row reads; authentication still
   writes session and rate-limit records); it never creates a
@@ -58,6 +66,7 @@ from app.models.identity import StudentProfile
 from app.models.notification import Notification
 from app.models.portfolio import Resume, ResumeVersion
 from app.models.recruitment import Application, ApplicationEvent
+from app.services.application_scope import TEAM_CONSENT
 
 RUN_ID_PATTERN = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,31})")
 DATABASE_NAME_PATTERN = re.compile(r"cp_e2e_[a-z0-9](?:[a-z0-9-]{0,62})")
@@ -80,6 +89,7 @@ DELIVERY_PLAN: tuple[tuple[str, str, str], ...] = (
 )
 STUDENT_LABELS = {"student": "", "studentA2": "A2"}
 JOB_SLOTS = ("A", "B")
+REVIEWER_DEPARTMENT = "E2E 合成用人部门"
 
 
 def _resume_text(student_label: str) -> str:
@@ -384,11 +394,23 @@ async def _register(client: httpx.AsyncClient, email: str, password: str, role: 
             "never adopt it - choose a new run id instead"
         )
     response.raise_for_status()
-    return _payload(response)["user"]
+    receipt = _payload(response)
+    user = receipt["user"]
+    if role == "enterprise":
+        user = {**user, "identityKey": receipt["identityKey"]}
+    return user
 
 
-async def _login(client: httpx.AsyncClient, email: str, password: str, role: str) -> dict:
-    response = await client.post("/auth/login", json={"email": email, "password": password})
+async def _login(
+    client: httpx.AsyncClient, email: str, password: str, role: str,
+    identity_key: str | None = None,
+) -> dict:
+    body = {"email": email, "password": password}
+    if role == "enterprise":
+        if not identity_key:
+            raise IsolationError("Fixture has no reviewer key. Use a new run id.")
+        body["identityKey"] = identity_key
+    response = await client.post("/auth/login", json=body)
     if response.status_code != 200:
         raise IsolationError(
             f"fixture login failed for {email}; the state file does not match a live fixture"
@@ -397,6 +419,32 @@ async def _login(client: httpx.AsyncClient, email: str, password: str, role: str
     if user["role"] != role:
         raise IsolationError(f"fixture account {email} has an unexpected role")
     return user
+
+
+async def _issue_join_code(
+    client: httpx.AsyncClient,
+    *,
+    role: str,
+    max_uses: int,
+    valid_hours: int = 24,
+    department_name: str | None = None,
+) -> dict:
+    payload = {"role": role, "maxUses": max_uses, "validHours": valid_hours}
+    if department_name is not None:
+        payload["departmentName"] = department_name
+    issued = _payload(await client.post("/enterprises/join-codes", json=payload))
+    if not isinstance(issued.get("code"), str) or not issued["code"]:
+        raise IsolationError(f"{role} join code was not issued")
+    return issued
+
+
+async def _join_with_code(
+    client: httpx.AsyncClient, code: str, *, role: str
+) -> dict:
+    workspace = _payload(await client.post("/enterprises/join", json={"code": code}))
+    if workspace.get("role") != role:
+        raise IsolationError(f"join code did not grant the expected {role} workspace")
+    return workspace
 
 
 def _job_payload(enterprise_id: str, company_name: str, slot: str) -> dict:
@@ -608,12 +656,25 @@ async def _create_fixture(
         "studentA2": f"e2e-{run_id}-student-a2@e2e.example.com",
         "enterprise": f"e2e-{run_id}-enterprise@e2e.example.com",
     }
+    # Ephemeral credentials exist only for the seeding calls and are never saved.
+    ephemeral = {
+        "admin": {
+            "email": f"e2e-{run_id}-admin@e2e.example.com",
+            "password": secrets.token_urlsafe(18),
+        },
+        "hr": {
+            "email": f"e2e-{run_id}-hr@e2e.example.com",
+            "password": secrets.token_urlsafe(18),
+        },
+    }
     # Each role needs its own cookie session: one shared client would leave only the
     # last registered identity signed in for every later request.
     async with (
         client_factory() as enterprise_client,
         client_factory() as student_client,
         client_factory() as a2_client,
+        client_factory() as admin_client,
+        client_factory() as hr_client,
     ):
         student = await _register(
             student_client, emails["student"], passwords["student"], "student"
@@ -621,20 +682,77 @@ async def _create_fixture(
         student_a2 = await _register(
             a2_client, emails["studentA2"], passwords["studentA2"], "student"
         )
+        await _register(
+            admin_client,
+            ephemeral["admin"]["email"],
+            ephemeral["admin"]["password"],
+            "enterprise",
+        )
+        org = _payload(
+            await admin_client.post("/enterprises", json={"name": f"E2E 合成企业 {run_id}"})
+        )
+        # The owner creates the organization and issues both codes; it cannot publish.
+        hr_code = await _issue_join_code(admin_client, role="hr", max_uses=1)
+        hr_user = await _register(
+            hr_client,
+            ephemeral["hr"]["email"],
+            ephemeral["hr"]["password"],
+            "enterprise",
+        )
+        hr_workspace = await _join_with_code(hr_client, hr_code["code"], role="hr")
+        if hr_workspace["id"] != org["id"]:
+            raise IsolationError("temporary HR joined an unexpected organization")
+        reviewer_code = await _issue_join_code(
+            admin_client,
+            role="reviewer",
+            department_name=REVIEWER_DEPARTMENT,
+            max_uses=1,
+        )
+        department_id = reviewer_code["departmentId"]
+        if not department_id:
+            raise IsolationError("reviewer join code did not create a department")
+        # The persistent enterprise account is the department reviewer, never owner/HR.
         enterprise = await _register(
             enterprise_client, emails["enterprise"], passwords["enterprise"], "enterprise"
         )
-        org = _payload(
-            await enterprise_client.post("/enterprises", json={"name": f"E2E 合成企业 {run_id}"})
+        reviewer_workspace = await _join_with_code(
+            enterprise_client, reviewer_code["code"], role="reviewer"
         )
+        if (
+            reviewer_workspace["id"] != org["id"]
+            or reviewer_workspace.get("departmentId") != department_id
+        ):
+            raise IsolationError("reviewer join did not resolve to the issued department")
+        # The temporary HR publishes and assigns both jobs to the reviewer department
+        # before any delivery, so subscriber notices and the queue target that department.
         job_by_slot = {
             slot: _payload(
-                await enterprise_client.post(
+                await hr_client.post(
                     "/jobs", json=_job_payload(org["id"], org["name"], slot)
                 )
             )
             for slot in JOB_SLOTS
         }
+        hr_jobs = {
+            item["jobId"]: item
+            for item in _payload(await hr_client.get("/workspace/jobs"))
+        }
+        for slot, job in job_by_slot.items():
+            summary = hr_jobs.get(job["id"])
+            if summary is None:
+                raise IsolationError(f"published job {slot} is missing from the HR workspace")
+            assigned = _payload(
+                await hr_client.put(
+                    f"/workspace/jobs/{job['id']}",
+                    json={
+                        "version": summary["version"],
+                        "departmentId": department_id,
+                        "hrId": hr_user["id"],
+                    },
+                )
+            )
+            if assigned.get("departmentId") != department_id:
+                raise IsolationError(f"job {slot} was not assigned to the reviewer department")
         material_by_student = {
             key: _resume_material(STUDENT_LABELS[key]) for key in STUDENT_LABELS
         }
@@ -664,7 +782,7 @@ async def _create_fixture(
             )
             response = await clients[student_key].post(
                 "/applications",
-                json={"reportId": reports[slot], "shareConsent": True,
+                json={"reportId": reports[slot], "shareConsent": True, "includeHr": True,
                       "expectedReviewRevision": report["reviewRevision"]},
             )
             if response.status_code != 201:
@@ -676,6 +794,31 @@ async def _create_fixture(
             if delivery["status"] != "submitted":
                 raise IsolationError(f"synthetic delivery {slot} did not start as submitted")
             deliveries[slot] = delivery
+        # The department reviewer claims every submitted delivery through the queue.
+        tickets = _payload(await enterprise_client.get("/workspace/reviews"))
+        tickets_by_application: dict[str, dict] = {}
+        for ticket in tickets:
+            application_id = ticket.get("applicationId")
+            if application_id in tickets_by_application:
+                raise IsolationError("reviewer queue returned a duplicate ticket")
+            tickets_by_application[application_id] = ticket
+        expected_delivery_ids = {delivery["id"] for delivery in deliveries.values()}
+        if set(tickets_by_application) != expected_delivery_ids:
+            raise IsolationError(
+                "reviewer queue does not contain exactly the submitted fixture deliveries"
+            )
+        for slot, delivery in deliveries.items():
+            ticket = tickets_by_application[delivery["id"]]
+            if ticket.get("state") != "available":
+                raise IsolationError(f"review ticket for delivery {slot} is not available")
+            claimed = _payload(
+                await enterprise_client.post(
+                    f"/workspace/reviews/{delivery['id']}/claim",
+                    json={"version": ticket["version"]},
+                )
+            )
+            if claimed.get("applicationId") != delivery["id"] or claimed.get("state") != "mine":
+                raise IsolationError(f"reviewer did not claim delivery {slot}")
         snapshots = await _load_application_snapshots(
             session_factory, [delivery["id"] for delivery in deliveries.values()]
         )
@@ -688,6 +831,7 @@ async def _create_fixture(
                     "email": emails[key],
                     "password": passwords[key],
                     "userId": user["id"],
+                    **({"identityKey": user["identityKey"]} if key == "enterprise" else {}),
                 }
                 for key, user in (
                     ("student", student),
@@ -697,6 +841,7 @@ async def _create_fixture(
             },
             "enterprise": {
                 "organizationId": org["id"],
+                "hrId": hr_user["id"],
                 "jobIdA": job_by_slot["A"]["id"],
                 "jobIdB": job_by_slot["B"]["id"],
             },
@@ -745,6 +890,7 @@ async def _verify_fixture(
             state["accounts"]["enterprise"]["email"],
             state["accounts"]["enterprise"]["password"],
             "enterprise",
+            state["accounts"]["enterprise"].get("identityKey"),
         )
         students = {}
         for key, client in (("student", student_client), ("studentA2", a2_client)):
@@ -763,6 +909,16 @@ async def _verify_fixture(
             or students["studentA2"]["id"] != recorded_user_ids["studentA2"]
         ):
             raise IsolationError("fixture accounts do not match the recorded user ids")
+        workspaces = _payload(await enterprise_client.get("/enterprises/me"))
+        if (
+            len(workspaces) != 1
+            or workspaces[0].get("id") != state["enterprise"]["organizationId"]
+            or workspaces[0].get("role") != "reviewer"
+            or not workspaces[0].get("departmentId")
+        ):
+            raise IsolationError(
+                "persistent enterprise account is not the fixture department reviewer"
+            )
         mine = {
             "student": _fixture_page(await student_client.get("/applications/mine")),
             "studentA2": _fixture_page(await a2_client.get("/applications/mine")),
@@ -796,21 +952,35 @@ async def _verify_fixture(
                         ApplicationEvent.event_type == "submitted",
                     )
                 )
-                submitted_notices = await session.scalar(
-                    select(func.count())
-                    .select_from(Notification)
-                    .join(ApplicationEvent, Notification.event_id == ApplicationEvent.id)
-                    .where(
-                        ApplicationEvent.application_id == row.id,
-                        ApplicationEvent.event_type == "submitted",
-                        Notification.recipient_id
-                        == UUID(state["accounts"]["enterprise"]["userId"]),
+                submitted_notices = list(
+                    await session.scalars(
+                        select(Notification.recipient_id)
+                        .join(ApplicationEvent, Notification.event_id == ApplicationEvent.id)
+                        .where(
+                            ApplicationEvent.application_id == row.id,
+                            ApplicationEvent.event_type == "submitted",
+                        )
                     )
                 )
-                if submitted_events != 1 or submitted_notices != 1:
+                expected_notice_recipients = {
+                    state["accounts"][record["student"]]["userId"],
+                    state["accounts"]["enterprise"]["userId"],
+                    state["enterprise"]["hrId"],
+                }
+                if (
+                    submitted_events != 1
+                    or len(submitted_notices) != len(expected_notice_recipients)
+                    or {str(uid) for uid in submitted_notices} != expected_notice_recipients
+                ):
                     raise IsolationError(
-                        f"delivery {slot} must keep exactly one submitted event and one "
-                        "enterprise notification; a replay would duplicate them"
+                        f"delivery {slot} must keep exactly one submitted event with one "
+                        "notice per student, reviewer and HR"
+                    )
+                if str(row.assigned_reviewer_id) != state["accounts"]["enterprise"]["userId"]:
+                    raise IsolationError(f"delivery {slot} is not claimed by the fixture reviewer")
+                if row.consent_version != TEAM_CONSENT:
+                    raise IsolationError(
+                        f"delivery {slot} must keep full team consent"
                     )
                 withdrawn_events = await session.scalar(
                     select(func.count()).select_from(ApplicationEvent).where(
@@ -829,6 +999,18 @@ async def _verify_fixture(
                     "status": row.status,
                     "withdrawalEventCount": withdrawn_events,
                 }
+        expected_review_ids = {
+            record["id"] for record in applications.values() if record["status"] != "withdrawn"
+        }
+        reviews = _payload(await enterprise_client.get("/workspace/reviews"))
+        if (
+            len(reviews) != len(expected_review_ids)
+            or {item.get("applicationId") for item in reviews} != expected_review_ids
+            or any(item.get("state") != "mine" for item in reviews)
+        ):
+            raise IsolationError(
+                "reviewer queue no longer matches the claimed fixture deliveries"
+            )
         # Each enterprise board must expose exactly the non-withdrawn recorded
         # deliveries for that job (job A carries both A and A2), order not assumed.
         job_slots_by_job = {"A": ("A", "A2"), "B": ("B",)}

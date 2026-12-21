@@ -1,11 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { notificationHref, applicationAnchorId, clearApplicationAnchor, includeApplicationTarget } from "../src/lib/notification-session.ts";
+import { notificationGroups, notificationTopic, notificationHref, applicationAnchorId, clearApplicationAnchor, includeApplicationTarget } from "../src/lib/notification-session.ts";
 test("notification destinations permit only authorized application pages", () => {
   const id = "b7095e9d-b1d7-4dc5-bb74-a9961eec999f";
   assert.ok(notificationHref(`/applications#application-${id}`));
+  for (const section of ["schedule", "score", "feedback", "archive"]) {
+    assert.ok(notificationHref(`/recruitment?applicationId=${id}#${section}`));
+  }
+  for (const section of ["handoff", "score", "history"]) {
+    assert.ok(notificationHref(`/jobs/${id}/applications?applicationId=${id}#technical-${section}`));
+  }
+  assert.equal(notificationHref(`/jobs/${id}/applications?applicationId=${id}#technical-score?next=evil`), false);
   assert.ok(notificationHref(`/jobs/${id}/applications#application-${id}`));
-  for (const href of ["https://evil.example", "//evil.example", `/reports/${id}`, "/applications", `/applications#application-${id}?redirect=https://evil.example`]) assert.equal(notificationHref(href), false);
+  for (const href of ["/", `/recruitment?requestId=${id}`, `/recruitment?requestId=${id}#schedule`, `/recruitment?applicationId=${id}`]) assert.ok(notificationHref(href));
+  for (const href of [`/recruitment?applicationId=${id}&next=evil`, `/recruitment?requestId=${id}#evil`, "/recruitment?requestId=not-an-id", "https://evil.example", "//evil.example", `/reports/${id}`, "/applications", `/applications#application-${id}?redirect=https://evil.example`]) assert.equal(notificationHref(href), false);
 });
 
 test("notification target outside recent 100 is fetched with a scoped read", async()=>{
@@ -43,4 +51,15 @@ test("only the stale application anchor is removed without dropping query parame
     if(previousLocation===undefined)delete globalThis.location;else globalThis.location=previousLocation;
     if(previousHistory===undefined)delete globalThis.history;else globalThis.history=previousHistory;
   }
+});
+
+test("按业务分组，失效消息不提供跳转，组内保留时间顺序", () => {
+  const items = ["replied", "team_needs_update:1", "scheduled:2", "submitted", "viewed", "team_completed:5"]
+    .map((type, index) => ({ type, accessible: index !== 5 }));
+  assert.deepEqual(notificationGroups(items, true).map(({ label, items }) => [label, items.map(i => i.type)]), [
+    ["面试安排", ["team_needs_update:1", "scheduled:2"]], ["核验与转交", ["submitted"]],
+    ["回复与结果", ["replied"]], ["投递动态", ["viewed"]], ["已失效", ["team_completed:5"]],
+  ]);
+  assert.equal(notificationTopic(items.at(-1), true).action, "");
+  assert.equal(notificationGroups([items[3]], false)[0].label, "投递动态");
 });

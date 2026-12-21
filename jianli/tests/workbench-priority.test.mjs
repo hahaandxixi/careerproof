@@ -1,4 +1,5 @@
 import test from "node:test";
+import * as guidance from "../src/lib/applicant-guidance.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -27,6 +28,7 @@ const modules = {
   },
   "@/lib/api/domain": {},
   "@/lib/applicant-workbench": { findWorkbenchReports: () => [], workbenchEvidenceDistribution: () => null },
+  "@/lib/applicant-guidance": guidance,
   "@/lib/demo-display-identity.js": {
     displayFixtureText: value => value,
     displayJobTitle: value => value,

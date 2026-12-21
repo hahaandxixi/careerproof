@@ -154,21 +154,29 @@ test("desktop sidebar layout suppresses duplicate student primary and account ov
   assert.doesNotMatch(html, /href="\/portfolio"|href="\/recommendations"/);
 });
 
-test("enterprise, HR, admin and public navigation remains intact", () => {
+test("enterprise workspace menu, admin and public navigation remain intact", () => {
   const enterprise = renderHeader({
     role: "enterprise", pathname: "/jobs/mine",
     props: { compactLinks: [{ href: "/recruitment", label: "招聘管理" }] },
   });
   assert.deepEqual(links(enterprise, "主导航"), [
-    ["/jobs/mine", "企业对照"],
-    ["/jobs", "岗位发现"],
-    ["/jobs/new", "发布岗位"],
+    ["/", "工作台"],
+    ["/hr-team", "团队成员与分工"],
   ]);
   assert.deepEqual(links(enterprise, "更多页面"), [
     ["/recruitment", "招聘管理"],
-    ["/hr-team", "HR 成员与邀请"],
+    ["/?switch=1", "切换企业和身份"],
   ]);
-  assert.match(navigationHtml(enterprise, "主导航"), /href="\/jobs\/mine" aria-current="page">企业对照<\/a>/);
+  assert.doesNotMatch(navigationHtml(enterprise, "主导航"), /aria-current="page"/);
+  assert.equal((enterprise.match(/aria-current="page"/g) || []).length, 0);
+  assert.doesNotMatch(enterprise, /企业对照|HR 成员与邀请|岗位发现|发布岗位/);
+
+  const enterpriseTeam = renderHeader({
+    role: "enterprise", pathname: "/hr-team",
+    props: { compactLinks: [{ href: "/recruitment", label: "招聘管理" }] },
+  });
+  assert.match(navigationHtml(enterpriseTeam, "主导航"), /href="\/hr-team"[^>]*aria-current="page">团队成员与分工<\/a>/);
+  assert.equal((enterpriseTeam.match(/aria-current="page"/g) || []).length, 1);
 
   const admin = renderHeader({ role: "admin", pathname: "/reports" });
   assert.deepEqual(links(admin, "主导航"), [
@@ -206,7 +214,7 @@ test("report and application lists no longer duplicate the cross-page workbench 
     assert.doesNotMatch(source, /WorkbenchTabs|active="(?:tracking|reports)"/, file);
   }
   const application = readFileSync(new URL("../src/components/ApplicationList.tsx", import.meta.url), "utf8");
-  assert.match(application, /<EditorialPageHeader kicker="职证 \/ 求职者端" title="求职工作台"/);
+  assert.match(application, /<EditorialPageHeader kicker="职证 \/ 求职者端" title="投递记录"/);
   assert.match(application, /className="workbench-grid"/);
   const reports = readFileSync(new URL("../src/components/ReportList.tsx", import.meta.url), "utf8");
   assert.match(reports, /className="report-searchbar"/);

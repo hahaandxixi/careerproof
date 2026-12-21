@@ -9,7 +9,9 @@ from app.models.analysis import AiUsageLog, AnalysisTask
 from app.models.evidence_growth import EvidenceGrowthTask
 from app.models.recruitment import ApplicationEvent
 from app.tests.submission_helpers import application_payload
+from app.tests.test_applications_api import claim_submissions
 from app.tests.test_evidence_growth import newer, plan
+from app.tests.test_jobs_api import add_role
 from app.tests.test_real_matching import (
     create_job,
     match_report,
@@ -50,6 +52,7 @@ async def setup_answer_env(student, hr, suffix=""):
     return {
         "base": base,
         "task": created.json()["data"],
+        "job": job,
         "resume": resume,
         "project": project,
         "version": version,
@@ -302,6 +305,7 @@ async def test_answer_draft_rejects_forged_or_mismatched_references(matching_db)
     transport = ASGITransport(app=app)
     async with (
         AsyncClient(transport=transport, base_url="http://test") as hr,
+        AsyncClient(transport=transport, base_url="http://test") as other_hr,
         AsyncClient(transport=transport, base_url="http://test") as student,
         AsyncClient(transport=transport, base_url="http://test") as stranger,
     ):
@@ -311,7 +315,7 @@ async def test_answer_draft_rejects_forged_or_mismatched_references(matching_db)
         saved = await student.put(url, json=draft_payload("拒绝前基线", revision=0))
         assert saved.status_code == 200, saved.text
 
-        stranger_env = await setup_answer_env(stranger, hr, "-forge-b")
+        stranger_env = await setup_answer_env(stranger, other_hr, "-forge-b")
         stranger_report = stranger_env["base"]["id"]
 
         citation = base_citation(env)
@@ -592,19 +596,23 @@ async def test_answer_draft_saves_leave_downstream_state_untouched(matching_db):
     transport = ASGITransport(app=app)
     async with (
         AsyncClient(transport=transport, base_url="http://test") as hr,
+        AsyncClient(transport=transport, base_url="http://test") as reviewer,
         AsyncClient(transport=transport, base_url="http://test") as student,
     ):
         env = await setup_answer_env(student, hr, "-frozen")
         task, base = env["task"], env["base"]
+        await register(reviewer, "answer-reviewer-frozen@example.com")
+        await add_role(reviewer, {"id": env["job"]["enterpriseId"]}, "reviewer")
+        claim_submissions(student, reviewer, env["job"]["id"])
         application = await student.post(
             "/api/v1/applications", json=await application_payload(student, base['id'])
         )
         assert application.status_code == 201, application.text
         app_id = application.json()["data"]["id"]
-        assert (await hr.post(f"/api/v1/applications/{app_id}/view")).status_code == 200
+        assert (await reviewer.post(f"/api/v1/applications/{app_id}/view")).status_code == 200
         requirement_id = base["items"][0]["requirementId"]
         title = base["items"][0]["requirementTitle"]
-        replied = await hr.post(
+        replied = await reviewer.post(
             f"/api/v1/applications/{app_id}/reply",
             json={
                 "kind": "continue",
@@ -615,12 +623,14 @@ async def test_answer_draft_saves_leave_downstream_state_untouched(matching_db):
         assert replied.status_code == 200, replied.text
 
         # Baseline right before the first draft save; the drafts must change none of it.
-        delivery_before = (await hr.post(f"/api/v1/applications/{app_id}/view")).json()["data"]
+        delivery_before = (
+            await reviewer.post(f"/api/v1/applications/{app_id}/view")
+        ).json()["data"]
         reply_path = f"/api/v1/match-reports/{base['id']}/enterprise-replies/{requirement_id}"
         reply_before = (await student.get(reply_path)).json()["data"]
         notifications_before = {
             role: (await client.get("/api/v1/notifications")).json()["data"]
-            for role, client in (("student", student), ("hr", hr))
+            for role, client in (("student", student), ("reviewer", reviewer))
         }
         task_before = (await student.get(f"/api/v1/growth-tasks/{task['id']}")).json()["data"]
         async with factory() as session:
@@ -654,11 +664,11 @@ async def test_answer_draft_saves_leave_downstream_state_untouched(matching_db):
         )
         assert second.status_code == 200, second.text
 
-        assert (await hr.post(f"/api/v1/applications/{app_id}/view")).json()[
+        assert (await reviewer.post(f"/api/v1/applications/{app_id}/view")).json()[
             "data"
         ] == delivery_before
         assert (await student.get(reply_path)).json()["data"] == reply_before
-        for role, client in (("student", student), ("hr", hr)):
+        for role, client in (("student", student), ("reviewer", reviewer)):
             assert (await client.get("/api/v1/notifications")).json()[
                 "data"
             ] == notifications_before[role]

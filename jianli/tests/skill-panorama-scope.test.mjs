@@ -105,15 +105,15 @@ test("S35–S37: 12/13 reports, pending or failed last detail, then the same two
     assert.equal(view.sql, "100% · 2/2");
     assert.match(view.progress, /^已统计 12 \/ 13 份报告/);
     assert.match(view.progressDetail, /1 份未计入/);
-    assert.match(view.card, /7 条要求记录.*2 个岗位/);
+    assert.match(view.card, /7 项要求.*2 个岗位/);
   }
   assert.match(busy.progress, /正在读取/);
   assert.equal(selected.progress, "已统计 12 / 13 份报告");
-  assert.match(selected.progressDetail, /要求记录数和占比都可能变化/);
-  assert.match(selected.scope, /SQL.*2 个岗位.*当前报告共 2 条要求记录，其中 2 条项目里有依据.*旧报告 5 条/);
+  assert.match(selected.progressDetail, /要求数量和占比可能会变/);
+  assert.match(selected.scope, /SQL.*2 个岗位.*2 项要求中，有 2 项能从项目材料里看出来.*旧报告另有 5 条/);
   assert.equal(last.sql, "100% · 2/2");
-  assert.match(last.scope, /SQL.*2 个岗位.*当前报告共 2 条要求记录，其中 2 条项目里有依据.*旧报告 6 条/);
-  assert.match(last.card, /8 条要求记录.*2 个岗位/);
+  assert.match(last.scope, /SQL.*2 个岗位.*2 项要求中，有 2 项能从项目材料里看出来.*旧报告另有 6 条/);
+  assert.match(last.card, /8 项要求.*2 个岗位/);
   assert.equal(last.progress, "已统计 13 / 13 份报告");
   assert.doesNotMatch(last.progressDetail, /未计入|正在读取/);
 });
@@ -126,9 +126,9 @@ test("grouped skills count repeated jobs once, retain distinct same-title jobs a
   ]);
   const html = render(state, "sql", "supported");
   const view = snapshot(html);
-  assert.match(view.scope, /SQL.*2 个岗位.*当前报告共 2 条要求记录，其中 1 条项目里有依据.*旧报告 1 条/);
-  assert.match(view.scope, /另有 1 条暂未自动识别或尚未核对/);
-  assert.match(view.card, /4 条要求记录.*2 个岗位/);
+  assert.match(view.scope, /SQL.*2 个岗位.*2 项要求中，有 1 项能从项目材料里看出来.*旧报告另有 1 条/);
+  assert.match(view.scope, /另有 1 项还没识别或核对/);
+  assert.match(view.card, /4 项要求.*2 个岗位/);
   assert.equal(view.progress, "已统计 3 / 3 份报告");
   assert.match(html, /暂未自动识别 1\/4 条/);
   assert.doesNotMatch(html, /<svg/);
@@ -142,9 +142,22 @@ test("unassessed-only skills have no zero ratio, mixed records exclude unassesse
   const html = render(complete([report("a", "one", [
     ...unknown, item("SQL", "supported", "query"), item("Python", "gap"), item("Git", "gap"),
   ])]));
-  assert.match(html, /SQL，项目里有依据 1\/1 条，另有 2 条暂未自动识别或尚未核对/);
+  assert.match(html, /SQL，项目里有依据 1\/1 条，另有 2 项还没识别或核对/);
   assert.equal(snapshot(html).sql, "100% · 1/1 · 另有未计入");
-  assert.match(snapshot(html).scope, /当前报告共 1 条要求记录，其中 1 条项目里有依据.*另有 2 条暂未自动识别或尚未核对/);
+  assert.match(snapshot(html).scope, /1 项要求中，有 1 项能从项目材料里看出来.*另有 2 项还没识别或核对/);
+});
+
+test("项目经验区分简历提及、项目材料和真实经历，空结果不提示补写", () => {
+  const state = complete([report("a", "one", [item("SQL", "claimed_only"), item("Git", "gap")])]);
+  const filtered = render(state, "sql", "claimed_only");
+  assert.match(snapshot(filtered).scope, /SQL.*1 个岗位.*1 项要求还需要对照项目材料看看/);
+  assert.match(filtered, /简历里提到了这些技能/);
+  assert.match(filtered, /不给你的能力打分/);
+  assert.doesNotMatch(filtered, /缺项目佐证|缺项目经验|0 条项目里有依据|还没找到对应的例子/);
+  assert.doesNotMatch(render(state), /简历里提到了这些技能/);
+  const empty = render(complete([report("b", "two", [item("Git", "gap")])]), null, "claimed_only");
+  assert.match(empty, /简历提过，项目佐证不足 <span>0/);
+  assert.doesNotMatch(empty, /简历里提到了这些技能/);
 });
 
 test("a failed next page keeps its known scope and a changed list never claims full coverage", () => {

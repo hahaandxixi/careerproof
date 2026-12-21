@@ -2,23 +2,23 @@
 
 :root {
   --nav-h: 68px;
-  --font-display: "Noto Serif SC", "Source Han Serif SC", "STSong", "Songti SC", Georgia, serif;
+  --font-display: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif;
 
   /* Fusion Plan E: Prussian-Blue Swiss Precision Workbench (Light Dual-Domain)
      Layer 1 (Reference palette & OKLCH coordinates) -> Layer 2 (Semantic tokens) */
-  --bg-canvas: #e6eef5; /* oklch(0.945 0.013 244.3), BT.709 dY=18.2 vs #fff */
+  --bg-canvas: #F6F5F1;
   --bg-surface: #ffffff; /* oklch(1.000 0.000 89.9) */
-  --bg-subtle: #f4f7fb; /* oklch(0.975 0.006 255.5) */
+  --bg-subtle: #f5f6f5;
   --bg-code-light: #f7fafd; /* oklch(0.984 0.005 247.9) */
   --bg-pulse-row: #dceafe; /* oklch(0.933 0.031 257.2) */
   --bg-anchor-dark: #081c30; /* oklch(0.222 0.047 250.7) */
 
   --desk-bg: var(--bg-canvas);
-  --bg-paper: #f5f4f0;
+  --bg-paper: var(--bg-canvas);
   --page-canvas: var(--bg-paper);
   --paper-bg: var(--bg-surface);
-  --ink-nav: var(--bg-anchor-dark);
-  --header-bg: #123449;
+  --ink-nav: var(--header-bg);
+  --header-bg: #102D44;
   --brand-icon-bg: #1b365d;
   --nav-current-bg: #c7e3f5;
   --nav-raised: #102841;
@@ -27,27 +27,29 @@
   --nav-muted: #9fb3c8;
   --nav-focus: #93c5fd;
 
-  --ink-primary: #081c30;
+  --ink-primary: #102D44;
   --ink-secondary: #1e293b;
   --ink-muted: #475569;
 
-  --border-hairline: #bfd0e0; /* oklch(0.850 0.029 246.5) */
-  --border-strong: #a7bdd3;
-  --border-control: #6b829b; /* oklch(0.598 0.047 250.7), UI-AA >=3:1 on canvas & surface */
+  --border-hairline: #dadbd7;
+  --border-strong: #b9c3c6;
+  --border-control: #747f85;
   --ink-line: var(--border-hairline);
   --brand-border: var(--border-strong);
   --control-line: var(--border-control);
 
-  --accent-primary: #1d4ed8;
-  --accent-hover: #1e40af;
-  --accent-on-canvas: #1b46c2;
+  --accent-primary: #102D44;
+  --accent-hover: #164d64;
+  --accent-on-canvas: #164d64;
   --brand-primary: var(--accent-primary);
   --brand-hover: var(--accent-hover);
-  --brand-surface-rgb: 239 246 255;
+  --brand-surface-rgb: 236 241 243;
   --brand-surface: rgb(var(--brand-surface-rgb));
-  --brand-halo: #bfdbfe;
+  --brand-halo: #bed1d9;
 
   /* Semantic audit & protocol status tokens (WCAG AA/AAA + APCA calibrated) */
+  --status-success: #237965;
+  --status-warning: var(--tone-amber-edge);
   --sem-verified-fg: #065f46;
   --sem-verified-bg: #ecfdf3;
   --sem-verified-border: #a7f3d0;
@@ -125,7 +127,7 @@
   --tone-blue-ink: #234975;
   --tone-blue-label: #d5e4f3;
   --tone-amber-bg: #fef3dc;
-  --tone-amber-edge: #d4821c;
+  --tone-amber-edge: #B77928;
   --tone-amber-ink: #704108;
   --tone-amber-label: #fae2b4;
   --tone-green-bg: #e3f5ec;
@@ -194,8 +196,8 @@
   --matrix-neutral-bg: #faf9f7;
   --verdict-partial-fill: #c99642;
   --verdict-partial-ink: #92400e;
-  --reading-supported-ink: #285c4b;
-  --reading-status-ink: #81511d;
+  --reading-supported-ink: var(--sem-verified-fg);
+  --reading-status-ink: var(--tone-amber-ink);
 
   /* Interview feedback and skill overview */
   --practice-consent-marker: #9a7a2f;
@@ -258,19 +260,20 @@
   --radar-gap: #7c2d12;
   --radar-unassessed: #475569;
 
+  --title-size: clamp(32px, 2.65vw, 40px);
   --ease-ui-out: cubic-bezier(0.22, 1, 0.36, 1);
   --surface-hover-transition: transform 180ms var(--ease-ui-out), box-shadow 180ms var(--ease-ui-out), border-color 180ms var(--ease-ui-out);
   --surface-hover-shadow: 0 2px 6px color-mix(in srgb, var(--ink-nav) 9%, transparent),
     0 8px 18px color-mix(in srgb, var(--ink-nav) 6%, transparent);
 
-  --workbench-canvas: #F2F0EA;
-  --workbench-ink: #0E2238;
-  --workbench-line: #DAD8D1;
-  --workbench-control: #7C828B;
+  --workbench-canvas: var(--bg-canvas);
+  --workbench-ink: var(--ink-primary);
+  --workbench-line: var(--border-hairline);
+  --workbench-control: var(--border-control);
   --workbench-muted: #505861;
   --workbench-neutral: #EDEDEA;
-  --workbench-supported: #125B43;
-  --workbench-partial: #9A4A10;
+  --workbench-supported: var(--sem-verified-fg);
+  --workbench-partial: var(--tone-amber-ink);
   --workbench-uncovered: #D8DCE2;
   --workbench-shadow: 0 2px 6px color-mix(in srgb, var(--workbench-ink) 5%, transparent),
     0 6px 16px color-mix(in srgb, var(--workbench-ink) 3%, transparent);

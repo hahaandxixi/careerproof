@@ -136,6 +136,19 @@ class MatchingFormulaVersion(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     description: Mapped[str] = mapped_column(Text, default="")
 
 
+class ReportSupplement(Base, TimestampMixin):
+    """Student-only associations, separate from report scores and delivery snapshots."""
+
+    __tablename__ = "report_supplements"
+
+    match_item_id: Mapped[UUID] = mapped_column(
+        ForeignKey("match_items.id", ondelete="CASCADE"), primary_key=True
+    )
+    project_version_id: Mapped[UUID] = mapped_column(
+        ForeignKey("project_versions.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+
+
 class MatchReport(Base, UUIDPrimaryKeyMixin, TimestampMixin, VersionMixin):
     __tablename__ = "match_reports"
     __table_args__ = (Index("ix_match_reports_job_candidate_created",

@@ -6,7 +6,7 @@ import { effectiveReportStatus, reportStatusTone } from "@/lib/evidence-workspac
 import { workspaceRequirements, type WorkspaceFilter } from "@/lib/report-workspace";
 import { applicantStatusLabel } from "./ReportRequirementReader";
 import { radarLabelPosition, radarPointKind, reportRequirementLabels } from "@/lib/skill-radar";
-import { resolveSupportScale, supportMeasure, supportScaleNote } from "@/lib/support-index.js";
+import { resolveSupportScale, supportMeasure } from "@/lib/support-index.js";
 
 const CENTER_X = 208;
 const DEFAULT_RADAR = { centerY: 136, radius: 82, height: 272 };
@@ -83,7 +83,7 @@ export default function ReportRequirementHeatmap({ items, filter = "all", select
   return <section className="report-radar-side report-rail-card" aria-labelledby="report-radar-heading">
     <header className="report-rail-header"><h2 id="report-radar-heading">证据概览</h2></header>
     {showRadar && <>
-      <svg className="report-radar-chart" data-pentagon={pentagon || undefined} viewBox={`0 0 416 ${height}`} aria-label={`${scale.label}，点选轴标签查看证据`}>
+      <svg className="report-radar-chart" data-pentagon={pentagon || undefined} viewBox={`0 0 416 ${height}`} aria-label={`${scale.label}，点选轴标签查看对应要求与证据`}>
       <defs>
         <radialGradient id={fillId} gradientUnits="userSpaceOnUse" cx={CENTER_X} cy={centerY} r={radius}>
           <stop offset="0%" stopColor="var(--sem-verified-fg)" stopOpacity="0.14" />
@@ -116,17 +116,20 @@ export default function ReportRequirementHeatmap({ items, filter = "all", select
             <line x1={CENTER_X} y1={centerY} x2={vertex.x} y2={vertex.y} stroke="var(--sem-verified-fg)" strokeWidth={3.5} strokeLinecap="round" />
             <circle cx={vertex.x} cy={vertex.y} r={active ? 13 : 11} fill="var(--sem-verified-fg)" fillOpacity={0.16} />
           </g>}
+          <line x1={hitStart.x} y1={hitStart.y} x2={label.x} y2={label.y} stroke="transparent"
+            strokeWidth={22} pointerEvents="stroke" aria-hidden="true" />
           <line className="report-radar-axis-hit" x1={hitStart.x} y1={hitStart.y} x2={end.x} y2={end.y} aria-hidden="true" />
           {vertex && <circle className="report-radar-vertex" data-kind={kind} cx={vertex.x} cy={vertex.y} r={isolated ? active ? 7 : 6 : active ? 5.5 : 4.25} />}
+          <rect x={label.x - 30} y={label.y - 15} width={60} height={30} fill="transparent" aria-hidden="true" />
           <text className="report-radar-label" x={label.x} y={label.y} dy=".32em" textAnchor="middle" style={isolated ? { fill: "var(--sem-verified-fg)" } : undefined}>{caption}</text>
         </a>;
       })}
       </svg>
-      <p className="report-radar-caption">每轴表示一项岗位要求的证据支持度，不是能力总分</p>
+      <p className="report-radar-caption">点选技能查看依据。图中仅表示材料支持度。</p>
     </>}
     <details className="report-requirement-facts" open={!showRadar}>
       <summary>逐项明细</summary>
-      <p className="report-radar-scale">{supportScaleNote(scale)}</p>
+      {scale.mode === "raw" && <p className="report-radar-scale">这份报告的部分分值无法直接比较，请逐项查看材料。</p>}
       {visible.length > 0 ? <div className="report-radar-facts-scroll"><table className="report-radar-facts-table">
         <thead><tr><th scope="col">岗位要求</th><th scope="col">简历声明</th><th scope="col">可定位来源</th><th scope="col">当前判断</th></tr></thead>
         <tbody>{visible.map(item => <tr key={item.requirementId} data-tone={reportStatusTone(item)}>

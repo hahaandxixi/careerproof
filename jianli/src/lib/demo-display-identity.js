@@ -184,8 +184,27 @@ export function boundaryFixtureJob(id) {
   return jobAliases.get(id)?.boundaryFixture === true;
 }
 
+// Only split the known historical example or a suffix explicitly labelled as a
+// project. Parentheses often carry important hiring details such as 校招 or 夜班.
+function jobParts(title, id) {
+  const source = displayFixtureText(title);
+  const alias = jobAliases.get(id)?.title;
+  const match = typeof source === "string" && (
+    source.match(/^(.+?)\s*(?:[（(]项目场景\s*[:：]\s*([^()（）\n]+)[）)]|·\s*项目场景\s*[:：]\s*([^\n]+))$/u)
+    || source.match(/^(Python 后端开发实习生)\s*[（(](场地预约)[）)]$/u)
+  );
+  if (match && match[1].trim() && (match[2] || match[3]).trim()) {
+    return { title: alias ?? match[1].trim(), scenario: (match[2] || match[3]).trim() };
+  }
+  return { title: alias ?? source, scenario: "" };
+}
+
 export function displayJobTitle(title, id) {
-  return jobAliases.get(id)?.title ?? displayFixtureText(title);
+  return jobParts(title, id).title;
+}
+
+export function jobScenario(title, id) {
+  return jobParts(title, id).scenario;
 }
 
 // Verified library cases, mirroring app/demo/samples.json (resume, project).

@@ -1,0 +1,52 @@
+import type { InterviewRound } from "./recruitment";
+import type { TeamRatings } from "./scheduling";
+
+export function interviewName(roundNumber: number) {
+  const names = ["一面", "二面", "三面", "四面", "五面", "六面", "七面", "八面", "九面", "十面"];
+  return names[roundNumber - 1] ?? `第 ${roundNumber} 次面试`;
+}
+
+type RoundProgress = Pick<InterviewRound, "roundNumber" | "startsAt" | "status" | "ratings">;
+
+function isComplete(round: { status: string; ratings?: TeamRatings | null }) {
+  if (round.status !== "completed" && round.status !== "submitted") return false;
+  // 历史面试和求职者视图只有轮次状态。能看到两张评分表时，必须双方交齐。
+  return !round.ratings || (round.ratings.technical.status === "submitted" && round.ratings.hr.status === "submitted");
+}
+
+// 单次投递只计已完成的轮次。预约和请求可能同时返回同一轮。
+export function completedCount(rounds: readonly { roundNumber: number; status: string; ratings?: TeamRatings | null }[]) {
+  return new Set(rounds
+    .filter(isComplete)
+    .map(round => round.roundNumber)
+  ).size;
+}
+
+export function completedLabel(count: number) {
+  return count > 0 ? `已完成 ${count} 轮` : null;
+}
+
+export function ratingStage(ratings?: TeamRatings | null) {
+  if (ratings?.technical.status === "submitted") {
+    return ratings.hr.status === "submitted" ? "已完成" : "待 HR 评分";
+  }
+  return ratings?.hr.status === "submitted" ? "待技术部评分" : "待评分";
+}
+
+export function roundLabel(round: RoundProgress, now = Date.now()) {
+  switch (round.status) {
+    case "cancelled": return "已取消";
+    case "submitted": return round.ratings ? ratingStage(round.ratings) : "已提交";
+    case "draft": return round.ratings ? ratingStage(round.ratings) : "评分草稿";
+    case "pending": return Date.parse(round.startsAt) > now ? "待面试" : "待评分";
+  }
+}
+
+export function rosterProgress(rounds: readonly RoundProgress[], now = Date.now()) {
+  const last = rounds.at(-1);
+  if (!last) return "尚未预约";
+  const summary = completedLabel(completedCount(rounds));
+  if (isComplete(last)) return summary;
+  const stage = `${interviewName(last.roundNumber)} · ${roundLabel(last, now)}`;
+  return summary ? `${stage} · ${summary}` : stage;
+}

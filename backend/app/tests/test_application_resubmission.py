@@ -12,6 +12,7 @@ from app.models.enums import TaskStatus
 from app.models.recruitment import Application
 from app.tests.submission_helpers import application_payload
 from app.tests.test_applications_api import close, setup
+from app.tests.test_jobs_api import add_role
 
 
 @pytest.mark.parametrize("new_report", [False, True])
@@ -135,6 +136,7 @@ async def test_reconsent_does_not_bypass_closed_job_or_daily_limit(
 
         before = await read_withdrawn()
         assert before["jobAcceptingApplications"] is True
+        await add_role(hr, {"id": job["enterpriseId"]}, "hr")
         assert (await hr.patch(job_path, json={"status": "closed"})).status_code == 200
         hidden = await student.get(job_path)
         assert (hidden.status_code, hidden.json()["code"]) == (404, 4040)
@@ -165,18 +167,32 @@ async def test_postgres_concurrent_reconsent_creates_one_active_application(
     _, factory = matching_db
     if factory.kw["bind"].dialect.name != "postgresql":
         pytest.skip("Requires PostgreSQL row locks")
+    # Exercise four identical consent requests without also racing four
+    # auto-claims in the test client's response hook.
     hr, student, other, job, rid, _, _, factory = await setup(
-        matching_db, tmp_path, monkeypatch
+        matching_db, tmp_path, monkeypatch, claimed=False
     )
     try:
         payload = await application_payload(student, rid)
         old_id = (await student.post("/api/v1/applications", json=payload)).json()["data"]["id"]
-        await student.post(f"/api/v1/applications/{old_id}/withdraw")
+        withdrawn = await student.post(f"/api/v1/applications/{old_id}/withdraw")
+        assert withdrawn.status_code == 200
         responses = await asyncio.gather(*(
             student.post("/api/v1/applications", json=payload) for _ in range(4)
         ))
         assert all(r.status_code == 201 for r in responses), [r.text for r in responses]
         assert len({r.json()["data"]["id"] for r in responses}) == 1
+        new_id = responses[0].json()["data"]["id"]
+        assert new_id != old_id
+        queue = (await hr.get("/api/v1/workspace/reviews")).json()["data"]
+        tickets = [entry for entry in queue if entry["applicationId"] in {old_id, new_id}]
+        assert len(tickets) == 1 and tickets[0]["applicationId"] == new_id
+        assert tickets[0]["state"] == "available"
+        path = f"/api/v1/workspace/reviews/{new_id}/claim"
+        claims = await asyncio.gather(*(
+            hr.post(path, json={"version": tickets[0]["version"]}) for _ in range(2)
+        ))
+        assert sorted(response.status_code for response in claims) == [200, 409]
         async with factory() as session:
             rows = list(await session.scalars(select(Application).where(
                 Application.job_id == UUID(job["id"]))))

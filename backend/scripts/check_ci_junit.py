@@ -48,6 +48,9 @@ STRICT_MODULES = (
     "test_retrieval_filtered_recall",
     "test_roster_page",
     "test_submission_revision_postgres",
+    "test_scheduling_postgres",
+    "test_department_race_postgres",
+    "test_workspace_migration",
 )
 HARD_STOP_MODULE = "test_attempt_hard_stop"
 HARD_STOP_FUNCTION = "test_real_child_hard_stop_then_database_only_recovery"

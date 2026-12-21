@@ -92,7 +92,7 @@ test("the hero offers exactly one upload and match action plus a job-browsing al
   const destination = new URL(primary.match(/href="([^"]+)"/)[1], "https://test.invalid");
   assert.equal(destination.pathname, "/login");
   assert.equal(auth.roleReturnPath(destination.searchParams.get("next"), "student"), "/portfolio?match=1");
-  assert.equal(auth.roleReturnPath(destination.searchParams.get("next"), "enterprise"), "/jobs/mine");
+  assert.equal(auth.roleReturnPath(destination.searchParams.get("next"), "enterprise"), "/");
   assert.match(primary, /class="[^"]*\bbtn\b[^"]*"/, "主 CTA 是深墨主按钮样式");
   const secondary = links.find(link => link.includes("先看岗位"));
   assert.match(secondary, /href="\/jobs"/);

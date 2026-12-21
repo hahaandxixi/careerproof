@@ -1,7 +1,11 @@
 ﻿export interface Page<T> { items: T[]; total: number; page: number; pageSize: number }
 export interface Option { value: string; label: string }
 export interface JobOptions { categories: Option[]; employmentTypes: Option[]; skills: { name: string; category: string }[] }
-export interface Enterprise { id: string; name: string; description: string; isVerified: boolean; role: string }
+export interface Enterprise {
+  id: string; code: string; name: string; description: string; isVerified: boolean;
+  role: "owner" | "reviewer" | "hr";
+  departmentId?: string | null; departmentName?: string | null;
+}
 export interface RequirementInput { rawText: string; skillName: string; weight: number; isRequired: boolean;
   sourceQuote?: string | null; sourceStart?: number | null; sourceEnd?: number | null }
 export interface JobDraftRequirement extends RequirementInput {

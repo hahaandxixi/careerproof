@@ -1,4 +1,6 @@
 import test, { afterEach } from "node:test";
+import * as interviewRounds from "../src/lib/interview-rounds.ts";
+import * as applicantGuidance from "../src/lib/applicant-guidance.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire, registerHooks } from "node:module";
@@ -18,7 +20,7 @@ function mount(filename, additions, props={}, unwrap=true) {
  const memo=(fn,deps)=>{const i=cursor++;if(!cells[i]||!same(cells[i].deps,deps))cells[i]={deps,value:fn()};return cells[i].value;};
  const hooks={useState(value){const i=cursor++;if(!(i in cells))cells[i]=value;return[cells[i],v=>{cells[i]=typeof v==="function"?v(cells[i]):v;}];},useRef(value){const i=cursor++;return cells[i]??={current:value};},useMemo:memo,useCallback:(fn,deps)=>memo(()=>fn,deps),useEffect(fn,deps){const i=cursor++;if(!cells[i]||!same(cells[i].deps,deps)){const cleanup=cells[i]?.cleanup;cells[i]={deps};effects.push(()=>{cleanup?.();cells[i].cleanup=fn();});}}};
  globalThis.document=Object.assign(new EventTarget(),{visibilityState:"visible"});globalThis.window=new EventTarget();
- const modules={"@/lib/demo-display-identity.js":demoPresentation,"./ApplicationReply":{__esModule:true,default:()=>null},"./EditorialPageHeader":{__esModule:true,default:()=>null},"./WorkbenchTabs":{__esModule:true,default:()=>null},react:hooks,"react/jsx-runtime":require("react/jsx-runtime"),"next/link":{__esModule:true,default:p=>React.createElement("a",p)},"./AuthProvider":{useAuth:()=>({user:{id:"student"}})},"./AccessGate":{__esModule:true,default:()=>null},"./ListPagination":{__esModule:true,default:()=>null},...additions};
+ const modules={"@/lib/interview-rounds":interviewRounds,"@/lib/demo-display-identity.js":demoPresentation,"./ApplicationReply":{__esModule:true,default:()=>null},"./CandidateMeeting":{__esModule:true,default:()=>null},"./EditorialPageHeader":{__esModule:true,default:()=>null},"./WorkbenchTabs":{__esModule:true,default:()=>null},react:hooks,"react/jsx-runtime":require("react/jsx-runtime"),"next/link":{__esModule:true,default:p=>React.createElement("a",p)},"./AuthProvider":{useAuth:()=>({status:"authenticated",user:{id:"student",role:"student"}})},"./AccessGate":{__esModule:true,default:()=>null},"./ListPagination":{__esModule:true,default:()=>null},...additions};
  function loadComponent(name) {
    const code=transform(readFileSync(new URL(`../src/components/${name}.tsx`,import.meta.url),"utf8"),{transforms:["typescript","jsx","imports"],jsxRuntime:"automatic",production:true}).code;
    const mod={exports:{}};
@@ -49,9 +51,9 @@ test("application status applies immediately with query and pagination reset; se
   "@/lib/verdict-display.js":{isMaterialGap},
  });
  let tree=await h.settle();assert.equal(calls.at(-1).page,3);nodes(tree).find(n=>n.type==="input").props.onChange({target:{value:"Python"}});tree=h.render();
- nodes(tree).find(n=>n.type==="button"&&text(n)==="待我核对").props.onClick();tree=await h.settle();
+ nodes(tree).find(n=>n.type==="button"&&text(n)==="邀请与反馈").props.onClick();tree=await h.settle();
  assert.deepEqual(calls.at(-1),{page:1,q:"Python",view:"action"});
- assert.equal(nodes(tree).find(n=>n.type==="button"&&text(n)==="待我核对").props["aria-pressed"],true);
+ assert.equal(nodes(tree).find(n=>n.type==="button"&&text(n)==="邀请与反馈").props["aria-pressed"],true);
  assert.ok(nodes(tree).some(n=>n.type==="button"&&text(n)==="搜索"));assert.ok(!nodes(tree).some(n=>n.type==="select"));
  nodes(tree).find(n=>n.type==="button"&&text(n)==="重置").props.onClick();await h.settle();assert.deepEqual(calls.at(-1),{page:1,q:"",view:"all"});
 });
@@ -129,10 +131,13 @@ test("report toolbar icons keep accessible names, search submission and refresh 
 });
 
 test("legacy task URL only reads saved records and clears private content on hide",async()=>{
- const task={id:"t",baseReportId:"r",jobTitle:"Python",requirementId:"q",requirementTitle:"接口",gap:"缺运行记录",originalAction:"运行测试",plan:{deliverable:"记录",steps:[],acceptanceChecks:[]},materials:[{id:"resume-v1",kind:"resume",title:"个人简历",versionNumber:1},{id:"project-v2",kind:"project",title:"业务项目",versionNumber:2}],comparison:null};let reads=0;
+ const task={id:"t",baseReportId:"r",jobTitle:"Python",requirementId:"q",requirementTitle:"接口",gap:"缺运行记录",originalAction:"运行测试 cf2ad5bb-3c95-4e9c-a8c2-c5b400c90582/test_api.py。文件存在不代表运行成功；记录真实性、业务覆盖和本人贡献仍未确认。",plan:{deliverable:"记录",steps:[],acceptanceChecks:[]},materials:[{id:"resume-v1",kind:"resume",title:"个人简历",versionNumber:1},{id:"project-v2",kind:"project",title:"业务项目",versionNumber:2}],comparison:null};let reads=0;
  const api=new Proxy({growthTask:async()=>{reads++;return task;},getAnswerDraft:async()=>({text:"私人历史草稿"})},{get(target,key){if(key in target)return target[key];assert.fail(`unexpected API ${String(key)}`);}});
- const h=mount("GrowthHistory",{"@/lib/api/client":{api,errorMessage:String},"./GrowthComparison":{__esModule:true,default:()=>null}},{id:"t"});
+ const h=mount("GrowthHistory",{"@/lib/applicant-guidance":applicantGuidance,"@/lib/api/client":{api,errorMessage:String},"./GrowthComparison":{__esModule:true,default:()=>null}},{id:"t"});
  let tree=await h.settle();assert.match(text(tree),/缺运行记录/);assert.match(text(tree),/私人历史草稿/);
+ assert.match(text(tree),/运行测试 test_api\.py/);
+ assert.doesNotMatch(text(tree),/cf2ad5bb|记录真实性|文件存在不代表/);
+ assert.ok(task.originalAction.includes("cf2ad5bb"));
  assert.match(text(tree),/个人简历 · 第 1 版/);
  assert.ok(!nodes(tree).some(n=>n.props?.href?.startsWith("/materials/resume/")));
  assert.ok(nodes(tree).some(n=>n.props?.href==="/materials/project/project-v2"&&text(n)==="业务项目 · 第 2 版"));
@@ -160,20 +165,26 @@ test("workbench upload links open the chooser or an owned resume with its projec
   await view.settle();
   query = new URLSearchParams({ add: "resume", sourceResumeVersion: "resume-v1" });
   await view.settle();
-  assert.deepEqual(opened, [{ kind: null }, { kind: "resume", title: "个人简历" }]);
+  assert.deepEqual(opened, [{ kind: null }, { kind: "resume", resumeId: "mine", title: "个人简历" }]);
   query = new URLSearchParams({ add: "resume", sourceResumeVersion: "unowned" });
   assert.match(text(await view.settle()), /原简历不在当前材料库/);
   assert.equal(opened.length, 2);
 });
 test("pending uploads are kept instead of being overwritten by a navigation hint",async()=>{
- const h=mount("MaterialUploadIntent",{"next/navigation":{useSearchParams:()=>new URLSearchParams({add:"project"})}},{ready:true,projects:[],onOpen:()=>false},false);
+ let opened=0;
+ const props={ready:true,projects:[],onOpen:()=>false};
+ const h=mount("MaterialUploadIntent",{"next/navigation":{useSearchParams:()=>new URLSearchParams({add:"project"})}},props,false);
  assert.match(text(await h.settle()),/未完成的上传/);
+ props.onOpen=()=>{opened++;return true;};
+ assert.doesNotMatch(text(await h.settle()),/未完成的上传/);
+ await h.settle();
+ assert.equal(opened,1);
 });
 test("reading saved enterprise advice is not presented as generation and only explicit consent can generate",async()=>{
  let publish;const calls={read:0,generate:0};
  const state={task:null,loading:false,error:"",notice:""};
  const session={activate(){},dispose(){},clear(){},load(){calls.read++;publish({...state,loading:true});},generate(consent){assert.equal(consent,true);calls.generate++;publish({...state,loading:true});}};
- const h=mount("ApplicationVerification",{"@/lib/api/client":{api:{},ApiError:Error,errorMessage:String},"./SourceIdentity":{__esModule:true,default:()=>null,SourceIdentityDetails:()=>null},"@/lib/application-verification-session":{initialApplicationVerificationState:state,createApplicationVerificationSession:(_api,set)=>{publish=set;return session;},verificationMatchesReport:()=>true,applicationVerificationSources:()=>[]}},{applicationId:"app",report:{items:[],materials:[]},requirementComparison:{status:"same"},onUnavailable(){}},false);
+ const h=mount("ApplicationVerification",{"@/lib/api/client":{api:{},ApiError:Error,errorMessage:String},"./SourceIdentity":{__esModule:true,default:()=>null,SourceIdentityDetails:()=>null},"@/lib/application-verification-session":{initialApplicationVerificationState:state,createApplicationVerificationSession:(_api,set)=>{publish=set;return session;},verificationMatchesReport:()=>true,verificationReadingSources:()=>({cited:false,sources:[]})}},{applicationId:"app",report:{items:[],materials:[]},requirementComparison:{status:"same"},onUnavailable(){}},false);
  let tree=await h.settle();assert.match(text(tree),/正在读取已保存建议/);assert.doesNotMatch(text(tree),/正在生成核验建议/);assert.equal(calls.generate,0);
  publish(state);tree=await h.settle();nodes(tree).find(n=>n.type==="input").props.onChange({target:{checked:true}});tree=h.render();
  nodes(tree).find(n=>n.type==="button"&&text(n)==="生成核验建议").props.onClick();tree=await h.settle();assert.match(text(tree),/正在生成核验建议/);assert.equal(calls.generate,1);

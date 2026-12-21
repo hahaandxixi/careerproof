@@ -12,33 +12,14 @@ class ApplicationCreate(APIModel):
 
     report_id: UUID
     share_consent: Literal[True]
+    include_hr: Literal[True]
     expected_review_revision: int = Field(ge=1, strict=True)
-    shared_material_ids: list[UUID] = Field(
-        default_factory=list,
-        strict=True,
-        min_length=1,
-        description="本次授权的报告材料版本 ID，省略表示按原协议分享完整报告。",
-    )
-
-    @field_validator("share_consent", mode="before")
+    @field_validator("share_consent", "include_hr", mode="before")
     @classmethod
     def strict_consent(cls, value):
         if value is not True:
             raise ValueError("请明确确认授权")
         return value
-
-    @field_validator("shared_material_ids")
-    @classmethod
-    def distinct_material_ids(cls, ids: list[UUID]) -> list[UUID]:
-        if len(ids) != len(set(ids)):
-            raise ValueError("材料版本 ID 不能重复")
-        return ids
-
-
-class ScopedApplicationCreate(ApplicationCreate):
-    """Require an explicit allowlist on the new endpoint, including for all materials."""
-
-    shared_material_ids: list[UUID] = Field(min_length=1, strict=True)
 
 
 class ReplyReference(APIModel):

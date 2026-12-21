@@ -18,7 +18,7 @@ const VERDICT_TONES: { key: keyof Omit<VerdictCounts, "total">; tone: string; la
 ];
 
 const spokenLabel = (row: { tone: string; label: string }) =>
-  row.tone === "claimed" ? "简历写过，缺项目佐证" : row.label;
+  row.tone === "claimed" ? "简历提过，项目佐证不足" : row.label;
 
 /** One proportional evidence bar for a saved report, over its own requirement total. */
 export function ReportVerdictDistribution({ counts }: { counts: VerdictCounts }) {

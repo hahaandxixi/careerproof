@@ -77,7 +77,7 @@ from app.tests.test_application_verification import (
 from app.tests.test_attempt_hard_stop import ORIGINAL_BACKGROUND_SUBMIT
 from app.tests.test_durable_matching import classify_request
 from app.tests.test_durable_matching_review import valid_response
-from app.tests.test_jobs_api import register
+from app.tests.test_jobs_api import register, sign_in, use_role
 from app.tests.test_real_matching import (
     create_job,
     matching_db,  # noqa: F401 - required by the imported case fixture
@@ -315,6 +315,7 @@ async def prepare_two_matching_tasks(fixture_case, monkeypatch):
         parsing.setattr(FastAPIBackgroundTaskRunner, "submit", ORIGINAL_BACKGROUND_SUBMIT)
         parsing.setattr(settings, "ai_external_enabled", False)
         resume, _project, version = await upload_materials(fixture_case.student)
+    original_key = fixture_case.hr.active_test_key
     task_ids = []
     for _number in range(2):
         job = await create_job(fixture_case.hr)
@@ -326,6 +327,9 @@ async def prepare_two_matching_tasks(fixture_case, monkeypatch):
         })
         assert accepted.status_code == 202, accepted.text
         task_ids.append(UUID(accepted.json()["data"]["taskId"]))
+    # Publishing the extra jobs switched this client into two other enterprises.
+    await sign_in(fixture_case.hr, original_key)
+    use_role(fixture_case.hr, {"id": fixture_case.job["enterpriseId"]}, "reviewer")
     async with fixture_case.factory() as session:
         tasks = {row.id: row for row in await session.scalars(
             select(AnalysisTask).where(AnalysisTask.id.in_(task_ids))
@@ -374,7 +378,10 @@ async def build_second_verification_task(fixture_case):
                 summary=source.summary,
                 overall_score=source.overall_score,
                 job_snapshot=deepcopy(source.job_snapshot),
-                materials_snapshot=[],
+                materials_snapshot=[{
+                    "id": str(uuid4()), "kind": "project", "title": "独立报告",
+                    "versionNumber": 1, "contentHash": "b" * 64,
+                }],
             )
             session.add(report)
             await session.flush()
@@ -392,6 +399,9 @@ async def build_second_verification_task(fixture_case):
                 ))
             await session.commit()
             report_id = report.id
+        from app.tests.test_applications_api import claim_submissions
+
+        claim_submissions(second, fixture_case.hr, fixture_case.job["id"])
         submitted = await second.post(
             "/api/v1/applications", json=await application_payload(second, report_id)
         )

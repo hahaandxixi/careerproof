@@ -1,4 +1,5 @@
 import test from "node:test";
+import * as guidance from "../src/lib/applicant-guidance.ts";
 import assert from "node:assert/strict";
 import { readFileSync, statSync } from "node:fs";
 import { createRequire, registerHooks } from "node:module";
@@ -228,38 +229,41 @@ test("compact material selector lists only ready owned versions and changes one 
   const tree = Select(props);
   const nodes = walk(tree);
   const labels = nodes.filter(node => node.type === "button").map(node => node.props["aria-label"]);
-  assert.ok(labels.some(label => label.includes("我的简历 v3")));
-  assert.ok(labels.some(label => label.includes("我的简历 v1")));
-  assert.ok(!labels.some(label => label.includes("v2") && label.includes("我的简历")));
+  assert.ok(labels.includes("已选第 3 版 · 我的简历"));
+  assert.ok(labels.includes("选用第 1 版 · 我的简历"));
+  assert.ok(!labels.includes("选用第 2 版 · 我的简历"));
   assert.ok(!labels.some(label => label.includes("归档简历")));
-  assert.ok(labels.some(label => label.includes("项目甲 v2")));
-  assert.ok(labels.some(label => label.includes("项目甲 v1")));
-  assert.ok(labels.some(label => label.includes("项目甲 v4")));
-  assert.ok(!labels.some(label => label.includes("项目甲 v3")));
+  assert.ok(labels.includes("取消第 2 版 · 项目甲"));
+  assert.ok(labels.includes("取消第 1 版 · 项目甲"));
+  assert.ok(labels.includes("选用第 4 版 · 项目甲"));
+  assert.ok(!labels.includes("选用第 3 版 · 项目甲"));
   assert.ok(!labels.some(label => label.includes("旧样例项目")));
 
   const html = renderToStaticMarkup(React.createElement(Select, props));
-  assert.match(html, /我的简历 v3/);
+  assert.match(html, /我的简历 第 3 版/);
   assert.match(html, /2 个项目版本/);
-  assert.match(html, /aria-pressed="true"[^>]*>v3</);
+  assert.match(html, /aria-pressed="true"[^>]*>已选第 3 版</);
+  assert.match(html, /选用第 1 版/);
+  assert.match(html, /取消第 2 版/);
 
-  const chooseResume = nodes.find(node => node.type === "button" && node.props["aria-label"]?.startsWith("选择 我的简历 v1"));
+  const chooseResume = nodes.find(node => node.type === "button" && node.props["aria-label"]?.startsWith("选用第 1 版 · 我的简历"));
   chooseResume.props.onClick();
   assert.deepEqual(changes.at(-1), { resumeVersionId: "r1v1", projectVersionIds: ["p1v2", "p1v1"] });
-  const removeProject = nodes.find(node => node.type === "button" && node.props["aria-label"]?.startsWith("取消 项目甲 v2"));
+  const removeProject = nodes.find(node => node.type === "button" && node.props["aria-label"]?.startsWith("取消第 2 版 · 项目甲"));
   removeProject.props.onClick();
   assert.deepEqual(changes.at(-1), { resumeVersionId: "r1v3", projectVersionIds: ["p1v1"] });
-  const addProject = nodes.find(node => node.type === "button" && node.props["aria-label"]?.startsWith("选择 项目甲 v4"));
+  const addProject = nodes.find(node => node.type === "button" && node.props["aria-label"]?.startsWith("选用第 4 版 · 项目甲"));
   assert.ok(addProject);
   addProject.props.onClick();
   assert.deepEqual(changes.at(-1), { resumeVersionId: "r1v3", projectVersionIds: ["p1v2", "p1v1", "p1v4"] });
-  const removeOther = nodes.find(node => node.type === "button" && node.props["aria-label"]?.startsWith("取消 项目甲 v1"));
+  const removeOther = nodes.find(node => node.type === "button" && node.props["aria-label"]?.startsWith("取消第 1 版 · 项目甲"));
   removeOther.props.onClick();
   assert.deepEqual(changes.at(-1), { resumeVersionId: "r1v3", projectVersionIds: ["p1v2"] });
 });
 
 test("shared matched list keeps first-only primary action, truthful reason, corrected gaps, and context links", () => {
   const components = loadComponent("src/components/MatchedJobs.tsx", {
+    "@/lib/applicant-guidance": guidance,
     react: React,
     "react/jsx-runtime": jsxRuntime,
     "next/link": linkModule,
@@ -335,6 +339,32 @@ test("shared matched list keeps first-only primary action, truthful reason, corr
   assert.equal(projectLabels[0], "查看岗位，选择简历 · 后端实习生");
   assert.deepEqual(projectLabels.slice(1), ["查看岗位 · 数据实习生", "查看岗位 · 测试实习生"]);
   assert.doesNotMatch(projectHtml, /查看岗位要求/);
+
+  const compactList = (overrides = {}) => renderToStaticMarkup(React.createElement(MatchedJobs, {
+    result: { ...result, recommendations: [
+      job({ priority: "medium", requirementCount: 5, assessedCount: 2, supportedCount: 1,
+        claimedCount: 0, gaps: ["测试无检索结果、模型超时和无效引用"], ...overrides }),
+      job({ jobId: "j2", jobTitle: "数据实习生", priority: "explore" }),
+      job({ jobId: "j3", jobTitle: "测试实习生", priority: "explore" }),
+    ] }, compact: true,
+  }));
+  const compact = compactList();
+  assert.deepEqual([...compact.matchAll(/aria-label="(查看岗位[^"]+)"/g)].map(m => m[1]),
+    ["查看岗位 · 后端实习生", "查看岗位 · 数据实习生", "查看岗位 · 测试实习生"]);
+  assert.doesNotMatch(compact, /data-primary|优先推荐|查看岗位要求|推荐理由/);
+  assert.match(compact, /共 5 项要求，已核对 2 项，1 项有作品依据/);
+  assert.match(compact, /<details[^>]*><summary[^>]*>.*?详情.*?<\/summary>.*?1 项还需补充.*?测试无检索结果.*?<\/details>/s);
+  assert.doesNotMatch(compact.replace(/<details[^>]*>.*?<\/details>/gs, ""), /还需补充|模型超时/);
+  assert.doesNotMatch(compact, /<details[^>]*open=/);
+  assert.match(compact, /resumeVersionId=resume-1/);
+  assert.match(compact, /projectVersionId=proj-1/);
+  assert.match(compactList({ priority: "high", supportedCount: 2, partialCount: 0 }), /优先推荐/);
+  const notChecked = compactList({ assessedCount: 0, supportedCount: 0, partialCount: 0, matchedSkills: [], gaps: [] });
+  assert.match(notChecked, /暂未核对/);
+  assert.doesNotMatch(notChecked, /0 项有作品依据|<details/);
+  const old = compactList({ partialCount: null, supportedCount: 1, claimedCount: 1 });
+  assert.match(old, /完整或部分依据/);
+  assert.match(old, /1 项只在简历里提到/);
 
   const emptyHtml = renderToStaticMarkup(React.createElement(MatchedJobs, { result: { ...result, recommendations: [] }, workbenchOrigin: "" }));
   assert.ok(emptyHtml.includes("暂时没找到合适的岗位"));
@@ -422,6 +452,7 @@ function loadEntryModule() {
   const MaterialSelectMock = function MatchMaterialSelectMock() { return null; };
   const fake = { requests: [], api: {} };
   const components = loadComponent("src/components/MatchedJobs.tsx", {
+    "@/lib/applicant-guidance": guidance,
     react: ReactHooks,
     "react/jsx-runtime": jsxRuntime,
     "next/link": linkModule,

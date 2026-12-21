@@ -66,7 +66,7 @@ export default function MatchMaterialSelect({ resumes, projects, resumeVersionId
   const selectedResume = resumeOptions.find(option => option.id === resumeVersionId);
   const selectedCount = projectVersionIds.length;
   const selectedLabel = [
-    selectedResume ? `${selectedResume.name} v${selectedResume.versionNumber}` : "未选简历",
+    selectedResume ? `${selectedResume.name} 第 ${selectedResume.versionNumber} 版` : "未选简历",
     selectedCount ? `${selectedCount} 个项目版本` : "未选项目",
   ].join(" · ");
 
@@ -82,14 +82,15 @@ export default function MatchMaterialSelect({ resumes, projects, resumeVersionId
         {resumeOptions.length ? <ul className="rec-list" aria-label="可选简历版本">
           {resumeOptions.map(option => {
             const checked = option.id === resumeVersionId;
+            const action = `${checked ? "已选" : "选用"}第 ${option.versionNumber} 版`;
             return <li key={option.id}>
               <span className="rec-name" title={`${option.name} 第 ${option.versionNumber} 版`}>{option.name}</span>
               <button type="button" className="rec-version" aria-pressed={checked} disabled={disabled}
-                aria-label={`选择 ${option.name} v${option.versionNumber}${checked ? "（当前）" : ""}`}
-                title={`${option.name} v${option.versionNumber}`}
+                aria-label={`${action} · ${option.name}`}
+                title={`${option.name} 第 ${option.versionNumber} 版`}
                 onClick={() => {
                   if (!checked) onChange({ resumeVersionId: option.id, projectVersionIds });
-                }}>v{option.versionNumber}</button>
+                }}>{action}</button>
             </li>;
           })}
         </ul> : <p className="rec-empty">还没有解析完成的简历。<Link className="underline" href="/portfolio">去上传简历</Link></p>}
@@ -99,6 +100,7 @@ export default function MatchMaterialSelect({ resumes, projects, resumeVersionId
         {projectOptions.length ? <ul className="rec-list" aria-label="可选项目版本">
           {projectOptions.map(option => {
             const checked = projectVersionIds.includes(option.id);
+            const action = `${checked ? "取消" : "选用"}第 ${option.versionNumber} 版`;
             const full = !checked && selectedCount >= 10;
             return <li key={option.id}>
               <span className="rec-name" title={`${option.name} 第 ${option.versionNumber} 版`}>
@@ -106,12 +108,12 @@ export default function MatchMaterialSelect({ resumes, projects, resumeVersionId
               </span>
               <button type="button" className="rec-version" aria-pressed={checked}
                 disabled={disabled || full}
-                aria-label={`${checked ? "取消" : "选择"} ${option.name} v${option.versionNumber}`}
-                title={full ? "最多选择 10 个项目版本，先取消一个再添加。" : `${option.name} v${option.versionNumber}`}
+                aria-label={`${action} · ${option.name}`}
+                title={full ? "最多选择 10 个项目版本，先取消一个再添加。" : `${option.name} 第 ${option.versionNumber} 版`}
                 onClick={() => onChange({
                   resumeVersionId,
                   projectVersionIds: toggleMaterialVersion(projectVersionIds, option.id, !checked),
-                })}>v{option.versionNumber}</button>
+                })}>{action}</button>
             </li>;
           })}
         </ul> : <p className="rec-empty">还没有解析完成的项目。<Link className="underline" href="/portfolio">上传项目</Link></p>}

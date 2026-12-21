@@ -10,7 +10,7 @@ from app.api.dependencies import get_current_user
 from app.core.database import get_session
 from app.models.identity import User
 from app.schemas.application_verification import ApplicationVerificationRequest
-from app.schemas.applications import ApplicationCreate, ApplicationReply, ScopedApplicationCreate
+from app.schemas.applications import ApplicationCreate, ApplicationReply
 from app.schemas.common import ApiResponse, PaginatedData, success
 from app.schemas.recruitment import (
     FinalResultEdit,
@@ -25,6 +25,7 @@ from app.services.application_verification import (
 )
 from app.services.applications import ApplicationService
 from app.services.recruitment import RecruitmentService
+from app.services.recruitment_stage import RecruitmentStage
 from app.services.task_runner import FastAPIBackgroundTaskRunner, TaskSubmissionService
 
 router = APIRouter()
@@ -43,15 +44,6 @@ async def create(
     return success(await ApplicationService(session).create(payload, user))
 
 
-@router.post("/applications/scoped", response_model=ApiResponse[dict], status_code=201)
-async def create_scoped_application(
-    payload: ScopedApplicationCreate,
-    user: User = Depends(get_current_user),
-    session: AsyncSession = Depends(get_session),
-):
-    return await create(payload, user, session)
-
-
 @router.get("/recruitment", response_model=ApiResponse[dict])
 async def recruitment(
     response: Response, user: User = Depends(get_current_user),
@@ -61,11 +53,13 @@ async def recruitment(
     page_size: int = Query(default=25, ge=1, le=100),
     q: str | None = Query(default=None, max_length=200),
     job_id: UUID | None = Query(default=None),
+    application_id: UUID | None = Query(default=None),
+    stage: RecruitmentStage | None = None,
 ):
     response.headers["Cache-Control"] = "private, no-store"
     return success(await RecruitmentService(session).roster(
         user, access_only=scope == "access", page=page, page_size=page_size,
-        q=q, job_id=job_id,
+        q=q, job_id=job_id, application_id=application_id, stage=stage,
     ))
 
 
@@ -131,7 +125,7 @@ async def mine(
     page_size: int = Query(default=20, ge=1, le=100, alias="pageSize"),
     job_id: UUID | None = Query(default=None, alias="jobId"),
     q: str | None = Query(default=None, max_length=200),
-    view: Literal["all", "waiting", "action", "withdrawn"] = "all",
+    view: Literal["all", "active", "priority", "waiting", "action", "withdrawn"] = "all",
     scope: Literal["product", "all"] = "all",
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
@@ -162,10 +156,10 @@ async def candidates(
 @router.get("/jobs/{job_id}/applications/access", response_model=ApiResponse[dict])
 async def candidate_access(
     job_id: UUID, response: Response, user: User = Depends(get_current_user),
-    session: AsyncSession = Depends(get_session),
+    session: AsyncSession = Depends(get_session), application_id: UUID | None = None,
 ):
     response.headers["Cache-Control"] = "private, no-store"
-    return success(await ApplicationService(session).candidate_access(job_id, user))
+    return success(await ApplicationService(session).candidate_access(job_id, user, application_id))
 
 
 @router.get("/jobs/{job_id}/applications/evidence-counts", response_model=ApiResponse[dict])

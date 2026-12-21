@@ -3,6 +3,7 @@ from typing import Annotated, Literal
 from pydantic import AwareDatetime, ConfigDict, Field, StrictBool, field_validator, model_validator
 
 from app.schemas.common import APIModel
+from app.schemas.scheduling import HrLevel
 
 Score = Annotated[int, Field(ge=0, le=100, strict=True)]
 
@@ -34,11 +35,16 @@ class ScheduleEdit(WorkflowEdit):
 
 
 class ScoreEdit(WorkflowEdit):
-    scores: list[Score | None] = Field(min_length=4, max_length=4)
+    # Pre-team clients used numeric cards. New HR evaluations never derive a score.
+    scores: list[Score | None] | None = Field(default=None, min_length=4, max_length=4)
+    levels: list[HrLevel | None] | None = Field(default=None, min_length=4, max_length=4)
+    rating_note: str = Field(default="", max_length=1000)
     submit: StrictBool
 
     @model_validator(mode="after")
     def check_complete(self):
-        if self.submit and None in self.scores:
+        if (self.scores is None) == (self.levels is None):
+            raise ValueError("请提交四项评价")
+        if self.submit and None in (self.levels or self.scores or []):
             raise ValueError("提交前请完成四项评分")
         return self

@@ -176,7 +176,7 @@ export default function LocalSecurityPreflight({
         本地安全预检
       </h2>
       {selectedFile ? (
-        <p>预检只在此浏览器中运行，显示风险数量。</p>
+        <p>只在此浏览器中检查。</p>
       ) : (
         <label className="flex w-fit max-w-full cursor-pointer flex-wrap items-baseline gap-x-2 rounded-sm focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-brand-primary">
           选择本地文件
@@ -207,15 +207,15 @@ export default function LocalSecurityPreflight({
             <dd>
               {result?.stats.secrets ?? "—"}
               {!!result?.stats.entropy &&
-                `（另有 ${result.stats.entropy} 个高熵疑似项）`}
+                `（另有 ${result.stats.entropy} 个疑似密钥）`}
             </dd>
           </div>
           <div className="flex gap-1.5">
-            <dt>身份证号（GB 11643）</dt>
+            <dt>身份证号</dt>
             <dd>{result?.stats.pii ?? "—"}</dd>
           </div>
           <div className="flex gap-1.5">
-            <dt>Trojan Source</dt>
+            <dt>文字方向异常</dt>
             <dd>
               {result
                 ? result.bidiClean

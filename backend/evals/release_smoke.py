@@ -166,7 +166,7 @@ async def verify_reconsent(data, student, hr, other, job_id, old_id, new_report,
     board = await data(hr, "GET", board_url)
     assert old_id not in {item["id"] for item in board["items"]}, "Withdrawn row remains on board"
     payload = {
-        "reportId": new_report["id"], "shareConsent": True,
+        "reportId": new_report["id"], "shareConsent": True, "includeHr": True,
         "expectedReviewRevision": new_report["reviewRevision"],
     }
     await data(student, "POST", "/api/v1/applications", expected=422,
@@ -395,7 +395,7 @@ async def exercise(run: str, root: Path) -> Path:
                 "POST",
                 "/api/v1/applications",
                 expected=201,
-                json={"reportId": base["id"], "shareConsent": True,
+                json={"reportId": base["id"], "shareConsent": True, "includeHr": True,
                       "expectedReviewRevision": base["reviewRevision"]},
             )
             aid = application["id"]
@@ -405,7 +405,7 @@ async def exercise(run: str, root: Path) -> Path:
                 "POST",
                 "/api/v1/applications",
                 expected=201,
-                json={"reportId": base["id"], "shareConsent": True,
+                json={"reportId": base["id"], "shareConsent": True, "includeHr": True,
                       "expectedReviewRevision": base["reviewRevision"]},
             )
             assert again["id"] == aid

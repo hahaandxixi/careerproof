@@ -98,14 +98,17 @@ test("applicant primary navigation keeps the four compact workflows and overflow
   assert.doesNotMatch(html, /class="site-nav-location"/);
 });
 
-test("enterprise has all three destinations in primary navigation and admin keeps its existing grouping", () => {
+test("enterprise keeps workbench, team and switch destinations; admin keeps its existing grouping", () => {
   const enterprise = render("enterprise");
   assert.deepEqual(links(enterprise, "主导航"), [
-    ["/jobs/mine", "企业对照"],
-    ["/jobs", "岗位发现"],
-    ["/jobs/new", "发布岗位"],
+    ["/", "工作台"],
+    ["/hr-team", "团队成员与分工"],
+  ]);
+  assert.deepEqual(links(enterprise, "更多页面"), [
+    ["/?switch=1", "切换企业和身份"],
   ]);
   assert.doesNotMatch(enterprise, /site-nav-toggle|href="\/(?:portfolio|reports|demo\/enterprise-scenario)"/);
+  assert.doesNotMatch(enterprise, /企业对照|岗位发现|发布岗位|面试评分/);
   const admin = render("admin");
   assert.deepEqual(links(admin, "主导航"), [
     ["/reports", "岗位报告"],
@@ -129,16 +132,20 @@ test("primary navigation marks one destination for both indexes and their relate
     ["student", "/interview", "/interview"],
     ["student", "/interview/session-1", "/interview"],
     ["student", "/applications/one", "/applications"],
-    ["enterprise", "/jobs/one", "/jobs"],
-    ["enterprise", "/jobs/one/applications", "/jobs/mine"],
-    ["enterprise", "/jobs/one/edit", "/jobs/mine"],
-    ["enterprise", "/jobs/new", "/jobs/new"],
+    ["enterprise", "/", "/"],
+    ["enterprise", "/hr-team", "/hr-team"],
     ["admin", "/admin/matching", "/admin/matching"],
   ]) {
     const html = render(role, "authenticated", path);
     const current = Array.from(html.matchAll(/href="([^"]+)" aria-current="page"/g), match => match[1]);
     assert.deepEqual(current, [expected], path);
     assert.equal((html.match(/aria-current="page"/g) || []).length, 1, path);
+  }
+  for (const path of ["/jobs/one", "/jobs/one/applications", "/jobs/one/edit", "/jobs/new", "/jobs/mine"]) {
+    const html = render("enterprise", "authenticated", path);
+    const current = Array.from(html.matchAll(/href="([^"]+)" aria-current="page"/g), match => match[1]);
+    assert.deepEqual(current, [], path);
+    assert.equal((html.match(/aria-current="page"/g) || []).length, 0, path);
   }
 });
 

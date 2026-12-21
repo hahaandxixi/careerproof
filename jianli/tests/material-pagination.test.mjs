@@ -382,3 +382,28 @@ for (const [status, fallback] of [["completed", false], ["failed", true]]) {
     assert.deepEqual(h.calls, [...materialPaths, ...materialPaths], "the old timer causes no extra fetches");
   });
 }
+
+test("empty projects occupy real slots in the same filtered register and never repeat", async () => {
+  const originalWindow = globalThis.window, originalDocument = globalThis.document;
+  globalThis.window = { location: { search: "" }, sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} } };
+  globalThis.document = { getElementById: () => null };
+  try {
+    const h = workspace();
+    h.data.projects = Array.from({ length: 7 }, (_, i) => ({ id: `p-${i}`, name: `空项目${i}`, versions: [] }));
+    h.data.resumes = [{ id: "r", title: "简历", versions: [version("rv", 1, "2026-12-01T00:00:00Z")] }];
+    let tree = await h.settle();
+    assert.equal(pager(tree).element.props.value.total, 8);
+    assert.match(text(button(tree, "项目")), /项目 7/);
+    assert.equal(rows(tree).length, 6);
+    const seen = new Set(rows(tree).map(row => row.props["data-material-row"]));
+    await button(pager(tree).nav, "下一页").props.onClick();
+    tree = await h.settle();
+    assert.deepEqual(rows(tree).map(row => row.props["data-material-row"]), ["p-6", "r"]);
+    assert.ok(rows(tree).every(row => !seen.has(row.props["data-material-row"])));
+    await button(tree, "项目").props.onClick();
+    tree = await h.settle();
+    assert.equal(pager(tree).element.props.value.total, 7);
+    assert.equal(rows(tree).length, 6);
+    assert.doesNotMatch(text(tree), /当前筛选类型暂无材料/);
+  } finally { globalThis.window = originalWindow; globalThis.document = originalDocument; }
+});

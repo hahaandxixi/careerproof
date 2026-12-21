@@ -1,4 +1,6 @@
 "use client";
+
+import { applicantGuidance } from "@/lib/applicant-guidance";
 import { matchingOutcome } from "@/lib/matching-funnel";
 
 import Link from "next/link";
@@ -6,7 +8,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { api, errorMessage, request, type ProjectHistory, type ResumeHistory } from "@/lib/api/client";
 import type { JobRecommendation, JobRecommendationResult } from "@/lib/api/domain";
 import { skippedProjectNotice, workbenchMaterials, workbenchRecommendationError } from "@/lib/applicant-workbench";
-import { displayFixtureText, displayJobCompany, displayJobTitle, displayMaterialTitle } from "@/lib/demo-display-identity.js";
+import { displayFixtureText, displayJobCompany, displayJobTitle, jobScenario, displayMaterialTitle } from "@/lib/demo-display-identity.js";
 import { jobAnalysisHref, resolveInitialMaterialSelection, unavailableRequestedMaterials } from "@/lib/recommendation-selection";
 import { WORKBENCH_RECOMMENDATIONS } from "@/lib/report-navigation";
 import { ErrorNotice } from "./AccessGate";
@@ -30,14 +32,16 @@ const EMPTY_PROJECT_IDS: string[] = [];
 const UNAVAILABLE_SELECTION = "链接中的部分材料版本不可用或不属于当前账号，已移除不可用版本；请确认下方选择。";
 
 export function displayGap(gap: string) {
-  return displayFixtureText(gap)
+  return applicantGuidance(displayFixtureText(gap))
     .replace(/[。；]?\s*[：:]?\s*当前仅见简历声明，缺少可定位项目证据[。；]?$/u, "（简历中提到，还缺作品示例）")
     .trim();
 }
 
 export function firstJobReason(job: JobRecommendation, skills: string) {
   const facts: string[] = [];
-  const partial = job.partialCount ?? 0;
+  if (!job.assessedCount) return "暂未核对";
+  if (job.partialCount == null) return `${job.supportedCount} 项有完整或部分依据`;
+  const partial = job.partialCount;
   const claimed = job.claimedCount ?? 0;
   if (skills) facts.push(skills);
   if (job.supportedCount > 0) facts.push(`${job.supportedCount}/${job.requirementCount} 项要求在作品里有依据`);
@@ -51,6 +55,40 @@ export function firstJobReason(job: JobRecommendation, skills: string) {
     facts.push(`已核对 ${job.assessedCount}/${job.requirementCount} 项要求`);
   }
   return `推荐理由　${facts.join(" · ")}`;
+}
+
+/** 工作台只突出一条理由，完整匹配明细按需查看。 */
+export function shortJobReason(job: JobRecommendation) {
+  if (!job.assessedCount) return "暂未核对";
+  if (job.partialCount == null) return `${job.supportedCount} 项有完整或部分依据`;
+  const partial = job.partialCount;
+  if (partial === 0 && (job.claimedCount ?? 0) === 0 && job.supportedCount > 0) {
+    return `${job.supportedCount}/${job.requirementCount} 项要求有作品依据`;
+  }
+  const skill = job.matchedSkills.find(Boolean);
+  if (skill) return `技能匹配　${displayFixtureText(skill)}`;
+  return job.assessedCount > 0 ? "已核对要求，暂未找到作品依据" : "已按你的材料比对岗位要求";
+}
+
+function MatchSummary({ job }: { job: JobRecommendation }) {
+  const { requirementCount, assessedCount, supportedCount, partialCount, claimedCount } = job;
+  const coverage = `共 ${requirementCount} 项要求，` + (assessedCount ? `已核对 ${assessedCount} 项` : "暂未核对");
+  // Earlier results counted partially supported requirements as supported.
+  const evidence = partialCount == null ? "完整或部分依据" : "作品依据";
+  const summary = assessedCount ? `${coverage}，${supportedCount} 项有${evidence}` : coverage;
+  const missing = [
+    partialCount && `${partialCount} 项还需补充`,
+    claimedCount && `${claimedCount} 项只在简历里提到`,
+  ].filter(Boolean).join(" · ");
+  const gap = job.gaps[0] && displayGap(job.gaps[0]);
+  const reason = shortJobReason(job);
+  if (!assessedCount || (!missing && !gap && assessedCount === requirementCount)) return <p className={styles.reason}>{reason}</p>;
+  return <details className={styles.matchDetails}>
+    <summary>{reason}<span>匹配详情</span></summary>
+    <p>{summary}</p>
+    {missing && <p>{missing}</p>}
+    {gap && <p className={styles.gap}>{gap}</p>}
+  </details>;
 }
 
 export function MatchedJobs({ result, workbenchOrigin, jobsContext = "", compact = false }: {
@@ -88,18 +126,20 @@ export function MatchedJobs({ result, workbenchOrigin, jobsContext = "", compact
         const href = jobAnalysisHref(job.jobId, resume?.id ?? "", projects, linkOrigin);
         const skills = job.matchedSkills.slice(0, 4).map(skill => displayFixtureText(skill)).join("、");
         const first = index === 0;
-        const action = first ? (resume || compact ? "查看岗位要求" : "查看岗位，选择简历") : "查看岗位";
+        const primary = first && !compact;
+        const action = primary ? (resume ? "查看岗位要求" : "查看岗位，选择简历") : "查看岗位";
         return <li key={job.jobId} id={`recommendation-job-${job.jobId}`} tabIndex={-1}>
           <div className={styles.info}>
-            <h3>{title}</h3>
-            <p className={styles.company}>{[displayJobCompany(job.companyName, job.jobId), job.city, compact && !first && skills].filter(Boolean).join(" · ")}</p>
-            {first ? <p className={styles.reason}>{firstJobReason(job, skills)}</p> : !compact && <>
+            <h3>{title}{compact && first && job.priority === "high" && <span className={styles.priority}>优先推荐</span>}</h3>
+            {jobScenario(job.jobTitle, job.jobId) && <span className="status-chip job-scenario">项目场景 · {jobScenario(job.jobTitle, job.jobId)}</span>}
+            <p className={styles.company}>{[displayJobCompany(job.companyName, job.jobId), job.city, compact && skills].filter(Boolean).join(" · ")}</p>
+            {compact ? first && <MatchSummary job={job} /> : first ? <p className={styles.reason}>{firstJobReason(job, skills)}</p> : <>
               {skills && <p className={styles.reason}>相关技能　{skills}</p>}
               {job.supportedCount > 0 && <p>有作品依据的要求　{job.supportedCount} / {job.requirementCount} 项</p>}
             </>}
-            {(!compact || first) && job.gaps[0] && <p className={styles.gap}>还需说明　{displayGap(job.gaps[0])}</p>}
+            {!compact && job.gaps[0] && <p className={styles.gap}>还需说明　{displayGap(job.gaps[0])}</p>}
           </div>
-          <Link href={href} className={styles.open} data-primary={first ? "true" : undefined}
+          <Link href={href} className={styles.open} data-primary={primary || undefined}
             aria-label={`${action} · ${title}`}>{action}<span aria-hidden="true"> →</span></Link>
         </li>;
       })}

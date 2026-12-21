@@ -12,7 +12,7 @@ import ReportNarrative from "./ReportNarrative";
 type SourceOpenDetail = { requirementId?: string; locationId?: string };
 
 /** Project the accepted, saved explanation; never infer a new model result. */
-export default function ReportAiExplanation({ report, item, showAdditionalSources = true }: { report: MatchReport; item: ReportItem; showAdditionalSources?: boolean }) {
+export default function ReportAiExplanation({ report, item, applicant = false, showAdditionalSources = true }: { report: MatchReport; item: ReportItem; applicant?: boolean; showAdditionalSources?: boolean }) {
   const [openSource, setOpenSource] = useState("");
   useEffect(() => {
     const onOpen = (event: Event) => {
@@ -22,13 +22,16 @@ export default function ReportAiExplanation({ report, item, showAdditionalSource
     window.addEventListener("careerproof:source-open", onOpen);
     return () => window.removeEventListener("careerproof:source-open", onOpen);
   }, [item.requirementId]);
-  const explanation = adoptedReportExplanation(report, item);
+  const explanation = adoptedReportExplanation(report, item, applicant);
   if (!explanation) return null;
   const invalid = invalidNarrativeCitations(item);
   const unsent = unsentRuleSources(item);
   const inlineCitations = new Set(explanation.match(/\bR\d+-E\d+\b/g) ?? []);
   // The source reader has its own entry for a sole readable source.
   const visibleCitation = readableSoleReportSource(report, item)?.citationId;
+  if (invalid.length && applicant) return <p role="note" className="text-sm text-amber-900">
+    这段 AI 解释与材料不符，请查看下方原文。
+  </p>;
   if (invalid.length) return <section className="rounded-lg border border-amber-200 p-4 text-base leading-7" role="note">
     <p>这份历史解释含有未与本项来源对齐的引用，暂不能作为已核验解释。请核对本项固定来源。</p>
     <details className="mt-2"><summary className="cursor-pointer text-brand-ink">查看保存原文与异常编号</summary><p className="mt-2 whitespace-pre-wrap">{explanation}</p><p>{invalid.join("、")}</p></details>

@@ -53,7 +53,7 @@ export default function ResumeVersionPicker({ resumes, selectedId, onChange, ret
   if (compact) return <details ref={chooser} className="rec-picker" name="rec-materials">
     <summary className="rec-summary"><span>简历</span>
       <strong title={selected && versionDetails(selected, true)}>{selected && selectedResume
-        ? <>{displayMaterialTitle(selectedResume.title, selected.id)} <small className="rec-version">v{selected.versionNumber}</small></>
+        ? <>{displayMaterialTitle(selectedResume.title, selected.id)} <small className="rec-version">第 {selected.versionNumber} 版</small></>
         : "尚未选择简历"}</strong>
       <span className="rec-action"><span>{selected ? "更换" : "选择"}</span><span>收起</span><i /></span>
     </summary>
@@ -63,9 +63,10 @@ export default function ResumeVersionPicker({ resumes, selectedId, onChange, ret
       {selected && <button type="button" onClick={() => choose("")}>清除选择</button>}
     </div><ul className="rec-list" aria-label="简历版本">{visible.flatMap(resume => resume.versions.map(v => {
       const name = displayMaterialTitle(resume.title, v.id);
+      const action = `${selectedId === v.id ? "已选" : "选用"}第 ${v.versionNumber} 版`;
       return <li key={v.id}><MaterialName name={name} versions={[v]} resume />
-        <button type="button" className="rec-version" aria-label={`选择 ${name} v${v.versionNumber}`} aria-pressed={selectedId === v.id}
-          title={versionDetails(v, true)} onClick={() => choose(v.id)}>v{v.versionNumber}</button></li>;
+        <button type="button" className="rec-version" aria-label={`${action} · ${name}`} aria-pressed={selectedId === v.id}
+          title={versionDetails(v, true)} onClick={() => choose(v.id)}>{action}</button></li>;
     }))}</ul>{!visible.length && <p className="rec-empty" role="status">没有找到匹配的简历。</p>}</div>
   </details>;
 

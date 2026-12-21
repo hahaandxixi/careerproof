@@ -4,7 +4,8 @@ import { Suspense, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { api, errorMessage, type ApplicationView } from "@/lib/api/client";
 import type { NotificationItem, NotificationPage } from "@/lib/api/domain";
-import { notificationHref, notificationsChanged, openStudentNotification } from "@/lib/notification-session";
+import NotificationGroups from "./NotificationGroups";
+import { notificationTopic, notificationHref, notificationsChanged, openStudentNotification } from "@/lib/notification-session";
 import AccessGate from "./AccessGate";
 import { useAuth } from "./AuthProvider";
 import ListPagination from "./ListPagination";
@@ -15,9 +16,9 @@ export function NotificationCard({ item, busy, onOpen, onRead }: {
   item: NotificationItem; busy: boolean; onOpen(id: string): void; onRead(id: string): void;
 }) {
   return <li className="workspace-row space-y-2">
-    <div className="flex flex-wrap items-baseline justify-between gap-3"><h2 className="flex min-w-0 items-baseline gap-2 font-semibold">{!item.readAt && <span aria-hidden="true" className="h-2 w-2 shrink-0 translate-y-[-1px] rounded-full bg-brand-primary" />}<span className="break-words">{item.title}</span></h2><p className="shrink-0 text-sm text-slate-600"><time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString()}</time> · {item.readAt ? "已读" : "未读"}</p></div>
-    {item.jobTitle && <p className="break-words text-sm text-slate-600">{displayJobTitle(item.jobTitle, item.jobId)}{item.companyName && <> · {displayJobCompany(item.companyName, item.jobId)}</>}</p>}
-    <div className="card-actions">{item.accessible ? <button type="button" className="btn-secondary" disabled={busy} onClick={() => onOpen(item.id)}>查看投递</button> : <p className="text-sm text-slate-600">当前投递不可访问，不能从旧通知查看报告或材料。</p>}{!item.readAt && <button type="button" className="btn-quiet" disabled={busy} onClick={() => onRead(item.id)}>标为已读</button>}</div>
+    <div className="flex flex-wrap items-baseline justify-between gap-3"><h3 className="flex min-w-0 items-baseline gap-2 font-semibold">{!item.readAt && <span aria-hidden="true" className="h-2 w-2 shrink-0 translate-y-[-1px] rounded-full bg-brand-primary" />}<span className="break-words">{item.title}</span></h3><p className="shrink-0 text-sm text-slate-600"><time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString()}</time> · {item.readAt ? "已读" : "未读"}</p></div>
+    {item.accessible && item.jobTitle && <p className="break-words text-sm text-slate-600">{displayJobTitle(item.jobTitle, item.jobId)}{item.companyName && <> · {displayJobCompany(item.companyName, item.jobId)}</>}</p>}
+    <div className="card-actions">{item.accessible ? <button type="button" className="btn-secondary" disabled={busy} onClick={() => onOpen(item.id)}>{notificationTopic(item, true).action}</button> : <p className="text-sm text-slate-600">当前投递不可访问，不能从旧通知查看报告或材料。</p>}{!item.readAt && <button type="button" className="btn-quiet" disabled={busy} onClick={() => onRead(item.id)}>标为已读</button>}</div>
   </li>;
 }
 
@@ -169,7 +170,10 @@ export function NotificationWorkspace({ active = true, onApplication, canAct, on
     <label className="flex items-center gap-2 text-sm">每页通知数<select className="field w-auto" disabled={busy} value={pageSize} onChange={event => selectCriteria({ page: 1, unread, pageSize: Number(event.target.value) })}><option value={20}>20条</option><option value={50}>50条</option></select></label>
     {data && <><p className="text-sm">未读 {data.unreadCount} 条 · 当前筛选共 {data.total} 条</p>
       {!data.items.length && <div className="panel"><p className="reading-copy">{unread ? "暂无未读通知，可切换到全部查看历史记录。" : "暂无通知，新的投递事件会显示在这里。"}</p>{!unread && <Link className="btn-secondary mt-3" href={user?.role === "enterprise" ? "/jobs/mine" : "/reports"} onNavigate={onLeave}>{user?.role === "enterprise" ? "查看我的岗位" : "查看我的报告"}</Link>}</div>}
-      <ul className={data.items.length ? "workspace-sheet workspace-list" : undefined}>{data.items.map(item => <NotificationCard key={item.id} item={item} busy={busy} onOpen={id => void act(() => Promise.resolve(), id)} onRead={id => void act(() => api.readNotification(id))}/>)}</ul>
+      {!!data.items.length && <NotificationGroups items={data.items} enterprise={user?.role === "enterprise"}>
+        {item => <NotificationCard key={item.id} item={item} busy={busy}
+          onOpen={id => void act(() => Promise.resolve(), id)} onRead={id => void act(() => api.readNotification(id))} />}
+      </NotificationGroups>}
       <ListPagination label="通知分页" value={data} busy={busy} onPage={page => selectCriteria({ page, unread, pageSize })}/></>}
   </div>;
 }

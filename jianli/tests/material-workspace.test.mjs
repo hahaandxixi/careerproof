@@ -51,7 +51,7 @@ function workspace(file, kind, state = {}) {
     "@/components/AccessGate": { ErrorNotice: () => null },
     "@/lib/portfolio-upload": upload,
     "@/lib/material-upload": contract,
-    "@/lib/api/client": { errorMessage: String, api: {
+    "@/lib/api/client": { errorMessage: String, bindApiSession: () => ({}), api: {
       uploadResume: async (_title, selected) => { calls.push(selected); return { versionId: "v", taskId: "t" }; },
       createProject: async () => ({ id: "p", name: "报名服务", description: "", version: 1 }),
       uploadProjectVersion: async (_id, selected) => { calls.push(selected); return { versionId: "v", taskId: "t" }; },
@@ -180,13 +180,13 @@ test("completed material promotes job comparison while empty and pending work re
   const version = status => ({id:"v",versionNumber:1,originalFilename:"service.zip",createdAt:"2026-11-05T00:00:00Z",status});
   for (const status of ["completed", "pending"]) {
     const value = workspace(null, null, {11:[{id:"p",name:"报名服务",versions:[version(status)]}],12:true,17:false,18:null});
-    const actions = nodes(value.tree).filter(node => node.props?.href === "/jobs").filter(node => node.props.children === "浏览岗位");
+    const actions = nodes(value.tree).filter(node => node.props?.href === "/applications").filter(node => node.props.children === "查看匹配岗位");
     assert.equal(actions.length, status === "completed" ? 1 : 0);
-    if(actions.length) assert.equal(actions[0].props.href,"/jobs");
+    if(actions.length) assert.equal(actions[0].props.href,"/applications");
     const add=value.collect(value.tree,"button").find(node=>node.props.children==="添加材料");
     assert.equal(add.props.className,"btn");
     assert.equal(value.calls.length,0);
   }
   const empty=workspace(null,null,{12:true,17:false,18:null});
-  assert.equal(nodes(empty.tree).filter(node => node.props?.href === "/jobs").filter(node=>node.props.children==="浏览岗位").length,0);
+  assert.equal(nodes(empty.tree).filter(node => node.props?.href === "/applications").filter(node=>node.props.children==="查看匹配岗位").length,0);
 });

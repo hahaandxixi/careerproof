@@ -289,3 +289,34 @@ async def test_archive_audit_and_upload_do_not_deadlock_on_owner_lock(matching_d
             AuditLog.resource_id == str(projects[0]),
         )) == 1
         assert await session.scalar(select(func.count()).select_from(ProjectVersion)) == 1
+
+
+async def test_parallel_resume_versions_serialize_and_replay_at_quota(matching_db, monkeypatch):
+    _, factory = matching_db
+    owner, _ = await _owner(factory)
+    _limits(monkeypatch, pending=3)
+    first = await _upload(factory, owner, None)
+    barrier = asyncio.Barrier(3)
+
+    async def append(request):
+        async with factory() as session:
+            user = await session.get(User, owner)
+            await barrier.wait()
+            return await PortfolioService(session).append_resume_version(
+                resume_id=first.resume_id, filename="update.txt", mime_type="text/plain",
+                content=CONTENT, current_user=user, request_id=request,
+            )
+
+    key = uuid4()
+    a, b, c = await asyncio.gather(append(key), append(key), append(uuid4()))
+    assert a[0].version_id == b[0].version_id != c[0].version_id
+    assert a[0].task_id == b[0].task_id != c[0].task_id
+    assert a[1] != b[1] and c[1]
+    assert await _counts(factory) == {"projects": 0, "resumes": 3, "tasks": 3, "active": 3}
+    async with factory() as session:
+        numbers = await session.scalars(
+            select(ResumeVersion.version_number).where(
+                ResumeVersion.resume_id == first.resume_id
+            ).order_by(ResumeVersion.version_number)
+        )
+        assert list(numbers) == [1, 2, 3]

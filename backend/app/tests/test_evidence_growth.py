@@ -16,6 +16,8 @@ from app.models.identity import User
 from app.models.recruitment import Application, JobRequirement
 from app.services.evidence_growth import EvidenceGrowthService
 from app.tests.submission_helpers import application_payload
+from app.tests.test_applications_api import claim_submissions
+from app.tests.test_jobs_api import add_role
 from app.tests.test_real_matching import (
     create_job,
     match_report,
@@ -61,10 +63,14 @@ async def test_uploaded_version_report_diff_and_frozen_enterprise_snapshot(
     transport = ASGITransport(app=app)
     async with (
         AsyncClient(transport=transport, base_url="http://test") as hr,
+        AsyncClient(transport=transport, base_url="http://test") as reviewer,
         AsyncClient(transport=transport, base_url="http://test") as student,
     ):
         await register(hr, "growth-hr@example.com")
         job = await create_job(hr)
+        await register(reviewer, "growth-reviewer@example.com")
+        await add_role(reviewer, {"id": job["enterpriseId"]}, "reviewer")
+        claim_submissions(student, reviewer, job["id"])
         await register(student, "growth-owner@example.com", "student")
         resume, project, version = await upload_materials(student)
         base = await match_report(student, job, resume, version)
@@ -73,7 +79,9 @@ async def test_uploaded_version_report_diff_and_frozen_enterprise_snapshot(
         )
         assert application.status_code == 201, application.text
         app_id = application.json()["data"]["id"]
-        original = (await hr.post(f"/api/v1/applications/{app_id}/view")).json()["data"]["report"]
+        original = (
+            await reviewer.post(f"/api/v1/applications/{app_id}/view")
+        ).json()["data"]["report"]
         context_path = (
             f"/api/v1/match-reports/{base['id']}/enterprise-replies/"
             f"{base['items'][0]['requirementId']}"
@@ -82,7 +90,7 @@ async def test_uploaded_version_report_diff_and_frozen_enterprise_snapshot(
         if scenario == "implementation":
             title = base["items"][0]["requirementTitle"]
             reply_text = f"【第1项：{title}】\n请用新版材料说明运行结果（合成）。"
-            replied = await hr.post(
+            replied = await reviewer.post(
                 f"/api/v1/applications/{app_id}/reply",
                 json={
                     "kind": "continue",
@@ -170,7 +178,9 @@ async def test_uploaded_version_report_diff_and_frozen_enterprise_snapshot(
                 json={"resumeVersionId": resume["versionId"], "projectVersionIds": []},
             )
         ).status_code == 409
-        again = (await hr.post(f"/api/v1/applications/{app_id}/view")).json()["data"]["report"]
+        again = (
+            await reviewer.post(f"/api/v1/applications/{app_id}/view")
+        ).json()["data"]["report"]
         assert again == original
         if scenario == "implementation":
             # New evidence never replaces an already authorized application.
@@ -191,21 +201,21 @@ async def test_uploaded_version_report_diff_and_frozen_enterprise_snapshot(
             assert continuation.status_code == 201
             assert continuation.json()["data"]["baseReportId"] == result["targetReportId"]
             assert (
-                await hr.post(f"/api/v1/applications/{app_id}/resume-download")
+                await reviewer.post(f"/api/v1/applications/{app_id}/resume-download")
             ).status_code == 200
             student_notices = (await student.get("/api/v1/notifications")).json()["data"]
             assert student_notices["total"] == 4
             assert (
                 await student.post(f"/api/v1/applications/{app_id}/withdraw")
             ).status_code == 200
-            enterprise_notices = (await hr.get("/api/v1/notifications")).json()["data"]
+            enterprise_notices = (await reviewer.get("/api/v1/notifications")).json()["data"]
             assert enterprise_notices["total"] == 2
             assert all(not notice["accessible"] for notice in enterprise_notices["items"])
             for notice in enterprise_notices["items"]:
                 assert (
-                    await hr.get(f"/api/v1/notifications/{notice['id']}/target")
+                    await reviewer.get(f"/api/v1/notifications/{notice['id']}/target")
                 ).status_code == 404
-            assert (await hr.get(f"/api/v1/applications/{app_id}")).status_code == 404
+            assert (await reviewer.get(f"/api/v1/applications/{app_id}")).status_code == 404
             assert (await student.get(url)).json()["data"]["status"] == "compared"
             assert (await student.get(context_path)).json()["data"] == context
             # A persisted reply link can become invalid through legacy data drift.
