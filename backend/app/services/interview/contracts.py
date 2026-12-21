@@ -22,7 +22,7 @@ from app.models.portfolio import InterviewAnswer
 MAX_ANSWER_CHARS = 4000
 MAX_TURNS = 2
 MAX_FEEDBACK_POINTS = 12
-PROMPT_VERSION = "interview-practice-v5"
+PROMPT_VERSION = "interview-practice-v6"
 CONSENT_SCOPE = "当前及必要的前轮问答、相关材料片段、技术知识条目标题与原理"
 
 QUESTION_PROMPT = (
@@ -73,8 +73,10 @@ FEEDBACK_PROMPT = (
     "不得把知识库内容说成学生已经掌握；不得评价能力等级或是否胜任岗位。"
     "4. citationIds 只能来自给定材料引用；knowledgeIds 只能来自给定知识条目。"
     "没有材料引用时 citationIds 必须为空，点评不得描述“你的代码”“你的文件”或具体行号。"
-    "5. reviewSuggestion 给一条具体、可执行的复习或补证建议。"
-    "6. needsFollowUp 为 true 时，followUp 是同一要求下针对薄弱点的追问；为 false 时返回空字符串。"
+    "5. reviewSuggestion 只给一条可执行的复习或补证建议。不要复述 covered 或要求重复回答。"
+    "优先给出验证步骤、可对照的输入和预期，或一句具体写法。回答已完整时只提拓展练习。"
+    "6. needsFollowUp 为 true 时，followUp 围绕同一要求追问一个未讲清的点；"
+    "已有问点都讲清时，改问同一要求下的新边界条件，不暗示原回答有遗漏。为 false 时返回空字符串。"
     "只返回 JSON 对象："
     "{findings:[{point:string,kind:covered|missing|inconsistent,text:string,"
     " answerQuote?:string,questionQuote?:string,basisId?:string,previousIssueId?:string}],"

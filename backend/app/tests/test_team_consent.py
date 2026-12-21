@@ -17,6 +17,7 @@ from app.tests.test_applications_api import close, setup
 from app.tests.test_interview_requests import (
     API,
     INTERNAL,
+    _act,
     _act_ok,
     _create,
     _create_ok,
@@ -42,9 +43,9 @@ def _use_scope(client, job, role):
     })
 
 
-async def _team_submit(student, report_id, path="/applications", **extra):
-    payload = {**await application_payload(student, report_id), "includeHr": True, **extra}
-    response = await student.post(f"{API}{path}", json=payload)
+async def _team_submit(student, report_id):
+    payload = await application_payload(student, report_id)
+    response = await student.post(f"{API}/applications", json=payload)
     assert response.status_code == 201, response.text
     return response.json()["data"]
 
@@ -56,6 +57,7 @@ async def _claim(client, application_id):
         row for row in queue.json()["data"] if row["applicationId"] == application_id
     )
     assert ticket["state"] == "available"
+    assert "candidateName" not in ticket
     response = await client.post(
         f"{API}/workspace/reviews/{application_id}/claim",
         json={"version": ticket["version"]},
@@ -91,6 +93,11 @@ async def test_team_consent_hr_access_before_claim_and_reviewer_open_gate(
         app = await _team_submit(student, rid)
         aid = app["id"]
         assert app["consentVersion"] == TEAM_CONSENT
+        active_path = f"{API}/applications/mine?jobId={job['id']}&view=active&pageSize=1"
+        current = (await student.get(active_path)).json()["data"]
+        assert current["total"] == 1 and current["items"][0]["id"] == aid
+        assert (await _team_submit(student, rid))["id"] == aid
+        assert (await student.get(active_path)).json()["data"]["total"] == 1
 
         # Sole HR sees the roster and may open before the reviewer claims.
         assert [row["id"] for row in await _candidate_items(hr, job["id"])] == [aid]
@@ -116,11 +123,20 @@ async def test_team_consent_hr_access_before_claim_and_reviewer_open_gate(
         assert (
             await _create(reviewer, aid, version, focusEvidenceIds=[requirement_id])
         ).status_code == 404
+        rail = f"{API}/workspace/reviews?jobId={job['id']}"
+        assert (await reviewer.get(rail)).json()["data"] == []
         claimed = await _claim(reviewer, aid)
         assert claimed["state"] == "mine"
         detail = await reviewer.get(f"{API}/applications/{aid}")
         assert detail.status_code == 200, detail.text
         assert detail.json()["data"]["consentVersion"] == TEAM_CONSENT
+        mine = (await reviewer.get(f"{API}/workspace/reviews")).json()["data"]
+        assigned = next(item for item in mine if item["applicationId"] == aid)
+        assert assigned["candidateName"] == detail.json()["data"]["candidateName"]
+        assert not {"report", "candidateId", "materials", "ratings"}.intersection(assigned)
+        assert (await reviewer.get(rail)).json()["data"] == [assigned]
+        assert (await hr.get(rail)).status_code == 403
+        assert (await reviewer.get(f"{API}/workspace/reviews?jobId={aid}")).json()["data"] == []
 
         # Neither an earlier nor a later HR view counts as the reviewer opening.
         hr_again = await hr.post(f"{API}/applications/{aid}/view")
@@ -182,7 +198,7 @@ async def test_team_consent_hr_access_before_claim_and_reviewer_open_gate(
         await close(*clients)
 
 
-async def test_team_consent_scoped_submission_only_exposes_granted_material(
+async def test_team_consent_requires_the_whole_report(
     jobs_db, tmp_path, monkeypatch
 ):
     reviewer, student, outsider, job, rid, _resume, _raw, factory = await setup(
@@ -193,7 +209,7 @@ async def test_team_consent_scoped_submission_only_exposes_granted_material(
         _use_scope(reviewer, job, "reviewer")
         hr = await _hr_member(jobs_db[0], factory, job, "scoped-team-hr@example.com")
         _use_scope(hr, job, "hr")
-        hidden = "团队未授权材料-不可泄露"
+        hidden = "整份报告-第二份材料"
         project = {
             "id": str(uuid4()),
             "kind": "project",
@@ -234,32 +250,24 @@ async def test_team_consent_scoped_submission_only_exposes_granted_material(
             }
             await session.commit()
 
-        created = await _team_submit(
-            student, rid, "/applications/scoped", sharedMaterialIds=[shared_id]
+        payload = await application_payload(student, rid)
+        rejected = await student.post(
+            f"{API}/applications", json={**payload, "sharedMaterialIds": [shared_id]}
         )
+        assert rejected.status_code == 422
+        assert await _candidate_items(hr, job["id"]) == []
+        created = await _team_submit(student, rid)
         aid = created["id"]
         assert created["consentVersion"] == TEAM_CONSENT
-        assert created["partialShare"] is True
-        assert created["sharedMaterialIds"] == [shared_id]
-        assert hidden not in json.dumps(created, ensure_ascii=False)
-
+        assert "partialShare" not in created
+        assert created["sharedMaterialIds"] == [shared_id, project["id"]]
         roster = await _candidate_items(hr, job["id"])
         assert [row["id"] for row in roster] == [aid]
-        assert hidden not in json.dumps(roster, ensure_ascii=False)
-        recruitment = await hr.get(f"{API}/recruitment")
-        assert recruitment.status_code == 200
-        assert hidden not in recruitment.text
-        assert project["id"] not in recruitment.text
-
         opened_response = await hr.post(f"{API}/applications/{aid}/view")
         assert opened_response.status_code == 200, opened_response.text
         opened = opened_response.json()["data"]
-        assert opened["sharedMaterialIds"] == [shared_id]
-        assert opened["partialShare"] is True
-        assert [row["id"] for row in opened["report"]["materials"]] == [shared_id]
-        assert opened["report"]["items"] == []
-        dumped = json.dumps(opened, ensure_ascii=False)
-        assert hidden not in dumped and project["id"] not in dumped
+        assert [row["id"] for row in opened["report"]["materials"]] == created["sharedMaterialIds"]
+        assert opened["report"]["items"][0]["evidenceList"][0]["snippet"] == hidden
 
         assert (await student.post(f"{API}/applications/{aid}/withdraw")).status_code == 200
         assert await _candidate_items(hr, job["id"]) == []
@@ -282,9 +290,13 @@ async def test_legacy_consent_hidden_from_hr_until_explicit_transfer(
         _use_scope(reviewer, job, "reviewer")
         hr = await _hr_member(jobs_db[0], factory, job, "legacy-team-hr@example.com")
         _use_scope(hr, job, "hr")
-        app = await _submit(student, rid)
+        app = await _submit(student, rid, legacy_factory=factory)
         aid = app["id"]
-        assert app["consentVersion"] != TEAM_CONSENT
+        assert app["consentVersion"] == "application-report-v1"
+        replay = await student.post(
+            f"{API}/applications", json=await application_payload(student, rid)
+        )
+        assert replay.status_code == 409
 
         assert await _candidate_items(hr, job["id"]) == []
         assert await _recruitment_items(hr) == []
@@ -383,7 +395,7 @@ async def test_team_consent_transfer_requires_new_reviewer_to_open_personally(
         await close(*clients)
 
 
-async def test_legacy_company_two_active_hr_blocks_team_consent_until_sole_hr(
+async def test_multiple_hr_can_view_and_only_claimant_can_invite(
     jobs_db, tmp_path, monkeypatch
 ):
     reviewer, student, outsider, job, rid, _resume, _raw, factory = await setup(
@@ -402,46 +414,69 @@ async def test_legacy_company_two_active_hr_blocks_team_consent_until_sole_hr(
         aid = app["id"]
         assert app["consentVersion"] == TEAM_CONSENT
 
-        # Two active HR seats in a legacy company: neither HR sees the new submission.
+        base = f"{API}/applications/{aid}"
         for hr in (hr1, hr2):
-            assert await _recruitment_items(hr) == []
-            assert await _candidate_items(hr, job["id"]) == []
-            assert (await hr.get(f"{API}/applications/{aid}")).status_code == 404
-            assert (await hr.post(f"{API}/applications/{aid}/view")).status_code == 404
-            assert (await hr.get(f"{API}/notifications")).json()["data"]["items"] == []
-
-        # A claimed and opened review still cannot create an interview with two active HR.
-        claimed = await _claim(reviewer, aid)
-        assert claimed["state"] == "mine"
+            assert [r["applicationId"] for r in await _recruitment_items(hr)] == [aid]
+            assert [row["id"] for row in await _candidate_items(hr, job["id"])] == [aid]
+            assert (await hr.get(base)).status_code == 200
+            opened = await hr.post(base + "/view")
+            assert opened.status_code == 200
+            assert opened.json()["data"]["report"]["id"] == str(rid)
+            notices = (await hr.get(f"{API}/notifications")).json()["data"]["items"]
+            assert len(notices) == 1
+        assert (await reviewer.post(base + "/view")).status_code == 404
+        await _claim(reviewer, aid)
         opened = await _open(reviewer, aid)
-        for hr_id in (hr1_id, hr2_id):
-            blocked = await _create(
-                reviewer, aid, opened["workflowVersion"],
-                focusEvidenceIds=[requirement_id], hrId=str(hr_id),
-            )
-            assert blocked.status_code == 409, blocked.text
-        assert await _requests(reviewer) == []
-
-        # Deactivating one seat leaves a sole HR with access and a claimed interview.
-        await _deactivate(factory, UUID(job["enterpriseId"]), hr2_id, MembershipRole.HR)
-        assert [row["id"] for row in await _candidate_items(hr1, job["id"])] == [aid]
-        assert [
-            (row["applicationId"], row["teamReview"])
-            for row in await _recruitment_items(hr1)
-        ] == [(aid, True)]
-        assert (await hr1.get(f"{API}/applications/{aid}")).status_code == 200
-        hr1_view = await hr1.post(f"{API}/applications/{aid}/view")
-        assert hr1_view.status_code == 200, hr1_view.text
         created = await _create_ok(
-            reviewer, aid, hr1_view.json()["data"]["workflowVersion"],
-            focusEvidenceIds=[requirement_id], hrId=str(hr1_id),
+            reviewer, aid, opened["workflowVersion"],
+            focusEvidenceIds=[requirement_id], internalNote=INTERNAL,
         )
-        assert created["status"] == "claimed"
-        assert created["assigneeHrId"] == str(hr1_id)
-        assert [row["id"] for row in await _requests(hr1)] == [created["id"]]
-        assert (
-            await hr1.get(f"{API}/interview-requests/{created['id']}")
-        ).status_code == 200
+        req = created["id"]
+        assert created["status"] == "queued" and created["assigneeHrId"] is None
+        invite = {"startsAt": _slot(3).isoformat(), "location": "合成会议室"}
+        for hr in (hr1, hr2):
+            queued, = await _requests(hr)
+            assert queued["id"] == req and queued["applicationId"] == aid
+            assert queued["candidateName"] == opened["candidateName"]
+            assert queued["teamReview"] and queued["internalNote"] == ""
+            assert (await _act(hr, req, created["version"], "invite", **invite)).status_code == 404
+        mine = await _act_ok(hr1, req, created["version"], "claim")
+        assert mine["assigneeHrId"] == str(hr1_id)
+        assert (await _act(hr2, req, created["version"], "claim")).status_code == 409
+        assert await _requests(hr2) == []
+        assert (await hr2.get(base)).status_code == 200
+        assert (await _recruitment_items(hr2))[0]["managedByAnotherHr"]
+        assert not (await _recruitment_items(hr1))[0].get("managedByAnotherHr")
+        denied = await hr2.post(base + "/reply", json={"kind": "continue", "text": "越权回复"})
+        assert denied.status_code == 409 and "其他 HR" in denied.text
+        assert (await _act(hr2, req, mine["version"], "invite", **invite)).status_code == 404
+        waiting = await _act_ok(hr1, req, mine["version"], "ask_update", feedback="补充新时间")
+        await _act_ok(hr1, req, waiting["version"], "reassign", hrId=str(hr2_id))
+        assert await _requests(hr1) == []
+        transferred, = await _requests(hr2)
+        assert (await _recruitment_items(hr1))[0]["managedByAnotherHr"]
+        assert not (await _recruitment_items(hr2))[0].get("managedByAnotherHr")
+        assert transferred["assigneeHrId"] == str(hr2_id)
+        assert transferred["internalNote"] == INTERNAL
+        assert transferred["status"] == "needs_update" and transferred["feedback"] == "补充新时间"
+        updated = await _act_ok(
+            reviewer, req, transferred["version"], "update", preferredSlots=["下周二上午"]
+        )
+        assert updated["assigneeHrId"] == str(hr2_id)
+        transferred, = await _requests(hr2)
+        assert transferred["status"] == "claimed"
+        denied = await _act(hr1, req, transferred["version"], "invite", **invite)
+        assert denied.status_code == 404
+        await _act_ok(hr2, req, transferred["version"], "release")
+        pending, = await _requests(hr1)
+        assert pending["status"] == "queued"
+        current = await _act_ok(hr1, req, pending["version"], "claim")
+        invited = await _act_ok(hr1, req, current["version"], "invite", **invite)
+        assert invited["status"] == "invited"
+        assert len(await _requests(student)) == 1
+        assert (await _act(hr2, req, invited["version"], "cancel")).status_code == 404
+        await _deactivate(factory, UUID(job["enterpriseId"]), hr2_id, MembershipRole.HR)
+        assert (await hr1.get(base)).status_code == 200
 
         # A stale explicit workspace is refused before any resource is looked up.
         assert (await hr2.get(f"{API}/recruitment")).status_code == 401

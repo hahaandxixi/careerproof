@@ -596,3 +596,49 @@ async def test_overlapping_resume_upload_replays_or_rejects_reused_key(
     history = (await student.get("/api/v1/resumes")).json()["data"]
     assert sum(len(resume["versions"]) for resume in history) == 1
 
+
+
+async def test_resume_new_version_preserves_preview_owner_and_retry_keys(student, app_database):
+    first = {
+        "data": {"title": "应聘简历", "requestId": str(uuid4())},
+        "files": {"file": ("original.txt", b"Original profile", "text/plain")},
+    }
+    original = (await student.post("/api/v1/resumes", **first)).json()["data"]
+    resume_id = original["resumeId"]
+    url = f"/api/v1/resumes/{resume_id}/versions"
+    request = {"requestId": str(uuid4())}
+    newer = {"file": ("latest.txt", b"Revised profile", "text/plain")}
+    assert (await student.post(url, files=newer)).status_code == 422
+    uploaded = await student.post(url, data=request, files=newer)
+    assert uploaded.status_code == 202, uploaded.text
+    version = uploaded.json()["data"]
+    assert version["resumeId"] == resume_id
+    assert version["versionId"] != original["versionId"]
+    replay = (await student.post(url, data=request, files=newer)).json()["data"]
+    initial = (await student.post("/api/v1/resumes", **first)).json()["data"]
+    for key in ("versionId", "taskId"):
+        assert replay[key] == version[key]
+        assert initial[key] == original[key]
+    for name, content in (("latest.txt", b"changed"), ("another.txt", b"Revised profile")):
+        files = {"file": (name, content, "text/plain")}
+        result = await student.post(url, data=request, files=files)
+        assert result.status_code == 409
+    history = (await student.get("/api/v1/resumes")).json()["data"]
+    assert len(history) == 1
+    assert [v["versionNumber"] for v in history[0]["versions"]] == [2, 1]
+    async with AsyncClient(
+        transport=ASGITransport(app=app_database), base_url="http://test"
+    ) as other:
+        await register(other, "another@example.com")
+        assert (await other.post(url, data=request, files=newer)).status_code == 404
+        for value, content in ((original, "Original profile"), (version, "Revised profile")):
+            preview = f"/api/v1/resume-versions/{value['versionId']}/preview"
+            assert (await other.get(preview)).status_code == 404
+            response = (await student.get(preview)).json()["data"]
+            assert response["sections"][0]["content"] == content
+    archived = await student.patch(
+        f"/api/v1/materials/resume/{resume_id}/archive", json={"archived": True}
+    )
+    assert archived.status_code == 200
+    blocked = await student.post(url, data={"requestId": str(uuid4())}, files=newer)
+    assert blocked.status_code == 404

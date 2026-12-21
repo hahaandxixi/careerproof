@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import csv
 from datetime import UTC, datetime, timedelta
+from uuid import UUID
 
+from sqlalchemy import select
+
+from app.models.scheduling import SchedulingRequest
 from app.tests.test_applications_api import close, setup
 from app.tests.test_interview_requests import (
     API,
@@ -21,6 +25,7 @@ from app.tests.test_interview_requests import (
     _stats,
     _user_id,
 )
+from app.tests.test_jobs_api import login_as_test_admin
 from app.tests.test_recruitment_v3 import _hr_member
 from app.tests.test_team_consent import (
     TEAM_CONSENT,
@@ -29,6 +34,21 @@ from app.tests.test_team_consent import (
     _team_submit,
     _use_scope,
 )
+
+
+async def _check_stage(hr, aid, stage):
+    query = f"{API}/recruitment?page=1&page_size=1&stage={stage}"
+    response = await hr.get(query)
+    assert response.status_code == 200, response.text
+    data = response.json()["data"]
+    assert data["total"] == 1
+    assert [(r["applicationId"], r["stage"]) for r in data["items"]] == [(aid, stage)]
+    access = (await hr.get(query + "&scope=access")).json()["data"]
+    assert access == {
+        "versions": {aid: data["items"][0]["version"]}, "total": 1, "page": 1, "page_size": 1
+    }
+    other = "verify" if stage != "verify" else "arrange"
+    assert (await hr.get(f"{API}/recruitment?page=1&stage={other}")).json()["data"]["total"] == 0
 
 
 async def test_invited_without_confirm_start_gate_and_two_round_preservation(
@@ -47,6 +67,9 @@ async def test_invited_without_confirm_start_gate_and_two_round_preservation(
         app = await _team_submit(student, rid)
         aid = app["id"]
         assert app["consentVersion"] == TEAM_CONSENT
+        await _check_stage(hr, aid, "verify")
+        assert (await hr.get(f"{API}/recruitment?stage=other")).status_code == 422
+        assert (await reviewer.get(f"{API}/recruitment?stage=verify")).status_code == 403
         await _claim(reviewer, aid)
         opened = await _open(reviewer, aid)
         created = await _create_ok(
@@ -55,6 +78,7 @@ async def test_invited_without_confirm_start_gate_and_two_round_preservation(
         request_id, version = created["id"], created["version"]
         assert created["roundNumber"] == 1
         assert created["status"] == "claimed" and created["assigneeHrId"] == str(hr_id)
+        await _check_stage(hr, aid, "arrange")
 
         # No score is possible before HR sends the official invite.
         no_invite = await _act(
@@ -70,6 +94,31 @@ async def test_invited_without_confirm_start_gate_and_two_round_preservation(
         assert invited["status"] == "invited"
         assert invited["invitedAt"] is not None and invited["confirmedAt"] is None
         assert invited["location"] == "线上 会议室 A"
+        await _check_stage(hr, aid, "interview")
+
+        async def meeting_notice_url(client):
+            notices = (await client.get(f"{API}/notifications")).json()["data"]["items"]
+            notice = next(n for n in notices if n["type"].startswith("team_"))
+            return f"{API}/notifications/{notice['id']}/target"
+
+        async def href(client, url):
+            reply = await client.get(url)
+            assert reply.status_code == 200, reply.text
+            return reply.json()["data"]["href"]
+
+        tech_notice = await meeting_notice_url(reviewer)
+        hr_notice = await meeting_notice_url(hr)
+        tech_url = await href(reviewer, tech_notice)
+        assert tech_url.endswith(f"applicationId={aid}#technical-handoff")
+        assert (await href(hr, hr_notice)).endswith(f"applicationId={aid}#schedule")
+        for view in ("priority", "action", "waiting"):
+            result = await student.get(f"{API}/applications/mine?view={view}&pageSize=1")
+            assert result.status_code == 200
+            results = result.json()["data"]
+            assert results["total"] == (0 if view == "waiting" else 1)
+            if view != "waiting":
+                assert results["items"][0]["id"] == aid
+                assert "ratings" not in str(results)
         version = invited["version"]
 
         # Staff can never confirm on the candidate's behalf, and the student
@@ -90,6 +139,9 @@ async def test_invited_without_confirm_start_gate_and_two_round_preservation(
         ).status_code in (403, 404)
 
         await _set_slot_start(factory, aid, datetime.now(UTC) - timedelta(minutes=5))
+        await _check_stage(hr, aid, "rate")
+        assert (await href(reviewer, tech_notice)).endswith(f"applicationId={aid}#technical-score")
+        assert (await href(hr, hr_notice)).endswith(f"applicationId={aid}#score")
         cards = invited["ratings"]
         assert [axis["base"] for axis in cards["hr"]["axes"]] == [None] * 4
         for role in ("technical", "hr"):
@@ -159,6 +211,10 @@ async def test_invited_without_confirm_start_gate_and_two_round_preservation(
             hr, request_id, version, "score", levels=soft1, ratingNote="一面 HR", submit=True
         )
         assert done["status"] == "completed"
+        await _check_stage(hr, aid, "feedback")
+        assert (await href(hr, hr_notice)).endswith(f"applicationId={aid}#feedback")
+        priority = await student.get(f"{API}/applications/mine?view=priority")
+        assert priority.json()["data"]["total"] == 0
         assert done["ratings"]["technical"]["scores"] == final1
         assert done["ratings"]["hr"]["levels"] == soft1
         assert done["ratings"]["hr"]["scores"] is None
@@ -169,6 +225,7 @@ async def test_invited_without_confirm_start_gate_and_two_round_preservation(
             reviewer, aid, done["version"], roundNumber=2, focusEvidenceIds=[requirement_id]
         )
         assert second["roundNumber"] == 2 and second["status"] == "claimed"
+        await _check_stage(hr, aid, "arrange")
         assert second["assigneeHrId"] == str(hr_id)
         invited2 = await _act_ok(
             hr, second["id"], second["version"], "invite",
@@ -196,6 +253,7 @@ async def test_invited_without_confirm_start_gate_and_two_round_preservation(
         one = await _act_ok(hr, second["id"], draft2["version"], "score",
                             levels=soft2, submit=True)
         assert one["status"] == "invited"
+        await _check_stage(hr, aid, "rate")
         submitted2 = await _act_ok(
             reviewer, second["id"], one["version"], "score", scores=final2, submit=True
         )
@@ -235,6 +293,7 @@ async def test_invited_without_confirm_start_gate_and_two_round_preservation(
             f"{API}/applications/{aid}/archive", json={"version": result.json()["data"]["version"]}
         )
         assert archived.status_code == 200, archived.text
+        await _check_stage(hr, aid, "archived")
         args = {"version": archived.json()["data"]["version"]}
         download = f"{API}/applications/{aid}/archive/export"
         assert (await reviewer.post(download, json=args)).status_code in (403, 404)
@@ -249,6 +308,37 @@ async def test_invited_without_confirm_start_gate_and_two_round_preservation(
             assert [row[7] for row in group if row[3] == "HR"] == soft
             assert all(row[5:7] == ["", ""] for row in group if row[3] == "HR")
             assert all(row[7] == "" for row in group if row[3] == "用人部门")
+        assert (await href(hr, hr_notice)).endswith(f"applicationId={aid}#archive")
+        # Removing the HR seat releases every round, not only the last invite.
+        await login_as_test_admin(reviewer)
+        _use_scope(reviewer, job, "owner")
+        teams = (await reviewer.get(f"{API}/enterprises/hr-team")).json()["data"]["owned"]
+        org = next(team for team in teams if team["enterpriseId"] == job["enterpriseId"])
+        membership = next(m["membershipId"] for m in org["members"] if m["userId"] == str(hr_id))
+        removed = await reviewer.post(
+            f"{API}/enterprises/{job['enterpriseId']}/hr-members/{membership}/deactivate",
+            json={},
+        )
+        assert removed.status_code == 200, removed.text
+        assert (await hr.get(hr_notice)).status_code in (401, 403, 404)
+        async with factory() as db:
+            meetings = (await db.scalars(select(SchedulingRequest).where(
+                SchedulingRequest.application_id == UUID(aid)
+            ))).all()
+            assert len(meetings) == 2
+            assert all(r.status == "completed" and r.assignee_hr_id is None for r in meetings)
+        successor = await _hr_member(jobs_db[0], factory, job, "next-seat@example.com")
+        try:
+            _use_scope(successor, job, "hr")
+            history = (await _recruitment_items(successor))[0]
+            assert history["archived"] and len(history["rounds"]) == 2
+            for row, tech, soft in zip(
+                history["rounds"], (final1, final2), (soft1, soft2), strict=True
+            ):
+                assert row["ratings"]["technical"]["scores"] == tech
+                assert row["ratings"]["hr"]["levels"] == soft
+        finally:
+            await close(successor)
     finally:
         clients = [reviewer, student, outsider]
         if hr is not None:

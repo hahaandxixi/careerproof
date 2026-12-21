@@ -127,7 +127,7 @@ test("student requirement area leaves guidance to the supplement section", () =>
  assert.ok(!full.includes("本项补证与岗位对照中的当前要求一致"));
  assert.ok(!full.includes("本项已保存的具体要求"));
  assert.ok(!full.includes("复制补证建议"), "a repeated gap is not separate copyable advice");
- assert.ok(full.includes("添加项目材料"));
+ assert.ok(full.includes("supplement-linked") && !full.includes("添加项目材料"));
 });
 test("rule citations stay in the reader at existing anchors without an extra source list", () => {
  const first={citationId:null,projectVersionId:"v1",filePath:"src/app.py",snippet:"first implementation"};
@@ -157,7 +157,13 @@ test("one integrated workspace keeps the complete saved items even when a plan i
  const before = JSON.stringify(value); const html = render(value);
  assert.equal(count(html,'aria-label="岗位要求与证据"'),1);
  for (const entry of items) assert.ok(html.includes(`href="#requirement-${entry.requirementId}"`));
- assert.equal(count(html, "添加项目材料"), 6);
+ assert.equal(count(html, "添加项目材料"), 0);
+ assert.equal(count(html, 'id="supplement-'), 6);
+ const shell = readFileSync(path.join(SRC, "components/ReportDetail.tsx"), "utf8");
+ assert.equal(count(shell,"<ReportSupplementUpload "),1);
+ const upload = readFileSync(path.join(SRC, "components/ReportSupplementUpload.tsx"), "utf8");
+ assert.equal(count(upload,'type="file"'),1);
+ assert.match(upload,/type="file"[^>]+ multiple/);
  assert.equal(count(html, "复制补证建议"), 3);
  assert.ok(!html.includes("展开完整补证计划"));
  assert.equal(JSON.stringify(value),before);
@@ -197,7 +203,7 @@ test("non-students retain explanation and advice without private student task co
 
 test("review-only keeps review guidance while unsupported keeps its rule gap without upload advice", () => {
  const review=render(report([item("review","supported",{confirmationStatus:"rejected"})]));
- assert.ok(review.includes("当前需核对")); assert.ok(review.includes("添加项目材料"));
+ assert.ok(review.includes("当前需核对")); assert.ok(review.includes("supplement-") && !review.includes("添加项目材料"));
  assert.ok(!review.includes(">开始补证</button>")); assert.ok(!review.includes("通用核对步骤与材料清单"));
  const unsupported=render(report([item("outside","unsupported")]));
  assert.ok(unsupported.includes("暂未自动识别")); assert.ok(unsupported.includes("请人工核对岗位要求和已保存材料"));
@@ -208,8 +214,8 @@ test("review-only keeps review guidance while unsupported keeps its rule gap wit
 test("partial support and gaps expose their existing plan and explicit task trigger", () => {
  for(const state of ["partial","gap","claimed_only"]) {
   const value=item(state,state); const html=render(report([value],[advice(value)]));
-  assert.ok(html.includes("当前缺口")); assert.ok(html.includes(value.evidenceLevelGap)); assert.ok(!html.includes("本项已保存的具体要求")); assert.ok(html.includes("添加项目材料"));
-  assert.ok(html.includes('href="/portfolio"'), "upload remains navigation without task creation or analysis");
+  assert.ok(html.includes("当前缺口")); assert.ok(html.includes(value.evidenceLevelGap)); assert.ok(!html.includes("本项已保存的具体要求")); assert.ok(html.includes("supplement-") && !html.includes("添加项目材料"));
+  assert.doesNotMatch(html, /href="\/portfolio|type="file"/, "upload is shared at the report level");
  }
 });
 
@@ -312,8 +318,8 @@ test("the generic current-gap notice and duplicate citation chips stay out of th
 test("guidance can be copied and used for a new upload without creating a task", () => {
  const entry=item("cache","gap"); const html=render(report([entry],[advice(entry,{action:"补充缓存失效实现的位置"})]));
  assert.ok(html.includes("复制补证建议"));
- assert.ok(html.includes("添加项目材料"));
- assert.ok(html.includes('href="/portfolio"'), "upload remains navigation without task creation or analysis");
+ assert.ok(html.includes("supplement-") && !html.includes("添加项目材料"));
+ assert.doesNotMatch(html, /href="\/portfolio|type="file"/, "upload is shared at the report level");
  assert.ok(!html.includes("已有记录与自定义计划（可选）"));
  assert.ok(!html.includes("查看已有补证记录"));
  assert.ok(!html.includes('>开始补证</button>'));
@@ -334,7 +340,7 @@ test("copying uses the displayed report plan and verified display title, never r
 test("legacy growth anchors lead to the supplement section",()=>{
  const html=render(report([item("legacy","gap")]));
  assert.equal(count(html,'id="growth-legacy"'),1);
- assert.ok(!html.includes("复制补证建议")&&html.includes("添加项目材料"));
+ assert.ok(!html.includes("复制补证建议")&&!html.includes("添加项目材料"));
  const source=readFileSync(path.join(SRC,"components/ReportDetail.tsx"),"utf8");
  assert.ok(source.indexOf("id={`growth-${item.requirementId}`}") > source.indexOf('id: "report-supplement"'));
  assert.ok(!html.includes("自定义补证计划")&&!html.includes("查看已有补证记录"));

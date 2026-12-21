@@ -174,14 +174,6 @@
   white-space: nowrap;
 }
 
-.application-workspace.student-job-workspace .application-share-summary {
-  margin: 0;
-  color: var(--ink-muted);
-  font-size: 13px;
-  line-height: 1.7;
-  text-wrap: pretty;
-}
-
 .application-workspace.student-job-workspace .application-reply {
   margin: 0;
   padding: 16px 0 0;
@@ -256,6 +248,14 @@
   font-size: 13px;
   line-height: 1.35;
   font-variant-numeric: tabular-nums;
+}
+
+.application-workspace.student-job-workspace .application-event-detail {
+  display: block;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--ink-muted);
+  overflow-wrap: anywhere;
 }
 
 .application-workspace.student-job-workspace .application-event-recent {

@@ -5,7 +5,6 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -20,10 +19,10 @@ from app.core.security import (
 )
 from app.models.enums import UserRole
 from app.models.identity import RefreshToken, StudentProfile, User
-from app.models.login_limit import LoginLimit
 from app.repositories.users import UserRepository
 from app.schemas.auth import LoginRequest, RegisterRequest, RejoinRequest
 from app.services.identity_keys import authenticate_key, issue_key, session_identity
+from app.services.login_limit import LoginLimiter
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,9 +127,7 @@ class AuthService:
         user = await self.verify_account(request)
         identity_id = await authenticate_key(self.session, user, request.identity_key)
         if admitted_pair_key is not None:
-            await self.session.execute(delete(LoginLimit).where(
-                LoginLimit.key_hash == admitted_pair_key, LoginLimit.scope == "pair",
-            ))
+            await LoginLimiter(self.session).clear_verified_pair(admitted_pair_key)
         tokens = await self._issue_tokens(user, identity_id)
         await self.session.commit()
         return tokens

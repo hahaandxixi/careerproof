@@ -27,7 +27,30 @@
 .mobileNav { display: none; margin-bottom: 22px; }
 .mobileNav a { padding-block: 6px; color: var(--ink-muted); }
 .mobileNav [aria-current] { color: var(--ink-nav); font-weight: 700; border-bottom: 2px solid; }
-.filters { margin-block: 20px; }
+.stages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block: 24px 16px;
+  padding: 8px;
+  border-radius: 16px;
+  background: var(--bg-surface);
+  border: 1px solid var(--workbench-line);
+}
+.stages button {
+  flex: 1 0 max-content;
+  padding: 8px 16px;
+  border-radius: 12px;
+  font-weight: 550;
+  color: var(--workbench-ink);
+  transition: background-color 200ms ease, color 200ms ease;
+}
+.stages button:hover { background: var(--bg-subtle); }
+.stages [aria-pressed="true"], .stages [aria-pressed="true"]:hover {
+  background: var(--ink-nav);
+  color: white;
+}
+.filters { margin-block: 16px; }
 .filters label { width: clamp(180px, 25%, 320px); max-width: 100%; }
 .filters :is(select,input), .stack :is(textarea,input,select) { width: 100%; }
 .filters select { text-overflow: ellipsis; }
@@ -115,7 +138,7 @@
 .history { list-style: none; padding: 0; margin: 0; }
 .history li { padding-block: 12px; border-bottom: 1px solid var(--workbench-line); }
 .history li:first-child { padding-top: 0; }
-.history li:last-child { border-bottom: 0; }
+.history li:last-child { border-bottom: 0; padding-bottom: 0; }
 .ratings, .scores, .schedule { display: grid; gap: 14px 20px; }
 .ratings { grid-template-columns: repeat(auto-fit,minmax(min(140px,100%),1fr)); margin-top: 12px; }
 .ratings dd { font: 650 20px/1.6 var(--font-display); font-variant-numeric: tabular-nums; }
@@ -123,7 +146,7 @@
 .schedule { grid-template-columns: repeat(2,minmax(0,1fr)); }
 .schedule label:last-child { grid-column: 1/-1; }
 .stack label, .scores label { display: grid; gap: 6px; min-width: 0; font-weight: 550; }
-.actions { padding-top: 6px; }
+.actions { padding-top: 0; }
 .rounds { display: inline-flex; align-items: center; flex-wrap: wrap; padding: 4px; border-radius: 999px; background: var(--workbench-neutral); }
 .rounds button { padding: 6px 16px; border-radius: inherit; color: var(--ink-muted); }
 .rounds button[aria-pressed=true] { color: var(--bg-surface); background: var(--header-bg); }

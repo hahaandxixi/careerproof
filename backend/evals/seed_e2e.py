@@ -25,9 +25,8 @@ point and enforces the isolation guards itself:
   issues a one-seat HR join code plus a reviewer department code; a temporary HR
   redeems the HR code, then publishes and assigns both jobs to the reviewer
   department; the persistent enterprise account redeems the reviewer code, and the
-  reviewer claims each submitted application. Deliveries keep the old consent
-  (``includeHr`` omitted), so only the delivering student and that reviewer receive
-  each submitted notice.
+  reviewer claims each submission. The student, department reviewer and sole
+  HR receive the submission notice under the full team consent.
 - A run id seeds exactly once. Re-running with the same run id only verifies the
   recorded fixture (business HTTP GETs plus fixture-row reads; authentication still
   writes session and rate-limit records); it never creates a
@@ -781,10 +780,9 @@ async def _create_fixture(
             report = _payload(
                 await clients[student_key].get(f"/match-reports/{reports[slot]}")
             )
-            # Old consent on purpose: includeHr is omitted, so HR gets no pre-claim access.
             response = await clients[student_key].post(
                 "/applications",
-                json={"reportId": reports[slot], "shareConsent": True,
+                json={"reportId": reports[slot], "shareConsent": True, "includeHr": True,
                       "expectedReviewRevision": report["reviewRevision"]},
             )
             if response.status_code != 201:
@@ -843,6 +841,7 @@ async def _create_fixture(
             },
             "enterprise": {
                 "organizationId": org["id"],
+                "hrId": hr_user["id"],
                 "jobIdA": job_by_slot["A"]["id"],
                 "jobIdB": job_by_slot["B"]["id"],
             },
@@ -966,21 +965,22 @@ async def _verify_fixture(
                 expected_notice_recipients = {
                     state["accounts"][record["student"]]["userId"],
                     state["accounts"]["enterprise"]["userId"],
+                    state["enterprise"]["hrId"],
                 }
                 if (
                     submitted_events != 1
-                    or len(submitted_notices) != 2
+                    or len(submitted_notices) != len(expected_notice_recipients)
                     or {str(uid) for uid in submitted_notices} != expected_notice_recipients
                 ):
                     raise IsolationError(
                         f"delivery {slot} must keep exactly one submitted event with one "
-                        "student and one reviewer notification; a replay would duplicate them"
+                        "notice per student, reviewer and HR"
                     )
                 if str(row.assigned_reviewer_id) != state["accounts"]["enterprise"]["userId"]:
                     raise IsolationError(f"delivery {slot} is not claimed by the fixture reviewer")
-                if not row.consent_version or row.consent_version == TEAM_CONSENT:
+                if row.consent_version != TEAM_CONSENT:
                     raise IsolationError(
-                        f"delivery {slot} must keep old consent without includeHr"
+                        f"delivery {slot} must keep full team consent"
                     )
                 withdrawn_events = await session.scalar(
                     select(func.count()).select_from(ApplicationEvent).where(

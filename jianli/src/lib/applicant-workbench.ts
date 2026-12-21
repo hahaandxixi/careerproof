@@ -57,7 +57,7 @@ export function workbenchRecommendationError(reason: unknown) {
     const message = reason.code === 4095 || reason.code === 4045
       ? "当前简历暂不可用，请到我的材料核对解析状态。"
       : [4025, 4026, 4096].includes(reason.code ?? 0) ? "暂时无法匹配推荐岗位。可以重试，或前往岗位发现。" : null;
-    if (message) return reason.requestId ? `${message}（请求编号：${reason.requestId}）` : message;
+    if (message) return message;
   }
   return displayFixtureText(errorMessage(reason));
 }

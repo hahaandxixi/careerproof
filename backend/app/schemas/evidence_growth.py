@@ -26,3 +26,14 @@ class GrowthMaterials(MaterialSelection):
 class GrowthAnalyze(APIModel):
     model_config = ConfigDict(extra="forbid")
     external_ai_consent: StrictBool = False
+
+
+class SupplementFile(APIModel):
+    model_config = ConfigDict(extra="forbid")
+    project_version_id: UUID
+    requirement_ids: list[UUID] = Field(min_length=1, max_length=100)
+
+
+class ReportSupplements(APIModel):
+    model_config = ConfigDict(extra="forbid")
+    files: list[SupplementFile] = Field(min_length=1, max_length=10)

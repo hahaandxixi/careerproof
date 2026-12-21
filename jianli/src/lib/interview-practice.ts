@@ -30,7 +30,7 @@ export function practiceFeedbackPreview(feedback: NonNullable<PracticeTurn["feed
   const question = followUp.match(/^[^。！？\n]+？(?=\s*请)/)?.[0] ?? followUp;
   return {
     strength: strengths.find(point => point.length <= 50) ?? strengths[0] ?? "",
-    nextLabel: conflict ? "先核对这一点" : followUp ? "再想一步" : "可以再补充",
+    nextLabel: conflict ? "先核对这一点" : followUp ? (feedback.missing.length ? "再想一步" : "拓展练习") : "可以再补充",
     improvement: conflict ? firstSentence(conflict) : question || firstSentence(feedback.missing[0] || feedback.reviewSuggestion || ""),
   };
 }

@@ -45,7 +45,8 @@ function fixture({writeError,readError,search="",hash="",differentStatus=false,m
  modules["@/lib/matching-funnel"]={matchedReport:()=>{}};
  modules["@/lib/report-timestamp"]=reportTimestampModule;
  modules["@/lib/report-follow-up"]={followUpCopyText:()=>""};
- for(const name of ["SourceCoverage","EvidenceAnchorRestore","ReportComparisonPanel","McpAccessPanel","ApplicationSubmit","ReportAgentEvidence","ReportEvidenceTimeline","ReportExplanation","ReportRequirementReading","ReportSections","ReportPaperHeader","ReportFollowUpActions","PracticeEntry","ReportCareerAdvice"])modules[`./${name}`]={__esModule:true,default:stub};
+ for(const name of ["SourceCoverage","EvidenceAnchorRestore","ReportComparisonPanel","McpAccessPanel","ReportSupplementUpload","ReportAgentEvidence","ReportEvidenceTimeline","ReportExplanation","ReportRequirementReading","ReportSections","ReportPaperHeader","ReportFollowUpActions","PracticeEntry","ReportCareerAdvice"])modules[`./${name}`]={__esModule:true,default:stub};
+ modules["./ApplicationSubmit"]={useReportDelivery:()=>({}),ReportAuthorization:stub};
  modules["./EvidenceLink"]=evidenceLinkModule.exports;
  modules["./ProjectFileReader"]={__esModule:true,default:({id})=>React.createElement("div",{"data-project-version":id})};
  modules["./ReportDetail.module.css"]={__esModule:true,default:{workspace:"workspace"}};
@@ -150,7 +151,7 @@ test("same-fragment report links ask the report shell to restore the exact targe
  const h=fixture({differentStatus:true});
  try {
   const tree=await h.settle();
-  const action=nodes(tree).find(node=>node.type===EvidenceLink && text(node)==="查看这项要补什么 →");
+  const action=nodes(tree).find(node=>node.type===EvidenceLink && node.props.targetId==="supplement-b" && /补充.*证明/.test(text(node)));
   const link=EvidenceLink(action.props);
   const revealed=[];
   let scrolled=0,focused=0,prevented=0;

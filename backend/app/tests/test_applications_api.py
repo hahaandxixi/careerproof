@@ -126,9 +126,7 @@ async def setup(jobs_db, tmp_path, monkeypatch, *, claimed=True):
 def claim_submissions(student, reviewer, job_id):
     async def claim(response):
         if (response.status_code != 201 or response.request.method != "POST"
-                or response.request.url.path not in (
-                    "/api/v1/applications", "/api/v1/applications/scoped"
-                )):
+                or response.request.url.path != "/api/v1/applications"):
             return
         await response.aread()
         item = response.json()["data"]
@@ -779,6 +777,26 @@ async def test_closed_job_and_other_student_report_cannot_be_submitted(
         ).status_code == 409
     finally:
         await close(hr, student, other, second)
+
+
+async def test_closed_job_can_only_replay_same_active_consent(jobs_db, tmp_path, monkeypatch):
+    hr, student, other, job, rid, *_ = await setup(jobs_db, tmp_path, monkeypatch, claimed=False)
+    try:
+        payload = await application_payload(student, rid)
+        original = await student.post("/api/v1/applications", json=payload)
+        assert original.status_code in (200, 201)
+        aid = original.json()["data"]["id"]
+        await shared_jobs.add_role(hr, {"id": job["enterpriseId"]}, "hr")
+        closed = await hr.patch(f"/api/v1/jobs/{job['id']}", json={"status": "closed"})
+        assert closed.status_code == 200
+        retried = await student.post("/api/v1/applications", json=payload)
+        assert retried.status_code == original.status_code
+        assert retried.json()["data"]["id"] == aid
+        assert retried.json()["data"]["events"] == original.json()["data"]["events"]
+        assert (await student.post(f"/api/v1/applications/{aid}/withdraw")).status_code == 200
+        assert (await student.post("/api/v1/applications", json=payload)).status_code == 409
+    finally:
+        await close(hr, student, other)
 
 
 async def test_daily_limit_and_membership_revocation_fail_closed(jobs_db, tmp_path, monkeypatch):

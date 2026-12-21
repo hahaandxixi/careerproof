@@ -93,7 +93,7 @@ export function HrReviewResult({ review, compact }: { review: HrReview; compact?
   </div>;
 }
 
-export function useMeetings(applicationId: string, version: number | undefined) {
+export function useMeetings(applicationId: string, version: number | undefined, enabled = true) {
   const [data, setData] = useState<{ id: string; rows: MeetingRequest[] } | null>(null);
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
@@ -101,6 +101,7 @@ export function useMeetings(applicationId: string, version: number | undefined) 
   useEffect(() => {
     let active = true;
     setError("");
+    if (!enabled) return;
     listRequests(applicationId).then(rows => {
       if (!active) return;
       setData({ id: applicationId, rows: rows.filter(row => row.applicationId === applicationId)
@@ -111,8 +112,8 @@ export function useMeetings(applicationId: string, version: number | undefined) 
       setError("面试记录暂时无法读取，请刷新或核对授权。");
     });
     return () => { active = false; };
-  }, [applicationId, version, revision]);
-  const rows = data?.id === applicationId ? data.rows : null;
+  }, [applicationId, version, revision, enabled]);
+  const rows = !enabled ? [] : data?.id === applicationId ? data.rows : null;
   const current = rows?.find(row => !["revoked", "cancelled", "completed"].includes(row.status));
   const completed = rows?.filter(row => row.status === "completed") ?? [];
   return { rows, error, refresh, current, completed };

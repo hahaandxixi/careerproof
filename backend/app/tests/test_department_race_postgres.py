@@ -1,4 +1,4 @@
-"""Strict synthetic PostgreSQL races for department claims and the single HR seat."""
+"""Strict synthetic PostgreSQL races for department claims and HR join-code capacity."""
 
 from __future__ import annotations
 
@@ -20,10 +20,10 @@ from app.tests.test_recruitment_postgres import _race
 from app.tests.test_recruitment_v3 import _submit
 from app.tests.test_team_consent import (  # noqa: F401 - same grants exercised on PostgreSQL
     test_hr_receives_only_submitted_team_scores,
-    test_legacy_company_two_active_hr_blocks_team_consent_until_sole_hr,
     test_legacy_consent_hidden_from_hr_until_explicit_transfer,
+    test_multiple_hr_can_view_and_only_claimant_can_invite,
     test_team_consent_hr_access_before_claim_and_reviewer_open_gate,
-    test_team_consent_scoped_submission_only_exposes_granted_material,
+    test_team_consent_requires_the_whole_report,
     test_team_consent_transfer_requires_new_reviewer_to_open_personally,
 )
 from app.tests.test_workspace_roles import scope
@@ -127,7 +127,7 @@ async def test_one_person_concurrent_department_joins_and_department_rotation(jo
         assert (await employee.get(f"{API}/enterprises/me")).json()["data"] == mine
 
 
-async def test_concurrent_hr_code_redeem_has_one_winner_and_blocks_second_code(
+async def test_concurrent_hr_code_redeem_has_one_winner_then_new_code_admits_second_hr(
     jobs_db, tmp_path, monkeypatch
 ):
     owner, student, outsider, job, _report_id, _resume_id, _raw, factory = await setup(
@@ -136,7 +136,7 @@ async def test_concurrent_hr_code_redeem_has_one_winner_and_blocks_second_code(
     app = jobs_db[0]
     enterprise_id = job["enterpriseId"]
     owner_headers = scope(enterprise_id, "owner")
-    first = second = None
+    first = second = third = None
     try:
         await login_as_test_admin(owner)
         issued = await owner.post(
@@ -229,12 +229,29 @@ async def test_concurrent_hr_code_redeem_has_one_winner_and_blocks_second_code(
         assert rows[0]["id"] == code["id"] and rows[0]["status"] == "full"
         assert "code" not in rows[0]
 
-        denied = await owner.post(
+        # A newly issued HR code retires the full one and admits a second HR of the enterprise.
+        rotated = await owner.post(
             f"{API}/enterprises/join-codes",
             headers=owner_headers,
             json={"role": "hr"},
         )
-        assert denied.status_code == 409 and denied.json()["code"] == 4098
+        assert rotated.status_code == 200, rotated.text
+        next_code = rotated.json()["data"]
+        assert next_code["id"] != code["id"] and next_code["status"] == "active"
+
+        third = AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
+        third_user = await register(third, "dept-hr-race-three@example.com")
+        third_response = await third.post(
+            f"{API}/enterprises/join", json={"code": next_code["code"]}
+        )
+        assert third_response.status_code == 200, third_response.text
+        assert third_response.json()["data"]["role"] == "hr"
+        # The first code is now revoked and unusable by the remaining outsider.
+        stale = await loser.post(f"{API}/enterprises/join", json={"code": code["code"]})
+        assert stale.status_code == 404
+        mine = (await third.get(f"{API}/enterprises/me")).json()["data"]
+        assert [(row["id"], row["role"]) for row in mine] == [(enterprise_id, "hr")]
+
         async with factory() as session:
             code_rows = list(
                 await session.scalars(
@@ -243,9 +260,25 @@ async def test_concurrent_hr_code_redeem_has_one_winner_and_blocks_second_code(
                     )
                 )
             )
-            assert [row.id for row in code_rows] == [UUID(code["id"])]
+            assert sorted(row.id for row in code_rows) == sorted(
+                [UUID(code["id"]), UUID(next_code["id"])]
+            )
+            by_id = {row.id: row for row in code_rows}
+            assert by_id[UUID(code["id"])].revoked_at is not None
+            assert by_id[UUID(next_code["id"])].revoked_at is None
+            assert by_id[UUID(next_code["id"])].used_count == 1
+            active_hr = list(
+                await session.scalars(
+                    select(EnterpriseMembership).where(
+                        EnterpriseMembership.enterprise_id == UUID(enterprise_id),
+                        EnterpriseMembership.role == MembershipRole.HR,
+                        EnterpriseMembership.is_active.is_(True),
+                    )
+                )
+            )
+            assert {row.user_id for row in active_hr} == {winner_id, UUID(third_user["id"])}
     finally:
-        await close(*(c for c in (owner, student, outsider, first, second) if c is not None))
+        await close(*(c for c in (owner, student, outsider, first, second, third) if c is not None))
 
 
 async def test_same_department_claim_race_allows_one_reviewer_and_denies_loser(

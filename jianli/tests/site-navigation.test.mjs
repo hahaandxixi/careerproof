@@ -53,10 +53,11 @@ test("单角色企业身份按角色开放对应入口，多角色与失效选�
   const stages = ["/recruitment", "/recruitment#schedule", "/recruitment#score", "/recruitment#results", "/recruitment#feedback", "/recruitment#archive"];
   assert.deepEqual(hrefs("enterprise", hr).filter(href => href.startsWith("/recruitment")), stages);
   for (const url of stages) assert.equal(current(url), url);
-  assert.deepEqual(hrefs("enterprise", hr), [...stages, "/jobs/mine", "/jobs/new", "/jobs", "/notifications"]);
+  assert.deepEqual(hrefs("enterprise", hr), [...stages, "/jobs/mine", "/jobs/mine#assignments", "/jobs/new", "/jobs", "/notifications"]);
+  for (const url of ["/hr-team#invite", "/hr-team#codes", "/jobs/mine#assignments"]) assert.equal(current(url), url);
   const owner = enterpriseAccess([{ role: "owner" }]);
   assert.equal(siteNavigation("enterprise", owner).label, "企业管理员");
-  assert.deepEqual(hrefs("enterprise", owner), ["/hr-team"]);
+  assert.deepEqual(hrefs("enterprise", owner), ["/hr-team", "/hr-team#invite", "/hr-team#codes"]);
   const reviewer = enterpriseAccess([{ role: "reviewer" }]);
   assert.equal(siteNavigation("enterprise", reviewer).label, "用人部门");
   assert.deepEqual(hrefs("enterprise", reviewer), ["/", "/#mine", "/#rating", "/jobs/mine", "/notifications"]);
@@ -73,6 +74,17 @@ test("单角色企业身份按角色开放对应入口，多角色与失效选�
   for (const url of ["/jobs/manage", "/jobs/id/edit", "/jobs/id/applications", "/jobs/id?manage="]) {
     assert.equal(current(url), "/jobs/mine");
   }
+});
+
+test("用人部门的候选详情与待评分分别高亮原任务，岗位列表和其他身份不变", () => {
+  const path = "/jobs/id/applications";
+  const query = new URLSearchParams("applicationId=abc");
+  for (const hash of ["", "#application-abc", "#technical-handoff", "#technical-history"]) {
+    assert.equal(currentSiteHref(path, query, hash, true), "/#mine");
+  }
+  assert.equal(currentSiteHref(path, query, "#technical-score", true), "/#rating");
+  assert.equal(currentSiteHref(path, new URLSearchParams(), "", true), "/jobs/mine");
+  assert.equal(currentSiteHref(path, query, "#application-abc"), "/jobs/mine");
 });
 
 const source = readFileSync(new URL("../src/components/SiteSidebar.tsx", import.meta.url), "utf8");
@@ -309,7 +321,7 @@ test("侧栏采用当前账号已选且仍有效的企业工作台，切换失�
     saved: { id: "ent-1", name: "云栈科技", role: "hr", code: "A" },
   });
   try {
-    assert.deepEqual(groupHrefs(singleOwner.groups), ["/hr-team"]);
+    assert.deepEqual(groupHrefs(singleOwner.groups), ["/hr-team", "/hr-team#invite", "/hr-team#codes"]);
     assert.match(singleOwner.workspaceText, /云栈科技/);
     assert.match(singleOwner.workspaceText, /企业管理员/);
     assert.doesNotMatch(singleOwner.workspaceText, /HR/);

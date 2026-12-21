@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createApplicationVerificationSession, verificationFailureMessage, verificationMatchesReport, verificationReadingText } from "../src/lib/application-verification-session.ts";
+import { createApplicationVerificationSession, verificationFailureMessage, verificationMatchesReport, verificationReadingText, verificationReadingSources } from "../src/lib/application-verification-session.ts";
 
 test("saved verification translates contextual labels without altering other claims or technical identifiers", () => {
   const saved = "固定报告将该要求标为 claimed_only，未见运行记录。引用 R1-E1（portfolio，pipeline.py 第 1 行）。保留 portfolio.py 和 SQL。";
@@ -146,6 +146,18 @@ test("effect cleanup and activation reload safely without retaining a stuck load
   await view.session.load(); pending.resolve(null); await stale;
   assert.equal(view.latest().task.taskId, "verification-1");
   assert.equal(view.latest().loading, false); view.session.dispose();
+});
+
+test("未指定引用的建议只展示本项授权核对材料，不伪造引用或混入缺少引用标识的片段", () => {
+  const first = { citationId: "E1", snippet: "def check():" };
+  const second = { citationId: "E2", provenance: "reference" };
+  const item = { evidenceList: [first, {}, second] };
+  const ids = [];
+  assert.deepEqual(verificationReadingSources(item, ids), { cited: false, sources: [first, second] });
+  assert.deepEqual(ids, []);
+  assert.deepEqual(verificationReadingSources(item, ["E1"]), { cited: true, sources: [first] });
+  assert.deepEqual(verificationReadingSources(item, ["outside"]), { cited: true, sources: [] });
+  assert.deepEqual(verificationReadingSources({}, []), { cited: false, sources: [] });
 });
 
 test("AI output uses each frozen requirement's citations and cannot borrow another requirement's evidence", () => {

@@ -157,14 +157,14 @@ function currentRequest(rows: MeetingRequest[]): MeetingRequest | null {
   })[0] ?? null;
 }
 
-// Only short progress text is shown here; candidate/HR names and materials stay on the application page.
+// No materials or internal comments are rendered on the shared queue.
 function interviewHint(request: MeetingRequest | null, now: number): {
   label: string;
   detail: string;
   action: string | null;
 } {
   if (!request) {
-    return { label: "尚未发起约面", detail: "可进入投递发起约面。", action: null };
+    return { label: "待核验", detail: "", action: "核验证据" };
   }
   switch (request.status) {
     case "queued":
@@ -186,7 +186,7 @@ function interviewHint(request: MeetingRequest | null, now: number): {
     case "reschedule":
       return { label: "待改期", detail: "等待 HR 按新时间重新发出邀请。", action: null };
     case "completed":
-      return { label: "已评分", detail: "可以查看评分或约下一面。", action: null };
+      return { label: "已评分", detail: "", action: "查看评分" };
     case "cancelled":
       return { label: "已取消", detail: "本轮约面已取消。", action: null };
     case "revoked":
@@ -626,14 +626,16 @@ export default function ReviewQueue({
     <section className={styles.desk} aria-labelledby="review-queue-title" data-review-queue>
       <header className={styles.head}>
         <h1 id="review-queue-title" className="page-title">{TABS.find(item => item.key === tab)!.label}</h1>
-        <button
-          className="btn-secondary btn-compact"
-          type="button"
-          disabled={checking || busy}
-          onClick={() => void refresh({ background: false })}
-        >
-          刷新待办
-        </button>
+        {!(tab === "available" && tickets !== null && !visible.length) && (
+          <button
+            className="btn-secondary btn-compact"
+            type="button"
+            disabled={checking || busy}
+            onClick={() => void refresh({ background: false })}
+          >
+            刷新待办
+          </button>
+        )}
       </header>
 
       {showTabs && <div className={styles.tabs} role="tablist" aria-label="核验待办">
@@ -683,26 +685,40 @@ export default function ReviewQueue({
           <p role="status" className={styles.empty}>正在读取待办…</p>
         )}
         {tickets && !visible.length && (
-          <p role="status" className={styles.empty}>
-            {tab === "available" ? "暂无部门待办。" : tab === "rating" ?
-              progress === "error" ? "评分进度读取失败，请刷新待办。" :
-              progress === null && tickets.some(t => t.state === "mine") ? "正在读取评分进度…" : "暂无待评分的面试。"
-              : "暂无我负责的投递。"}
-          </p>
+          tab === "available" ? (
+            <div className={styles.empty}>
+              <p role="status">暂无部门待办。新投递会进入这里，认领后进入「我负责的」。</p>
+              <button
+                className="btn-secondary btn-compact"
+                type="button"
+                disabled={checking || busy}
+                onClick={() => void refresh({ background: false })}
+              >
+                刷新待办
+              </button>
+            </div>
+          ) : (
+            <p role="status" className={styles.empty}>
+              {tab === "rating" ?
+                progress === "error" ? "评分进度读取失败，请刷新待办。" :
+                progress === null && tickets.some(t => t.state === "mine") ? "正在读取评分进度…" : "暂无待评分的面试。"
+                : "暂无我负责的投递。"}
+            </p>
+          )
         )}
         {visible.length > 0 && (
           <div className={styles.tableWrap}>
             <table className={styles.queue} aria-label={mine ? "我负责的投递" : "部门待办"}>
               <thead>
                 <tr>
-                  <th scope="col">投递编号</th>
+                  <th scope="col">候选人</th>
                   <th scope="col">岗位</th>
                   <th scope="col">投递时间</th>
                   {mine && <th scope="col">面试进度</th>}
                   <th scope="col">操作</th>
                 </tr>
               </thead>
-              {visible.map(ticket => {
+              {visible.map((ticket, index) => {
                 const state = progress && progress !== "error" ? progress.get(ticket.applicationId) : null;
                 const hint = state ? interviewHint(state.request, Date.now()) : null;
                 const open = mine && transferId === ticket.applicationId && peers.length > 0;
@@ -710,7 +726,9 @@ export default function ReviewQueue({
                   <tbody key={ticket.applicationId}>
                     <tr>
                       <th scope="row" className={styles.number}>
-                        {ticket.applicationId.replaceAll("-", "").slice(-8).toUpperCase()}
+                        {ticket.state === "mine" && ticket.candidateName?.trim()
+                          ? <strong className={styles.candidateName}>{ticket.candidateName.trim()}</strong>
+                          : <span>候选人 {index + 1}<small className={styles.meta}>{ticket.state === "mine" ? "姓名未提供" : "认领后显示姓名"}</small></span>}
                       </th>
                       <td>
                         <strong className={styles.jobTitle}>{ticket.jobTitle?.trim() || "未命名岗位"}</strong>
@@ -745,7 +763,7 @@ export default function ReviewQueue({
                             {hint?.action && (
                               <a className="btn btn-compact" href={ticketHref(ticket, hint.action === "填写评分")}>{hint.action}</a>
                             )}
-                            <a className="btn-secondary btn-compact" href={ticketHref(ticket)}>查看投递</a>
+                            {!hint?.action && <a className="btn-secondary btn-compact" href={ticketHref(ticket)}>查看投递</a>}
                             {peers.length > 0 && <button
                               className="btn-secondary btn-compact"
                               type="button"

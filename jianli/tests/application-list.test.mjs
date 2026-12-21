@@ -258,6 +258,7 @@ test("未撤回状态先请求确认：点击撤回只进入二次确认，不�
   const html = renderCard(fixture(), { confirming: true });
   assert.ok(html.includes("确认撤回授权"), html);
   assert.ok(html.includes("已下载副本无法追回"), html);
+  assert.ok(html.includes("撤回会取消未完成的面试"), html);
 });
 
 test("二次确认面板：确认/取消各走各的回调，忙碌时确认禁用", () => {

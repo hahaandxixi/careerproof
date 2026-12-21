@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -16,7 +16,7 @@ from app.models.identity import EnterpriseMembership, StudentProfile, User
 from app.models.recruitment import Application, ApplicationEvent, Job
 from app.models.scheduling import SchedulingRequest
 from app.schemas.scheduling import RequestAction, RequestForm
-from app.services.application_scope import TEAM_CONSENT, access_role, sole_hr
+from app.services.application_scope import TEAM_CONSENT, access_role
 from app.services.meeting_ops import (
     cancel_slot,
     record_transition,
@@ -140,6 +140,25 @@ class SchedulingService:
         if not await self._member_under_lock(enterprise_id, user, role):
             raise _no_access()
 
+    async def _claim_conflict(self, req: SchedulingRequest, user: User) -> AppError:
+        if req.assignee_hr_id == user.id:
+            return _conflict("你已认领该候选人。请刷新待办。")
+        name = await self.session.scalar(
+            select(User.display_name)
+            .join(EnterpriseMembership, User.id == EnterpriseMembership.user_id)
+            .where(
+                User.id == req.assignee_hr_id,
+                User.is_active.is_(True),
+                User.role == UserRole.ENTERPRISE,
+                EnterpriseMembership.enterprise_id == req.enterprise_id,
+                EnterpriseMembership.role == MembershipRole.HR,
+                EnterpriseMembership.is_active.is_(True),
+            )
+        )
+        if not name:
+            return _conflict("该候选人的负责人已变更。请刷新待办。")
+        return _conflict(f"该候选人已由 HR {' '.join(name.split())}认领。请刷新待办。")
+
     async def _student_owns(self, item: Application, user: User) -> bool:
         if user.role != UserRole.STUDENT or not user.is_active:
             return False
@@ -255,10 +274,6 @@ class SchedulingService:
             active_hrs = set(await active_hr_ids(self.session, enterprise_id))
             if not active_hrs:
                 raise _conflict("企业尚未配置有效 HR，请先配置 HR")
-            if item.consent_version == TEAM_CONSENT and not await self.session.scalar(
-                select(sole_hr(enterprise_id))
-            ):
-                raise _conflict("请联系管理员，只保留一名在职 HR 后再发起约面")
             if payload.hr_id is not None:
                 if payload.hr_id not in active_hrs:
                     raise _invalid("指定的 HR 无效或不在该企业")
@@ -446,12 +461,18 @@ class SchedulingService:
                 or await access_role(self.session, item, job, user) != MembershipRole.REVIEWER
             ):
                 raise _no_access()
-            if workspace_role == MembershipRole.HR and item.consent_version == TEAM_CONSENT:
-                if not await self.session.scalar(select(sole_hr(job.enterprise_id))):
-                    raise _no_access()
-                if action in {"release", "reassign"}:
-                    raise _conflict("本企业仅由一名 HR 跟进约面")
+            if (
+                workspace_role == MembershipRole.HR
+                and item.consent_version == TEAM_CONSENT
+                and action != "claim"
+                and req.assignee_hr_id != user.id
+            ):
+                raise _no_access()
             await self._authorize_action(item, job, req, user, workspace_role, action)
+            if action == "claim" and req.assignee_hr_id is not None and req.status in (
+                *ACTIVE_STATUSES, "completed",
+            ):
+                raise await self._claim_conflict(req, user)
             self._check_version(item, payload.version)
             if not (action == "claim" and req.status == "completed" and req.assignee_hr_id is None):
                 await self._check_locked_application(item)
@@ -465,10 +486,22 @@ class SchedulingService:
                     "completed",
                 ):
                     raise _conflict("该面试安排已被认领或状态已变化")
-                if req.status == "queued":
-                    req.status = "claimed"
-                req.assignee_hr_id = user.id
-                req.claimed_at = now
+                claimed = await self.session.execute(
+                    update(SchedulingRequest)
+                    .where(
+                        SchedulingRequest.id == req.id,
+                        SchedulingRequest.assignee_hr_id.is_(None),
+                        SchedulingRequest.status == previous,
+                    )
+                    .values(
+                        assignee_hr_id=user.id,
+                        claimed_at=now,
+                        status="claimed" if previous == "queued" else previous,
+                    )
+                    .execution_options(synchronize_session="fetch")
+                )
+                if claimed.rowcount != 1:
+                    raise _conflict("该面试安排已更新。请刷新待办。")
                 item.hr_enterprise_id = req.enterprise_id
                 item.assigned_hr_id = user.id
             elif action == "release":
@@ -480,12 +513,10 @@ class SchedulingService:
                 item.hr_enterprise_id = None
                 item.assigned_hr_id = None
             elif action == "reassign":
-                if req.status not in {"queued", "claimed"}:
+                if req.status not in {"queued", "claimed", "needs_update"}:
                     raise _conflict("当前状态不可重新分配 HR")
-                if req.status == "claimed" and req.assignee_hr_id != user.id:
-                    raise _no_access()
                 active = set(await active_hr_ids(self.session, req.enterprise_id))
-                if payload.hr_id is None or payload.hr_id not in active:
+                if payload.hr_id not in active or payload.hr_id == user.id:
                     raise _invalid("指定的 HR 无效或不在该企业")
                 if req.status == "queued":
                     req.status = "claimed"

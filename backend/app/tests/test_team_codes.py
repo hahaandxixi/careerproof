@@ -2,6 +2,7 @@
 
 import json
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from uuid import UUID
 
 from httpx import ASGITransport, AsyncClient
@@ -116,11 +117,12 @@ async def test_owner_only_issue_hash_storage_and_single_active(jobs_db):
         await register(other, "tc1-other@example.com", display_name="乙所有者")
         other_org = await admin_organization(other, "乙企业")
 
-        hr = assert_join_code(await issue(owner, org), with_code=True)
+        hr = assert_join_code(await issue(owner, org, maxUses=1), with_code=True)
         assert hr["role"] == "hr" and hr["maxUses"] == 1 and hr["usedCount"] == 0
         delta = datetime.fromisoformat(hr["expiresAt"].replace("Z", "+00:00")) - datetime.now(UTC)
         assert timedelta(hours=23) < delta < timedelta(hours=25)
-        compact = hr["code"].replace("-", "")
+        assert hr["code"].startswith("HR-")
+        compact = hr["code"].removeprefix("HR-").replace("-", "")
         assert len(compact) == 20 and compact.isalnum() and compact == compact.upper()
 
         tech = assert_join_code(
@@ -130,6 +132,8 @@ async def test_owner_only_issue_hash_storage_and_single_active(jobs_db):
             await issue(owner, org, role="reviewer", departmentName="财务部"), with_code=True
         )
         assert len({hr["code"], tech["code"], finance["code"]}) == 3
+        assert tech["code"].startswith("TECH-") and finance["code"].startswith("DEPT-")
+        assert all(len(x["code"].split("-", 1)[1].replace("-", "")) == 20 for x in (tech, finance))
         listed = (await owner.get(f"{API}/enterprises/departments", headers=scope(org))).json()[
             "data"
         ]
@@ -179,6 +183,45 @@ async def test_owner_only_issue_hash_storage_and_single_active(jobs_db):
         )
 
 
+async def test_preview_checks_membership_and_code_without_granting_or_reserving(jobs_db):
+    async with make_client(jobs_db) as owner, make_client(jobs_db) as person:
+        await register(owner, "preview-owner@example.com")
+        org = await admin_organization(owner, "云杉科技")
+        await register(person, "preview-staff@example.com")
+        tech = await issue(owner, org, role="reviewer", departmentName="技术部", maxUses=1)
+        code = tech["code"]
+
+        async def preview(value):
+            return await person.post(f"{API}/enterprises/join/preview", json={"code": value})
+
+        for _ in range(2):
+            result = await preview(code.lower())
+            assert result.status_code == 200
+            assert "no-store" in result.headers["cache-control"]
+            assert result.json()["data"] == {
+                "name": org["name"], "role": "reviewer", "departmentName": "技术部",
+            }
+        for changed in (code[5:], "HR-" + code[5:]):
+            assert (await preview(changed)).status_code == 404
+            assert (await redeem(person, changed)).status_code == 404
+        assert (await codes_of(owner, org))[tech["id"]]["usedCount"] == 0
+        assert (await person.get(f"{API}/enterprises/me")).json()["data"] == []
+        current = await issue(owner, org, role="reviewer", departmentName="技术部")
+        assert (await redeem(person, code)).status_code == 404
+
+        # Legacy codes still work. Even a label unlike the stored role has no authority.
+        for compact in ("HR" + "A" * 20, "B" * 20):
+            async with jobs_db[1]() as db:
+                await db.execute(
+                    update(TeamJoinCode).where(TeamJoinCode.id == UUID(current["id"])).values(
+                        code_hash=sha256(compact.encode()).hexdigest()
+                    )
+                )
+                await db.commit()
+            assert (await preview(compact)).json()["data"]["role"] == "reviewer"
+        assert (await redeem(person, "B" * 20)).json()["data"]["departmentName"] == "技术部"
+
+
 async def test_redeem_roles_department_scope_and_no_extra_consumption(jobs_db):
     async with (
         make_client(jobs_db) as owner,
@@ -204,7 +247,8 @@ async def test_redeem_roles_department_scope_and_no_extra_consumption(jobs_db):
         )
 
         messy = "-".join(
-            tech["code"].replace("-", "")[cut : cut + 5].lower() for cut in (0, 5, 10, 15)
+            tech["code"].replace("-", "")[cut : cut + 5].lower()
+            for cut in range(0, len(tech["code"].replace("-", "")), 5)
         )
         response = await redeem(hr_client, f" {hr['code'].lower()} ")
         assert response.status_code == 200, response.text
@@ -349,10 +393,16 @@ async def test_expiry_full_revocation_disable_and_rotation(jobs_db):
         # Revocation never evicts members who already redeemed.
         mine = (await second.get(f"{API}/enterprises/me")).json()["data"]
         assert [v["role"] for v in mine if v["id"] == org["id"]] == ["hr"]
+        # Enterprises allow multiple HRs: issuing another HR code only retires the old code.
         duplicate = await owner.post(
             f"{API}/enterprises/join-codes", json={"role": "hr"}, headers=scope(org)
         )
-        assert duplicate.status_code == 409
+        assert duplicate.status_code == 200, duplicate.text
+        assert duplicate.json()["data"]["id"] != fresh["id"]
+        statuses = await codes_of(owner, org)
+        assert statuses[fresh["id"]]["status"] == "revoked"
+        assert statuses[duplicate.json()["data"]["id"]]["status"] == "active"
+        assert [v["role"] for v in mine if v["id"] == org["id"]] == ["hr"]
 
         expired = await issue(owner, org, role="reviewer", departmentName="运营部", validHours=1)
         async with jobs_db[1]() as db:
@@ -383,3 +433,51 @@ async def test_expiry_full_revocation_disable_and_rotation(jobs_db):
         await assert_secret_free(
             jobs_db, [limited["code"], fresh["code"], expired["code"], dept_code["code"]]
         )
+
+
+async def test_multi_use_hr_code_admits_several_hrs_and_respects_cap(jobs_db):
+    async with (
+        make_client(jobs_db) as owner,
+        make_client(jobs_db) as first,
+        make_client(jobs_db) as second,
+        make_client(jobs_db) as third,
+        make_client(jobs_db) as fourth,
+    ):
+        await register(owner, "tc4-owner@example.com", display_name="所有者")
+        org = await admin_organization(owner, "甲企业")
+        for index, client in enumerate((first, second, third, fourth)):
+            await register(client, f"tc4-hr-{index}@example.com")
+
+        shared = await issue(owner, org, maxUses=3)
+        assert shared["role"] == "hr" and shared["maxUses"] == 3
+        for index, client in enumerate((first, second, third)):
+            response = await redeem(client, shared["code"])
+            assert response.status_code == 200, response.text
+            assert_workspace(response.json()["data"], org, "hr")
+            assert (await codes_of(owner, org))[shared["id"]]["usedCount"] == index + 1
+
+        # The same person re-joining never consumes again; a fourth seat is refused as full.
+        assert (await redeem(first, shared["code"])).status_code == 200
+        assert (await codes_of(owner, org))[shared["id"]]["usedCount"] == 3
+        assert (await codes_of(owner, org))[shared["id"]]["status"] == "full"
+        assert (await redeem(fourth, shared["code"])).status_code == 404
+
+        # A fresh code retires the full one and keeps admitting further HRs.
+        rotated = await issue(owner, org, maxUses=5)
+        statuses = await codes_of(owner, org)
+        assert statuses[shared["id"]]["status"] == "revoked"
+        assert statuses[rotated["id"]]["status"] == "active"
+        assert (await redeem(fourth, rotated["code"])).status_code == 200
+        assert (await codes_of(owner, org))[rotated["id"]]["usedCount"] == 1
+
+        staff = (
+            await owner.get(f"{API}/enterprises/{org['id']}/staff", headers=scope(org))
+        ).json()["data"]
+        assert len(staff) == 4 and all(s["role"] == "hr" for s in staff)
+        team = (await owner.get(f"{API}/enterprises/hr-team", headers=scope(org))).json()["data"]
+        members = team["owned"][0]["members"]
+        assert sum(m["role"] == "owner" for m in members) == 1
+        assert {m["userId"] for m in members if m["role"] == "hr"} == {
+            s["userId"] for s in staff
+        }
+        await assert_secret_free(jobs_db, [shared["code"], rotated["code"]])

@@ -121,12 +121,17 @@ function isAuthorizationFailure(reason: unknown) {
   return [401, 403, 404, 410].includes(errorStatus(reason));
 }
 
+function conflictMessage(reason: unknown) {
+  if (!reason || typeof reason !== "object") return "";
+  const message = (reason as { message?: unknown }).message;
+  if (typeof message !== "string") return "";
+  const summary = message.trim();
+  return /^(?:该候选人已由 HR [^\r\n]{1,101}认领|你已认领该候选人|该候选人的负责人已变更)。请刷新待办。$/.test(summary) ? summary : "";
+}
+
 function failureText(reason: unknown) {
   const status = errorStatus(reason);
-  if (status === 409) {
-    const message = reason instanceof Error ? reason.message : "";
-    return message || "记录已更新，请刷新后核对。";
-  }
+  if (status === 409) return conflictMessage(reason) || "记录已更新，请刷新后核对。";
   if (status === 422) return "提交内容未通过校验，请核对填写项。";
   return "未能确认操作结果，请刷新核对后再继续。";
 }
@@ -150,10 +155,18 @@ export type QueueWorkspace = {
   code?: string;
 } | null;
 
+export type ClaimConflict = {
+  enterpriseId: string;
+  applicationId: string;
+  version: number;
+  text: string;
+};
+
 type QueueProps = {
   userId: string;
   workspace: QueueWorkspace;
   applicationId?: string;
+  onClaimConflict?: (issue: ClaimConflict) => void;
 };
 
 type Notice = { id: string; text: string };
@@ -182,7 +195,6 @@ function RequestDetail({ request, userId, hrStaff, busy, onAct }: DetailProps) {
   const [candidateMessage, setCandidateMessage] = useState(request.candidateMessage ?? "");
   const [feedback, setFeedback] = useState("请补充候选人可面试时间。");
   const [targetHr, setTargetHr] = useState("");
-  const [confirmCancel, setConfirmCancel] = useState(false);
   const [formError, setFormError] = useState("");
 
   const otherHrs = hrStaff.filter(member => Boolean(member?.userId) && member.userId !== userId);
@@ -196,7 +208,7 @@ function RequestDetail({ request, userId, hrStaff, busy, onAct }: DetailProps) {
   const canInvite = mine && (request.status === "claimed" || request.status === "reschedule");
   const canAsk = mine && request.status === "claimed";
   const canRelease = mine && request.status === "claimed" && otherHrs.length > 0;
-  const canReassign = mine && otherHrs.length > 0;
+  const canReassign = mine && ["claimed", "needs_update"].includes(request.status) && otherHrs.length > 0;
   const started = useStarted(request.startsAt);
   const canCancel = mine && request.ratings?.technical.status !== "submitted" && request.ratings?.hr.status !== "submitted";
   const completed = request.status === "completed";
@@ -219,17 +231,33 @@ function RequestDetail({ request, userId, hrStaff, busy, onAct }: DetailProps) {
       setFormError("请填写 1 至 120 个字的面试地点。");
       return undefined;
     }
-    setFormError("");
-    const payload: Omit<RequestAction, "version"> = {
-      action: "invite",
-      startsAt: starts.iso,
-      location: place,
-    };
     const message = candidateMessage.trim();
+    const payload: Omit<RequestAction, "version"> = {
+      action: "invite", startsAt: starts.iso, location: place,
+    };
     if (message) payload.candidateMessage = message;
+    const resending = request.status === "reschedule";
+    const duration = typeof request.durationMin === "number" && Number.isFinite(request.durationMin)
+      ? `${trimNumber(request.durationMin)} 分钟`
+      : "未设置";
+    const summary = [
+      resending ? "确认重新发送面试邀请？" : "确认发送面试邀请？",
+      `候选人：${displayName}`,
+      `岗位：${request.jobTitle}`,
+      `轮次：${interviewName(request.roundNumber)}`,
+      `时间：${formatTime(starts.iso)}`,
+      `时长：${duration}`,
+      `地点：${place}`,
+      ...(message ? [`给候选人的留言：${message}`] : []),
+      resending ? "确认后将重新通知求职者。" : "确认后将通知求职者。",
+    ].join("\n");
+    if (typeof window === "undefined" || typeof window.confirm !== "function" || !window.confirm(summary)) {
+      return undefined;
+    }
+    setFormError("");
     return onAct(
       payload,
-      request.status === "reschedule"
+      resending
         ? "已重新发送面试邀请。"
         : "面试邀请已发送。",
     );
@@ -258,7 +286,16 @@ function RequestDetail({ request, userId, hrStaff, busy, onAct }: DetailProps) {
 
   function cancel() {
     if (busy) return undefined;
-    setConfirmCancel(false);
+    const summary = [
+      "确认取消这次面试安排？",
+      `候选人：${displayName}`,
+      `岗位：${request.jobTitle}`,
+      `轮次：${interviewName(request.roundNumber)}`,
+      request.invitedAt ? "求职者会收到取消通知。" : "还未发送邀请，求职者不会收到通知。",
+    ].join("\n");
+    if (typeof window === "undefined" || typeof window.confirm !== "function" || !window.confirm(summary)) {
+      return undefined;
+    }
     return onAct({ action: "cancel" }, "面试请求已取消。");
   }
 
@@ -267,7 +304,7 @@ function RequestDetail({ request, userId, hrStaff, busy, onAct }: DetailProps) {
       <>
         <header className={styles.person}>
           <div>
-            <h3>候选人信息待认领</h3>
+            <h3>{request.teamReview ? request.candidateName || "候选人" : "候选人信息待认领"}</h3>
             <p>{request.jobTitle} · {interviewName(request.roundNumber)}</p>
           </div>
           <div className={styles.badges}>
@@ -277,7 +314,7 @@ function RequestDetail({ request, userId, hrStaff, busy, onAct }: DetailProps) {
           </div>
         </header>
         {request.overdue && <p className={styles.warning} role="note">已超时：超过 24 小时未处理，请尽快认领。</p>}
-        <p className={styles.muted}>认领后可查看候选人信息、时间偏好和内部备注。未认领前不展示候选人材料。</p>
+        <p className={styles.muted}>{request.teamReview ? "认领后可查看时间偏好和内部备注，向求职者发送邀请。" : "认领后可查看候选人信息、时间偏好和内部备注。未认领前不展示候选人材料。"}</p>
         <div className={styles.actions}>
           <button className="btn" type="button" disabled={busy}
             onClick={() => { setFormError(""); return onAct({ action: "claim" }, "已认领面试请求。"); }}>
@@ -415,6 +452,7 @@ function RequestDetail({ request, userId, hrStaff, busy, onAct }: DetailProps) {
             <label>
               面试时间
               <input className="field" name="startsAt" type="datetime-local" required
+                aria-describedby="hr-interview-time-hint"
                 value={startsAt} disabled={busy} onChange={event => {
                   setStartsAt(event.target.value);
                   if (formError) setFormError("");
@@ -430,6 +468,11 @@ function RequestDetail({ request, userId, hrStaff, busy, onAct }: DetailProps) {
                 }} />
             </label>
           </div>
+          <p className={styles.timeHint} id="hr-interview-time-hint">
+            {startsAt
+              ? "已带出建议时间，可直接修改；发送前不会自动通知求职者。"
+              : "请选择面试时间；发送前不会自动通知求职者。"}
+          </p>
           <label>
             给候选人的说明（可选）
             <input className="field" name="candidateMessage" type="text" maxLength={500}
@@ -489,21 +532,10 @@ function RequestDetail({ request, userId, hrStaff, busy, onAct }: DetailProps) {
               释放回队列
             </button>
           )}
-          {canCancel && (confirmCancel ? (
-            <div className={styles.confirm} role="group" aria-label="确认取消面试">
-              <p><strong>确认取消这次面试安排？</strong></p>
-              <p className={styles.muted}>{request.invitedAt ? "求职者会收到取消通知。" : "还未发送邀请，求职者不会收到通知。"}</p>
-              <div className={styles.actions}>
-                <button className="btn-secondary btn-compact" type="button" disabled={busy}
-                  onClick={() => setConfirmCancel(false)}>暂不取消</button>
-                <button className="btn-danger-quiet" type="button" disabled={busy}
-                  onClick={cancel}>确认取消</button>
-              </div>
-            </div>
-          ) : (
+          {canCancel && (
             <button className="btn-ghost btn-ghost-danger" type="button" disabled={busy}
-              onClick={() => setConfirmCancel(true)}>取消面试</button>
-          ))}
+              onClick={cancel}>取消面试</button>
+          )}
         </div>
       )}
     </>
@@ -550,7 +582,7 @@ function RequestCard({ request, selected, onSelect, busy }: {
 }) {
   const queued = request.status === "queued";
   const started = useStarted(request.startsAt);
-  const name = queued ? "待认领候选人" : request.candidateName?.trim() || "候选人";
+  const name = queued && !request.teamReview ? "待认领候选人" : request.candidateName?.trim() || "候选人";
   return (
     <li>
       <button type="button" disabled={busy} aria-pressed={selected} onClick={onSelect}>
@@ -570,7 +602,7 @@ function RequestCard({ request, selected, onSelect, busy }: {
   );
 }
 
-export default function HrInterviewQueue({ userId, workspace, applicationId }: QueueProps) {
+export default function HrInterviewQueue({ userId, workspace, applicationId, onClaimConflict }: QueueProps) {
   const enterpriseId = workspace?.id ?? "";
   const active = workspace?.role === "hr" && Boolean(enterpriseId) && Boolean(userId);
 
@@ -801,6 +833,12 @@ export default function HrInterviewQueue({ userId, workspace, applicationId }: Q
       await refresh({ background: false });
       return true;
     } catch (reason) {
+      // The roster may unmount this queue while it rechecks a competing claim.
+      const conflict = payload.action === "claim" && errorStatus(reason) === 409
+        ? conflictMessage(reason) : "";
+      if (conflict && ticket === mutation.current) {
+        onClaimConflict?.({ enterpriseId, applicationId: target.applicationId, version: target.version + 1, text: conflict });
+      }
       if (!mounted.current || ticket !== mutation.current) return false;
       if (isAuthorizationFailure(reason)) {
         clearRevoked("当前授权已失效，面试请求已隐藏。");
@@ -876,9 +914,25 @@ export default function HrInterviewQueue({ userId, workspace, applicationId }: Q
       )}
       {deepMissing && <p className={styles.muted} role="status">链接中的面试请求不在当前列表内，已显示可用请求。</p>}
       {checking && !requests && !error && <p role="status" className={styles.empty}>正在读取面试请求…</p>}
-      {!checking && !requests && !error && <p className={styles.empty}>暂无可显示的面试请求。</p>}
-      {applicationId && requests?.length === 0 && <p role="status" className={styles.empty}>用人部门还没有发起约面。</p>}
-      {requests && (!applicationId || requests.length > 0) && (
+      {!checking && !requests && !error && (
+        <div className={styles.empty}>
+          <p>暂无可显示的面试请求。</p>
+          <a className="btn-secondary btn-compact" href="/recruitment">查看候选人名单</a>
+        </div>
+      )}
+      {applicationId && !actionError && requests?.length === 0 && (
+        <div className={styles.empty} role="status">
+          <p>用人部门还没有发起约面。</p>
+          <a className="btn-secondary btn-compact" href="/recruitment">返回候选人名单</a>
+        </div>
+      )}
+      {!applicationId && requests?.length === 0 && (
+        <div className={styles.empty} role="status">
+          <p>暂无待认领或待处理的面试邀请。</p>
+          <a className="btn-secondary btn-compact" href="/recruitment">查看候选人名单</a>
+        </div>
+      )}
+      {requests && requests.length > 0 && (
         <div className={styles.workspace}>
           <div className={styles.rail}>
             {groups.length ? groups.map(group => (
@@ -892,7 +946,12 @@ export default function HrInterviewQueue({ userId, workspace, applicationId }: Q
                   ))}
                 </ul>
               </section>
-            )) : <p role="status" className={styles.empty}>暂无待约面的面试请求。</p>}
+            )) : (
+              <div className={styles.empty} role="status">
+                <p>暂无待约面的面试请求。</p>
+                <a className="btn-secondary btn-compact" href="/recruitment">查看候选人名单</a>
+              </div>
+            )}
           </div>
           <div className={styles.detail}>
             {selected ? (
@@ -900,9 +959,13 @@ export default function HrInterviewQueue({ userId, workspace, applicationId }: Q
                 userId={userId} hrStaff={hrStaff} busy={busy || checking}
                 onAct={(payload, successText) => runAction(selected, payload, successText)} />
             ) : (
-              <p role="status" className={styles.empty}>
-                {requests.length ? "选择一条约面请求，查看用人部门的建议。" : "暂无可处理的面试请求。"}
-              </p>
+              <div className={styles.empty} role="status">
+                <p>选择一条约面请求，查看用人部门的建议。</p>
+                <button className="btn-secondary btn-compact" type="button" disabled={busy || checking}
+                  onClick={() => { if (requests[0]) selectRequest(requests[0].id); }}>
+                  打开第一条请求
+                </button>
+              </div>
             )}
           </div>
         </div>

@@ -86,7 +86,7 @@ test("保留确认投递入口、授权文案和报告页锚点", () => {
 
 test("one consent list and a collapsed source disclosure use the saved report and frozen resume", () => {
   const html = render();
-  assert.equal(html.match(/aria-label="选择授权材料"/g)?.length, 1);
+  assert.equal(html.match(/aria-label="本次授权内容"/g)?.length, 1);
   assert.match(html, /<details><summary>核对报告与引用范围<\/summary>.*<time /);
   assert.equal((html.match(/>投递授权<\/h2>/g) ?? []).length, 1);
   assert.match(html, /正在读取接收方/);

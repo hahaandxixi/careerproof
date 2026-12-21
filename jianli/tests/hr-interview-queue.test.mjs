@@ -220,11 +220,12 @@ const optionsOf = select => flat(select)
   .filter(node => node.type === "option")
   .map(node => ({ value: node.props?.value, text: text(node) }));
 
-function environment({ search = "" } = {}) {
+function environment({ search = "", confirm = () => true } = {}) {
   const originalWindow = globalThis.window;
   const originalDocument = globalThis.document;
   const navigatorDescriptor = Object.getOwnPropertyDescriptor(globalThis, "navigator");
   const listeners = { window: new Map(), document: new Map() };
+  const confirmCalls = [];
   const add = (map, type, fn) => {
     const set = map.get(type) ?? new Set();
     map.set(type, set);
@@ -244,6 +245,10 @@ function environment({ search = "" } = {}) {
   };
   const windowMock = {
     location,
+    confirm(message) {
+      confirmCalls.push(String(message));
+      return confirm(message);
+    },
     history: {
       state: null,
       replaceState(state, title, url) {
@@ -288,6 +293,7 @@ function environment({ search = "" } = {}) {
   }
   return {
     historyCalls,
+    confirmCalls,
     intervals,
     restore() {
       globalThis.window = originalWindow;
@@ -405,7 +411,8 @@ test("同岗位待办逐行展示，面试进度按本人的投递和岗位匹�
   assert.doesNotMatch(text(tree), /核验队列/);
   assert.equal(flat(tree).filter(node => node.type === "table").length, 1);
   assert.equal(rows(tree).length, 2);
-  assert.notEqual(text(rows(tree)[0]), text(rows(tree)[1]), "同岗同秒的投递仍有不同短编号");
+  assert.notEqual(text(rows(tree)[0]), text(rows(tree)[1]), "同岗同秒的匿名投递也能按行区分");
+  assert.match(text(rows(tree)[0]), /认领后显示姓名|姓名未提供/);
   assert.equal(flat(tree).filter(node => node.type === "button" && text(node) === "认领并继续").length, 2);
   assert.doesNotMatch(text(tree), /上一项|下一项|不应出现|a0000000-1234/);
   assert.deepEqual(reads, []);
@@ -751,6 +758,17 @@ test("HR queue validates and sends invitations, then supports reschedule resend"
     action: "invite", startsAt, location: "A 会议室",
     candidateMessage: "请提前十分钟到", version: 7,
   }]);
+  assert.equal(env.confirmCalls.length, 1);
+  assert.match(env.confirmCalls[0], /\n/);
+  assert.match(env.confirmCalls[0], /确认发送面试邀请？/);
+  assert.match(env.confirmCalls[0], /候选人：王五/);
+  assert.match(env.confirmCalls[0], /岗位：研发工程师/);
+  assert.match(env.confirmCalls[0], /轮次：一面/);
+  assert.match(env.confirmCalls[0], /时间：2099/);
+  assert.match(env.confirmCalls[0], /时长：30 分钟/);
+  assert.match(env.confirmCalls[0], /地点：A 会议室/);
+  assert.match(env.confirmCalls[0], /给候选人的留言：请提前十分钟到/);
+  assert.doesNotMatch(env.confirmCalls[0], /内部备注/);
   assert.match(text(tree), /面试邀请已发送。/);
   assert.match(text(tree), /已通知求职者/);
 
@@ -800,7 +818,227 @@ test("HR queue validates and sends invitations, then supports reschedule resend"
   assert.deepEqual(rescheduleHarness.calls.actRequest[0], ["req-res", {
     action: "invite", startsAt: rescheduleStartsAt, location: "线上会议", version: 11,
   }]);
+  assert.equal(env.confirmCalls.length, 2);
+  assert.match(env.confirmCalls[1], /确认重新发送面试邀请？/);
+  assert.match(env.confirmCalls[1], /候选人：赵六/);
+  assert.match(env.confirmCalls[1], /岗位：前端工程师/);
+  assert.match(env.confirmCalls[1], /轮次：二面/);
+  assert.match(env.confirmCalls[1], /时间：2099/);
+  assert.match(env.confirmCalls[1], /时长：45 分钟/);
+  assert.match(env.confirmCalls[1], /地点：线上会议/);
+  assert.doesNotMatch(env.confirmCalls[1], /改期备注|给候选人的留言/);
   assert.match(text(tree), /已重新发送面试邀请。/);
+});
+
+test("HR 确认弹窗取消后不发送且保留草稿，确认后才发送，取消面试同样只弹一次确认", async t => {
+  let allow = false;
+  const env = environment({ confirm: () => allow });
+  const localTime = "2099-01-02T03:04";
+  const startsAt = new Date(localTime).toISOString();
+  let queue = [{
+    id: "req-confirm", applicationId: "app-1", jobId: "job-1", jobTitle: "研发工程师",
+    version: 2, roundNumber: 1, status: "claimed", format: "video", durationMin: 45,
+    startsAt: null, location: null, createdAt: "2026-12-19T01:00:00.000Z",
+    candidateName: "王五", internalNote: "仅内部可见备注",
+    preferredSlots: [startsAt], focusEvidenceIds: ["e1"], focusLabels: ["项目证据"],
+    urgent: false, overdue: false, assigneeHrId: "hr-1", assigneeName: "王HR",
+  }];
+  const h = createQueueHarness({
+    userId: "hr-1",
+    workspace: { id: "ent-1", role: "hr", name: "星河", code: "C" },
+  }, {
+    listRequests: () => Promise.resolve(queue),
+    requestStats: () => Promise.resolve(null),
+    staff: () => Promise.resolve([{ userId: "hr-1", displayName: "王HR", role: "hr" }]),
+    actRequest: async (id, payload) => {
+      if (id !== "req-confirm") return null;
+      if (payload.action === "invite") {
+        queue = [{
+          ...queue[0], version: 3, status: "invited", invitedAt: "2026-12-19T04:00:00.000Z",
+          startsAt: payload.startsAt, location: payload.location, candidateMessage: payload.candidateMessage,
+        }];
+        return queue[0];
+      }
+      if (payload.action === "cancel") {
+        queue = [{ ...queue[0], version: 4, status: "cancelled" }];
+        return queue[0];
+      }
+      return null;
+    },
+  });
+  t.after(() => { h.unmount(); env.restore(); });
+
+  let tree = await h.settle();
+  requestButton(tree, "王五").props.onClick();
+  tree = await h.settle();
+  let form = formByLabel(tree, "发送面试邀请");
+  inputByName(form, "startsAt").props.onChange({ target: { value: localTime } });
+  inputByName(form, "location").props.onChange({ target: { value: "A 会议室" } });
+  inputByName(form, "candidateMessage").props.onChange({ target: { value: "请提前十分钟到" } });
+  tree = await h.settle();
+  form = formByLabel(tree, "发送面试邀请");
+  form.props.onSubmit({ preventDefault() {} });
+  tree = await h.settle();
+  assert.equal(h.calls.actRequest.length, 0, "取消确认弹窗不会发送邀请");
+  assert.equal(env.confirmCalls.length, 1);
+  assert.match(env.confirmCalls[0], /\n/);
+  assert.match(env.confirmCalls[0], /确认发送面试邀请？/);
+  assert.match(env.confirmCalls[0], /候选人：王五/);
+  assert.match(env.confirmCalls[0], /岗位：研发工程师/);
+  assert.match(env.confirmCalls[0], /轮次：一面/);
+  assert.match(env.confirmCalls[0], /时间：2099/);
+  assert.match(env.confirmCalls[0], /时长：45 分钟/);
+  assert.match(env.confirmCalls[0], /地点：A 会议室/);
+  assert.match(env.confirmCalls[0], /给候选人的留言：请提前十分钟到/);
+  assert.doesNotMatch(env.confirmCalls[0], /内部备注/);
+  form = formByLabel(tree, "发送面试邀请");
+  assert.equal(inputByName(form, "startsAt").props.value, localTime);
+  assert.equal(inputByName(form, "location").props.value, "A 会议室");
+  assert.equal(inputByName(form, "candidateMessage").props.value, "请提前十分钟到");
+  assert.equal(nodesByRole(tree, "group").some(node => node.props?.["aria-label"] === "确认取消面试"), false);
+
+  buttonByText(tree, "取消面试").props.onClick();
+  tree = await h.settle();
+  assert.equal(h.calls.actRequest.length, 0, "取消取消面试也不写入");
+  assert.equal(env.confirmCalls.length, 2);
+  assert.match(env.confirmCalls[1], /确认取消这次面试安排？/);
+  assert.match(env.confirmCalls[1], /候选人：王五/);
+  assert.match(env.confirmCalls[1], /岗位：研发工程师/);
+  assert.match(env.confirmCalls[1], /轮次：一面/);
+  assert.match(env.confirmCalls[1], /还未发送邀请，求职者不会收到通知。/);
+
+  allow = true;
+  form = formByLabel(tree, "发送面试邀请");
+  form.props.onSubmit({ preventDefault() {} });
+  tree = await h.settle();
+  assert.deepEqual(h.calls.actRequest[0], ["req-confirm", {
+    action: "invite", startsAt, location: "A 会议室",
+    candidateMessage: "请提前十分钟到", version: 2,
+  }]);
+  assert.equal(env.confirmCalls.length, 3);
+  assert.match(text(tree), /面试邀请已发送。/);
+
+  buttonByText(tree, "取消面试").props.onClick();
+  tree = await h.settle();
+  assert.deepEqual(h.calls.actRequest[1], ["req-confirm", { action: "cancel", version: 3 }]);
+  assert.equal(env.confirmCalls.length, 4);
+  assert.match(env.confirmCalls[3], /求职者会收到取消通知。/);
+  assert.match(text(tree), /这次面试请求已取消。/);
+});
+
+test("HR 操作冲突 409 显示服务端原文并刷新，其他错误保留通用提示", async t => {
+  const env = environment();
+  let queue = [
+    {
+      id: "req-conflict", applicationId: "app-1", jobId: "job-1", jobTitle: "研发工程师",
+      version: 3, roundNumber: 1, status: "queued", format: "video", durationMin: 45,
+      startsAt: null, location: null, createdAt: "2026-12-19T01:00:00.000Z",
+      candidateName: "未认领前姓名", internalNote: "未认领前备注",
+      preferredSlots: [], focusEvidenceIds: [], focusLabels: [],
+      urgent: false, overdue: false, assigneeHrId: null, assigneeName: null,
+    },
+    {
+      id: "req-error", applicationId: "app-2", jobId: "job-1", jobTitle: "研发工程师",
+      version: 3, roundNumber: 1, status: "queued", format: "video", durationMin: 45,
+      startsAt: null, location: null, createdAt: "2026-12-19T01:10:00.000Z",
+      candidateName: "未认领前姓名", internalNote: "未认领前备注",
+      preferredSlots: [], focusEvidenceIds: [], focusLabels: [],
+      urgent: false, overdue: false, assigneeHrId: null, assigneeName: null,
+    },
+  ];
+  const conflicts = [];
+  const h = createQueueHarness({
+    onClaimConflict: conflict => conflicts.push(conflict),
+    userId: "hr-1",
+    workspace: { id: "ent-1", role: "hr", name: "星河", code: "C" },
+  }, {
+    listRequests: () => Promise.resolve(queue),
+    requestStats: () => Promise.resolve(null),
+    staff: () => Promise.resolve([
+      { userId: "hr-1", displayName: "王HR", role: "hr" },
+      { userId: "hr-2", displayName: "赵HR", role: "hr" },
+    ]),
+    actRequest: async (id, payload) => {
+      if (id === "req-conflict" && payload.action === "claim") {
+        queue = [
+          { ...queue[0], version: 4, status: "claimed", assigneeHrId: "hr-2", assigneeName: "赵HR", candidateName: "候选人甲" },
+          queue[1],
+        ];
+        throw Object.assign(new Error("该候选人已由 HR 赵HR 认领。请刷新待办。"), { status: 409 });
+      }
+      if (id === "req-error" && payload.action === "claim") {
+        throw Object.assign(new Error("数据库内部错误"), { status: 500 });
+      }
+      return null;
+    },
+  });
+  t.after(() => { h.unmount(); env.restore(); });
+
+  let tree = await h.settle();
+  assert.equal(h.calls.listRequests.length, 1);
+  requestButton(tree, "待认领候选人").props.onClick();
+  tree = await h.settle();
+  buttonByText(tree, "认领").props.onClick();
+  tree = await h.settle();
+  assert.deepEqual(h.calls.actRequest[0], ["req-conflict", { action: "claim", version: 3 }]);
+  assert.equal(h.calls.listRequests.length, 2, "409 后刷新队列");
+  const conflictAlert = nodesByRole(tree, "alert").map(text).join("");
+  assert.deepEqual(conflicts, [{
+    enterpriseId: "ent-1", applicationId: "app-1", version: 4,
+    text: "该候选人已由 HR 赵HR 认领。请刷新待办。",
+  }]);
+  assert.match(conflictAlert, /该候选人已由 HR 赵HR 认领。请刷新待办。/);
+  assert.doesNotMatch(conflictAlert, /未能确认操作结果|记录已更新，请刷新后核对。/);
+  assert.equal(buttonByText(tree, "认领"), undefined, "刷新后不再显示认领");
+
+  requestButton(tree, "待认领候选人").props.onClick();
+  tree = await h.settle();
+  buttonByText(tree, "认领").props.onClick();
+  tree = await h.settle();
+  assert.deepEqual(h.calls.actRequest[1], ["req-error", { action: "claim", version: 3 }]);
+  assert.equal(h.calls.listRequests.length, 2);
+  const genericAlert = nodesByRole(tree, "alert").map(text).join("");
+  assert.match(genericAlert, /未能确认操作结果，请刷新核对后再继续。/);
+  assert.doesNotMatch(genericAlert, /数据库内部错误/);
+});
+
+test("HR 面试队列空状态给出一个直接入口且不触发写入", async t => {
+  const env = environment();
+  const queueHarness = createQueueHarness({
+    userId: "hr-1",
+    workspace: { id: "ent-1", role: "hr", name: "星河", code: "C" },
+  }, {
+    listRequests: () => Promise.resolve([]),
+    requestStats: () => Promise.resolve(null),
+    staff: () => Promise.resolve([{ userId: "hr-1", displayName: "王HR", role: "hr" }]),
+  });
+  t.after(() => { queueHarness.unmount(); env.restore(); });
+  let tree = await queueHarness.settle();
+  assert.equal(queueHarness.calls.actRequest.length, 0);
+  const emptyText = text(tree);
+  assert.match(emptyText, /暂无待认领或待处理的面试邀请。/);
+  assert.doesNotMatch(emptyText, /暂无可处理的面试请求。/);
+  const emptyLinks = flat(tree).filter(node => node.type === "a" && text(node) === "查看候选人名单");
+  assert.equal(emptyLinks.length, 1);
+  assert.equal(emptyLinks[0].props.href, "/recruitment");
+  queueHarness.unmount();
+
+  const detailHarness = createQueueHarness({
+    userId: "hr-1", applicationId: "app-empty",
+    workspace: { id: "ent-1", role: "hr", name: "星河", code: "C" },
+  }, {
+    listRequests: () => Promise.resolve([]),
+    requestStats: () => Promise.resolve(null),
+    staff: () => Promise.resolve([{ userId: "hr-1", displayName: "王HR", role: "hr" }]),
+  });
+  t.after(() => { detailHarness.unmount(); });
+  tree = await detailHarness.settle();
+  assert.equal(detailHarness.calls.actRequest.length, 0);
+  assert.deepEqual(detailHarness.calls.listRequests, [["app-empty"]]);
+  assert.match(text(tree), /用人部门还没有发起约面。/);
+  const backLinks = flat(tree).filter(node => node.type === "a" && text(node) === "返回候选人名单");
+  assert.equal(backLinks.length, 1);
+  assert.equal(backLinks[0].props.href, "/recruitment");
 });
 
 test("HR queue asks the reviewer for updates and reassigns to another HR with versioned actions", async t => {
@@ -992,13 +1230,19 @@ test("HR queue shows a missing requestId hint without selecting a request", asyn
   });
   t.after(() => { h.unmount(); env.restore(); });
 
-  const tree = await h.settle();
+  let tree = await h.settle();
   assert.equal(h.calls.actRequest.length, 0);
   assert.match(text(tree), /链接中的面试请求不在当前列表内，已显示可用请求。/);
   assert.equal(pressedButtons(tree).length, 0);
   assert.equal(buttonByText(tree, "认领"), undefined);
   assert.equal(requestButton(tree, "待认领候选人").props["aria-pressed"], false);
   assert.doesNotMatch(text(tree), /未认领前姓名|未认领前备注|未认领前时段|未认领前重点/);
+  assert.ok(buttonByText(tree, "打开第一条请求"));
+  buttonByText(tree, "打开第一条请求").props.onClick();
+  tree = await h.settle();
+  assert.equal(h.calls.actRequest.length, 0, "空详情入口只选择请求");
+  assert.equal(requestButton(tree, "待认领候选人").props["aria-pressed"], true);
+  assert.deepEqual(env.historyCalls.at(-1), [null, "", "/recruitment?requestId=req-1"]);
 });
 
 test("job assignments stay hidden without an owner or HR workspace", async t => {
@@ -1081,10 +1325,12 @@ test("job assignments load enterprise jobs, assign only departments and save ver
   assert.equal(formForSelect(tree, "-job-1-department").props["data-dirty"], undefined);
   assert.equal(buttonByText(formForSelect(tree, "-job-1-department"), "保存分工").props.disabled, true);
   assert.doesNotMatch(text(tree), /失去查看权限/);
+  assert.match(text(formForSelect(tree, "-job-1-department")), /已分配/);
 
   selectBySuffix(tree, "-job-1-department").props.onChange({ target: { value: "dep-2" } });
   tree = await h.settle();
   assert.equal(formForSelect(tree, "-job-1-department").props["data-dirty"], "true");
+  assert.match(text(formForSelect(tree, "-job-1-department")), /尚未保存/);
   assert.match(text(tree), /保存后原部门将失去查看权限，这个岗位的投递需要重新认领。/);
   assert.equal(buttonByText(formForSelect(tree, "-job-1-department"), "保存分工").props.disabled, false);
   formForSelect(tree, "-job-1-department").props.onSubmit({ preventDefault() {} });

@@ -1,21 +1,43 @@
+.job-match-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  /* Keep version controls and the submit button clear of the fixed assistant. */
+  padding-inline-end: max(0px, 76px - var(--workspace-gutter, 20px));
+}
+.job-match-page > a { justify-self: start; }
+.job-match-page > .panel { padding: 20px 24px 12px; }
+.job-focus { margin-top: 12px; font-size: 15px; line-height: 1.65; color: var(--ink-secondary); overflow-wrap: anywhere; }
+.job-focus > details > summary, .job-read-example > summary {
+  cursor: pointer; color: var(--ink-nav); min-height: 40px; padding-block: 8px; font-size: 14px;
+}
+.job-focus > details > summary { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; }
+.job-focus > details > summary span:first-child { font-weight: 650; }
+.job-focus-open, .job-focus-close { margin-inline-start: auto; font-weight: 600; text-decoration: underline; text-underline-offset: 4px; }
+.job-focus-close, .job-focus > details[open] .job-focus-open, .job-focus:has(> details[open]) > .job-focus-intro { display: none; }
+.job-focus > details[open] .job-focus-close { display: inline; }
+.job-focus > details > p { margin-block: 8px 16px; }
+.job-read-example > summary { width: fit-content; }
+
 .match-form-area, .match-task-page {
   --rec-line: color-mix(in srgb, var(--ink-muted) 20%, var(--bg-paper));
   --rec-ink: var(--ink-nav);
   color: var(--ink-primary);
 }
-.match-form-area > header h2, .match-task-page h1 {
-  font: 700 clamp(28px, 3vw, 42px)/1.22 var(--font-display);
+.match-task-page h1 {
+  font: 700 clamp(32px, 3vw, 40px)/1.22 var(--font-display);
   color: var(--ink-nav);
 }
-.match-form-area > header p { margin-top: 8px; color: var(--ink-muted); }
+.match-form-area > header { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px 16px; }
+.match-form-area > header h2 { font-weight: 700; font-size: 20px; }
+.match-form-area > header p { font-size: 14px; color: var(--ink-muted); }
 .match-form-sheet, .match-example-sheet, .match-reading-sheet {
   background: var(--paper-bg);
   border: 1px solid var(--rec-line);
-  border-radius: 8px;
+  border-radius: 12px;
 }
-.match-form-sheet { margin-block: 16px 28px; }
+.match-form-sheet { margin-block: 16px; }
 .match-form-sheet fieldset { margin: 0; border: 0; padding: 0; min-width: 0; }
-.match-form-sheet legend { float: left; padding: 16px 22px 4px; font-weight: 700; font-size: 18px; }
 .match-form-sheet .rec-stack { clear: both; }
 .match-form-area :is(button,input,summary,select):focus-visible { outline: 2px solid var(--ink-nav); outline-offset: 2px; }
 .match-form-actions, .match-submit, .match-consent, .match-example > header, .match-source-head {
@@ -50,7 +72,7 @@
 .match-task-page { margin: 0 auto; min-width: 0; }
 .match-progress-sheet {
   background: var(--paper-bg); border: 1px solid var(--rec-line);
-  border-radius: 8px; padding: 28px clamp(20px, 3vw, 36px) 30px;
+  border-radius: 12px; padding: 28px clamp(20px, 3vw, 36px) 30px;
 }
 .match-progress-sheet > header { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px 18px; }
 .match-progress-sheet h1 { margin: 0; font-size: clamp(26px, 2.7vw, 36px); }

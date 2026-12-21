@@ -48,3 +48,11 @@
   gap: 8px;
   min-width: 0;
 }
+
+@media (min-width: 840px) {
+  .masthead:has(.aside) {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    padding-bottom: 0;
+  }
+}

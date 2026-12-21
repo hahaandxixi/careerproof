@@ -166,7 +166,7 @@ async def test_owner_roster_and_non_owner_views(jobs_db):
         assert student_user["role"] == "student"
 
 
-async def test_active_hr_limit_one_and_replacement(jobs_db):
+async def test_two_active_hr_and_independent_replacement(jobs_db):
     async with (
         make_client(jobs_db) as owner,
         make_client(jobs_db) as first,
@@ -196,13 +196,6 @@ async def test_active_hr_limit_one_and_replacement(jobs_db):
         assert listed[code1["id"]]["usedCount"] == 1
         assert listed[code1["id"]]["status"] == "full"
 
-        blocked = await owner.post(
-            f"{API}/enterprises/join-codes", json={"role": "hr"}, headers=scope(org)
-        )
-        assert blocked.status_code == 409, blocked.text
-        assert blocked.json()["code"] == 4098
-        assert set(await codes_of(owner, org)) == {code1["id"]}
-
         full = await redeem(second, code1["code"])
         assert full.status_code == 404, full.text
         assert (await second.get(f"{API}/enterprises/me")).json()["data"] == []
@@ -210,27 +203,6 @@ async def test_active_hr_limit_one_and_replacement(jobs_db):
         # Owner cannot take an HR seat in their own enterprise.
         self_join = await redeem(owner, code1["code"])
         assert self_join.status_code in {403, 409}, self_join.text
-
-        roster = await get_team(owner, owner_user["id"], org)
-        first_membership = member_for(roster, org["id"], first_user["id"])[
-            "membershipId"
-        ]
-        deactivated = await owner.post(
-            f"{API}/enterprises/{org['id']}/hr-members/{first_membership}/deactivate",
-            json={},
-            headers=scope(org),
-        )
-        assert deactivated.status_code == 200, deactivated.text
-        deactivated_team = deactivated.json()["data"]
-        assert_team_shape(deactivated_team, owner_user["id"])
-        assert all(
-            member["userId"] != first_user["id"]
-            for member in owned_for(deactivated_team, org["id"])["members"]
-        )
-
-        old = await redeem(first, code1["code"])
-        assert old.status_code == 401, old.text
-        assert (await first.get(f"{API}/enterprises/me")).status_code == 401
 
         code2 = await issue(owner, org)
         assert_join_code(code2, with_code=True)
@@ -251,6 +223,30 @@ async def test_active_hr_limit_one_and_replacement(jobs_db):
 
         roster = await get_team(owner, owner_user["id"], org)
         assert {m["userId"] for m in owned_for(roster, org["id"])["members"]} == {
+            owner_user["id"], first_user["id"], second_user["id"],
+        }
+        first_membership = member_for(roster, org["id"], first_user["id"])[
+            "membershipId"
+        ]
+        deactivated = await owner.post(
+            f"{API}/enterprises/{org['id']}/hr-members/{first_membership}/deactivate",
+            json={},
+            headers=scope(org),
+        )
+        assert deactivated.status_code == 200, deactivated.text
+        deactivated_team = deactivated.json()["data"]
+        assert_team_shape(deactivated_team, owner_user["id"])
+        assert all(
+            member["userId"] != first_user["id"]
+            for member in owned_for(deactivated_team, org["id"])["members"]
+        )
+
+        old = await redeem(first, code1["code"])
+        assert old.status_code == 401, old.text
+        assert (await first.get(f"{API}/enterprises/me")).status_code == 401
+
+        roster = await get_team(owner, owner_user["id"], org)
+        assert {m["userId"] for m in owned_for(roster, org["id"])["members"]} == {
             owner_user["id"],
             second_user["id"],
         }
@@ -258,7 +254,7 @@ async def test_active_hr_limit_one_and_replacement(jobs_db):
         again = await owner.post(
             f"{API}/enterprises/join-codes", json={"role": "hr"}, headers=scope(org)
         )
-        assert again.status_code == 409 and again.json()["code"] == 4098
+        assert again.status_code == 200 and again.json()["data"]["id"] != code2["id"]
 
 
 async def test_membership_suspension_and_rejoin_via_new_code(jobs_db):
@@ -343,6 +339,20 @@ async def test_membership_suspension_and_rejoin_via_new_code(jobs_db):
         roster = await get_team(owner, owner_user["id"], org)
         assert member_for(roster, org["id"], second_user["id"])["role"] == "reviewer"
 
+        payload = {
+            "email": first.test_login["email"], "password": first.test_login["password"],
+            "code": code2["code"],
+        }
+        confirm_path = f"{API}/auth/rejoin/preview"
+        wrong = await first.post(confirm_path, json={**payload, "password": "invalid"})
+        assert wrong.status_code == 401 and org["name"] not in wrong.text
+        preview = await first.post(confirm_path, json=payload)
+        assert preview.status_code == 200 and "no-store" in preview.headers["cache-control"]
+        assert preview.json()["data"] == {
+            "name": org["name"], "role": "reviewer", "departmentName": "技术部",
+        }
+        assert "set-cookie" not in preview.headers
+        assert (await codes_of(owner, org))[code2["id"]]["usedCount"] == 0
         rejoined = await rejoin(code2["code"])
         assert rejoined.status_code == 200, rejoined.text
         assert_workspace(

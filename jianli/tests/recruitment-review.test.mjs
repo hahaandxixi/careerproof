@@ -162,11 +162,16 @@ test("草稿直存，正式提交先核对，改动和返回均撤销确认，�
   assert.deepEqual(draw().fields.filter(field => field.checked).map(field => field.value), values);
 });
 
-test("普通回复归档明确说明无法补发，时间标记、版本、结果变化均要求重新勾选", () => {
+test("普通回复归档明确说明无法补发，时间标记、版本、结果变化均要求重新勾选", t => {
+  const old = globalThis.window;
+  const prompts = [];
+  globalThis.window = { confirm: text => prompts.push(text) === 2 };
+  t.after(() => { if (old) globalThis.window = old; else delete globalThis.window; });
   const { draw, actions } = panel("archive");
   const early = { ...legacy, awaitingInterviewStart: true };
   const check = item => draw(item).check.onChange({ target: { checked: true } });
   assert.match(draw(early).text, /确认不发送最终结果并归档.*归档后无法补发/);
+  assert.match(draw(early).text, new RegExp(`${legacy.name} · ${legacy.jobTitle}`));
   draw(early).buttons["确认归档"].onClick();
   assert.equal(actions.length, 0);
   for (const changed of [{ ...early, version: 7 }, { ...legacy, finalResult }, legacy]) {
@@ -177,6 +182,10 @@ test("普通回复归档明确说明无法补发，时间标记、版本、结�
   check(early);
   draw(early, true).buttons["确认归档"].onClick();
   assert.equal(actions.length, 0);
+  draw(early).buttons["确认归档"].onClick();
+  assert.equal(actions.length, 0);
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0], /确认归档[\s\S]+无法补发/);
   draw(early).buttons["确认归档"].onClick();
   assert.deepEqual(actions, [{ kind: "archive" }]);
   assert.equal(draw(early).check.checked, false);

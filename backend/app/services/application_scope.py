@@ -2,7 +2,7 @@
 
 from datetime import UTC, timedelta
 
-from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy import and_, or_, select, update
 
 from app.models.enums import MembershipRole, UserRole
 from app.models.identity import EnterpriseMembership
@@ -42,35 +42,17 @@ def department_jobs(user_id):
     )
 
 
-def sole_hr(enterprise_id):
-    """Historic companies may need an owner to resolve several active HR seats."""
-    return (
-        select(EnterpriseMembership.enterprise_id)
-        .where(
-            EnterpriseMembership.enterprise_id == enterprise_id,
-            EnterpriseMembership.role == MembershipRole.HR,
-            EnterpriseMembership.is_active.is_(True),
-        )
-        .group_by(EnterpriseMembership.enterprise_id)
-        .having(func.count() == 1)
-        .correlate(Job)
-        .exists()
-    )
-
-
-def team_hr_allowed(enterprise_id):
-    return or_(Application.consent_version.is_distinct_from(TEAM_CONSENT), sole_hr(enterprise_id))
+def full_report_clause():
+    """Exclude obsolete imported receipts before counting or listing candidates."""
+    return Application.report_snapshot["partialShare"].as_boolean().is_not(True)
 
 
 def granted_to_hr(enterprise_id, user_id):
-    return and_(
-        team_hr_allowed(enterprise_id),
-        or_(
-            Application.consent_version == TEAM_CONSENT,
-            and_(
-                Application.hr_enterprise_id == enterprise_id,
-                or_(Application.assigned_hr_id.is_(None), Application.assigned_hr_id == user_id),
-            ),
+    return or_(
+        Application.consent_version == TEAM_CONSENT,
+        and_(
+            Application.hr_enterprise_id == enterprise_id,
+            or_(Application.assigned_hr_id.is_(None), Application.assigned_hr_id == user_id),
         ),
     )
 
@@ -86,9 +68,12 @@ def visible_applications(user_id):
         )
         .correlate(Application)
     )
-    return or_(
-        and_(Application.job_id.in_(review_jobs), Application.assigned_reviewer_id == user_id),
-        Application.job_id.in_(hr_jobs),
+    return and_(
+        full_report_clause(),
+        or_(
+            and_(Application.job_id.in_(review_jobs), Application.assigned_reviewer_id == user_id),
+            Application.job_id.in_(hr_jobs),
+        ),
     )
 
 
@@ -131,8 +116,17 @@ async def member_role(session, job, user, *, expected_role=None):
     return roles[0]
 
 
+def managed_by_another_hr(item, user_id):
+    return item.consent_version == TEAM_CONSENT and item.assigned_hr_id not in (None, user_id)
+
+
+def full_report(item):
+    # Imported receipts must never grant more access than the original consent.
+    return bool(item.report_snapshot) and not item.report_snapshot.get("partialShare")
+
+
 async def access_role(session, item, job, user, *, expected_role=None):
-    if not item or not item.consent_at or not item.report_snapshot or item.status == "withdrawn":
+    if not item or not item.consent_at or not full_report(item) or item.status == "withdrawn":
         return None
     if not job or item.job_id != job.id:
         return None
@@ -141,7 +135,7 @@ async def access_role(session, item, job, user, *, expected_role=None):
         return role if item.assigned_reviewer_id == user.id else None
     if role == MembershipRole.HR:
         if item.consent_version == TEAM_CONSENT:
-            return role if await session.scalar(select(sole_hr(job.enterprise_id))) else None
+            return role
         if item.hr_enterprise_id == job.enterprise_id and item.assigned_hr_id in (None, user.id):
             return role
     return None

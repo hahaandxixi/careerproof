@@ -552,7 +552,7 @@ test("the join form rejects a blank code and surfaces failed resolve or join req
     request: async (path, init) => {
       requests.push({ path, init });
       if (path === "/enterprises/resolve") throw new Error("resolve offline");
-      if (path === "/enterprises/join") throw new Error("加入码无效、已满或已停用");
+      if (path === "/enterprises/join/preview") throw new Error("加入码无效、已满或已停用");
       throw new Error(`Unexpected request ${path}`);
     },
   });
@@ -588,7 +588,7 @@ test("the join form rejects a blank code and surfaces failed resolve or join req
     findFormWithInput(home, "粘贴管理员发给你的加入码").props.onSubmit({ preventDefault() {} });
     html = await home.settle();
     assert.equal(requests.length, 2);
-    assert.equal(requests[1].path, "/enterprises/join");
+    assert.equal(requests[1].path, "/enterprises/join/preview");
     assert.equal(requests[1].init.method, "POST");
     assert.equal(requests[1].init.headers["Content-Type"], "application/json");
     assert.equal(requests[1].init.cache, "no-store");
@@ -671,7 +671,7 @@ test("multiple resolved memberships show choices and store nothing until one is 
   }
 });
 
-test("a 20-character department join code auto-lands and never stores the submitted code", async () => {
+test("a join preview requires confirmation, consumes nothing on cancel, and never stores the code", async () => {
   const requests = [];
   const joinCode = "ABCDE-FGHJK-LMNPQ-RSTUV";
   const joined = {
@@ -682,10 +682,15 @@ test("a 20-character department join code auto-lands and never stores the submit
     api: { listEnterprises: async () => [] },
     request: async (path, init) => {
       requests.push({ path, init });
+      if (path === "/enterprises/join/preview") {
+        return { name: joined.name, role: joined.role, departmentName: joined.departmentName };
+      }
       assert.equal(path, "/enterprises/join");
       return joined;
     },
   });
+  const prompts = [];
+  window.confirm = message => prompts.push(message) === 2;
   try {
     await home.settle();
     findInput(home, "粘贴管理员发给你的加入码").props.onChange({ target: { value: joinCode.toLowerCase() } });
@@ -693,7 +698,18 @@ test("a 20-character department join code auto-lands and never stores the submit
     findFormWithInput(home, "粘贴管理员发给你的加入码").props.onSubmit({ preventDefault() {} });
     await home.settle();
     assert.equal(requests.length, 1);
-    assert.equal(requests[0].path, "/enterprises/join");
+    assert.equal(requests[0].path, "/enterprises/join/preview");
+    assert.deepEqual(prompts, ["你将以【研发部】身份加入【云栈科技】，确认加入？"]);
+    assert.deepEqual(home.navigations, []);
+    assert.equal(home.storage.size, 0);
+    assert.equal(findInput(home, "粘贴管理员发给你的加入码").props.value, joinCode.toLowerCase());
+    findFormWithInput(home, "粘贴管理员发给你的加入码").props.onSubmit({ preventDefault() {} });
+    await home.settle();
+    assert.deepEqual(requests.map(r => r.path), [
+      "/enterprises/join/preview", "/enterprises/join/preview", "/enterprises/join",
+    ]);
+    assert.equal(prompts.length, 2);
+    assert.deepEqual(requests[2].init, requests[0].init);
     assert.equal(requests[0].init.method, "POST");
     assert.equal(requests[0].init.headers["Content-Type"], "application/json");
     assert.equal(requests[0].init.cache, "no-store");
@@ -743,7 +759,9 @@ test("HrTeamDesk keeps account-scoped workspace fallback and owner-only team con
   assert.match(source, /\?\? \(rows\.length === 1 \? rows\[0\] : null\)/);
   assert.match(source, /if \(!workspace\) return <Link[^>]*href="\/\?switch=1">进入企业空间<\/Link>/);
   assert.match(source, /if \(workspace\.role === "reviewer"\) return <Link[^>]*href="\/">查看部门待办<\/Link>/);
-  assert.match(source, /workspace\.role === "owner" \? "团队成员与分工" : "岗位分工"/);
+  assert.match(source, /workspace\.role !== "owner" && <h1[^>]*>岗位分工/);
+  const team = readFileSync(new URL("../src/components/HrTeamPanel.tsx", import.meta.url), "utf8");
+  assert.match(team, /<h1[^>]*>.*团队成员与分工.*邀请成员.*加入码管理/);
   assert.match(source, /workspace\.role === "owner" \?\s*<HrTeamPanel/);
   assert.match(source, /: <JobAssignments \/>/);
   assert.match(source, /identityLabel\(m\.displayName, m\.userId\)/);

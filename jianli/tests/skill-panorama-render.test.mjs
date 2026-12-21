@@ -462,12 +462,12 @@ test("status filter keeps skills with a matching record and shows hit count agai
   const supported = report("s", [item("a", "Python", "supported")], 1, { jobId: "job-s" });
   const claimed = report("c", [item("b", "Python", "claimed_only")], 2, { jobId: "job-c" });
   const filtered = render({ selected: "python", filter: "claimed_only", state: { ...state, reports: [supported, claimed], summaries: [supported, claimed], total: 2, hasMore: false } });
-  assert.match(filtered, /简历写过，缺少项目经验 <span>1/);
+  assert.match(filtered, /简历提过，项目佐证不足 <span>1/);
   assert.match(filtered, /简历里提到了这些技能。可以举个例子，说说你在哪个项目里用过、做了什么。/);
-  assert.match(filtered, /原报告 · 简历写过，缺少项目经验/);
+  assert.match(filtered, /原报告 · 简历提过，项目佐证不足/);
   assert.doesNotMatch(filtered, /缺项目佐证|缺项目经验|可定位引用/);
   assert.doesNotMatch(filtered, /命中 1 条/);
-  assert.match(filtered, /aria-label="材料里有依据 1\/2 条 · 简历写过，缺少项目经验 1\/2 条"/);
+  assert.match(filtered, /aria-label="材料里有依据 1\/2 条 · 简历提过，项目佐证不足 1\/2 条"/);
   assert.doesNotMatch(filtered, /Original requirement a/);
   assert.match(filtered, /Original requirement b/);
   const none = render({ selected: "python", filter: "gap", state: { ...state, reports: [supported, claimed], summaries: [supported, claimed], total: 2, hasMore: false } });
@@ -496,7 +496,7 @@ test("status filters own their color keys and only recorded extra statuses retai
   assert.match(keys, /data-status="unknown"/);
   assert.doesNotMatch(keys, /data-status="(?:supported|claimed_only|gap)"/);
   assert.doesNotMatch(mixed, /<button[^>]*><i class="statusDot" data-status="(?:unsupported|unknown)"/);
-  assert.match(mixed, /aria-label="材料里有依据 1\/6 条 · 简历写过，缺少项目经验 2\/6 条 · 材料待补充 1\/6 条 · 暂未自动识别 1\/6 条 · 暂无判断 1\/6 条"/);
+  assert.match(mixed, /aria-label="材料里有依据 1\/6 条 · 简历提过，项目佐证不足 2\/6 条 · 材料待补充 1\/6 条 · 暂未自动识别 1\/6 条 · 暂无判断 1\/6 条"/);
 
   const gapOnly = render({ state: stateFor(["gap"]) });
   assert.match(gapOnly, /class="statusCounts" role="img" aria-label="材料待补充 1\/1 条"><span aria-hidden="true"><i class="metricDot" data-status="gap"><\/i><strong>1<\/strong> 还需说明<\/span><\/span>/);

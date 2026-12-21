@@ -241,7 +241,7 @@
   border: 1px solid transparent;
   border-radius: 9px;
   cursor: pointer;
-  transition: transform 160ms ease, box-shadow 160ms ease, background-color 160ms ease;
+  transition: transform 200ms ease, box-shadow 200ms ease, background-color 200ms ease;
 }
 
 .list button > span {
@@ -527,6 +527,27 @@
 .inlineForm select {
   width: 100%;
   min-width: 0;
+}
+
+.form input[type="datetime-local"] {
+  min-height: 44px;
+  font-variant-numeric: tabular-nums;
+}
+
+.form input[type="datetime-local"]:focus-visible {
+  outline: 2px solid var(--header-bg);
+  outline-offset: 2px;
+}
+
+.timeHint {
+  margin: 0;
+  padding: 8px 16px;
+  color: var(--workbench-muted);
+  background: var(--bg-paper);
+  border: 1px solid var(--workbench-line);
+  border-radius: 12px;
+  font-size: 12px;
+  line-height: 1.55;
 }
 
 .actions {

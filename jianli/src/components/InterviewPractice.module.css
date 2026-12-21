@@ -1,19 +1,25 @@
 .page {
   overflow-anchor: none;
   display: grid;
-  gap: 20px;
+  gap: 16px;
   min-width: 0;
   margin-inline: auto;
   color: var(--ink-primary);
+}
+.practiceNav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
 }
 .metaRow {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 12px;
-  margin-top: -20px;
-  padding-bottom: 16px;
-  border-bottom: 1px solid var(--ink-line);
+  min-width: 0;
+  flex: 1 1 360px;
 }
 .status { padding: 3px 9px; border-radius: 999px; background: var(--brand-surface); color: var(--ink-secondary); font-size: 13px; }
 .requirement { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; min-width: 0; }
@@ -30,7 +36,7 @@
 .check { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; line-height: 1.6; }
 .check input { width: 16px; height: 16px; margin-top: 3px; accent-color: var(--brand-primary); }
 .actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
-.hint { font-size: 12px; line-height: 1.7; color: var(--ink-muted); }
+.hint { font-size: 14px; line-height: 1.7; color: var(--ink-muted); }
 
 .turnTrack, .rounds { display: flex; flex-wrap: wrap; align-items: center; }
 .turnTrack, .composerModes { min-width: 0; margin: 0; padding: 0; border: 0; }
@@ -68,7 +74,6 @@
 .thread { display: grid; gap: 0; min-width: 0; margin: 0; padding: 0; list-style: none; }
 .threadItem { min-width: 0; scroll-margin-block-start: calc(var(--nav-h) + 20px); }
 .turn {
-  --stage-inset: 16px;
   display: grid;
   gap: 16px;
   min-width: 0;
@@ -78,37 +83,15 @@
   border-radius: 12px;
   background: var(--paper-bg);
 }
-.turnHead {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: center;
-  gap: 4px 8px;
-  padding-bottom: 16px;
-  border-bottom: 1px solid var(--border-subtle);
-}
-.turnHead h2 { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 8px; color: var(--ink-secondary); font-size: 18px; font-weight: 600; line-height: 1.4; }
-.turnRound { padding: 2px 9px; border: 1px solid var(--ink-line); border-radius: 999px; background: var(--bg-subtle); color: var(--ink-nav); font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .turnState { padding: 2px 8px; border-radius: 99px; background: var(--brand-surface); color: var(--ink-secondary); font-size: 13px; }
 .turnState[data-saved="true"] { background: var(--sem-verified-bg); color: var(--sem-verified-fg); }
 .turnActions { margin-inline: 0; }
 .feedback { margin-inline: 0; }
 .nextTurn { justify-self: start; }
-.interviewer { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 10px; }
-.interviewerMark {
-  display: grid;
-  width: 38px;
-  height: 38px;
-  place-items: center;
-  border-radius: 9px;
-  background: var(--nav-raised);
-  color: var(--nav-text);
-  font: 650 14px/1 var(--font-mono);
-  font-variant-numeric: tabular-nums;
-}
-.prompt { display: grid; gap: 8px; min-width: 0; padding: 12px 16px 16px; border-radius: 4px 12px 12px; background: var(--bg-subtle); }
-.promptHead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; }
-.promptHead h3 { font-size: 15px; font-weight: 600; line-height: 1.45; }
+.prompt { display: grid; gap: 8px; min-width: 0; padding: 16px; border-radius: 12px; background: var(--bg-subtle); }
+.promptHead { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.promptHead h2, .promptHead h3 { margin-right: auto; font-size: 15px; font-weight: 600; line-height: 1.45; }
+.context { font-size: 15px; line-height: 1.7; color: var(--ink-secondary); white-space: pre-wrap; overflow-wrap: anywhere; }
 .question { font-size: clamp(16px, 1.6vw, 20px); font-weight: 650; line-height: 1.65; overflow-wrap: anywhere; }
 .focusRow, .focus { display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px 8px; }
 .focusRow > span { color: var(--ink-muted); font-size: 13px; }
@@ -181,6 +164,8 @@
 
 .summary { display: grid; gap: 12px; padding: 24px; border: 1px solid var(--border-subtle); border-radius: 12px; background: var(--paper-bg); }
 .summaryHeader { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 12px; }
+.summaryPoints { display: grid; gap: 8px; padding-left: 20px; list-style: disc; }
+.summary .takeaway h3 { font-size: 15px; color: var(--ink-nav); font-weight: 700; }
 .summaryHeader h2 { color: var(--ink-primary); font-size: 18px; font-weight: 700; }
 .summaryHeader span { color: var(--ink-muted); font-size: 14px; }
 .issueTrail { list-style: none; margin: 0; padding: 0; }
@@ -223,10 +208,7 @@ button.issueLine:hover, button.issueLine[aria-pressed="true"] { background: var(
 
 @media (max-width: 620px) {
   .page { gap: 12px; }
-  .metaRow { margin-top: -6px; }
   .turn { gap: 12px; }
-  .interviewer { grid-template-columns: minmax(0, 1fr); }
-  .interviewerMark { display: none; }
   .prompt { padding: 8px 12px 12px; }
   .composerActions { grid-template-columns: minmax(0, 1fr); }
   .composerActions > button { justify-self: stretch; }

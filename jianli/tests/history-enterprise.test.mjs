@@ -86,8 +86,9 @@ test("fixed report overview separates evidence support, gaps and uncovered requi
   };
   const original = JSON.stringify(report);
   const html = render(React.createElement(FixedReportOverview, { application: { candidateName: "合成甲", report } }));
-  assert.match(html, /合成甲 · 投递时固定报告/);
+  assert.match(html, /合成甲 · 投递时的报告/);
   assert.ok(!html.includes("规则证据报告"));
+  assert.doesNotMatch(html.split("<details")[0], /规则 v|规则 未记录/);
   assert.match(html, /有证据支持<\/dt><dd[^>]*>1<\/dd>/);
   assert.match(html, /待补材料<\/dt><dd[^>]*>3<\/dd>/);
   assert.match(html, /岗位要求<\/dt><dd[^>]*>5<\/dd>/);
@@ -161,7 +162,7 @@ test("nearby cell evidence stays in the selected application's frozen requiremen
   assert.match(html, /href="#selected-application-report"/);
   const fixed = render(React.createElement(ApplicationFixedReport, { application, requirementId: "r-a" },
     React.createElement("span", { "data-test": "active-radar" })));
-  assert.match(fixed, /合成甲 · 投递时固定报告.*容量限制.*报名项目.*第12–17行.*raise CapacityError.*data-test="active-radar"/s);
+  assert.match(fixed, /合成甲 · 投递时的报告.*容量限制.*报名项目.*第12–17行.*raise CapacityError.*data-test="active-radar"/s);
   assert.equal((fixed.match(/raise CapacityError/g) ?? []).length, 1);
   assert.doesNotMatch(fixed, /DO_NOT_LEAK|查看报告与回复/);
   const reviewed = {

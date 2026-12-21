@@ -78,6 +78,7 @@ export function EnterpriseWorkspace({ user }: { user: CurrentUser }) {
       const result = create
         ? await api.createEnterprise({ name: name.trim(), description: "" })
         : await joinTeam(value);
+      if (!result) return;
       setCode("");
       if (result.identityKey) {
         setEnrollment({ ...result, identityKey: result.identityKey });
@@ -109,7 +110,7 @@ export function EnterpriseWorkspace({ user }: { user: CurrentUser }) {
   return <div className={styles.wrap}>
     <header>
       <p className={styles.meta}>{user.displayName} · 企业账号</p>
-      <h1 className="page-title">{switching ? "切换企业或身份" : list.length ? "选择企业" : "加入企业"}</h1>
+      <h1 className="page-title">{switching ? "切换企业或身份" : list.length ? "选择企业" : "加入企业或创建企业"}</h1>
     </header>
     <div className={styles.paper}>
       {!!(choices ?? list).length && <div className={styles.choices}>
@@ -122,21 +123,21 @@ export function EnterpriseWorkspace({ user }: { user: CurrentUser }) {
       <form onSubmit={e => void submit(e, false)}>
         <label htmlFor="join-code">加入码</label>
         <div className={styles.row}>
-          <input id="join-code" className="field" placeholder="粘贴管理员发给你的加入码" maxLength={64}
+          <input id="join-code" data-sensitive className="field" placeholder="粘贴管理员发给你的加入码" maxLength={64}
             required autoComplete="off" spellCheck={false} value={code} disabled={busy}
             onChange={e => { setCode(e.target.value); setChoices(null); }} />
-          <button className="btn" disabled={busy}>进入工作台</button>
+          <button className="btn" disabled={busy}>{busy ? "正在核对…" : code.trim().length === 8 ? "进入工作台" : "核对加入信息"}</button>
         </div>
         <p className={styles.meta}>同一企业只能加入一个部门。{list.length > 0 && <>切换已有身份，请<a className="underline" href="/login?next=%2Fjobs%2Fmanage">用对应密钥登录</a>。</>}</p>
       </form>
-      <details className={styles.create}>
+      <details className={styles.create} open={!list.length}>
         <summary>我是管理员，创建企业</summary>
         <form onSubmit={e => void submit(e, true)}>
           <label htmlFor="enterprise-name">企业名称</label>
           <div className={styles.row}>
             <input id="enterprise-name" className="field" value={name} required maxLength={200}
               onChange={e => setName(e.target.value)} disabled={busy} />
-            <button className="btn" disabled={busy}>创建企业</button>
+            <button className="btn-secondary" disabled={busy}>创建企业</button>
           </div>
           <p className={styles.meta}>管理员负责发加入码和分配部门，不能查看求职材料。</p>
         </form>

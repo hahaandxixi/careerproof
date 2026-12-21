@@ -146,6 +146,11 @@ test("resume attempt keeps one request key across a lost response and allows a d
   assert.deepEqual(readResumeAttempt(adapter, "alice"), attempt);
   assert.ok(!JSON.stringify(readResumeAttempt(adapter, "alice")).includes("private bytes"));
   assert.ok(resumeAttemptMatches(attempt, "我的简历", resume));
+  const version = newResumeAttempt("我的简历", resume, "one");
+  assert.ok(resumeAttemptMatches(version, "我的简历", resume, "one"));
+  assert.ok(!resumeAttemptMatches(version, "我的简历", resume, "two"));
+  assert.ok(!resumeAttemptMatches(version, "我的简历", resume));
+  assert.ok(!resumeAttemptMatches(attempt, "我的简历", resume, "one"));
   assert.ok(!resumeAttemptMatches(attempt, "改过的标题", resume));
   assert.ok(!resumeAttemptMatches(attempt, "我的简历", new File(["other"], "resume.txt", { lastModified: 123 })));
   const deliberate = newResumeAttempt("我的简历", resume);

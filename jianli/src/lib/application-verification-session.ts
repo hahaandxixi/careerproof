@@ -65,6 +65,15 @@ export function applicationVerificationSources(item: ReportItem) {
   return item.evidenceList?.length ? item.evidenceList : item.evidence ? [item.evidence] : [];
 }
 
+// A saved question may mention code without citing a source. Only show
+// related material from this exact frozen requirement, never as an AI citation.
+export function verificationReadingSources(item: ReportItem, citationIds: readonly string[]) {
+  const cited = citationIds.length > 0;
+  const sources = applicationVerificationSources(item).filter(source =>
+    source.citationId && (!cited || citationIds.includes(source.citationId)));
+  return { cited, sources };
+}
+
 export function verificationMatchesReport(task: ApplicationVerificationTask, report: MatchReport): boolean {
   if (!task.analysis) return true;
   const seen = new Set<string>();

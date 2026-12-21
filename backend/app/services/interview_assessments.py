@@ -44,7 +44,7 @@ def technical_axes(snapshot):
             "requirementId": key,
             "label": requirement.get("skill") or entry.get("skill") or title,
             "title": title,
-            "base": None if snapshot.get("partialShare") else _material_base(entry),
+            "base": _material_base(entry),
         })
     return axes
 

@@ -26,6 +26,12 @@ class EnterpriseView(APIModel):
     department_name: str | None = None
 
 
+class JoinPreview(APIModel):
+    name: str
+    role: MembershipRole
+    department_name: str | None
+
+
 class EnterpriseEnrollment(EnterpriseView):
     identity_key: str | None = Field(default=None, repr=False)
 

@@ -50,7 +50,7 @@ async def bind_workspace(request, session, user, payload):
         # A newly registered account has no access to hiring data.
         if request.url.path.rstrip("/").endswith((
             "/users/me", "/enterprises", "/enterprises/me", "/enterprises/resolve",
-            "/enterprises/join",
+            "/enterprises/join", "/enterprises/join/preview",
         )):
             return
         raise _forbidden()

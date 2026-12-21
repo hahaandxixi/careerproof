@@ -21,7 +21,7 @@ from app.schemas.auth import (
     UserView,
 )
 from app.schemas.common import ApiResponse, success
-from app.schemas.enterprises import EnterpriseEnrollment
+from app.schemas.enterprises import EnterpriseEnrollment, JoinPreview
 from app.services.auth import (
     AuthService,
     IssuedTokens,
@@ -94,16 +94,29 @@ async def _admit_login(session, request, payload):
         raise AppError("登录服务暂不可用，请稍后重试", code=5033, status_code=503) from exc
 
 
+@router.post("/rejoin/preview", response_model=ApiResponse[JoinPreview])
+async def preview_rejoin(
+    payload: RejoinRequest, request: Request, response: Response,
+    session: AsyncSession = Depends(get_session),
+) -> ApiResponse[JoinPreview]:
+    await _admit_login(session, request, payload)
+    user = await AuthService(session).verify_account(payload)
+    response.headers["Cache-Control"] = "private, no-store"
+    return success(await JoinCodeService(session).preview(payload.code, user, rejoining=True))
+
+
 @router.post("/rejoin", response_model=ApiResponse[EnterpriseEnrollment])
 async def rejoin(
     payload: RejoinRequest, request: Request, response: Response,
     session: AsyncSession = Depends(get_session),
 ) -> ApiResponse[EnterpriseEnrollment]:
     """Re-enroll after suspension with a fresh join code. Never issue a login session."""
-    await _admit_login(session, request, payload)
+    pair = await _admit_login(session, request, payload)
     user = await AuthService(session).verify_account(payload)
     response.headers["Cache-Control"] = "private, no-store"
-    return success(await JoinCodeService(session).join(payload.code, user, rejoining=True))
+    return success(await JoinCodeService(session).join(
+        payload.code, user, rejoining=True, admitted_pair_key=pair,
+    ))
 
 
 @router.post("/login", response_model=ApiResponse[AuthData])

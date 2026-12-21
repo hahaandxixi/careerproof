@@ -76,7 +76,8 @@ async def _action(client, request_id, **payload):
     )
 
 
-async def test_concurrent_claim_two_hr_single_winner(jobs_db, tmp_path, monkeypatch):
+@pytest.mark.parametrize("legacy", [False, True])
+async def test_concurrent_claim_two_hr_single_winner(jobs_db, tmp_path, monkeypatch, legacy):
     reviewer, student, outsider, job, report_id, _, _, factory = await setup(
         jobs_db, tmp_path, monkeypatch
     )
@@ -84,7 +85,9 @@ async def test_concurrent_claim_two_hr_single_winner(jobs_db, tmp_path, monkeypa
     hr_two = await _hr_member(jobs_db[0], factory, job, "claim-two@example.com")
     try:
         hr_one_id = await _user_id(hr_one)
-        application_id = await _submit(student, report_id)
+        application_id = await _submit(
+            student, report_id, legacy_factory=factory if legacy else None
+        )
         opened = await _open(reviewer, application_id)
         request = await _create_request(reviewer, application_id, opened["workflowVersion"])
         assert request["status"] == "queued"
@@ -100,6 +103,10 @@ async def test_concurrent_claim_two_hr_single_winner(jobs_db, tmp_path, monkeypa
         )
         assert winner.status_code == 200, winner.text
         assert conflict.status_code == 409, conflict.text
+        winner_name = (await hr_one.get("/api/v1/users/me")).json()["data"]["displayName"]
+        assert conflict.json()["message"] == f"该候选人已由 HR {winner_name}认领。请刷新待办。"
+        forbidden = await _action(outsider, request["id"], **body)
+        assert forbidden.status_code in (403, 404) and winner_name not in forbidden.text
         claimed = winner.json()["data"]
         assert claimed["status"] == "claimed"
         assert claimed["assigneeHrId"] == hr_one_id
@@ -140,7 +147,7 @@ async def test_concurrent_duplicate_request_creation_keeps_one_request(
     )
     hr = await _hr_member(jobs_db[0], factory, job, "duplicate-create@example.com")
     try:
-        application_id = await _submit(student, report_id)
+        application_id = await _submit(student, report_id, legacy_factory=factory)
         opened = await _open(reviewer, application_id)
         body = _form(opened["workflowVersion"])
 
@@ -188,7 +195,7 @@ async def test_same_request_double_invite_conflicts_on_version(
     )
     hr = await _hr_member(jobs_db[0], factory, job, "version-invite@example.com")
     try:
-        application_id = await _submit(student, report_id)
+        application_id = await _submit(student, report_id, legacy_factory=factory)
         opened = await _open(reviewer, application_id)
         request = await _create_request(reviewer, application_id, opened["workflowVersion"])
         assert request["status"] == "claimed"
@@ -249,7 +256,7 @@ async def test_withdrawal_race_never_leaves_active_invitation(
         jobs_db[0], factory, job, f"withdraw-{first_action}@example.com"
     )
     try:
-        application_id = await _submit(student, report_id)
+        application_id = await _submit(student, report_id, legacy_factory=factory)
         opened = await _open(reviewer, application_id)
         request = await _create_request(reviewer, application_id, opened["workflowVersion"])
         assert request["status"] == "claimed"
@@ -359,7 +366,7 @@ async def test_simultaneous_invites_same_room_different_applications_respect_dur
             second_job.reviewer_id = UUID(reviewer_two_id)
             await session.commit()
 
-        first_application_id = await _submit(student_one, report_id)
+        first_application_id = await _submit(student_one, report_id, legacy_factory=factory)
         first_opened = await _open(reviewer_one, first_application_id)
         first_request = await _create_request(
             reviewer_one,

@@ -1,7 +1,7 @@
 .workspace {
   width: min(100%, 1140px);
   margin-inline: auto;
-  padding-block-start: .625rem;
+  padding-block-start: 0;
   text-autospace: normal;
 }
 
@@ -121,7 +121,7 @@
   margin-block: .25rem;
   color: var(--ink-primary);
   font-family: var(--font-display);
-  font-size: clamp(2.1875rem, 3.5vw, 3.25rem);
+  font-size: var(--title-size);
   font-weight: 700;
   line-height: 1.28;
   letter-spacing: -.02em;
@@ -349,8 +349,8 @@
 
 .workspace :global(.report-accordion-status),
 .workspace :global(.report-pinned-badge) {
-  max-width: 8em;
-  padding: .175rem .425rem;
+  max-width: 13em;
+  padding: 4px 8px;
   border-radius: .25rem;
   background: var(--bg-subtle);
   color: var(--ink-muted);
@@ -678,7 +678,8 @@
 
 .workspace :global(.report-radar-axis-hit) {
   stroke: transparent;
-  stroke-width: 14;
+  stroke-width: 32;
+  cursor: pointer;
   pointer-events: stroke;
 }
 
@@ -731,9 +732,9 @@
   padding-block: 8px;
   border-top: 1px solid var(--border-subtle);
   color: var(--ink-muted);
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 500;
-  line-height: 1.4;
+  line-height: 1.5;
 }
 
 .workspace :global(.report-requirement-facts) {
@@ -943,3 +944,40 @@
   font-size: 13px;
   font-weight: 650;
 }
+
+.brief {
+  display: grid;
+  grid-template-columns: 1fr 1.2fr minmax(204px, .85fr);
+  margin: 0 0 24px;
+  padding: 16px 0;
+  border: 1px solid var(--workbench-line);
+  border-radius: 16px;
+  background: var(--bg-surface);
+  font: 500 16px/1.55 var(--font-sans);
+  color: var(--ink-primary);
+  overflow-wrap: anywhere;
+}
+.brief > div { padding: 0 24px; min-width: 0; }
+.brief > div + div { border-inline-start: 1px solid var(--workbench-line); }
+.brief h2 { font: 600 14px/1.5 var(--font-sans); color: var(--ink-muted); margin-bottom: 8px; }
+.brief > div:first-child h2 { color: var(--sem-verified-fg); }
+.brief > div:nth-child(2) h2 { color: var(--tone-amber-ink); }
+.brief a { text-underline-offset: 4px; font-weight: 650; transition: color 200ms ease; }
+.brief a:hover, .brief a[aria-current] { text-decoration: underline; color: var(--sem-verified-fg); }
+.brief .briefNextLink {
+  display: inline-block;
+  padding: 8px 16px;
+  background: var(--brand-primary);
+  color: var(--bg-surface);
+  font-size: 15px;
+  line-height: 24px;
+  border-radius: 12px;
+}
+.brief .briefNextLink:hover { color: var(--bg-surface); background: var(--brand-hover); }
+.brief > div:last-child { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.brief > div:last-child h2 { margin: 0; }
+@media (max-width: 1024px) {
+  .brief { grid-template-columns: 1fr 1fr minmax(172px, 1fr); }
+  .brief > div { padding: 0 16px; }
+}
+@media (prefers-reduced-motion: reduce) { .brief a { transition: none; } }

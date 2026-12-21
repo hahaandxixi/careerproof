@@ -43,7 +43,7 @@ async def hiring(jobs_db, tmp_path, monkeypatch):
     owner, student, other, job, rid, _, _, factory = await setup(jobs_db, tmp_path, monkeypatch)
     hr = await _hr_member(jobs_db[0], factory, job, "result-hr@example.com")
     try:
-        aid = await _submit(student, rid)
+        aid = await _submit(student, rid, legacy_factory=factory)
         path = f"/api/v1/applications/{aid}"
         view = (await owner.post(f"{path}/view")).json()["data"]
         yield SimpleNamespace(

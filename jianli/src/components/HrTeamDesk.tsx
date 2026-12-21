@@ -101,15 +101,15 @@ export default function HrTeamDesk() {
   const { workspace, members } = data;
   if (!workspace) return <Link className="btn" href="/?switch=1">进入企业空间</Link>;
   if (workspace.role === "reviewer") return <Link className="btn" href="/">查看部门待办</Link>;
-  return <div className="mx-auto max-w-5xl space-y-6 py-5">
+  return <div className="mx-auto max-w-6xl space-y-6 py-5">
     <header className="flex flex-wrap items-end justify-between gap-3">
       <div>
         <p className="text-sm text-slate-600">{displayOrganizationName(workspace.name, workspace.id)}</p>
-        <h1 className="page-title mt-1">{workspace.role === "owner" ? "团队成员与分工" : "岗位分工"}</h1>
+        {workspace.role !== "owner" && <h1 className="page-title mt-1">岗位分工</h1>}
       </div>
     </header>
     {workspace.role === "owner" ?
-      <HrTeamPanel key={workspace.id} members={members} busy={busy}
+      <HrTeamPanel key={workspace.id} enterpriseName={workspace.name} members={members} busy={busy}
         refresh={() => void update()} deactivate={member => void update({ company: workspace.id, member })} />
       : <JobAssignments />}
   </div>;

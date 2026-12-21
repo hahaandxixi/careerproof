@@ -95,7 +95,7 @@ async def release_member_work(session, member, actor):
         .with_for_update()
     )
     for item in pending:
-        latest = await session.scalar(
+        assigned = (await session.scalars(
             select(Meeting)
             .where(
                 Meeting.application_id == item.id,
@@ -103,20 +103,20 @@ async def release_member_work(session, member, actor):
                 Meeting.assignee_hr_id == uid,
                 Meeting.status.in_((*OPEN, "completed")),
             )
-            .order_by(Meeting.round_number.desc(), Meeting.created_at.desc())
-            .limit(1)
+            .order_by(Meeting.round_number, Meeting.created_at)
             .with_for_update()
-        )
+        )).all()
         item.hr_enterprise_id, item.assigned_hr_id = None, None
-        if latest:
-            slot = await _round(session, latest)
-            if slot:
-                discard_draft(slot, "hr")
-            previous = latest.status
-            # Preserve issued appointments, confirmations and submitted scores.
-            if latest.status == "claimed":
-                latest.status = "queued"
-            latest.assignee_hr_id = latest.claimed_at = None
-            await record_transition(session, item, latest, actor, "hr_removed", previous)
-        else:
+        if not assigned:
             item.version += 1
+        for meeting in assigned:
+            if meeting.status != "completed":
+                slot = await _round(session, meeting)
+                if slot:
+                    discard_draft(slot, "hr")
+            previous = meeting.status
+            # A successor may read completed rounds. Never erase prior reviewers or scores.
+            if previous == "claimed":
+                meeting.status = "queued"
+            meeting.assignee_hr_id = meeting.claimed_at = None
+            await record_transition(session, item, meeting, actor, "hr_removed", previous)

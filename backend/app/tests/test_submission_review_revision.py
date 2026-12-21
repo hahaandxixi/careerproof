@@ -60,7 +60,10 @@ async def consent_case(jobs_db, tmp_path, monkeypatch):  # noqa: F811 - imported
 
 
 def submission(rid, revision):
-    return {"reportId": str(rid), "shareConsent": True, "expectedReviewRevision": revision}
+    return {
+        "reportId": str(rid), "shareConsent": True, "includeHr": True,
+        "expectedReviewRevision": revision,
+    }
 
 
 @pytest.mark.parametrize("revision", [None, 0, -1, True, 1.5, "1"])

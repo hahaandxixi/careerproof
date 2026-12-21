@@ -9,7 +9,7 @@ import {
   findWorkbenchReports, workbenchEvidenceDistribution,
 } from "@/lib/applicant-workbench";
 import { applicantGuidance } from "@/lib/applicant-guidance";
-import { displayFixtureText, displayJobTitle, displayMaterialTitle } from "@/lib/demo-display-identity.js";
+import { displayFixtureText, displayJobCompany, displayJobTitle, displayMaterialTitle } from "@/lib/demo-display-identity.js";
 import { isApplicationTracking } from "@/lib/notification-session";
 import { reportVersionHref, WORKBENCH_GAPS, WORKBENCH_RECOMMENDATIONS, WORKBENCH_REPORTS } from "@/lib/report-navigation";
 import AccessGate from "./AccessGate";
@@ -34,6 +34,110 @@ export function latestReadyMaterial<T extends { kind: string; id: string; create
     if (!best || (at !== null && (best.at === null || at > best.at))) best = { item, at };
   }
   return best?.item;
+}
+
+const PRIORITY_RESULT_TEXT: Record<string, string> = {
+  passed: "面试通过", declined: "面试未通过", closed_without_interview: "未面试结束",
+};
+
+export type WorkbenchPriority = {
+  key: string;
+  jobId: string;
+  jobTitle: string;
+  companyName: string;
+  id: string;
+  reportId: string;
+  group: "invitation" | "feedback";
+  note: string;
+  at: string;
+};
+
+type PrioritySource = {
+  id: string; jobId: string; jobTitle: string; companyName: string; reportId: string; status: string;
+  replyText?: string | null;
+  replyKind?: string | null;
+  finalResult?: { kind: string; at: string } | null;
+  appointments?: readonly { roundNumber: number; startsAt: string; status: string }[] | null;
+  events?: readonly { type: string; at: string }[] | null;
+};
+
+/** Public invitation records never require check-in or expose an internal assessment. */
+export function workbenchPriorities(items: readonly PrioritySource[] | undefined, now = Date.now()): WorkbenchPriority[] {
+  const rows: WorkbenchPriority[] = [];
+  for (const item of items ?? []) {
+    if (item.status === "withdrawn" || item.events?.some(event => event.type === "withdrawn")) continue;
+    const common = { jobId: item.jobId, jobTitle: item.jobTitle, companyName: item.companyName, id: item.id, reportId: item.reportId };
+    const upcoming = item.appointments?.filter(a => a.status === "pending" && Date.parse(a.startsAt) >= now)
+      .sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt))[0];
+    if (upcoming && !item.finalResult) {
+      rows.push({ ...common, key: "invite:" + item.id, group: "invitation", at: upcoming.startsAt,
+        note: (["一面", "二面", "三面"][upcoming.roundNumber - 1] || `第 ${upcoming.roundNumber} 轮`) + "邀请" });
+      continue;
+    }
+    const repliedAt = item.events?.findLast(e => e.type === "replied" && Number.isFinite(Date.parse(e.at)))?.at;
+    const at = item.finalResult?.at ?? repliedAt;
+    if (at && Number.isFinite(Date.parse(at)) && (item.finalResult || item.replyText?.trim())) {
+      rows.push({ ...common, key: "feedback:" + item.id, group: "feedback", at,
+        note: item.finalResult ? PRIORITY_RESULT_TEXT[item.finalResult.kind] ?? "招聘结果" : "企业回复" });
+    }
+  }
+  return rows.sort((a, b) => {
+    if (a.group !== b.group) return a.group === "invitation" ? -1 : 1;
+    const delta = Date.parse(a.at) - Date.parse(b.at);
+    return a.group === "invitation" ? delta : -delta;
+  }).slice(0, 3);
+}
+
+function priorityDate(value: string) {
+  return new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit",
+    timeZone: "Asia/Shanghai", hourCycle: "h23" }).format(new Date(value));
+}
+
+export function WorkbenchPriorities() {
+  const [rows, setRows] = useState<WorkbenchPriority[]>([]);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let sequence = 0;
+    const read = () => {
+      const current = ++sequence;
+      if (document.hidden) { setRows([]); return; }
+      void api.myApplications(1, 6, undefined, { view: "priority" }).then(result => {
+        if (current !== sequence) return;
+        setFailed(false);
+        setRows(workbenchPriorities(result.items));
+      }, () => {
+        if (current === sequence) { setRows([]); setFailed(true); }
+      });
+    };
+    read();
+    const timer = window.setInterval(read, 60000);
+    document.addEventListener("visibilitychange", read);
+    window.addEventListener("pageshow", read);
+    return () => {
+      ++sequence;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", read);
+      window.removeEventListener("pageshow", read);
+    };
+  }, []);
+  if (failed) return <p role="status" className={styles.meta}>邀请与反馈暂未同步。<Link className={styles.textLink} href="/applications?tab=tracking">查看投递记录</Link></p>;
+  if (!rows.length) return null;
+  return <section className={styles.panel} data-workbench-priorities aria-labelledby="workbench-priority-title">
+    <header className={styles.panelHead}><h2 id="workbench-priority-title">面试邀请与企业反馈</h2></header>
+    <ul className={styles.rows}>{rows.map((row, i) => {
+      const title = displayJobTitle(row.jobTitle, row.jobId);
+      const company = displayJobCompany(row.companyName, row.jobId);
+      const label = row.group === "invitation" ? "查看邀请" : "查看反馈";
+      return <li className={styles.gapRow} key={row.key}>
+        <div className={styles.gapCopy}>
+          <h3 title={title}>{title}</h3>
+          <p className={styles.meta}>{row.note} · {priorityDate(row.at)}（北京时间） · {company}</p>
+        </div>
+        <Link className={i ? styles.secondary : styles.primary} href={`/applications#application-${row.id}`}
+          aria-label={`${label} · ${title}`}>{label}</Link>
+      </li>;
+    })}</ul>
+  </section>;
 }
 
 function selectionFromMaterial(material: { kind: string; id: string } | undefined) {
@@ -238,6 +342,7 @@ function Overview() {
       </div>
     </header>}
 
+    <WorkbenchPriorities />
     {showHistory && <div className={styles.columns} data-workbench-columns>
       <div className={styles.column}>
         {!noMaterials && <section className={styles.panel} id={WORKBENCH_RECOMMENDATIONS} aria-labelledby="workbench-recommendation-title">
@@ -262,7 +367,7 @@ function Overview() {
         <section className={styles.panel} id={WORKBENCH_REPORTS} aria-labelledby="workbench-report-title">
           <header className={styles.panelHead}>
             <h2 id="workbench-report-title">最近的报告</h2>
-            <div className={styles.tools}>
+            {(!!query || !!reports.value?.length) && <div className={styles.tools}>
               <label className={styles.search}>
                 <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
                   <circle cx="6.7" cy="6.7" r="4.4" /><path d="m10 10 3.6 3.6" />
@@ -271,7 +376,7 @@ function Overview() {
                 <input type="search" placeholder="按岗位查找" maxLength={200} value={query} onChange={event => setQuery(event.target.value)} />
               </label>
               <Link className={styles.textLink} href="/reports">查看全部</Link>
-            </div>
+            </div>}
           </header>
           {!matchingPending && reports.value
             ? reports.value.length ? <ul className={styles.rows}>{reports.value.map(report => <ReportRow key={report.id} report={report} />)}</ul>

@@ -40,7 +40,12 @@ class Resume(Base, UUIDPrimaryKeyMixin, TimestampMixin, VersionMixin):
 
 class ResumeVersion(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     __tablename__ = "resume_versions"
-    __table_args__ = (UniqueConstraint("resume_id", "version_number"),)
+    __table_args__ = (
+        UniqueConstraint("resume_id", "version_number"),
+        Index("uq_resume_version_upload_request", "resume_id", "upload_request_id", unique=True),
+    )
+
+    upload_request_id: Mapped[UUID | None] = mapped_column(nullable=True)
 
     resume_id: Mapped[UUID] = mapped_column(ForeignKey("resumes.id", ondelete="CASCADE"))
     version_number: Mapped[int] = mapped_column(Integer)

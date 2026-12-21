@@ -63,12 +63,15 @@ test("print-only sheet omits controls, internal remarks and original snippets", 
   assert.doesNotMatch(sheet, /PRIVATE_|version-first|version-second|<pre|<code/);
 });
 
-test("partial consent, withdrawal or mismatched report, job or candidate block printing", () => {
-  for (const changes of [{ partialShare: true }, { status: "withdrawn" }, { reportId: "other" }, { jobId: "other" }, { candidateId: "other" }]) {
+test("withdrawal or mismatched report, job or candidate block printing", () => {
+  for (const changes of [{ status: "withdrawn" }, { reportId: "other" }, { jobId: "other" }, { candidateId: "other" }]) {
     const application = { ...fixture(), ...changes };
     assert.equal(verificationSnapshot(application), undefined);
     assert.equal(renderSheet(application), '<article class="verification-print-sheet"></article>');
   }
+  const full = fixture();
+  assert.equal(verificationSnapshot(full), full.report);
+  assert.match(renderSheet(full), /清洗工具 · 第 1 版/);
   const application = fixture();
   assert.equal(verificationSnapshot({ ...application, report: undefined }), undefined);
   assert.doesNotMatch(renderSheet(application, fixture().report), /清洗工具|校验输入/);

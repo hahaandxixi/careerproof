@@ -12,7 +12,7 @@ test("opening a report has no AI generation controls, dangling consent link or a
     assert.doesNotMatch(source, /<ReportExplanation\b|report-explanation|\/explanation\b|externalAiConsent|usePreviousReport|同意发送并生成解读|解读缺口|本次未获得可用的 AI 解读/);
   }
   assert.doesNotMatch(component("TaskView"), /#report-explanation/);
-  for (const part of ["ReportRequirementReading", "ReportEvidenceWorkspace", "RequirementSupplementTarget", "ApplicationSubmit"]) {
+  for (const part of ["ReportRequirementReading", "ReportEvidenceWorkspace", "RequirementSupplementTarget", "ReportSupplementUpload", "ReportAuthorization"]) {
     assert.ok(detail.includes("<" + part), part);
   }
 });

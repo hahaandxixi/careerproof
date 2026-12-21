@@ -71,6 +71,7 @@ export type MeetingRequest = Pick<RequestForm, "version" | "roundNumber" | "form
   confirmedAt?: string | null;
   // Only returned to authorized enterprise members.
   candidateName?: string;
+  teamReview?: boolean;
   interviewerId?: string;
   interviewerName?: string;
   assigneeHrId?: string | null;

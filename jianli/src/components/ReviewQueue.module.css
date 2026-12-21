@@ -105,6 +105,14 @@
   letter-spacing: .035em;
 }
 
+.candidateName {
+  display: block;
+  color: var(--workbench-ink);
+  font-size: 16px;
+  max-width: 12em;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .jobTitle {
   display: block;
   min-width: 9em;

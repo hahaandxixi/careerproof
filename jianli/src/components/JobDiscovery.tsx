@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { experienceJobCopy, demoJobAlias, displayJobTitle } from "@/lib/demo-display-identity.js";
+import { experienceJobCopy, demoJobAlias, displayJobTitle, jobScenario } from "@/lib/demo-display-identity.js";
 import { useEffect, useMemo, useState, type ComponentProps } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { api, clearReadCache, errorMessage } from "@/lib/api/client";
@@ -184,6 +184,7 @@ export function DiscoveryJobCard({ job, compact = false, href = `/jobs/${job.id}
   const content = <>
     <div className="min-w-0">
       <Heading>{compact && href ? <Link className="break-words hover:text-brand-ink hover:underline" href={href} onNavigate={onNavigate}>{title}</Link> : <span className="break-words">{title}</span>}</Heading>
+      {jobScenario(job.title, job.id) && <span className="status-chip job-scenario">项目场景 · {jobScenario(job.title, job.id)}</span>}
       <p className="workspace-meta mt-1 break-words">{copy.companyName} · {job.city || "城市未填写"} · {EMPLOYMENT_LABELS[job.employmentType] ?? job.employmentType}</p>
       {(alias?.description ?? copy.description) && <p className="mt-1 line-clamp-2 break-words text-sm leading-6 text-slate-700">{alias?.description ?? copy.description}</p>}
     </div>

@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import IdentityKeyReceipt from "@/components/IdentityKeyReceipt";
 import { useAuth } from "@/components/AuthProvider";
 import { api, errorMessage } from "@/lib/api/client";
+import { confirmJoin } from "@/lib/departments";
 
 import { authEntry, checkedReturnPath, registrationDefaultRole, safeReturnPath } from "@/lib/auth-return";
 
@@ -30,7 +31,12 @@ export default function LoginPage() {
     setSubmitting(true);
     try {
       if (enterpriseEntry && rejoining) {
-        const joined = await api.rejoin({ email: email.trim(), password, code: identityKey.trim() });
+        const payload = { email: email.trim(), password, code: identityKey.trim() };
+        if (!confirmJoin(await api.previewRejoin(payload))) {
+          setSubmitting(false);
+          return;
+        }
+        const joined = await api.rejoin(payload);
         setPassword("");
         setIdentityKey("");
         setReplacement({ secret: joined.identityKey, title: `${joined.name} · ${joined.departmentName || "HR"}` });
@@ -124,7 +130,7 @@ export default function LoginPage() {
             disabled={submitting}
             className="btn w-full"
           >
-            {rejoining ? submitting ? "加入中…" : "重新加入并领取密钥" : submitting ? "登录中…" : "登录"}
+            {rejoining ? submitting ? "正在核对…" : "核对信息并重新加入" : submitting ? "登录中…" : "登录"}
           </button>
           {enterpriseEntry && <button type="button" disabled={submitting}
             className="text-sm text-brand-primary underline underline-offset-4"

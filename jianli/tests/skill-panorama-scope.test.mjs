@@ -156,7 +156,7 @@ test("项目经验区分简历提及、项目材料和真实经历，空结果�
   assert.doesNotMatch(filtered, /缺项目佐证|缺项目经验|0 条项目里有依据|还没找到对应的例子/);
   assert.doesNotMatch(render(state), /简历里提到了这些技能/);
   const empty = render(complete([report("b", "two", [item("Git", "gap")])]), null, "claimed_only");
-  assert.match(empty, /简历写过，缺少项目经验 <span>0/);
+  assert.match(empty, /简历提过，项目佐证不足 <span>0/);
   assert.doesNotMatch(empty, /简历里提到了这些技能/);
 });
 

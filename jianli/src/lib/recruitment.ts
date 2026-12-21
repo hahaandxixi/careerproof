@@ -12,6 +12,16 @@ export const recruitmentSteps = {
 } as const;
 export type RecruitmentStep = keyof typeof recruitmentSteps;
 
+export const recruitmentStages = {
+  verify: "待核验",
+  arrange: "待约面",
+  interview: "待面试",
+  rate: "待评分",
+  feedback: "待反馈",
+  archived: "已归档",
+} as const;
+export type RecruitmentStage = keyof typeof recruitmentStages;
+
 export function recruitmentStep(hash: string): RecruitmentStep {
   const step = hash.replace(/^#/, "");
   return Object.hasOwn(recruitmentSteps, step) ? step as RecruitmentStep : "preview";
@@ -50,6 +60,7 @@ export interface InterviewRound {
 }
 
 export interface RecruitmentEntry {
+  stage?: RecruitmentStage;
   applicationId: string;
   candidateId: string;
   jobId: string;
@@ -58,6 +69,7 @@ export interface RecruitmentEntry {
   version: number;
   archived: boolean;
   teamReview?: boolean;
+  managedByAnotherHr?: boolean;
   awaitingInterviewStart?: boolean;
   finalResult?: { kind: FinalResultKind; at: string } | null;
   rounds: InterviewRound[];
@@ -78,6 +90,7 @@ export function displayEntry(entry: RecruitmentEntry): RecruitmentEntry {
 export const recruitmentPageSize = 25;
 
 export interface RecruitmentPageQuery {
+  stage?: RecruitmentStage;
   page: number;
   pageSize?: number;
   q?: string;
@@ -86,10 +99,40 @@ export interface RecruitmentPageQuery {
 }
 
 export interface RecruitmentViewQuery {
+  stage?: RecruitmentStage;
   applicationId?: string;
   page: number;
   q: string;
   jobId: string;
+}
+
+// Only navigation metadata survives a trip to another page. Always re-read the
+// authorized roster, even when a candidate was selected before leaving.
+export function recruitmentContext(value: unknown) {
+  const saved = value && typeof value === "object" ? value as Record<string, unknown> : {};
+  const stage = typeof saved.stage === "string" && Object.hasOwn(recruitmentStages, saved.stage)
+    ? saved.stage as RecruitmentStage : undefined;
+  const page = Number(saved.page);
+  const view: RecruitmentViewQuery = {
+    page: Number.isInteger(page) && page > 0 && page <= 1_000_000 ? page : 1,
+    q: typeof saved.q === "string" ? saved.q.slice(0, 200) : "",
+    jobId: typeof saved.jobId === "string" ? saved.jobId : "",
+    ...(stage ? { stage } : {}),
+  };
+  const tops: Partial<Record<RecruitmentStep, number>> = {};
+  if (saved.tops && typeof saved.tops === "object") {
+    for (const [name, offset] of Object.entries(saved.tops)) {
+      if (Object.hasOwn(recruitmentSteps, name) && Number.isFinite(offset) && offset > 0) {
+        tops[name as RecruitmentStep] = offset;
+      }
+    }
+  }
+  return {
+    view, picked: typeof saved.picked === "string" ? saved.picked : "", tops,
+    openedVersion: typeof saved.openedVersion === "number" && Number.isSafeInteger(saved.openedVersion) &&
+      saved.openedVersion > 0 ? saved.openedVersion : null,
+    scroll: typeof saved.scroll === "number" && saved.scroll > 0 ? saved.scroll : 0,
+  };
 }
 
 export interface RecruitmentPageInfo {

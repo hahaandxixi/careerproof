@@ -50,7 +50,7 @@ async def _ready(jobs_db, tmp_path, monkeypatch, email):
     )
     hr = await _hr_member(jobs_db[0], factory, job, email)
     requirement_id, _ = await _focus(student, rid)
-    aid = (await _submit(student, rid))["id"]
+    aid = (await _submit(student, rid, legacy_factory=factory))["id"]
     opened = await _open(reviewer, aid)
     created = await _create_ok(
         reviewer, aid, opened["workflowVersion"], focusEvidenceIds=[requirement_id]
@@ -164,9 +164,9 @@ async def test_deactivated_hr_claim_and_old_hr_return(jobs_db, tmp_path, monkeyp
         assert parse_time(row0["startsAt"]) == start
         items = (await student.get(f"{API}/notifications")).json()["data"]["items"]
         assert [n for n in items if n["type"].startswith("scheduled:")] == scheduled_before
-        # A replacement already holds the only HR seat.
-        blocked = await reviewer.post(f"{API}/enterprises/join-codes", json={"role": "hr"})
-        assert blocked.status_code == 409
+        # Issuing a new code does not restore the inactive HR's permissions.
+        issued = await reviewer.post(f"{API}/enterprises/join-codes", json={"role": "hr"})
+        assert issued.status_code == 200 and issued.json()["data"]["maxUses"] == 1
         hr1.headers.update(scope(str(eid), "hr"))
         assert (await hr1.get(f"{API}/interview-requests")).status_code == 401
         assert (await hr1.get(f"{API}/interview-requests/{request_id}")).status_code == 401

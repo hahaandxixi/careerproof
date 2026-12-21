@@ -1,10 +1,33 @@
+import type { NotificationItem } from "./api/domain";
+
+const topics = ["面试安排", "核验与转交", "回复与结果", "投递动态", "已失效"] as const;
+
+export function notificationTopic(item: NotificationItem, enterprise: boolean) {
+  if (!item.accessible) return { index: 4, action: "" };
+  const event = item.type.split(":")[0];
+  if (event === "replied" || event === "final_result") return { index: 2, action: "查看反馈" };
+  if (event === "team_completed") return { index: 2, action: "查看面试结果" };
+  if (event === "scheduled" || event.startsWith("team_")) return { index: 0, action: "查看面试安排" };
+  if (enterprise && ["submitted", "handoff", "revoked"].includes(event)) return { index: 1, action: "查看投递" };
+  return { index: 3, action: "查看投递" };
+}
+
+// Keep pagination and the server's newest-first ordering inside each group.
+// An old notification describes an event, not an outstanding confirmation.
+export function notificationGroups(items: NotificationItem[], enterprise: boolean) {
+  const groups = topics.map(label => ({ label, items: [] as NotificationItem[] }));
+  for (const item of items) groups[notificationTopic(item, enterprise).index].items.push(item);
+  return groups.filter(group => group.items.length > 0);
+}
+
 // Only server-authorized internal destinations may be opened.
 export function notificationHref(href: string) {
   const uuid = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
   return new RegExp(`^(?:/applications|/jobs/${uuid}/applications)#application-${uuid}$`).test(href)
     || href === "/"
     || new RegExp(`^/recruitment[?]requestId=${uuid}(?:#schedule)?$`).test(href)
-    || new RegExp(`^/recruitment[?]applicationId=${uuid}$`).test(href);
+    || new RegExp(`^/recruitment[?]applicationId=${uuid}(?:#(?:schedule|score|feedback|archive))?$`).test(href)
+    || new RegExp(`^/jobs/${uuid}/applications[?]applicationId=${uuid}#technical-(?:handoff|score|history)$`).test(href);
 }
 export function notificationsChanged() {
   if (typeof window !== "undefined") window.dispatchEvent(new Event("notifications-changed"));

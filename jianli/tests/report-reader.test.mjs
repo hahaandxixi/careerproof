@@ -719,10 +719,11 @@ async function mountApplicantReport(t, suffix = "") {
     "./RequirementSupplement": { RequirementSupplementTarget: () => null },
     "./ReportDetail.module.css": {}, "./ReportRequirementReading.module.css": {},
   };
-  for (const name of ["AccessGate", "ApplicationSubmit", "EvidenceLink", "McpAccessPanel", "PracticeEntry", "ProjectFileReader", "ReportAgentEvidence",
+  for (const name of ["AccessGate", "ReportSupplementUpload", "EvidenceLink", "McpAccessPanel", "PracticeEntry", "ProjectFileReader", "ReportAgentEvidence",
     "ReportAiExplanation", "ReportCareerAdvice", "ReportComparisonPanel", "ReportEvidenceTimeline", "ReportPaperHeader", "ReportSections", "ReportSourcePanel"]) {
     modules[`./${name}`] = { __esModule: true, default: () => null };
   }
+  modules["./ApplicationSubmit"] = { useReportDelivery: () => ({}), ReportAuthorization: () => null };
   for (const name of ["ReportScope", "ReportRequirementReader", "ReportEvidenceWorkspace", "ReportRequirementReading", "ReportRequirementHeatmap", "ReportDetail"]) {
     const source = readFileSync(path.join(SRC, "components", `${name}.tsx`), "utf8");
     const code = transform(source, { transforms: ["typescript", "jsx", "imports"], jsxRuntime: "automatic", production: true }).code;
@@ -1181,7 +1182,7 @@ test("report overview draws one asymmetric vertex per recorded measure, with no 
   assert.doesNotMatch(html, /项材料里有依据/);
   assert.doesNotMatch(html, /report-radar-isolated/);
   assert.match(html, /<h2 id="report-radar-heading">证据概览<\/h2><\/header><svg class="report-radar-chart"/);
-  assert.match(html, /每轴表示一项岗位要求的证据支持度，不是能力总分/);
+  assert.match(html, /点选技能查看依据。图中仅表示材料支持度/);
   assert.equal((html.match(/class="report-radar-axis"/g) ?? []).length, 5);
   assert.equal((html.match(/class="report-radar-vertex"/g) ?? []).length, 5);
   assert.match(html, /class="report-radar-vertex" data-kind="gap" cx="208" cy="190"/);
@@ -1213,7 +1214,7 @@ test("nine axes keep their own judgment and never plot unassessed or disputed me
     values.map(entry => React.createElement("article", { key: entry.requirementId }, entry.requirementTitle))));
   assert.equal(html.match(/class="report-accordion-status">证据不足<\/span>/g)?.length, 2);
   assert.doesNotMatch(html, /未找到证据|report-status-counts/);
-  for (const label of ["材料里有依据", "部分支持", "简历写过，缺少项目经验", "暂未自动识别", "尚未评估", "本人已驳回 · 需复核", "本人标记修正 · 需复核"]) {
+  for (const label of ["材料里有依据", "部分支持", "简历提过，项目佐证不足", "暂未自动识别", "尚未评估", "本人已驳回 · 需复核", "本人标记修正 · 需复核"]) {
     assert.ok(html.includes('class="report-accordion-status">' + label + '</span>'), label);
   }
   const axes = html.split('<a class="report-radar-link"').slice(1).map(axis => axis.split("</a>")[0]);

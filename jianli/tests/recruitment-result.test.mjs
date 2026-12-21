@@ -68,7 +68,8 @@ test("HR 面试结果只显示一份页内对比，保留选人和轮次切换",
     entries: [{ ...entry, rounds: [submitted, cancelled] }],
   }));
   assert.match(html, /第 1 轮<\/button>.*第 2 轮<\/button>/s);
-  assert.match(html, /选择对比投递（已选 1 \/ 1）/);
+  assert.match(html, /单人面试结果/);
+  assert.doesNotMatch(html, /对比|已选 1 份/);
   assert.equal(html.match(/<table\b/g)?.length, 1);
   assert.match(html, /<table\b.*江辰.*开发工程师/s);
   assert.doesNotMatch(html, /<dialog\b|深色演示|面试结果演示|退出演示/);
@@ -93,6 +94,16 @@ test("HR 面试之后收起约面入口，有新的轮次或改期请求才提�
   assert.equal(scheduleAction({ ...team, rounds: [{ ...submitted, status: "pending" }] },
     [{ ...request, status: "reschedule" }]), "处理改期");
   assert.match(render("preview", { ...entry, rounds: [submitted] }), /预约下一轮/);
+});
+
+test("候选人详情跟随待反馈阶段，已发回复、已确认结果、已归档使用不同入口", () => {
+  const item = { ...entry, stage: "feedback", teamReview: true, rounds: [submitted], replyKind: null };
+  assert.match(render("preview", item), /href="#feedback">处理反馈/);
+  assert.match(render("preview", { ...item, replyKind: "custom" }), /href="#feedback">确认最终结果/);
+  assert.match(render("preview", { ...item, finalResult: passed }), /href="#archive">核对归档/);
+  for (const variant of [{ archived: true }, { stage: "arrange" }, { stage: "rate" }]) {
+    assert.doesNotMatch(render("preview", { ...item, ...variant }), /href="#(?:feedback|archive)"/);
+  }
 });
 
 test("HR 从候选人详情打开本人约面或结果，未到时间显示待面试", () => {
@@ -184,7 +195,11 @@ test("确认后只读显示真实时间，不能继续预约和回复，未面�
   assert.match(render("feedback", { ...legacy, archived: true }), /未单独确认最终结果/);
 });
 
-test("结果更换后必须重新确认，切换岗位、投递版本后不沿用先前选择", () => {
+test("结果更换后必须重新确认，切换岗位、投递版本后不沿用先前选择", t => {
+  const old = globalThis.window;
+  const prompts = [];
+  globalThis.window = { confirm: text => prompts.push(text) === 2 };
+  t.after(() => { if (old) globalThis.window = old; else delete globalThis.window; });
   const actions = [];
   const cells = [];
   let cursor = 0, lastKey;
@@ -229,6 +244,10 @@ test("结果更换后必须重新确认，切换岗位、投递版本后不沿�
   check();
   draw({}, true).send.onClick();
   assert.equal(actions.length, 0);
+  draw().send.onClick();
+  assert.equal(actions.length, 0);
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0], /确认向[\s\S]+未通过/);
   draw().send.onClick();
   assert.deepEqual(actions, [{ kind: "result", resultKind: "declined", confirmed: true }]);
   assert.equal(draw().send.disabled, true);

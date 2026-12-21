@@ -377,7 +377,7 @@ export async function answerAssistant(
       }
       const { supported, gaps, other } = reading;
       const total = supported.length + gaps.length + other.length;
-      const counts = `${total} 项要求中，${supported.length} 项项目里有依据，${gaps.length} 项待补充（含简历写过，缺少项目经验）${other.length ? `，另有 ${other.length} 项未覆盖或需复核` : ""}。`;
+      const counts = `${total} 项要求中，${supported.length} 项项目里有依据，${gaps.length} 项待补充（含简历提过，项目佐证不足）${other.length ? `，另有 ${other.length} 项未覆盖或需复核` : ""}。`;
       const first = gaps[0];
       const priority = gaps
         .slice(0, 3)

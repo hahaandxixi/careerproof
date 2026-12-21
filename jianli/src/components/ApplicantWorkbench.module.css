@@ -498,3 +498,9 @@
   .tabIndicator::before { background: Highlight; }
   .evidenceBar { forced-color-adjust: none; }
 }
+
+.overview [data-workbench-priorities] {
+  margin-block: 24px;
+  border-inline-start: 4px solid var(--status-success);
+}
+.overview [data-workbench-priorities] .primary { background: var(--ink-primary); color: var(--bg-surface); }

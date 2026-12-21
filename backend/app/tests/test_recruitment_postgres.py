@@ -15,9 +15,9 @@ from app.models.recruitment import Application, ApplicationEvent, HiringRound
 from app.tests import test_real_matching as pg_fixtures
 from app.tests.test_application_material_sharing import (  # noqa: F401
     sharing,
-    test_project_only_freezes_filtered_snapshot_and_hr_inherits_scope,
-    test_resume_only_then_withdraw_and_resubmit_different_scope,
-    test_scoped_entry_never_falls_back_to_whole_report,
+    test_full_report_is_fixed_and_requires_authorized_reader,
+    test_obsolete_receipt_requires_withdrawal_before_fresh_consent,
+    test_stale_scope_never_falls_back_to_whole_report,
 )
 from app.tests.test_applications_api import close, setup
 from app.tests.test_jobs_api import add_role, admin_organization
@@ -168,7 +168,7 @@ async def test_simultaneous_cross_company_booking_serializes_on_candidate(
     )
     try:
         scope = await source_scope(factory, job["id"], str(rid))
-        a = await _submit(student, rid)
+        a = await _submit(student, rid, legacy_factory=factory)
         original = (await owner.post(f"/api/v1/applications/{a}/view")).json()["data"]
         await _handoff(owner, a, original["workflowVersion"], True)
         other_scope = await _other_enterprise_scope(factory, scope, org, reviewer)

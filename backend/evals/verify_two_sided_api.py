@@ -514,7 +514,6 @@ async def run_case(record, reused_draft=None):
                         "shareConsent": True,
                         "includeHr": True,
                         "expectedReviewRevision": report["reviewRevision"],
-                        "sharedMaterialIds": [item["id"] for item in report["materials"]],
                     },
                 )
             )

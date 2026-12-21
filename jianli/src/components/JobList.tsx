@@ -1,6 +1,6 @@
 "use client";
 
-import { demoJobAlias, displayJobCompany, displayJobTitle, experienceJobCopy } from "@/lib/demo-display-identity.js";
+import { demoJobAlias, displayJobCompany, displayJobTitle, jobScenario, experienceJobCopy } from "@/lib/demo-display-identity.js";
 import Link from "next/link";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, errorMessage } from "@/lib/api/client";
@@ -27,7 +27,7 @@ export function ManagedJobCard({ job, changing, onStatusChange, managementQuery,
   const applicationsLink = { href: `/jobs/${job.id}/applications`, onNavigate: onViewApplications };
   return <article className="workspace-row managed-job-card grid items-start gap-3 lg:grid-cols-[minmax(0,1fr)_auto]">
     <div className="min-w-0 space-y-2">
-    <div className="flex items-start justify-between gap-3"><div className="min-w-0"><Link className="break-words text-lg font-semibold hover:text-brand-primary" href={`/jobs/${job.id}${managementQuery === undefined ? "" : `?manage=${encodeURIComponent(managementQuery)}`}`}>{displayJobTitle(job.title, job.id)}</Link><p className="mt-1 text-sm text-slate-600">{displayJobCompany(display.companyName, job.id)} · {job.city || "城市未填写"} · {EMPLOYMENT_LABELS[job.employmentType] ?? job.employmentType}</p></div><span className="status-chip">{({ draft: "草稿", published: "已发布", closed: "已关闭" } as Record<string, string>)[job.status] ?? job.status}</span></div>
+    <div className="flex items-start justify-between gap-3"><div className="min-w-0"><Link className="break-words text-lg font-semibold hover:text-brand-primary" href={`/jobs/${job.id}${managementQuery === undefined ? "" : `?manage=${encodeURIComponent(managementQuery)}`}`}>{displayJobTitle(job.title, job.id)}</Link>{jobScenario(job.title, job.id) && <span className="status-chip job-scenario">项目场景 · {jobScenario(job.title, job.id)}</span>}<p className="mt-1 text-sm text-slate-600">{displayJobCompany(display.companyName, job.id)} · {job.city || "城市未填写"} · {EMPLOYMENT_LABELS[job.employmentType] ?? job.employmentType}</p></div><span className="status-chip">{({ draft: "草稿", published: "已发布", closed: "已关闭" } as Record<string, string>)[job.status] ?? job.status}</span></div>
     <p className="line-clamp-3 text-sm leading-6 text-slate-600">{(alias?.description ?? display.description) || "暂无描述"}</p>
     <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-slate-600"><span>{CATEGORY_LABELS[job.category] ?? job.category} · {job.requirementCount} 项要求</span>{job.applicationCount != null && <span>投递 {job.applicationCount} · 待回复 {job.pendingApplicationCount ?? 0}</span>}</div>
     </div>
@@ -137,10 +137,40 @@ function OwnerJobs({ workspace }: { workspace: Workspace }) {
   </div>;
 }
 
+type MineView = "jobs" | "assignments";
+function readMineView(): MineView {
+  return typeof window !== "undefined" && window.location.hash === "#assignments" ? "assignments" : "jobs";
+}
+function useMineView() {
+  const [view, setView] = useState<MineView>("jobs");
+  useEffect(() => {
+    const sync = () => setView(readMineView());
+    sync();
+    window.addEventListener("hashchange", sync);
+    window.addEventListener("popstate", sync);
+    return () => {
+      window.removeEventListener("hashchange", sync);
+      window.removeEventListener("popstate", sync);
+    };
+  }, []);
+  return view;
+}
 function HrJobs({ ownerId, initialQuery }: { ownerId: string; initialQuery: string }) {
+  const view = useMineView();
   return <div className="space-y-6">
-    <JobAssignments />
-    <ManagedJobList key={ownerId} ownerId={ownerId} initialQuery={initialQuery} canViewApplications/>
+    <div className="flex flex-wrap items-end justify-between gap-3">
+      <div>
+        <p className="text-sm text-slate-500">企业 HR</p>
+        <h1 className="page-title mt-1">{view === "assignments" ? "岗位分工" : "岗位列表"}</h1>
+      </div>
+      {view === "jobs" && <Link className="btn" href="/jobs/new">发布新岗位</Link>}
+    </div>
+    {view === "assignments"
+      ? <div className="space-y-3">
+        <p className="text-sm leading-6 text-slate-600">为岗位指定用人部门。保存后原部门将失去查看权限，这个岗位的投递需要重新认领。</p>
+        <JobAssignments />
+      </div>
+      : <ManagedJobList key={ownerId} ownerId={ownerId} initialQuery={initialQuery} canViewApplications embedded />}
   </div>;
 }
 
@@ -175,6 +205,7 @@ function ReviewerJobs() {
       {jobs.map(job => <article key={job.jobId} className="workspace-row grid items-start gap-3 lg:grid-cols-[minmax(0,1fr)_auto]">
         <div className="min-w-0 space-y-1">
           <h2 className="break-words text-lg font-semibold">{displayJobTitle(job.title || "未命名岗位", job.jobId)}</h2>
+          {jobScenario(job.title, job.jobId) && <span className="status-chip job-scenario">项目场景 · {jobScenario(job.title, job.jobId)}</span>}
           <p className="text-sm text-slate-600"><span className="status-chip">{ASSIGNMENT_STATUS_LABELS[job.status] ?? job.status}</span> · 已分配给你</p>
         </div>
         <Link className="btn" href={`/jobs/${job.jobId}/applications`}>查看投递</Link>
@@ -182,7 +213,7 @@ function ReviewerJobs() {
     </div>}
   </div>;
 }
-function ManagedJobList({ ownerId, initialQuery, canViewApplications }: { ownerId: string; initialQuery: string; canViewApplications: boolean }) {
+function ManagedJobList({ ownerId, initialQuery, canViewApplications, embedded = false }: { ownerId: string; initialQuery: string; canViewApplications: boolean; embedded?: boolean }) {
   const [initial] = useState(() => readManagedJobEntry(ownerId, initialQuery, typeof window === "undefined" ? undefined : window));
   const pendingReturn = useRef(initial.target);
   const search = useRef<HTMLInputElement>(null);
@@ -247,7 +278,7 @@ function ManagedJobList({ ownerId, initialQuery, canViewApplications }: { ownerI
     finally { setChanging(""); }
   }
   return <div className="space-y-6">
-    <div className="flex flex-wrap items-end justify-between gap-3"><div><h1 className="page-title mt-1">我的岗位</h1></div><Link className="btn" href="/jobs/new">发布新岗位</Link></div>
+    {!embedded && <div className="flex flex-wrap items-end justify-between gap-3"><div><h1 className="page-title mt-1">我的岗位</h1></div><Link className="btn" href="/jobs/new">发布新岗位</Link></div>}
     <form className="panel grid gap-3 sm:grid-cols-2 lg:grid-cols-5" onSubmit={event => { event.preventDefault(); applyFilter({ ...draft }, 1); }}>
       <label className="space-y-1 text-sm">关键词<input ref={search} className="field" value={draft.q} maxLength={200} placeholder="岗位、企业或描述" onChange={e => setDraft({ ...draft, q: e.target.value })} /></label>
       <label className="space-y-1 text-sm">方向<select className="field" value={draft.category} onChange={e => setDraft({ ...draft, category: e.target.value })}><option value="">全部方向</option>{Object.entries(CATEGORY_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>

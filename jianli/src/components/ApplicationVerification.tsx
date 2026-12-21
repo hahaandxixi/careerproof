@@ -5,7 +5,7 @@ import type { MatchReport } from "@/lib/api/domain";
 import type { VerificationReplyQuestion } from "@/lib/verification-reply-draft";
 import SourceIdentity, { SourceIdentityDetails } from "./SourceIdentity";
 import {
-  applicationVerificationSources, createApplicationVerificationSession, initialApplicationVerificationState, verificationFailureMessage, verificationMatchesReport, verificationReadingText,
+  verificationReadingSources, createApplicationVerificationSession, initialApplicationVerificationState, verificationFailureMessage, verificationMatchesReport, verificationReadingText,
 } from "@/lib/application-verification-session";
 
 const NEXT_STEP = {
@@ -74,13 +74,13 @@ export default function ApplicationVerification({ applicationId, report, onUnava
       : !analysis ? <p role="status" className="text-sm text-amber-800">{verificationFailureMessage(task)}</p> : null}
     {analysis && <div className="space-y-4">
       <p className="text-sm text-slate-600">企业建议 · {task?.createdAt ? new Date(task.createdAt).toLocaleString("zh-CN") : "生成时间未记录"}</p>
-      {analysis.items.map(item => {
+      {analysis.items.map((item, index) => {
         const requirement = report.items.find(value => value.requirementId === item.requirementId)!;
-        const evidence = applicationVerificationSources(requirement).filter(value => value.citationId && item.citationIds.includes(value.citationId));
+        const { cited, sources } = verificationReadingSources(requirement, item.citationIds);
         const support = verificationReadingText(item.visibleSupport || "");
         const gap = verificationReadingText(item.informationGap || "");
-        return <article key={item.requirementId} className="space-y-3 rounded-lg border border-slate-200 bg-white p-4 text-sm leading-6">
-          <h4 className="font-semibold">{requirement.requirementTitle || requirement.skill}</h4>
+        return <details key={item.requirementId} open={index < 2} className="space-y-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--paper-bg)] p-4 text-sm leading-6">
+          <summary className="cursor-pointer font-semibold">{requirement.requirementTitle || requirement.skill}</summary>
           {support && <div><p className="font-medium text-slate-800">可见支持</p><p className="whitespace-pre-wrap break-words">{support}</p></div>}
           {gap && <div><p className="font-medium text-amber-800">材料缺口</p><p className="whitespace-pre-wrap break-words">{gap}</p></div>}
           {((item.visibleSupport && support !== item.visibleSupport) || (item.informationGap && gap !== item.informationGap)) && <details>
@@ -90,8 +90,21 @@ export default function ApplicationVerification({ applicationId, report, onUnava
           </details>}
           <div><p className="font-medium text-slate-800">建议人工核验的问题</p><ol className="list-decimal space-y-2 pl-5">{item.verificationQuestions.map((question, index) => <li key={index} className="whitespace-pre-wrap break-words">{question}{onUseQuestion && <button type="button" className="btn-secondary btn-compact ml-2" onClick={() => onUseQuestion({ requirementId: item.requirementId, requirementIndex: report.items.indexOf(requirement), requirementTitle: requirement.requirementTitle || requirement.skill, question, citationIds: item.citationIds })}>加入回复草稿</button>}</li>)}</ol></div>
           {item.nextStep && <div className="rounded-lg bg-slate-50 p-3"><p className="font-medium">可选下一步：{NEXT_STEP[item.nextStep]}</p><p className="whitespace-pre-wrap break-words">{item.nextStepReason}</p></div>}
-          {evidence.length ? <details><summary className="cursor-pointer text-brand-hover">引用来源（{evidence.length}）</summary><div className="space-y-3 pt-2">{evidence.map((source, index) => <div key={`${source.citationId}:${index}`} className="text-sm leading-6"><p><SourceIdentity source={source} materials={report.materials} compact/> · 第{source.lineStart}—{source.lineEnd}行</p>{source.provenance === "reference" && <p className="text-amber-800">参考材料，不构成候选人本人实践证明。</p>}<pre className="mt-1 overflow-x-auto whitespace-pre-wrap break-words rounded bg-slate-50 p-2">{source.snippet}</pre><p className="mt-1 text-slate-500">{source.contextNote}</p><SourceIdentityDetails source={source}/></div>)}</div></details> : <p className="text-sm text-slate-600">本项没有对应引用。</p>}
-        </article>;
+          {sources.length ? <details>
+            <summary className="cursor-pointer text-brand-hover">
+              {cited ? `引用来源（${sources.length}）` : `建议未指定引用，查看本项授权片段（${sources.length}）`}
+            </summary>
+            <div className="space-y-3 pt-2">
+              {sources.map((source, sourceIndex) => <div key={`${source.citationId}:${sourceIndex}`} className="text-sm leading-6">
+                <p><SourceIdentity source={source} materials={report.materials} compact /> · 第{source.lineStart}–{source.lineEnd}行</p>
+                {source.provenance === "reference" && <p className="text-amber-800">参考材料，不能证明候选人亲自完成。</p>}
+                <pre className="mt-1 overflow-x-auto whitespace-pre-wrap break-words rounded bg-slate-50 p-2">{source.snippet}</pre>
+                <p className="mt-1 text-slate-500">{source.contextNote}</p>
+                <SourceIdentityDetails source={source} />
+              </div>)}
+            </div>
+          </details> : <p className="text-sm text-slate-600">本项暂无可核对的授权片段。</p>}
+        </details>;
       })}
     </div>}
   </section>;

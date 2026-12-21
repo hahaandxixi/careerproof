@@ -9,7 +9,7 @@ from app.api.dependencies import get_current_user
 from app.core.database import get_session
 from app.models.identity import User
 from app.schemas.common import APIModel, ApiResponse, success
-from app.schemas.enterprises import EnterpriseEnrollment
+from app.schemas.enterprises import EnterpriseEnrollment, JoinPreview
 from app.services.join_codes import JoinCodeService
 
 router = APIRouter()
@@ -19,7 +19,11 @@ class JoinCodeCreateRequest(APIModel):
     model_config = ConfigDict(extra="forbid")
     role: Literal["hr", "reviewer"]
     department_name: str | None = Field(default=None, max_length=60)
-    max_uses: int = Field(default=20, ge=1, le=500, strict=True)
+    max_uses: int = Field(
+        default_factory=lambda data: 1 if data.get("role") == "hr" else 20,
+        ge=1, le=500, strict=True,
+        description="加入码可用人数。HR 默认 1 人，用人部门默认 20 人。",
+    )
     valid_hours: int = Field(default=24, ge=1, le=168, strict=True)
 
 
@@ -84,6 +88,15 @@ async def revoke_join_code(
     service: JoinCodeService = Depends(_service),
 ) -> ApiResponse[JoinCodeView]:
     return success(await service.revoke(code_id, current_user))
+
+
+@router.post("/join/preview", response_model=ApiResponse[JoinPreview])
+async def preview_join(
+    request: JoinRequest,
+    current_user: User = Depends(get_current_user),
+    service: JoinCodeService = Depends(_service),
+) -> ApiResponse[JoinPreview]:
+    return success(await service.preview(request.code, current_user))
 
 
 @router.post("/join", response_model=ApiResponse[EnterpriseEnrollment])

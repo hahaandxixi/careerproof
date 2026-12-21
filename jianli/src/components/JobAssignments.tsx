@@ -74,7 +74,7 @@ export default function JobAssignments() {
   return <section className={styles.sheet} id="job-assignments" aria-labelledby={prefix + "-title"}>
     <div className={styles.top}>
       <h2 id={prefix + "-title"}>岗位分工</h2>
-      <button type="button" disabled={!!saving} onClick={() => void load()}>刷新岗位</button>
+      <button type="button" className="btn-secondary btn-compact" disabled={!!saving} onClick={() => void load()}>刷新岗位</button>
     </div>
     {notice && <p role="status">{notice}</p>}
     {error && <p role="alert" className="text-red-800">{error}</p>}
@@ -88,7 +88,8 @@ export default function JobAssignments() {
       return <form key={job.jobId} className={styles.job} data-dirty={dirty ? "true" : undefined}
         onSubmit={event => { event.preventDefault(); void submit(job, value); }}>
         <label htmlFor={id}>{job.title}</label>
-        <select className="field" id={id} disabled={!!saving || !groups.length} value={value}
+        <span id={id + "-status"} className={styles.status}>{dirty ? "尚未保存" : job.departmentId ? "已分配" : "待分配"}</span>
+        <select className="field" id={id} aria-describedby={id + "-status"} disabled={!!saving || !groups.length} value={value}
           onChange={event => {
             const selected = event.target.value;
             setDrafts(current => ({ ...current, [job.jobId]: selected }));

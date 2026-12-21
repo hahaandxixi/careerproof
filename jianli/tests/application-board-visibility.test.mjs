@@ -48,6 +48,7 @@ function fixture(count=2,editRow=value=>value,options={}){
   useEffect(fn,deps){const i=cursor++;if(!cells[i]||!same(cells[i].deps,deps)){const old=cells[i]?.cleanup;cells[i]={deps};effects.push(()=>{old?.();cells[i].cleanup=fn();});}}};
  hooks.useLayoutEffect = hooks.useEffect;
  const win=new EventTarget(),doc=Object.assign(new EventTarget(),{visibilityState:"visible",getElementById:()=>null});
+ win.confirm = () => true;
  const intervals = new Map(), deadlines = new Map();
  let timerId = 0;
  win.setInterval = (fn, ms) => { intervals.set(++timerId, { fn, ms }); return timerId; };
@@ -88,7 +89,7 @@ function fixture(count=2,editRow=value=>value,options={}){
   replyApplication:async id=>{counts.reply++;if(options.confirmedReplyReadFails)return {...row(id),status:"replied"};throw Error("test must not send");},downloadApplicationResume:async()=>{throw Error("test must not download");}};
  const stub=name=>Object.assign(()=>null,{testName:name});const Radar=stub("radar");
  const modules={"./ReportMaterialVersions":{__esModule:true,default:stub("materials")},"@/lib/demo-display-identity.js":demoIdentity,"./IdentityName":{__esModule:true,default:Object.assign(({name})=>name,{testName:"identity"})},"@/lib/report-citations":{invalidNarrativeCitations,readableCitationText},react:hooks,"react/jsx-runtime":require("react/jsx-runtime"),"next/dynamic":{default:()=>Radar,__esModule:true},"next/link":{default:stub("link"),__esModule:true},
-  "./TechnicalReview":{default:stub("technical-review"),__esModule:true},
+  "./TechnicalReview":{ReviewerWorkspace:stub("reviewer-workspace"),default:stub("technical-review"),__esModule:true},
   "./ApplicationReply":{default:stub("reply"),__esModule:true},"./CandidatePairComparison":{default:stub("pair"),PairReadingSwitch:stub("pair-reading-switch"),__esModule:true},"./SourceIdentity":{default:stub("source"),SourceIdentityDetails:stub("source-details"),__esModule:true},"./EvidenceSnippet":{default:stub("evidence"),__esModule:true},"./ListPagination":{default:stub("pagination"),__esModule:true},
   "@/lib/interview-rounds":roundNames,"@/lib/application-evidence-counts":evidenceCounts,"./CandidateOverview.module.css": { __esModule: true, default: new Proxy({}, { get: (_, key) => String(key) }) },
   "./ReviewInterview.module.css": { __esModule: true, default: new Proxy({}, { get: (_, key) => String(key) }) },
@@ -148,7 +149,8 @@ function fixture(count=2,editRow=value=>value,options={}){
  },navigation,navigation.exports);
  modules["@/lib/site-navigation"] = navigation.exports;
  const board=loadComponent("ApplicationBoard");
- const render=()=>{cursor=0;const outer=board.default({jobId});const entry=outer.props.children.type(outer.props.children.props);
+ const render=()=>{cursor=0;const outer=board.default({jobId});const shell=outer.props.children.type(outer.props.children.props);
+  const entry=shell.type?.testName==="reviewer-workspace"?shell.props.children:shell;
   if(typeof entry.type!=="function"||entry.type.name!=="Workspace")return entry;
   const tree=entry.type(entry.props);tree.props.ref.current={getBoundingClientRect:()=>({height:2400}),querySelector:options.workspaceQuery??(()=>null),querySelectorAll:options.workspaceQueryAll??(()=>[])};return tree;};
  const settle=async()=>{for(let i=0;i<25;i++){render();while(effects.length)effects.shift()();await Promise.resolve();}for(const[id,fn]of frames){frames.delete(id);fn();}return render();};
@@ -757,6 +759,11 @@ test("a draft involved in an unconfirmed send is not restored as a new unsent dr
  h.nodes(tree).find(n=>n.type==="textarea").props.onChange({target:{value:"等待核对的回复"}});tree=h.render();
  const confirm=h.nodes(tree).find(n=>n.type==="label"&&text(n).includes("我已核对正文"));
  h.nodes(confirm).find(n=>n.type==="input").props.onChange({target:{checked:true}});tree=h.render();
+ window.confirm = body => {assert.match(body,/候选人a[\s\S]*等待核对的回复/); return false;};
+ await h.button(tree,"确认发送站内回复").props.onClick();tree=await h.settle();
+ assert.equal(h.counts.reply,0);
+ assert.equal(h.nodes(tree).find(n=>n.type==="textarea").props.value,"等待核对的回复");
+ window.confirm = () => true;
  await h.button(tree,"确认发送站内回复").props.onClick();tree=await h.settle();
  assert.ok(h.nodes(tree).some(n=>n.type?.name==="UnconfirmedReplyDraft"&&n.props.text==="等待核对的回复"));
  h.hide();h.show();tree=await h.settle();

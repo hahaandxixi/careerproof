@@ -256,7 +256,7 @@ function createHarness(apiHandlers = {}) {
     "@/lib/recruitment": desk,
     "@/lib/interview-rounds": interviewRounds,
     "@/lib/recruitment-api": apiMock,
-    "@/lib/workspace": { readWorkspace: () => null, saveWorkspace() {} },
+    "@/lib/workspace": { readWorkspace: () => apiHandlers.workspace ?? null, saveWorkspace() {} },
     "./AccessGate": { ErrorNotice },
     "./AuthProvider": { useAuth: () => ({ user: { id: "hr-1" } }) },
     "./HrInterviewQueue": { __esModule: true, default: () => null },
@@ -407,7 +407,8 @@ const button = (tree, label) => flat(tree).find(node => node.type === "button" &
 const rosterButton = (tree, label) => flat(tree).find(node =>
   node.type === "button" && typeof node.props?.["aria-pressed"] === "boolean" && text(node).includes(label));
 const pressedButtons = tree =>
-  flat(tree).filter(node => node.type === "button" && node.props?.["aria-pressed"] === true);
+  flat(flat(tree).find(node => node.props?.["aria-label"] === "候选人名单"))
+    .filter(node => node.type === "button" && node.props?.["aria-pressed"] === true);
 const input = tree => flat(tree).find(node => node.type === "input" && node.props?.type === "search");
 const select = tree => flat(tree).find(node => node.type === "select");
 const panelsNode = (tree, Panels) => flat(tree).find(node => node.type === Panels);
@@ -751,9 +752,138 @@ test("desk applicationId deep link preselects the candidate without auto-opening
   assert.equal(h.calls.read[0].query.applicationId, "a2");
   assert.equal(rosterButton(tree, "候选人1"), undefined);
   assert.equal(rosterButton(tree, "候选人2"), undefined);
-  assert.ok(flat(tree).some(node => node.type === "a" && node.props.href === "/recruitment" && text(node) === "返回全部投递"));
+  assert.ok(flat(tree).some(node => node.type === "a" && node.props.href === "/recruitment" && text(node) === "返回候选人名单"));
   const panels = panelsNode(tree, h.Panels);
   assert.ok(panels);
   assert.equal(panels.props.entry.applicationId, "a2");
   assert.equal(panels.props.application, null);
+});
+
+test("HR restores only an already-open authorized report after a route change", async t => {
+  const env = environment();
+  const original = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+  const memory = new Map();
+  const key = "cp:roster:hr-1:enterprise-1";
+  Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: {
+    getItem: name => memory.get(name) ?? null, setItem: (name, data) => memory.set(name, data),
+  } });
+  const win = env.windowMock;
+  win.location.href = "http://local/recruitment";
+  win.scrollY = 0;
+  win.scrollTo = (_x, y) => { win.scrollY = y; };
+  const entry = makeEntry(3, { reviewed: true, version: 12 });
+  const harness = (row, id = "enterprise-1") => {
+    const page = pageResult([row], { total: 1 });
+    return createHarness({
+      workspace: { id, role: "hr" },
+      read: async () => page, access: async () => accessFor(page),
+      update: async () => ({
+        page, entry: row,
+        application: { id: row.applicationId, workflowVersion: row.version, report: { summary: "private snapshot" } },
+      }),
+    });
+  };
+  let h = harness(entry);
+  t.after(() => {
+    h.unmount();
+    env.restore();
+    if (original) Object.defineProperty(globalThis, "sessionStorage", original);
+    else delete globalThis.sessionStorage;
+  });
+  const first = await h.settle();
+  assert.equal(h.calls.update.length, 0);
+  rosterButton(first, "候选人3").props.onClick();
+  await h.settle();
+  win.scrollY = 824;
+  env.dispatch("window", "scroll");
+  win.location.href = "http://local/notifications";
+  win.scrollY = 0;
+  env.dispatch("window", "scroll");
+  h.unmount();
+  const saved = memory.get(key);
+  assert.doesNotMatch(saved, /private snapshot|候选人3/);
+  assert.equal(JSON.parse(saved).tops.preview, 824);
+  win.location.href = "http://local/recruitment";
+  h = harness(entry);
+  await h.settle();
+  assert.equal(h.calls.update.length, 1);
+  assert.equal(h.calls.update[0].action.kind, "view");
+  assert.equal(win.scrollY, 824);
+  h.unmount();
+  win.location.hash = "#feedback";
+  win.location.href = "http://local/recruitment#feedback";
+  win.scrollY = 0;
+  h = harness(entry);
+  await h.settle();
+  assert.equal(h.calls.update.length, 0, "the feedback panel must not request materials");
+  assert.equal(win.scrollY, 0);
+  win.scrollY = 302;
+  env.dispatch("window", "scroll");
+  h.unmount();
+  assert.deepEqual(JSON.parse(memory.get(key)).tops, { preview: 824, feedback: 302 });
+  const stored = memory.get(key);
+  win.location.search = "?queue=all";
+  win.location.hash = "#schedule";
+  win.location.href = "http://local/recruitment?queue=all#schedule";
+  h = harness({ ...entry, managedByAnotherHr: true, teamReview: true });
+  const queue = flat(await h.settle()).find(el => el.props?.onClaimConflict);
+  assert.ok(queue);
+  assert.equal(queue.props.applicationId, undefined);
+  assert.equal(h.calls.update.length, 0);
+  h.unmount();
+  assert.equal(memory.get(key), stored, "returning to the queue must preserve the roster tab");
+  win.location.search = "";
+  win.location.hash = "";
+  win.location.href = "http://local/recruitment";
+  h = harness(entry);
+  await h.settle();
+  assert.equal(h.calls.update.length, 1);
+  assert.equal(win.scrollY, 824);
+  for (const [row, org] of [[{ ...entry, reviewed: false }], [{ ...entry, version: 13 }], [entry, "other"]]) {
+    h.unmount();
+    memory.set(key, saved);
+    h = harness(row, org);
+    await h.settle();
+    assert.equal(h.calls.update.length, 0);
+    if (!org) assert.equal(JSON.parse(memory.get(key)).openedVersion, undefined, "discard stale restore metadata");
+  }
+});
+
+test("抢单反馈只在名单重新授权、负责人和投递版本相符时保留", async t => {
+  const env = environment();
+  const row = makeEntry(1, { teamReview: true, version: 5 });
+  const win = env.windowMock;
+  win.location.search = "?" + new URLSearchParams({ applicationId: row.applicationId });
+  win.location.hash = "#schedule";
+  win.location.href = "http://local/recruitment" + win.location.search + win.location.hash;
+  let page = pageResult([row], { total: 1 });
+  const h = createHarness({
+    workspace: { id: "org", role: "hr" },
+    read: async () => page,
+    access: async () => accessFor(page),
+  });
+  t.after(() => { h.unmount(); env.restore(); });
+  const before = await h.settle();
+  const queue = flat(before).find(el => el.props?.onClaimConflict);
+  assert.ok(queue);
+  const conflict = { enterpriseId: "org", applicationId: row.applicationId, version: 6,
+    text: "该候选人已由 HR 方雨欣认领。请刷新待办。" };
+  const update = async (version, managedByAnotherHr) => {
+    page = pageResult([{ ...row, version, managedByAnotherHr }], { total: 1 });
+    h.watchers.at(-1).accept(accessFor(page));
+    return h.settle();
+  };
+  const changed = await update(6, true);
+  assert.match(text(changed), /其他 HR 跟进/);
+  assert.ok(!flat(changed).some(el => el.props?.onClaimConflict));
+  queue.props.onClaimConflict(conflict);
+  const refusal = await h.settle();
+  assert.match(text(refusal), /方雨欣认领/);
+  assert.ok(text(refusal).includes(row.name) && text(refusal).includes(row.jobTitle));
+  const retry = flat(refusal).find(el => el.type === "a" && text(el) === "刷新约面待办");
+  assert.equal(retry?.props.href, "/recruitment?queue=all#schedule");
+  assert.doesNotMatch(text(await update(7, true)), /方雨欣/);
+  const released = await update(8, false);
+  assert.ok(flat(released).some(el => el.props?.onClaimConflict));
+  assert.doesNotMatch(text(released), /方雨欣|其他 HR 跟进|刷新约面待办/);
 });

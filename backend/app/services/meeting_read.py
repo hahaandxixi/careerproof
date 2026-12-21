@@ -13,7 +13,12 @@ from app.models.identity import StudentProfile, User
 from app.models.recruitment import Application, HiringRound, Job
 from app.models.scheduling import SchedulingRequest as Meeting
 from app.models.scheduling import SchedulingRequestEvent as Event
-from app.services.application_scope import TEAM_CONSENT, department_jobs, iso_utc, team_hr_allowed
+from app.services.application_scope import (
+    TEAM_CONSENT,
+    department_jobs,
+    full_report_clause,
+    iso_utc,
+)
 from app.services.interview_assessments import rating_view
 from app.services.workspace import require_workspace
 from app.tools.fixture_provenance import fixture_job_ids
@@ -66,6 +71,7 @@ async def _scope(session, user):
         Meeting.status != "revoked",
         Application.status != "withdrawn",
         Application.consent_at.is_not(None),
+        full_report_clause(),
         Application.report_snapshot.is_not(None),
         cast(Application.report_snapshot, Text).notin_(("", "{}", "null", "[]", "false", '""')),
         Job.id.not_in(fixture_job_ids()),
@@ -79,7 +85,6 @@ async def _scope(session, user):
         ]
     eid, role = await require_workspace(session, user)
     if role == MembershipRole.HR:
-        common.append(team_hr_allowed(Job.enterprise_id))
         access = or_(
             and_(Meeting.assignee_hr_id.is_(None), Meeting.status.in_((*OPEN, "completed"))),
             and_(
@@ -170,13 +175,18 @@ async def list_requests(session, user, application_id=None, *, request_id=None):
         }
         if not student:
             unclaimed = is_hr and not req.assignee_hr_id
+            # Team HR may already open the candidate's report. Keep private notes
+            # and appointment details exclusive to the person handling the request.
+            named = not unclaimed or app.consent_version == TEAM_CONSENT
             if unclaimed and request_id:
                 continue
+            if unclaimed and named:
+                public["teamReview"] = True
             if unclaimed:
                 # Reclaimed appointments keep their true state and times in storage.
                 public.update(
                     status="queued",
-                    applicationId="",
+                    applicationId=str(app.id) if named else "",
                     location=None,
                     startsAt=None,
                     candidateMessage="",
@@ -184,7 +194,7 @@ async def list_requests(session, user, application_id=None, *, request_id=None):
                     confirmedAt=None,
                 )
             public.update(
-                candidateName="待认领候选人" if unclaimed else name,
+                candidateName=name if named else "待认领候选人",
                 interviewerId="" if unclaimed else str(req.interviewer_id),
                 interviewerName="" if unclaimed else examiner,
                 assigneeHrId=str(req.assignee_hr_id) if req.assignee_hr_id else None,

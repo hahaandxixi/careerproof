@@ -78,8 +78,14 @@ test("项目证据只以引用片段出现，唯一可下载的是固定简历�
   assert.equal(html.match(/仅看引用片段，不可下载/g)?.length, 2);
   assert.equal(html.match(/查看报告后可下载简历原件/g)?.length, 1);
   assert.match(html, /匹配报告及综合评分.*可查看/);
+  assert.match(html, /全部报告评分/);
+  assert.match(html, /正在读取接收方/);
+  assert.match(html, /type="checkbox" disabled=""/);
+  assert.match(html, /重新授权/);
   assert.doesNotMatch(html, /面试邀请由 HR 发出|本次授权范围/);
   assert.match(html, /未完成的面试安排会取消/);
+  assert.doesNotMatch(html, /已选|部分授权|不共享|本次不授权下载简历|aria-pressed|consent-check|取消选择材料后|只想分享部分/);
+  assert.equal(html.match(/type="checkbox"/g)?.length, 1);
 });
 
 test("同一 reportId 下材料或版本变化也会改变授权指纹，避免沿用旧同意", () => {
@@ -102,6 +108,25 @@ test("只有简历时不显示不存在的项目权限，授权复选框保持�
   const input = /<input[^>]*type="checkbox"[^>]*>/.exec(html)?.[0] ?? "";
   assert.ok(input, "必须保留授权复选框");
   assert.ok(!/\bchecked\b/i.test(input), `授权不得预勾选：${input}`);
+});
+
+test("缺失、无效或重复材料默认不可授权，不会回退为部分授权", () => {
+  const invalid = [
+    null, [],
+    [{ kind: "resume", id: "", title: "简历", versionNumber: 2 }],
+    [{ kind: "resume", id: "resume-1", title: "简历", versionNumber: 0 }],
+    [{ kind: "resume", id: "resume-1", title: "简历" }],
+    MATERIALS.concat([MATERIALS[0]]),
+  ];
+  for (const materials of invalid) {
+    const html = render(materials);
+    const input = /<input[^>]*type="checkbox"[^>]*>/.exec(html)?.[0] ?? "";
+    assert.ok(input);
+    assert.match(input, /\bdisabled\b/);
+    assert.ok(!/\bchecked\b/i.test(input));
+    assert.match(html, /材料版本无法核对/);
+    assert.doesNotMatch(html, /已选|部分授权|不共享/);
+  }
 });
 
 test("引用折叠并按要求去重。只显示固定版本的文件和行号", () => {

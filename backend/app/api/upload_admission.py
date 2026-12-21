@@ -42,6 +42,11 @@ class ResumeUploadForm(BaseModel):
         return None if value == "" else value
 
 
+class ResumeVersionUploadForm(BaseModel):
+    request_id: UUID = Field(alias="requestId")
+    file: UploadFile
+
+
 class ProjectUploadForm(BaseModel):
     file: UploadFile
     request_id: UUID | None = Field(default=None, alias="requestId")

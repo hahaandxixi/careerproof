@@ -37,7 +37,7 @@ def test_only_actual_scored_requirements_supply_a_baseline(verdict, score, expec
     axes = technical_axes(snapshot)
     assert [row["base"] for row in axes] == [expected, None, None]
     assert [(row["label"], row["title"]) for row in axes[:2]] == [("SQL", "事务"), ("SQL", "索引")]
-    snapshot["partialShare"] = True
+    snapshot["items"] = []
     assert [row["base"] for row in technical_axes(snapshot)] == [None, None, None]
 
 

@@ -31,6 +31,57 @@ function shortDateTime(value: string) {
   return `${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+export type ApplicationTimelineStage = {
+  key: string;
+  label: string;
+  at: string | null;
+  detail?: string;
+  state: "recorded" | "pending" | "stopped";
+};
+
+const RESULT_TEXT: Record<string, string> = {
+  passed: "面试通过", declined: "面试未通过", closed_without_interview: "未面试结束",
+};
+
+function publicProgress(item: ApplicationView) {
+  if (item.status === "withdrawn") return applicationStatusText(item.status);
+  if (item.finalResult) return "已有招聘结果";
+  if (item.appointments?.some(row => row.status === "pending" && Date.parse(row.startsAt) > Date.now())) return "已收到面试邀请";
+  return applicationStatusText(item.status);
+}
+
+/** Invitations and replies have their own actions above this chronological record. */
+export function applicationTimeline(item: Pick<ApplicationView, "status" | "events" | "finalResult" | "appointments">) {
+  const events = item.events.filter(event => Number.isFinite(Date.parse(event.at)));
+  const withdrawn = item.status === "withdrawn";
+  const stages: ApplicationTimelineStage[] = [];
+  for (const key of ["submitted", "viewed", "replied"] as const) {
+    const event = events.find(event => event.type === key);
+    if (!event && (withdrawn || (key === "replied" && !!item.finalResult))) continue;
+    stages.push({ key, label: EVENT_LABELS[key], at: event?.at ?? null, state: event ? "recorded" : "pending" });
+  }
+  const lastSchedule = events.findLast(event => event.type.startsWith("scheduled:"));
+  const lastRound = item.appointments?.filter(a => a.status !== "cancelled")
+    .reduce<number>((current, a) => Math.max(current, a.roundNumber), 0);
+  if (lastSchedule && (!item.appointments?.length || lastRound)) {
+    const invitation: ApplicationTimelineStage = {
+      key: "invitation", label: lastRound ? `第 ${lastRound} 轮面试邀请` : "面试邀请", at: lastSchedule.at,
+      detail: lastSchedule.detail?.trim() || undefined, state: "recorded",
+    };
+    const reply = stages.findIndex(stage => stage.key === "replied" &&
+      (!stage.at || Date.parse(stage.at) >= Date.parse(lastSchedule.at)));
+    stages.splice(reply < 0 ? stages.length : reply, 0, invitation);
+  }
+  if (item.finalResult && Number.isFinite(Date.parse(item.finalResult.at))) {
+    stages.push({ key: "result", label: RESULT_TEXT[item.finalResult.kind] ?? "招聘结果", at: item.finalResult.at, state: "recorded" });
+  }
+  if (withdrawn) {
+    const event = events.find(event => event.type === "withdrawn");
+    stages.push({ key: "withdrawn", label: EVENT_LABELS.withdrawn, at: event?.at ?? null, state: "stopped" });
+  }
+  return stages;
+}
+
 // 传智杯44：单条投递卡片是无状态展示组件，突出岗位/公司/状态/企业回复/下一动作；
 // 状态和近期进度基于原事件；撤回、重新投递和报告链接使用既有入口。
 export function ApplicationItemCard({item, confirming, busy, reportOrigin, onRefresh, onRequestWithdraw, onConfirmWithdraw, onCancelWithdraw}: {
@@ -46,24 +97,19 @@ export function ApplicationItemCard({item, confirming, busy, reportOrigin, onRef
   const reportHref = reportVersionHref(encodeURIComponent(item.reportId), reportOrigin);
   const applicationHref = reportOrigin ?? applicationWorkspaceHref("", "all", 1, `application-${item.id}`);
   const jobHref = `/jobs/${encodeURIComponent(item.jobId)}?${new URLSearchParams({ from: applicationHref })}`;
-  const datedEvents = item.events.filter(event => Number.isFinite(Date.parse(event.at)));
   const withdrawn = item.status === "withdrawn";
-  const stageTypes = withdrawn ? ["submitted", "viewed", "replied", "withdrawn"] : ["submitted", "viewed", "replied"];
-  const stages = stageTypes.map(type => ({ type, event: datedEvents.find(event => event.type === type) }))
-    .filter(stage => !withdrawn || stage.event || stage.type === "withdrawn");
-  const lastSchedule = item.events.findLast(event => event.type.startsWith("scheduled:"));
+  const timeline = applicationTimeline(item);
   const otherRecentEvents = item.events.filter(event =>
-    event.detail?.trim() && !stages.some(stage => stage.event === event)
-    && (!event.type.startsWith("scheduled:") || event === lastSchedule)
+    event.detail?.trim() && !event.type.startsWith("scheduled:") &&
+    !timeline.some(stage => stage.key === event.type && stage.at === event.at)
   ).slice(-3);
   return <article id={`application-${item.id}`} className="workspace-row application-record" tabIndex={-1}>
     <div className="application-record-head">
       <div className="min-w-0"><h2 className="text-xl font-semibold break-words"><Link tabIndex={0} className="application-title-link text-brand-ink" href={jobHref}>{displayJobTitle(item.jobTitle, item.jobId)}</Link></h2><p className="mt-1 break-words text-sm text-slate-600">{displayJobCompany(item.companyName, item.jobId)}</p></div>
-      <span className="status-chip application-status">{item.finalResult && !withdrawn ? "已有招聘结果" : applicationStatusText(item.status)}</span>
+      <span className="status-chip application-status">{publicProgress(item)}</span>
     </div>
     {!item.finalResult && !item.replyText && !withdrawn && !item.appointments?.length && <p className="text-sm leading-6 text-slate-600"><span className="font-medium text-slate-700">下一步：</span>{applicationNextAction(item.status)}</p>}
     <ApplicationReply application={item}/>
-    {item.partialShare && !withdrawn && <p className="application-share-summary">本次仅授权 {item.sharedMaterialIds?.length} 份材料 · {item.canDownloadResume ? "企业可下载本次授权的简历" : "未授权下载简历"} · 完整报告和评分未共享。</p>}
     <CandidateMeeting applicationId={item.id} version={item.workflowVersion} withdrawn={withdrawn} closed={!!item.finalResult || confirming} onRefresh={onRefresh} legacyAppointments={item.appointments} />
     {!!item.replyReferences?.length && <div className="rounded-lg bg-slate-50 p-3 text-sm">
       <p className="font-medium">企业回复对应的原报告位置</p>
@@ -78,7 +124,7 @@ export function ApplicationItemCard({item, confirming, busy, reportOrigin, onRef
           </Link>
           {canSupplement && <Link className="ml-2 text-xs text-brand-ink underline" href={reportVersionHref(encodeURIComponent(item.reportId), applicationHref, `#supplement-${requirementId}`)}>带着这项问题补证 →</Link>}
           {reference.citationIds.length > 0 && <span className="ml-2 text-xs">引用：{reference.citationIds.map((id, citationIndex) => <span key={id}>
-            {citationIndex > 0 ? "、" : ""}<Link className="text-brand-ink underline" href={`${reportHref}#citation-${encodeURIComponent(id)}`}>{id}</Link>
+            {citationIndex > 0 ? "、" : ""}<Link className="text-brand-ink underline" href={`${reportHref}#citation-${encodeURIComponent(id)}`}>引用 {citationIndex + 1}</Link>
           </span>)}</span>}
         </li>;
       })}</ul>
@@ -87,15 +133,16 @@ export function ApplicationItemCard({item, confirming, busy, reportOrigin, onRef
       ? "该岗位当前不可投递。"
       : <><Link className="ml-2 text-brand-ink underline" href={`${reportHref}#application-submit`}>重新确认授权并投递</Link>；也可从新版报告投递，原记录与企业回复不会被覆盖。</>}</p>}
     <div className="card-actions application-actions"><Link className="btn-secondary" href={reportHref}>查看关联报告</Link>{item.status!=="withdrawn"&&!confirming&&<button type="button" disabled={busy} className="btn-ghost btn-ghost-danger" onClick={()=>onRequestWithdraw(item.id)}>撤回授权</button>}</div>
-    {item.status!=="withdrawn"&&confirming&&<div className="space-y-2 rounded-lg bg-rose-50 p-3"><p className="text-sm text-rose-900">撤回后企业不能继续访问本份报告或下载。已下载副本无法追回，如需再次分享，可从报告页重新确认授权；将创建新的投递，旧记录继续保留。</p><div className="flex flex-wrap gap-2"><button type="button" className="btn-danger-quiet border border-rose-300" disabled={busy} onClick={()=>onConfirmWithdraw(item.id)}>确认撤回授权</button><button type="button" className="btn-secondary" disabled={busy} onClick={onCancelWithdraw}>取消</button></div></div>}
+    {item.status!=="withdrawn"&&confirming&&<div className="space-y-2 rounded-lg bg-rose-50 p-3"><p className="text-sm text-rose-900">撤回会取消未完成的面试，企业不能再查看报告或下载材料。已下载副本无法追回。重新授权会创建新投递，保留旧记录。</p><div className="flex flex-wrap gap-2"><button type="button" className="btn-danger-quiet border border-rose-300" disabled={busy} onClick={()=>onConfirmWithdraw(item.id)}>确认撤回授权</button><button type="button" className="btn-secondary" disabled={busy} onClick={onCancelWithdraw}>取消</button></div></div>}
     <div className="application-progress">
       <ol className="application-event-flow" aria-label="投递进度" role="list">
-        {stages.map(({ type, event }) => <li key={type} data-state={type === "withdrawn" ? "stopped" : event ? "recorded" : "pending"}>
+        {timeline.map(stage => <li key={stage.key} data-state={stage.state}>
           <span className="application-event-dot" aria-hidden="true" />
           <div>
-            <strong>{EVENT_LABELS[type]}</strong>
-            <span className="sr-only">{type === "withdrawn" ? "，已终止" : event ? "，已记录" : "，暂无记录"}</span>
-            {event && <time dateTime={event.at} title={new Date(event.at).toLocaleString("zh-CN")}>{shortDateTime(event.at)}</time>}
+            <strong>{stage.label}</strong>
+            <span className="sr-only">{stage.state === "stopped" ? "，已终止" : stage.state === "recorded" ? "，已记录" : "，暂无记录"}</span>
+            {stage.at && <time dateTime={stage.at} title={new Date(stage.at).toLocaleString("zh-CN")}>{shortDateTime(stage.at)}</time>}
+            {stage.detail && <span className="application-event-detail">{stage.detail}</span>}
           </div>
         </li>)}
       </ol>
@@ -115,7 +162,7 @@ export default function ApplicationList() {
 }
 
 const applicationViews = [
-  ["all", "全部投递"], ["waiting", "等待企业回复"], ["action", "待我核对"], ["withdrawn", "已撤回"],
+  ["all", "全部投递"], ["waiting", "等待企业回复"], ["action", "邀请与反馈"], ["withdrawn", "已撤回"],
 ] as const;
 type Detail = { id: string; item?: ApplicationView; error?: string; unavailable?: boolean; focus?: boolean };
 
@@ -147,7 +194,15 @@ function Workspace() {
     list: () => api.myApplications(criteria.current.page, 20, undefined, { q: criteria.current.q, view: criteria.current.view }),
     withdraw: api.withdrawApplication, errorMessage,
   }, next => {
-    setState(next);
+    setState(current => {
+      const keep = (next.loading || !!next.error) && current.items.length > 0;
+      return {
+        ...next,
+        items: keep ? current.items : next.items,
+        pagination: keep ? current.pagination : next.pagination,
+        error: next.error ? "投递记录暂时无法读取，请重试。" : "",
+      };
+    });
     const resolvedPage = next.pagination?.page;
     if (!resolvedPage || resolvedPage === criteria.current.page) return;
     const url = new URL(location.href);
@@ -295,11 +350,11 @@ function Workspace() {
   };
 
   return <div className="application-workspace student-job-workspace">
-    <EditorialPageHeader kicker="职证 / 求职者端" title="求职工作台" subtitle="查看面试安排和企业回复。" />
+    <EditorialPageHeader kicker="职证 / 求职者端" title="投递记录" />
     <div className="workbench-grid">
       <section className="workbench-card job-workspace-applications" aria-labelledby="workspace-applications-title">
         <header className="workbench-card-head">
-          <h2 id="workspace-applications-title" className="section-title">投递记录</h2>
+          <h2 id="workspace-applications-title" className="section-title">面试安排与企业回复</h2>
           {state.pagination ? <span className="workbench-card-meta">共 {state.pagination.total} 条</span> : null}
         </header>
         <form className="application-toolbar" onSubmit={event => { event.preventDefault(); filter(query, view); }}>
@@ -317,9 +372,15 @@ function Workspace() {
         </form>
         <div className="application-master-detail">
           <div className="application-record-list">
-            {error && <p role="alert" className="job-workspace-list-message text-rose-700">{error}</p>}
+            {error && <div role="alert" className="job-workspace-list-message space-y-2">
+              <p className="text-rose-700">{error}</p>
+              <button type="button" className="btn-secondary" disabled={busy} onClick={refresh}>重新读取</button>
+            </div>}
             {busy && <p role="status" className="job-workspace-list-message">正在读取投递…</p>}
-            {!items.length && !busy && !error && <p className="job-workspace-list-message">{filtered ? "没有符合条件的投递。" : "暂无投递记录。"}</p>}
+            {!items.length && !busy && !error && <div className="job-workspace-list-message space-y-2">
+              <p>{filtered ? "没有符合条件的投递。" : "暂无投递记录。"}</p>
+              {!filtered && !detail?.item && <Link className="action-link" href="/jobs">去选择岗位</Link>}
+            </div>}
             {!!items.length && <nav aria-label="投递记录">
               {items.map(item => {
                 const isSelected = detail?.id === item.id;
@@ -332,7 +393,7 @@ function Workspace() {
                   <strong className="application-summary-title">{displayJobTitle(item.jobTitle, item.jobId)}</strong>
                   <time className="application-summary-date" dateTime={item.finalResult?.at ?? item.events.at(-1)?.at ?? item.createdAt}>{new Date(item.finalResult?.at ?? item.events.at(-1)?.at ?? item.createdAt).toLocaleDateString("zh-CN")}</time>
                   <span className="application-summary-company">{displayJobCompany(item.companyName, item.jobId)}</span>
-                  <span className="application-summary-status">{item.finalResult && item.status !== "withdrawn" ? "已有招聘结果" : applicationStatusText(item.status)}</span>
+                  <span className="application-summary-status">{publicProgress(item)}</span>
                 </button>;
               })}
             </nav>}

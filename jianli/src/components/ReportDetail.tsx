@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, errorMessage, type MaterialVersion } from "@/lib/api/client";
-import type { MatchReport } from "@/lib/api/domain";
+import type { MatchReport, ReportItem } from "@/lib/api/domain";
 import AccessGate, { ErrorNotice } from "./AccessGate";
 import { createReportReviewSession, initialReportReviewState } from "@/lib/report-review-session";
 import { useAuth } from "./AuthProvider";
@@ -17,7 +17,8 @@ import McpAccessPanel from "./McpAccessPanel";
 import { matchedReport } from "@/lib/matching-funnel";
 import ReportAgentEvidence from "./ReportAgentEvidence";
 import ReportEvidenceTimeline from "./ReportEvidenceTimeline";
-import ApplicationSubmit from "./ApplicationSubmit";
+import { ReportAuthorization, useReportDelivery } from "./ApplicationSubmit";
+import ReportSupplementUpload from "./ReportSupplementUpload";
 import ReportEvidenceWorkspace from "./ReportEvidenceWorkspace";
 import ReportRequirementReading from "./ReportRequirementReading";
 import ReportRequirementHeatmap from "./ReportRequirementHeatmap";
@@ -107,6 +108,53 @@ type ReportProps = {
   renderSelectedAction?: (report: MatchReport, requirementId: string) => React.ReactNode;
 };
 
+/** The first screen stays a concise job report: saved strengths, material gaps,
+ * coverage counts and a single next step. It never treats missing material as
+ * missing experience and leaves every selection to the existing report handler. */
+export function ReportBrief({ report, selectedRequirementId, student = false, onSelect }: {
+  report: MatchReport;
+  selectedRequirementId?: string | null;
+  student?: boolean;
+  onSelect?: (id: string) => void;
+}) {
+  if (!report.items.length) return <p role="status">还没有保存逐项岗位要求，请核对处理记录。<Link className="ml-2 text-brand-ink underline" href={report.jobId ? `/jobs/${encodeURIComponent(report.jobId)}` : "/jobs"}>返回岗位</Link></p>;
+  const { supported, gaps, other } = evidenceWorkspace(report.items);
+  const clues = gaps.filter(item => item.evidenceList?.some(source => source.provenance !== "reference"));
+  const highlights = (supported.length ? supported : clues).slice(0, 2);
+  const missing = gaps.filter(item => !clues.includes(item));
+  const focus = missing[0] ?? gaps[0] ?? other[0];
+  const shortName = (item: ReportItem) => item.skill || item.requirementTitle || "岗位要求";
+  const select = (id: string) => (event: React.MouseEvent<HTMLAnchorElement>) => {
+    if (!onSelect || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    onSelect(id);
+  };
+  return <section className={styles.brief} aria-label="岗位匹配简报">
+    <div>
+      <h2>{supported.length ? `材料优势 · ${supported.length} 项` : "可核对的线索"}</h2>
+      {highlights.length ? <p>{highlights.map((item, i) => <span key={item.requirementId}>
+        {i > 0 && "、"}<a href={`#requirement-${item.requirementId}`} title={item.requirementTitle}
+          data-brief-link={supported.length ? "strength" : "clue"}
+          aria-current={selectedRequirementId === item.requirementId || undefined}
+          onClick={select(item.requirementId)}>{shortName(item)}</a>
+      </span>)}{!supported.length && " 片段待核实"}</p> : <p>暂未定位到直接依据</p>}
+    </div>
+    <div>
+      <h2>材料缺口 · {gaps.length} 项</h2>
+      <p>{gaps.length ? (missing.length ? missing : gaps).slice(0, 2).map(shortName).join("、") +
+        (missing.length ? " 缺少项目佐证" : " 需要核对") : "暂无待补材料"}
+        {other.length > 0 && ` · ${other.length} 项需复核`}</p>
+    </div>
+    <div>
+      <h2>下一步</h2>
+      {focus ? <a className={styles.briefNextLink} href={`#requirement-${focus.requirementId}`}
+        data-report-next="" onClick={select(focus.requirementId)}>核对 {shortName(focus)} 依据 →</a>
+        : student ? <a className={styles.briefNextLink} data-report-next="" href="#report-sharing">查看投递授权 →</a>
+          : <p>核对材料引用位置</p>}
+    </div>
+  </section>;
+}
+
 export default function ReportDetail({ id, renderSelectedAction }: ReportProps) {
   const { user } = useAuth();
   return <AccessGate><ReportWorkspace key={`${user?.id}:${user?.role}:${id}`} id={id} renderSelectedAction={renderSelectedAction}/></AccessGate>;
@@ -127,6 +175,7 @@ function ReportWorkspace({ id, renderSelectedAction }: ReportProps) {
   const [hoverBrowseUnlocked, setHoverBrowseUnlocked] = useState(false);
   const [openSourceRequirementId, setOpenSourceRequirementId] = useState<string | null>(null);
   const student = user?.role === "student";
+  const delivery = useReportDelivery(student ? state.report?.jobId : undefined);
   const comparisonDisclosure = useRef<HTMLDetailsElement>(null);
   useLayoutEffect(() => {
     const report = state.report;
@@ -305,6 +354,7 @@ function ReportWorkspace({ id, renderSelectedAction }: ReportProps) {
     <ReportSections header={<ReportPaperHeader report={report} backHref={back.href} backLabel={back.label} compact={narrowReading} student={student} />} sections={[
       { id: "report-matching", label: "岗位对照", content: <>
     {referenceCount > 0 && <aside className="report-overview-notice rounded-xl border border-sky-200 bg-sky-50 p-4 text-sm leading-7 text-sky-950">含 {referenceCount} 条第三方参考，仅供技术参考，不计入个人评级。</aside>}
+    <ReportBrief report={report} selectedRequirementId={radarRequirementId} student={student} onSelect={chooseOverviewRequirement} />
     <ReportEvidenceWorkspace key={`requirements-${report.id}`} report={report} overview={studentOverview} footer={comparison} selectedRequirementId={radarRequirementId} onRequirementChange={chooseRequirement} filter={filter} onFilterChange={changeFilter}
       bonusIds={bonusIds}
       hoverBrowseUnlocked={hoverBrowseUnlocked} onRequirementHover={hoverRequirement} openSourceRequirementId={openSourceRequirementId} onSourceExpandedChange={changeSourceExpanded}>{report.items.map(item => {
@@ -313,7 +363,7 @@ function ReportWorkspace({ id, renderSelectedAction }: ReportProps) {
       <ReportRequirementReading report={report} item={item} canOpenMaterial={user?.role === "student"} narrowReading={narrowReading} filter={filter} origin={origin}
         onMaterialOpen={() => updateReadingSelection(filter, item.requirementId, "replaceState")} />
       {student && radarRequirementId === item.requirementId && renderSelectedAction?.(report, item.requirementId)}
-      {hasSupplement && <EvidenceLink className="report-evidence-link report-supplement-link" targetId={`supplement-${item.requirementId}`}>查看这项要补什么 →</EvidenceLink>}
+      {hasSupplement && <EvidenceLink className="report-evidence-link report-supplement-link" targetId={`supplement-${item.requirementId}`}>补充{item.skill || "项目"}证明 →</EvidenceLink>}
       {(!student || !item.evidenceId) && <div id={`judgement-${item.requirementId}`} />}
     </article>;
     })}</ReportEvidenceWorkspace>
@@ -377,13 +427,19 @@ function ReportWorkspace({ id, renderSelectedAction }: ReportProps) {
       ...(user?.role === "student" ? [
         { id: "report-supplement", label: "补充项目证明", content: <>
           <h2 className="section-title">补充项目证明 · {supplementItems.length} 项</h2>
-          {supplementItems.length > 0 && <p className="text-sm leading-6 text-slate-600">上传后可用新版重新核对。原报告和已投递的材料不会改变。</p>}
+          {supplementItems.length > 0 && <ReportSupplementUpload key={report.id} report={report} items={supplementItems} userId={user.id} />}
           <ReportCareerAdvice report={report} planId={params.get("careerPlan") ?? undefined} jobId={params.get("careerJob") ?? report.jobId} />
           {report.items.filter(item => !supplementItems.includes(item)).map(item =>
             <span key={item.requirementId} id={`growth-${item.requirementId}`} className="block scroll-mt-24" />)}
-          {supplementItems.length === 0 ? <div className="panel space-y-3"><p className="text-sm leading-6 text-slate-700">当前没有需要补充的材料。</p><Link className="btn inline-flex min-h-11 items-center" href="#report-sharing">前往投递授权</Link></div> : supplementItems.map(item => <RequirementSupplementTarget key={item.requirementId} report={report} item={item} projectVersionId={item.evidenceList.find(source => source.projectVersionId)?.projectVersionId ?? (report.materials.filter(material => material.kind === "project").length === 1 ? report.materials.find(material => material.kind === "project")?.id : undefined)} />)}
+          {supplementItems.length === 0 ? <div className="panel space-y-3"><p className="text-sm leading-6 text-slate-700">当前没有需要补充的材料。</p><Link className="btn inline-flex min-h-11 items-center" href="#report-sharing">{delivery.record ? "查看授权" : "前往投递授权"}</Link></div> : <>
+            {supplementItems.slice(0, 3).map(item => <RequirementSupplementTarget key={item.requirementId} report={report} item={item} />)}
+            {supplementItems.length > 3 && <details>
+              <summary className="disclosure">其余 {supplementItems.length - 3} 项指南</summary>
+              {supplementItems.slice(3).map(item => <RequirementSupplementTarget key={item.requirementId} report={report} item={item} />)}
+            </details>}
+          </>}
         </> },
-        { id: "report-sharing", label: "投递授权", defer: true, content: <ApplicationSubmit key={`${report.id}:${report.reviewRevision}`} report={report} blocked={reviewing !== null || needsSync} onRefresh={() => void session.load()} /> },
+        { id: "report-sharing", label: delivery.record ? "查看授权" : "投递授权", defer: true, content: <ReportAuthorization delivery={delivery} key={`${report.id}:${report.reviewRevision}`} report={report} blocked={reviewing !== null || needsSync} onRefresh={() => void session.load()} /> },
       ] : []),
     ]} />
   </div>;

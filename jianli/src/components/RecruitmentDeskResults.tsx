@@ -3,17 +3,29 @@ import InterviewComparison from "@/components/InterviewComparison";
 import { comparisonRows, type RecruitmentEntry } from "@/lib/recruitment";
 import { RoundPicker } from "./RecruitmentDeskPanels";
 import styles from "./RecruitmentDesk.module.css";
+import ux from "./RecruitmentDeskUx.module.css";
 
-export default function RecruitmentDeskResults({ entries }: { entries: RecruitmentEntry[] }) {
+type ResultsProps = {
+  entries: RecruitmentEntry[];
+  selectedId?: string;
+  onSelect?: (id: string) => void;
+};
+
+export default function RecruitmentDeskResults({ entries, selectedId, onSelect }: ResultsProps) {
   const rounds = [...new Set([1, ...entries.flatMap(entry => entry.rounds.map(round => round.roundNumber))])].sort((a, b) => a - b);
   const [round, setRound] = useState(1);
   const roundNumber = rounds.includes(round) ? round : 1;
-  const [selected, setSelected] = useState(() => new Set(entries.map(entry => entry.applicationId)));
-  const rows = comparisonRows(entries, selected, roundNumber);
-  const all = rows.length === entries.length;
+  const primary = entries.find(entry => entry.applicationId === selectedId) ?? entries[0];
+  const primaryId = primary?.applicationId ?? "";
+  const [comparing, setComparing] = useState(false);
+  const [others, setOthers] = useState<Set<string>>(() => new Set());
+  const otherEntries = entries.filter(entry => entry.applicationId !== primaryId);
+  const selectedOthers = new Set([...others].filter(id => otherEntries.some(entry => entry.applicationId === id)));
+  const singleRows = comparisonRows(entries, new Set(primaryId ? [primaryId] : []), roundNumber);
+  const compareRows = comparisonRows(entries, new Set(primaryId ? [primaryId, ...selectedOthers] : [...selectedOthers]), roundNumber);
 
   function toggle(id: string) {
-    setSelected(previous => {
+    setOthers(previous => {
       const next = new Set(previous);
       if (next.has(id)) next.delete(id);
       else next.add(id);
@@ -21,28 +33,82 @@ export default function RecruitmentDeskResults({ entries }: { entries: Recruitme
     });
   }
 
+  function startCompare() {
+    setOthers(new Set());
+    setComparing(true);
+  }
+
+  function exitCompare() {
+    setOthers(new Set());
+    setComparing(false);
+  }
+
   return (
     <div className={styles.stack}>
       <div className={styles.line}>
+        {entries.length > 1 && onSelect && <label>
+          <span className="sr-only">查看候选人结果</span>
+          <select className="field" value={primaryId} onChange={event => {
+            exitCompare();
+            onSelect(event.target.value);
+          }}>
+            {entries.map(item => <option key={item.applicationId} value={item.applicationId}>
+              {item.name} · {item.jobTitle}
+            </option>)}
+          </select>
+        </label>}
         <RoundPicker rounds={rounds} value={roundNumber} onChange={setRound} />
+        {entries.length > 1 && !comparing && (
+          <button type="button" className="btn-secondary" onClick={startCompare}>对比其他投递</button>
+        )}
       </div>
-      <details className={styles.choose}>
-        <summary>选择对比投递（已选 {rows.length} / {entries.length}）</summary>
-        <button type="button" className="btn-ghost" onClick={() =>
-          setSelected(new Set(all ? [] : entries.map(entry => entry.applicationId)))}>
-          {all ? "清空选择" : "全选当前名单"}
-        </button>
-        <fieldset className={styles.checklist}>
-          <legend className="sr-only">选择对比投递</legend>
-          {entries.map(item =>
-            <label className={styles.check} key={item.applicationId}>
-              <input type="checkbox" checked={selected.has(item.applicationId)} onChange={() => toggle(item.applicationId)} />
-              <span><strong>{item.name}</strong> · {item.jobTitle}</span>
-            </label>,
+      {comparing ? (
+        <>
+          <section className={ux.comparePanel} aria-label="选择对比投递">
+            <div className={ux.compareHead}>
+              <h2 className={ux.compareTitle}>选择要对比的候选人</h2>
+              <button type="button" className="btn-ghost" onClick={exitCompare}>返回单人结果</button>
+            </div>
+            <p className={ux.hint}>
+              勾选其他候选人后开始对比（已选 {compareRows.length} / {entries.length}）。
+            </p>
+            {primary && (
+              <div className={ux.primaryRow}>
+                <div className={ux.itemText}>
+                  <strong>{primary.name} · {primary.jobTitle}</strong>
+                  <span className={ux.currentBadge}>当前候选人</span>
+                </div>
+              </div>
+            )}
+            <fieldset className={ux.list}>
+              <legend className="sr-only">选择其他对比投递</legend>
+              {otherEntries.map(item => {
+                const checked = selectedOthers.has(item.applicationId);
+                return (
+                  <label className={ux.item} data-selected={checked} key={item.applicationId}>
+                    <input type="checkbox" checked={checked} onChange={() => toggle(item.applicationId)} />
+                    <span className={ux.itemText}>
+                      <strong>{item.name}</strong>
+                      <span>{item.jobTitle}</span>
+                    </span>
+                  </label>
+                );
+              })}
+            </fieldset>
+          </section>
+          {compareRows.length > 1 ? (
+            <div className={styles.comparison}><InterviewComparison entries={compareRows} roundNumber={roundNumber} /></div>
+          ) : (
+            <p className={ux.hint} role="status">请选择另一位候选人。</p>
           )}
-        </fieldset>
-      </details>
-      <div className={styles.comparison}><InterviewComparison entries={rows} roundNumber={roundNumber} /></div>
+        </>
+      ) : (
+        <div className={styles.comparison} aria-label="单人面试结果">
+          <InterviewComparison entries={singleRows} roundNumber={roundNumber} single />
+          {primary && !primary.archived && !primary.finalResult &&
+            <a href="#feedback" className="action-link" onClick={() => onSelect?.(primary.applicationId)}>反馈与汇报 →</a>}
+        </div>
+      )}
     </div>
   );
 }

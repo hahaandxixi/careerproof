@@ -21,7 +21,7 @@ from app.models.recruitment import Application, Job, JobRequirement
 from app.services import application_verification as verification
 from app.services.analysis import AnalysisService
 from app.services.task_runner import FastAPIBackgroundTaskRunner
-from app.tests.submission_helpers import application_payload
+from app.tests.submission_helpers import application_payload, seed_legacy_consent
 from app.tests.test_applications_api import close, setup
 from app.tests.test_jobs_api import organization, register, seed_member
 from app.tests.test_real_matching import matching_db  # noqa: F401
@@ -321,6 +321,46 @@ async def test_previous_comparison_rechecks_verification_after_base(
     assert response.json()["code"] == code
 
 
+async def test_creation_does_not_hold_a_read_transaction_during_background_work(case, monkeypatch):
+    service = verification.ApplicationVerificationService
+    create = service.create
+    active = []
+
+    async def check_receipt(self, *args, **kwargs):
+        result = await create(self, *args, **kwargs)
+        active.append(self.session.in_transaction())
+        return result
+
+    monkeypatch.setattr(service, "create", check_receipt)
+    first = await case.start()
+    replay = await case.start()
+    assert replay["reused"] and first["taskId"] == replay["taskId"]
+    assert first["dailyBudget"] == replay["dailyBudget"]
+    assert active == [False, False]
+
+
+async def test_prior_prompt_receipts_remain_scoped_without_reuse(case, monkeypatch):
+    async def handler(_request):
+        return completion(model_answer(case.snapshot))
+
+    inject_provider(monkeypatch, handler)
+    with monkeypatch.context() as previous:
+        previous.setattr(
+            verification, "VERIFICATION_PROMPT_VERSION", verification.PREVIOUS_PROMPT_VERSION
+        )
+        historical = await case.start()
+        await case.execute(historical)
+        receipt = await case.result(historical)
+        assert receipt["aiStatus"] == "validated"
+    assert (await case.result(historical))["analysis"] == receipt["analysis"]
+    assert (await case.hr.get(case.path)).json()["data"]["taskId"] == historical["taskId"]
+    assert (await case.outsider.get(case.path)).status_code in (403, 404)
+    new = await case.start()
+    assert not new["reused"] and new["taskId"] != historical["taskId"]
+    await case.student.post(f"/api/v1/applications/{case.application_id}/withdraw")
+    assert (await case.hr.get(f"{case.path}/{historical['taskId']}")).status_code == 404
+
+
 async def test_structured_support_gap_contradiction_and_completed_cache(case, monkeypatch):
     requests = []
 
@@ -590,6 +630,7 @@ async def test_finite_model_failure_preserves_screen_and_safe_diagnostics(
 
 
 async def test_creator_cache_and_task_reads_are_isolated_within_same_enterprise(case):
+    await seed_legacy_consent(case.factory, case.application_id)
     coworker = AsyncClient(transport=ASGITransport(app=case.app), base_url="http://test")
     try:
         user = await register(coworker, "verification-coworker@example.com")
@@ -654,7 +695,10 @@ async def test_different_application_cannot_reuse_or_read_another_task(case):
                 summary=source.summary,
                 overall_score=source.overall_score,
                 job_snapshot=deepcopy(source.job_snapshot),
-                materials_snapshot=[],
+                materials_snapshot=[{
+                    "id": str(uuid4()), "kind": "project", "title": "独立报告",
+                    "versionNumber": 1, "contentHash": "b" * 64,
+                }],
             )
             session.add(report)
             await session.flush()

@@ -19,7 +19,7 @@ from app.models.recruitment import Application, ApplicationEvent, HiringRound
 from app.services.application_scope import iso_utc
 from app.services.recruitment import _csv_text
 from app.services.recruitment_result import FINAL_RESULT_EVENT
-from app.tests.submission_helpers import application_payload
+from app.tests.submission_helpers import submit_receipt
 from app.tests.test_applications_api import close, setup
 from app.tests.test_jobs_api import add_role, admin_organization, register, seed_member
 from app.tests.test_z57_pagination import seed_owned_applications, source_scope
@@ -83,12 +83,9 @@ async def _hr_member(app, factory, job, email):
     return client
 
 
-async def _submit(student, report_id):
-    response = await student.post(
-        "/api/v1/applications", json=await application_payload(student, report_id)
-    )
-    assert response.status_code == 201, response.text
-    return response.json()["data"]["id"]
+async def _submit(student, report_id, *, legacy_factory=None):
+    receipt = await submit_receipt(student, report_id, legacy_factory=legacy_factory)
+    return receipt["id"]
 
 
 async def _recruitment_entry(hr, application_id):
@@ -153,7 +150,7 @@ async def test_hr_only_grades_survive_a_legacy_round_and_export(jobs_db, tmp_pat
     )
     hr = await _hr_member(jobs_db[0], factory, job, "hr-grades@example.com")
     try:
-        aid = await _submit(student, report_id)
+        aid = await _submit(student, report_id, legacy_factory=factory)
         url = f"/api/v1/applications/{aid}"
         view = (await owner.post(f"{url}/view")).json()["data"]
         await _handoff(owner, aid, view["workflowVersion"], True)
@@ -212,7 +209,7 @@ async def test_handoff_rounds_scores_archive_happy_path(jobs_db, tmp_path, monke
     )
     hr = await _hr_member(jobs_db[0], factory, job, "hr-rounds@example.com")
     try:
-        application_id = await _submit(student, report_id)
+        application_id = await _submit(student, report_id, legacy_factory=factory)
         view = (await owner.post(f"/api/v1/applications/{application_id}/view")).json()["data"]
         assert isinstance(view["workflowVersion"], int)
         assert view["canTransfer"] is True and view["transferredToHr"] is False
@@ -388,7 +385,7 @@ async def test_handoff_false_and_student_withdraw_revoke_hr_access(jobs_db, tmp_
     )
     hr = await _hr_member(jobs_db[0], factory, job, "hr-revoke@example.com")
     try:
-        application_id = await _submit(student, report_id)
+        application_id = await _submit(student, report_id, legacy_factory=factory)
         view = (await owner.post(f"/api/v1/applications/{application_id}/view")).json()["data"]
         assert (await hr.get("/api/v1/notifications")).json()["data"]["items"] == []
         granted = await _handoff(owner, application_id, _version_of(view), True)
@@ -459,7 +456,7 @@ async def test_cross_enterprise_and_stale_version_denials(jobs_db, tmp_path, mon
     hr = await _hr_member(jobs_db[0], factory, job, "hr-denied@example.com")
     try:
         await admin_organization(outsider)
-        application_id = await _submit(student, report_id)
+        application_id = await _submit(student, report_id, legacy_factory=factory)
         view = (await owner.post(f"/api/v1/applications/{application_id}/view")).json()["data"]
         version = _version_of(view)
 
@@ -579,7 +576,7 @@ async def room_candidates(jobs_db, tmp_path, monkeypatch):
                 select(StudentProfile.id).where(StudentProfile.user_id == UUID(other["id"]))
             )
         scope = await source_scope(factory, job["id"], str(rid))
-        a = await _submit(student, rid)
+        a = await _submit(student, rid, legacy_factory=factory)
         first = (await owner.post(f"/api/v1/applications/{a}/view")).json()["data"]
         await _handoff(owner, a, first["workflowVersion"], True)
         second = await seed_owned_applications(
@@ -709,7 +706,7 @@ async def test_cross_company_slots_share_no_interview_details(jobs_db, tmp_path,
     )
     try:
         scope = await source_scope(factory, job["id"], str(rid))
-        a = await _submit(student, rid)
+        a = await _submit(student, rid, legacy_factory=factory)
         original = (await owner.post(f"/api/v1/applications/{a}/view")).json()["data"]
         await _handoff(owner, a, original["workflowVersion"], True)
         first = await _recruitment_entry(hr, a)

@@ -205,7 +205,8 @@ test("a turn the backend saved despite the lost response is read back without re
   const saved = {
     ...base, status: "completed",
     summary: {
-      answeredTurns: 1, covered: ["说明了检查位置"], remaining: ["缺少空输入用例"], inconsistent: [],
+      answeredTurns: 1, covered: ["说明了检查位置", "说明了异常处理"], remaining: ["缺少空输入用例"], inconsistent: [],
+      nextStep: "你可以用测试验证边界。",
       issueTrail: [{
         issueId: "0:missing:0", kind: "missing", turnIndex: 0, text: "缺少空输入用例",
         origin: { issueId: "0:missing:0", point: "空输入用例", text: "缺少空输入用例" },
@@ -247,6 +248,9 @@ test("a turn the backend saved despite the lost response is read back without re
   tree = view.render();
   assert.ok(!tree.some(node => node.type === "article"));
   const summary = tree.find(node => node.type === "section" && node.props["aria-label"] === "练习小结");
+  assert.match(content(summary), /讲清了什么.*说明了检查位置/);
+  assert.match(content(summary), /其余 1 项.*说明了异常处理/);
+  assert.match(content(summary), /下一步.*你可以用测试验证边界/);
   nodes(summary).find(node => node.type === "button" && content(node).includes("空输入用例")).props.onClick();
   tree = view.render();
   const basis = tree.find(node => node.type === "details" &&

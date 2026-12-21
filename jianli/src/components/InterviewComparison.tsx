@@ -18,9 +18,10 @@ export type InterviewComparisonEntry = {
 type InterviewComparisonProps = {
   entries: InterviewComparisonEntry[];
   roundNumber: number;
+  single?: boolean;
 };
 
-function ScoreCell({ entry }: { entry: InterviewComparisonEntry }) {
+function ScoreCell({ entry, single }: { entry: InterviewComparisonEntry; single?: boolean }) {
   switch (entry.status) {
     case "not_scheduled":
       return <p className={styles.stateNote}>尚未安排面试，暂无评分。</p>;
@@ -29,13 +30,13 @@ function ScoreCell({ entry }: { entry: InterviewComparisonEntry }) {
     case "draft":
       return (
         <p className={styles.stateNote} data-tone="draft">
-          评分尚未完成，暂不计入对比。
+          {single ? "评分尚未完成。" : "评分尚未完成，暂不计入对比。"}
         </p>
       );
     case "cancelled":
       return (
         <p className={styles.stateNote} data-tone="cancelled">
-          面试已取消，评分不参与本轮对比。
+          {single ? "面试已取消。" : "面试已取消，评分不参与本轮对比。"}
         </p>
       );
     case "submitted":
@@ -44,8 +45,8 @@ function ScoreCell({ entry }: { entry: InterviewComparisonEntry }) {
       return null;
   }
 
-  if (entry.ratings) return <RatingResults ratings={entry.ratings} compact />;
-  if (entry.hrReview) return <HrReviewResult review={entry.hrReview} compact />;
+  if (entry.ratings) return <RatingResults ratings={entry.ratings} compact={!single} />;
+  if (entry.hrReview) return <HrReviewResult review={entry.hrReview} compact={!single} />;
   const scores = entry.scores;
   if (!isScoreRow(scores)) {
     return (
@@ -82,6 +83,7 @@ function ScoreCell({ entry }: { entry: InterviewComparisonEntry }) {
 export default function InterviewComparison({
   entries,
   roundNumber,
+  single = false,
 }: InterviewComparisonProps) {
   const count = entries.length;
   const ratings = entries.flatMap(({ status, scores }) =>
@@ -91,13 +93,13 @@ export default function InterviewComparison({
   return (
     <section
       className={styles.panel}
-      aria-label={`第 ${roundNumber} 轮面试候选人对比`}
+      aria-label={single ? "个人面试评价" : `第 ${roundNumber} 轮面试候选人对比`}
     >
       <div className={styles.head}>
         <h2 className={styles.title}>
-          第 {roundNumber} 轮 · 已选 {count} 份投递
+          {single ? `第 ${roundNumber} 轮 · 面试结果` : `第 ${roundNumber} 轮 · 已选 ${count} 份投递`}
         </h2>
-        {count > 0 && !entries.some(entry => entry.ratings || entry.hrReview) && <InterviewRoundSummary ratings={ratings} labels={scoreLabels} roundNumber={roundNumber} />}
+        {!single && count > 0 && !entries.some(entry => entry.ratings || entry.hrReview) && <InterviewRoundSummary ratings={ratings} labels={scoreLabels} roundNumber={roundNumber} />}
       </div>
 
       {count === 0 ? (
@@ -117,9 +119,9 @@ export default function InterviewComparison({
             tabIndex={0}
           >
             <table className={styles.table}>
-              <caption className={styles.caption}>
+              {!single && <caption className={styles.caption}>
                 第 {roundNumber} 轮共 {count} 份投递，按岗位分别展示完整评分。
-              </caption>
+              </caption>}
               <thead>
                 <tr>
                   <th scope="col">候选人</th>
@@ -144,7 +146,7 @@ export default function InterviewComparison({
                       </span>
                     </td>
                     <td className={styles.scoreCell}>
-                      <ScoreCell entry={entry} />
+                      <ScoreCell entry={entry} single={single} />
                     </td>
                   </tr>
                 ))}

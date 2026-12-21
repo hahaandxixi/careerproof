@@ -378,7 +378,10 @@ async def build_second_verification_task(fixture_case):
                 summary=source.summary,
                 overall_score=source.overall_score,
                 job_snapshot=deepcopy(source.job_snapshot),
-                materials_snapshot=[],
+                materials_snapshot=[{
+                    "id": str(uuid4()), "kind": "project", "title": "独立报告",
+                    "versionNumber": 1, "contentHash": "b" * 64,
+                }],
             )
             session.add(report)
             await session.flush()

@@ -32,7 +32,7 @@ html {
 
 body {
   @apply antialiased;
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 400;
   line-height: 1.6;
   font-family: var(--font-sans);
@@ -423,7 +423,7 @@ details[open] > summary::before { transform: rotate(45deg); }
 .section-title { font-size: 18px; font-weight: 600; line-height: 1.4; }
 .home-hero-accent { color: var(--brand-primary); }
 /* Bring the assistant in from its launcher. */
-.quick-command-dialog { animation: command-pop 140ms var(--ease-ui-out); }
+.quick-command-dialog { animation: command-pop 200ms var(--ease-ui-out); }
 @keyframes command-pop { from { opacity: 0; transform: translateY(6px) scale(0.985); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) {
   .quick-command-trigger,
@@ -449,3 +449,51 @@ details[open] > summary::before { transform: rotate(45deg); }
 @media (max-width: 840px) {
   #main-content:has(.student-job-workspace) { padding-inline: 24px; }
 }
+
+
+/* Shared desktop workspace. Keep dialogs, paper exports and code readers independent. */
+@media screen {
+  #main-content.site-frame { padding-block: 24px 40px; }
+  #main-content h1:not(.sr-only) {
+    font: 700 var(--title-size)/1.25 var(--font-display);
+    color: var(--ink-primary);
+    letter-spacing: -.015em;
+    overflow-wrap: anywhere;
+  }
+  #main-content :where(.panel, .surface-muted, .workspace-row) { border-radius: 16px; }
+  #main-content :where(.field, .btn, .btn-secondary, .btn-quiet, .btn-ghost) { border-radius: 12px; }
+  #main-content :where(.btn, .btn-secondary, .btn-quiet, .btn-ghost, .action-link) { font-size: 14px; }
+  #main-content :where([role="status"], [role="alert"]) { overflow-wrap: anywhere; }
+  #main-content .status-chip { font-size: 14px; }
+  #main-content [role="status"]:not(:empty):not(.sr-only) { line-height: 1.55; }
+  #main-content :where(.application-event-flow [data-state="recorded"] .application-event-dot) {
+    background-color: var(--status-success);
+  }
+  #main-content :where(.application-event-flow [data-state="pending"] .application-event-dot) {
+    border-color: var(--status-warning);
+  }
+}
+@media screen and (prefers-reduced-motion: no-preference) {
+  #main-content :where(.report-content-section:not([hidden]), details[open] > :not(summary),
+    .report-source-panel article:not([hidden]), [role="alert"]:not(:empty), [role="status"]:not(:empty)) {
+    animation: content-reveal 200ms var(--ease-ui-out);
+  }
+  #main-content :where(button, summary, a, .field) {
+    transition-property: background-color, border-color, color, box-shadow;
+    transition-duration: 200ms;
+    transition-timing-function: var(--ease-ui-out);
+  }
+}
+@keyframes content-reveal { from { opacity: .55; } to { opacity: 1; } }
+
+.job-scenario { margin: 4px 8px 0 0; max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
+.notice-groups { display: grid; gap: 24px; }
+.notice-groups > section { min-width: 0; }
+.notice-groups > section > h2 {
+  display: flex; align-items: baseline; gap: 12px; margin-bottom: 8px;
+  font-size: 18px; font-weight: 700; color: var(--ink-primary);
+}
+.notice-groups > section > h2 span { font: 400 14px/1.5 var(--font-sans); color: var(--ink-secondary); }
+.notice-groups details > summary { cursor: pointer; margin-block: 8px; font-size: 14px; }
+.student-notice-scroll .notice-groups { gap: 16px; padding-block: 8px; }
+.student-notice-scroll .notice-groups > section > h2 { margin: 0 16px; font-size: 16px; }

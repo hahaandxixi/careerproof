@@ -16,17 +16,18 @@ from app.models.identity import Enterprise, User
 from app.models.identity import EnterpriseDepartment as Department
 from app.models.identity import EnterpriseMembership as Member
 from app.models.identity import TeamJoinCode as Code
-from app.schemas.enterprises import EnterpriseEnrollment
+from app.schemas.enterprises import EnterpriseEnrollment, JoinPreview
 from app.services.application_scope import iso_utc
 from app.services.enterprises import EnterpriseService
 from app.services.identity_keys import bind_key
+from app.services.login_limit import LoginLimiter
 from app.services.workspace import current_workspace, lock_enterprise, require_workspace
 
 _ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 
 
 def _invalid():
-    return AppError("加入码无效、已满或已停用", code=4049, status_code=404)
+    return AppError("加入码无效、已满或已停用，请向管理员索取新码", code=4049, status_code=404)
 
 
 def _conflict(message):
@@ -67,12 +68,6 @@ class JoinCodeService:
                 raise _conflict("当前企业身份已改变")
         return eid
 
-    async def _check_hr_slot(self, eid):
-        if await self.db.scalar(select(Member.id).where(
-            Member.enterprise_id == eid, Member.role == MembershipRole.HR, Member.is_active,
-        )):
-            raise _conflict("企业已有 HR，换人请先停用原 HR")
-
     def _audit(self, user, action, code):
         self.db.add(AuditLog(
             actor_id=user.id, action=f"join_codes.{action}", resource_type="team_join_codes",
@@ -106,14 +101,16 @@ class JoinCodeService:
                 self.db.add(department)
                 await self.db.flush()
             did = department.id
-        else:
-            await self._check_hr_slot(eid)
-            max_uses = 1
         now = datetime.now(UTC)
         await self.db.execute(update(Code).where(
             Code.enterprise_id == eid, Code.department_id == did, Code.revoked_at.is_(None),
         ).values(revoked_at=now))
-        plain = "".join(choice(_ALPHABET) for _ in range(20))
+        # Include the visible label in the digest. Only the stored grant determines access.
+        hint = "HR" if not name else "DEPT"
+        if name and any(term in name for term in ("技术", "研发", "开发", "软件", "工程")):
+            hint = "TECH"
+        random_part = "".join(choice(_ALPHABET) for _ in range(20))
+        plain = hint + random_part
         code = Code(
             enterprise_id=eid, department_id=did, created_by=user.id,
             code_hash=sha256(plain.encode()).hexdigest(), max_uses=max_uses,
@@ -124,7 +121,8 @@ class JoinCodeService:
         self._audit(user, "issue", code)
         view = _view(code, name)
         await self.db.commit()
-        return {**view, "code": "-".join(plain[i:i+5] for i in range(0, 20, 5))}
+        groups = [random_part[i:i+5] for i in range(0, len(random_part), 5)]
+        return {**view, "code": "-".join([hint, *groups])}
 
     async def revoke(self, code_id: UUID, user: User):
         eid = await self._owner(user)
@@ -139,21 +137,25 @@ class JoinCodeService:
         await self.db.commit()
         return view
 
-    async def join(self, raw_code: str, user: User, *, rejoining: bool = False):
+    async def _resolve(self, raw_code: str, user: User, *, rejoining: bool, lock: bool):
         if user.role != UserRole.ENTERPRISE or not user.is_active:
             raise AppError("请使用企业账号加入", code=4033, status_code=403)
         plain = "".join(raw_code.split()).replace("-", "").upper()
-        if len(plain) != 20 or any(c not in _ALPHABET for c in plain):
+        if len(plain) not in (20, 22, 24) or any(c not in _ALPHABET for c in plain):
             raise _invalid()
         digest = sha256(plain.encode()).hexdigest()
         eid = await self.db.scalar(select(Code.enterprise_id).where(Code.code_hash == digest))
         if not eid:
             raise _invalid()
-        await lock_enterprise(self.db, eid)
-        code = await self.db.scalar(select(Code).where(
+        if lock:
+            await lock_enterprise(self.db, eid)
+        lookup = select(Code).where(
             Code.enterprise_id == eid, Code.code_hash == digest,
             Code.revoked_at.is_(None), Code.expires_at > datetime.now(UTC),
-        ).with_for_update())
+        )
+        if lock:
+            lookup = lookup.with_for_update().execution_options(populate_existing=True)
+        code = await self.db.scalar(lookup)
         if not code:
             raise _invalid()
         did = code.department_id
@@ -165,7 +167,6 @@ class JoinCodeService:
             ))
             if not department:
                 raise _invalid()
-        secret = None
         account = (Member.enterprise_id == eid, Member.user_id == user.id)
         members = (await self.db.scalars(select(Member).where(*account, Member.is_active))).all()
         if rejoining and (members or not await self.db.scalar(select(Member.id).where(
@@ -180,12 +181,30 @@ class JoinCodeService:
         else:
             if code.used_count >= code.max_uses:
                 raise _invalid()
-            if role == MembershipRole.HR:
-                await self._check_hr_slot(eid)
             if await self.db.scalar(select(Member.id).where(
                 *account, Member.is_active.is_(False), Member.updated_at >= code.created_at,
             )):
                 raise _conflict("原身份已停用，请向管理员索取新的加入码")
+        return code, role, department, bool(members)
+
+    async def preview(self, raw_code: str, user: User, *, rejoining: bool = False):
+        code, role, department, _ = await self._resolve(
+            raw_code, user, rejoining=rejoining, lock=False,
+        )
+        enterprise = await self.db.get(Enterprise, code.enterprise_id)
+        return JoinPreview(name=enterprise.name, role=role, department_name=department)
+
+    async def join(
+        self, raw_code: str, user: User, *, rejoining: bool = False,
+        admitted_pair_key: str | None = None,
+    ):
+        # Verify again after the confirmation. A preview reserves no seats or permissions.
+        code, role, department, existing = await self._resolve(
+            raw_code, user, rejoining=rejoining, lock=True,
+        )
+        eid, did = code.enterprise_id, code.department_id
+        secret = None
+        if not existing:
             consumed = await self.db.execute(update(Code).where(
                 Code.id == code.id, Code.revoked_at.is_(None),
                 Code.expires_at > datetime.now(UTC), Code.used_count < Code.max_uses,
@@ -203,5 +222,7 @@ class JoinCodeService:
                 raise _conflict("成员状态已改变，请刷新") from exc
         enterprise = await self.db.get(Enterprise, eid)
         view = EnterpriseService._view(enterprise, role, did, department)
+        if rejoining and admitted_pair_key and secret:
+            await LoginLimiter(self.db).clear_verified_pair(admitted_pair_key)
         await self.db.commit()
         return EnterpriseEnrollment(**view.model_dump(), identity_key=secret)

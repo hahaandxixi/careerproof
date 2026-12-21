@@ -622,14 +622,13 @@ export default function ReviewInterview({
     if (staffLoad.state !== "ready" || !staffLoad.hrs.length) {
       return { payload: null, error: "本企业暂未配置可用的 HR，请先配置 HR 后再约面。" };
     }
-    if (staffLoad.hrs.length !== 1) return { payload: null, error: "请联系管理员确认唯一的在职 HR。" };
     const allowedFocus = new Set(focusOptions.map(option => option.id));
     const focusEvidenceIds = Array.from(new Set(draft.focusIds)).filter(id => allowedFocus.has(id));
     return {
       payload: {
         version: workflowVersion,
         roundNumber: nextRoundNumber,
-        hrId: staffLoad.hrs[0].userId,
+        hrId: staffLoad.hrs.length === 1 ? staffLoad.hrs[0].userId : null,
         format: draft.format,
         durationMin,
         preferredSlots: uniqueSorted(draft.slots),
@@ -941,7 +940,7 @@ export default function ReviewInterview({
               {staffLoad.state === "error" && <span role="alert">{staffLoad.error}</span>}
               {staffLoad.state === "ready" && (staffLoad.hrs.length === 1
                 ? <span>交给 HR · {staffLoad.hrs[0].displayName}，由对方联系求职者。</span>
-                : <span role="alert">请联系管理员确认唯一的在职 HR。</span>)}
+                : <span>优先交给岗位指定的 HR，未指定时由一名 HR 认领。</span>)}
             </div>
             {staffLoad.state === "error" && (
               <div>

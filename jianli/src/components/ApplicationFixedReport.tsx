@@ -22,7 +22,6 @@ export default function ApplicationFixedReport({ application, requirementId, chi
 }) {
   const report = frozenReport(application);
   if (!report) return null;
-  if (application.partialShare) return <AuthorizedReportReader report={report} />;
   return <>
     <FixedReportOverview application={application} />
     <div className="enterprise-fixed-review">
@@ -30,30 +29,6 @@ export default function ApplicationFixedReport({ application, requirementId, chi
       {children}
     </div>
   </>;
-}
-
-export function AuthorizedReportReader({ report }: { report: MatchReport }) {
-  const { materials, items } = report;
-  const byId = new Map<string, MatchReport["materials"]>();
-  materials.forEach(m => byId.set(m.id, [...(byId.get(m.id) ?? []), m]));
-  const visibleItems = items.map(({ requirementId, requirementTitle, evidenceList }) => ({
-    requirementId, requirementTitle,
-    sources: (evidenceList ?? []).filter(source => {
-      const matches = byId.get(source.projectVersionId ?? "") ?? [];
-      return matches.length === 1 && matches[0].kind !== "resume";
-    }),
-  })).filter(item => item.sources.length);
-  return <section aria-label="本次授权材料" className="space-y-3">
-    <h2 className="text-lg font-semibold">本次授权材料</h2>
-    <p className="text-sm text-slate-600">求职者仅分享了部分材料。完整报告和评分未授权，不能用于评分对照或生成核验建议。</p>
-    <ReportMaterialVersions materials={materials} />
-    {!visibleItems.length && <p className="text-sm">{materials.length && materials.every(m => m.kind === "resume")
-      ? "本次仅授权简历，没有项目片段。" : "所选材料暂无可核对的项目片段。"}</p>}
-    {visibleItems.map(item => <section key={item.requirementId} className="space-y-2">
-      <h3 className="font-semibold">{item.requirementTitle}</h3>
-      {item.sources.map((source, i) => <EvidenceSnippet key={i} evidence={source} materials={materials} theme="dark" />)}
-    </section>)}
-  </section>;
 }
 
 export function frozenReport(application: ApplicationView) {
@@ -69,23 +44,26 @@ export function FixedReportOverview({application}:{application:ApplicationView})
   const materials=report.materials ?? [];
   return <div className="space-y-4">
     <div className="flex flex-wrap items-start justify-between gap-3">
-      <div className="min-w-0"><h2 className="break-words text-xl font-semibold"><IdentityName name={application.candidateName} identityId={application.candidateId}/> · 投递时固定报告</h2><p className="mt-1 break-words text-sm text-slate-600">{displayJobTitle(report.jobTitle || application.jobTitle, application.jobId)}</p></div>
+      <div className="min-w-0"><h2 className="break-words text-xl font-semibold"><IdentityName name={application.candidateName} identityId={application.candidateId}/> · 投递时的报告</h2><p className="mt-1 break-words text-sm text-slate-600">{displayJobTitle(report.jobTitle || application.jobTitle, application.jobId)}</p></div>
       {reportModeLabel(report) && <span className="rounded-lg bg-brand-surface px-3 py-2 text-sm text-brand-secondary">{reportModeLabel(report)}</span>}
     </div>
-    <div className="flex flex-wrap gap-x-4 text-sm text-slate-700"><ReportStamp report={report} /></div>
     <dl className="flex flex-wrap items-center gap-x-5 gap-y-2 border-y border-slate-200 py-2 text-sm text-slate-700">
       <div className="flex items-baseline gap-2"><dt>有证据支持</dt><dd className="text-base font-semibold tabular-nums text-emerald-700">{counts.supported.length}</dd></div>
       <div className="flex items-baseline gap-2"><dt>待补材料</dt><dd className="text-base font-semibold tabular-nums text-amber-700">{counts.gaps.length}</dd></div>
       <div className="flex items-baseline gap-2"><dt>岗位要求</dt><dd className="text-base font-semibold tabular-nums text-slate-900">{report.items.length}</dd></div>
     </dl>
     {counts.other.length>0&&<p className="text-sm text-slate-600">未覆盖或需复核 {counts.other.length} 项</p>}
-    {!application.canTransfer && <details className="border-t border-slate-200 pt-3 text-sm text-slate-600"><summary className="w-fit cursor-pointer py-1 text-brand-hover">报告时间、材料版本与判断范围</summary>
+    <details className="border-t border-slate-200 pt-3 text-sm text-slate-600">
+      <summary className="w-fit cursor-pointer py-1 text-brand-hover">{application.canTransfer ? "报告生成信息" : "报告时间、材料版本与判断范围"}</summary>
+      <div className="mt-2 flex flex-wrap gap-x-4"><ReportStamp report={report} /></div>
+      {!application.canTransfer && <>
       <div className="mt-2 leading-6"><SavedScope report={report} /></div>
       <ul className="mt-2 space-y-1">{materials.map(material=><li key={`${material.kind}:${material.id}`} className="break-words">{displayMaterialTitle(material.title, material.id)} · {material.versionNumber ? <>第{material.versionNumber}版</> : "版本未记录"}{material.materialRole === "reference" && " · 第三方参考"}</li>)}</ul>
       {!materials.length&&<p className="mt-2">历史报告未记录材料版本清单，请按保存的来源核对。</p>}
       {report.summary && !isRuleCountSummary(report.summary) && <p className="mt-3 leading-6">{reportSummaryText(report.summary)}</p>}
       <p className="mt-2 leading-6">此处仅展示投递时授权的版本。平台未执行代码，不判断录用结果。</p>
-    </details>}
+      </>}
+    </details>
   </div>;
 }
 

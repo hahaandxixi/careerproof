@@ -65,18 +65,26 @@ export default function ReportRequirementReading({ report, item, canOpenMaterial
   return <div className={styles.reading}>
     <header className={styles.heading}>
       {canOpenMaterial ? <>
-        <p className={styles.weight}>
-          {number > 0 && `要求 ${String(number).padStart(2, "0")} · `}
-          <span className={styles.status} data-supported={supported}>{applicantStatusLabel(item)}</span>
-          <span> · 岗位权重 {item.weight} / 5</span>
-        </p>
+        <div className={styles.metaRow}>
+          <p className={styles.weight}>
+            {number > 0 && `要求 ${String(number).padStart(2, "0")} · `}
+            <span className={styles.status} data-supported={supported}>{applicantStatusLabel(item)}</span>
+          </p>
+          <details className={styles.weightDetails}>
+            <summary>岗位权重</summary>
+            <p className={styles.weightDetailText}>岗位权重 {item.weight} / 5 · 权重用于按重要性排序核对，不代表能力评分。</p>
+          </details>
+        </div>
         <h3 tabIndex={-1} className={`requirement-title ${styles.title}`}>{item.requirementTitle || item.skill}</h3>
       </> : <>
       <h3 tabIndex={-1} className={`requirement-title ${supported ? "conclusion-supported" : "conclusion-attention"}`}>
         <span>{item.skill || "岗位要求"}<span className="requirement-title-state">，{workspaceStatusLabel(item)}</span></span>
       </h3>
       <blockquote className="requirement-original">{item.requirementTitle}</blockquote>
-      <p className={styles.weight}>岗位权重 {item.weight} / 5</p>
+      <details className={styles.weightDetails}>
+        <summary>岗位权重</summary>
+        <p className={styles.weightDetailText}>岗位权重 {item.weight} / 5 · 权重用于按重要性排序核对，不代表能力评分。</p>
+      </details>
       </>}
     </header>
     <RequirementScope report={report} item={item} applicant={canOpenMaterial} />

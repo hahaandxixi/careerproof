@@ -15,24 +15,23 @@ from app.services.application_scope import (
     access_role,
     department_jobs,
     memberships,
-    sole_hr,
-    team_hr_allowed,
     visible_applications,
 )
 from app.services.meeting_read import OPEN, active_hr_ids
+from app.services.recruitment_stage import recruitment_stage
 from app.tools.fixture_provenance import fixture_job_ids, is_fixture_job
 
 MESSAGES = {
     "submitted": "投递已提交",
     "viewed": "企业已查看",
-    "downloaded": "简历下载已交付",
+    "downloaded": "企业已下载简历",
     "replied": "企业已回复",
     "withdrawn": "投递授权已撤回",
     "handoff": "投递已转交 HR",
     "revoked": "用人部门已撤回转交",
     "scheduled": "面试安排已更新",
-    "team_queued": "新的约面请求待认领",
-    "team_claimed": "约面请求待处理",
+    "team_queued": "用人部门发起了约面",
+    "team_claimed": "HR 已认领约面请求",
     "team_needs_update": "HR 请你补充可面试时间",
     "team_invited": "HR 已发出面试邀请",
     "team_confirmed": "候选人已确认面试",
@@ -64,11 +63,7 @@ async def notify_application_event(session, item, event):
             )
         )
         recipients.update(managers)
-        if (
-            item.consent_version == TEAM_CONSENT
-            and event.event_type == "submitted"
-            and await session.scalar(select(sole_hr(job.enterprise_id)))
-        ):
+        if item.consent_version == TEAM_CONSENT and event.event_type == "submitted":
             recipients.update(await active_hr_ids(session, job.enterprise_id))
     session.add_all([Notification(event_id=event.id, recipient_id=uid) for uid in recipients])
 
@@ -106,7 +101,6 @@ class NotificationService:
                              Application.status != "withdrawn"),
                     )),
                     and_(Job.enterprise_id.in_(memberships(user.id, MembershipRole.HR)),
-                         team_hr_allowed(Job.enterprise_id),
                          or_(and_(ApplicationEvent.event_type == "submitted",
                                   Application.consent_version == TEAM_CONSENT,
                                   Application.status != "withdrawn"),
@@ -137,29 +131,42 @@ class NotificationService:
             student = await self.session.get(StudentProfile, item.student_id)
             if student.user_id == user.id and not is_fixture_job(job):
                 return event, f"/applications#application-{item.id}", job
-        elif user.role == UserRole.ENTERPRISE:
-            if event.event_type.startswith("team_") and item.status != "withdrawn":
-                meeting = await self.session.scalar(
-                    select(SchedulingRequest).where(
-                        SchedulingRequest.application_id == item.id,
-                        SchedulingRequest.enterprise_id == job.enterprise_id,
-                        SchedulingRequest.enterprise_id.in_(
-                            memberships(user.id, MembershipRole.HR)
-                        ),
-                        SchedulingRequest.status.in_((*OPEN, "completed")),
-                        or_(SchedulingRequest.assignee_hr_id.is_(None),
-                            SchedulingRequest.assignee_hr_id == user.id),
-                    ).order_by(SchedulingRequest.created_at.desc()).limit(1)
-                )
-                if meeting:
-                    return event, f"/recruitment?requestId={meeting.id}#schedule", job
-            if event.event_type == "submitted" and item.status != "withdrawn":
-                if await access_role(self.session, item, job, user) == MembershipRole.HR:
-                    return event, f"/recruitment?applicationId={item.id}", job
-                if item.assigned_reviewer_id is None:
+        elif user.role == UserRole.ENTERPRISE and item.status != "withdrawn":
+            # Events are historical. Use today's authorization and stage when the
+            # recipient opens a notice, even if a later round has started.
+            role = await access_role(self.session, item, job, user)
+            if role is None:
+                if event.event_type == "submitted" and item.assigned_reviewer_id is None:
+                    # _recipient_scope limits this to the department's shared queue.
                     return event, "/", job
-            if await access_role(self.session, item, job, user):
-                return event, f"/jobs/{job.id}/applications#application-{item.id}", job
+                return event, None, job
+            stage = await self.session.scalar(
+                select(recruitment_stage(datetime.now(UTC)))
+                .select_from(Application)
+                .join(Job, Application.job_id == Job.id)
+                .where(Application.id == item.id)
+            )
+            if role == MembershipRole.HR:
+                root = f"/recruitment?applicationId={item.id}"
+                # A new submission opens its authorized record. Meeting and
+                # handoff notices open the corresponding work on this candidate.
+                if event.event_type == "submitted":
+                    return event, root, job
+                section = {
+                    "arrange": "#schedule", "interview": "#schedule",
+                    "rate": "#score", "feedback": "#feedback", "archived": "#archive",
+                }.get(stage, "")
+                return event, root + section, job
+            root = f"/jobs/{job.id}/applications"
+            if event.event_type.startswith("team_"):
+                section = {
+                    "arrange": "technical-handoff", "interview": "technical-handoff",
+                    "rate": "technical-score", "feedback": "technical-history",
+                    "archived": "technical-history",
+                }.get(stage)
+                if section:
+                    return event, f"{root}?applicationId={item.id}#{section}", job
+            return event, f"{root}#application-{item.id}", job
         return event, None, job
 
     async def count(self, user):

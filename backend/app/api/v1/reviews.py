@@ -1,10 +1,10 @@
-"""Department queue. No candidate identity or material leaves the queue endpoint."""
+"""Department queue. Only the assigned reviewer sees the authorized display name."""
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from pydantic import ConfigDict, Field
-from sqlalchemy import or_, select, update
+from sqlalchemy import Text, and_, case, cast, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_current_user
@@ -15,10 +15,10 @@ from app.models.audit import AuditLog
 from app.models.enums import MembershipRole, UserRole
 from app.models.identity import EnterpriseDepartment as Department
 from app.models.identity import EnterpriseMembership as Member
-from app.models.identity import User
+from app.models.identity import StudentProfile, User
 from app.models.recruitment import Application, Job
 from app.schemas.common import APIModel, ApiResponse, success
-from app.services.application_scope import department_jobs, iso_utc
+from app.services.application_scope import department_jobs, full_report_clause, iso_utc
 from app.services.meeting_team import assign_review
 from app.services.workspace import lock_enterprise, require_workspace
 from app.tools.fixture_provenance import fixture_job_ids, retired_demo_job_ids
@@ -59,31 +59,56 @@ def _tickets(eid, uid, *columns):
             Job.id.not_in(fixture_job_ids()),
             Job.id.not_in(retired_demo_job_ids()),
             Application.consent_at.is_not(None),
+            full_report_clause(),
             Application.status != "withdrawn",
             Application.hr_archived_at.is_(None),
         )
     )
 
 
-def _ticket(aid, jid, title, name, created, version, assignee):
+def _ticket(aid, jid, title, name, created, version, assignee, candidate=None):
     return {
         "applicationId": str(aid), "jobId": str(jid), "jobTitle": title,
         "departmentName": name, "submittedAt": iso_utc(created), "version": version,
         "state": "mine" if assignee else "available",
+        **({"candidateName": candidate} if assignee and candidate else {}),
     }
 
 
 @router.get("", response_model=ApiResponse[list[dict]])
 async def reviews(
+    job_id: UUID | None = Query(default=None, alias="jobId"),
     user: User = Depends(get_current_user), session: AsyncSession = Depends(get_session),
 ):
     eid = await _department(session, user)
-    rows = await session.execute(_tickets(
+    # Claiming is the identity boundary. The department-wide queue stays anonymous.
+    shared = and_(
+        Application.assigned_reviewer_id == user.id,
+        Application.report_snapshot.is_not(None),
+        cast(Application.report_snapshot, Text).notin_(
+            ("", "{}", "null", "[]", '""', "false", "0")
+        ),
+    )
+    name = (
+        select(User.display_name)
+        .join(StudentProfile, StudentProfile.user_id == User.id)
+        .where(StudentProfile.id == Application.student_id)
+        .correlate(Application)
+        .scalar_subquery()
+    )
+    candidate = case((shared, name))
+    tickets = _tickets(
         eid, user.id, Application.id, Job.id, Job.title, Department.name, Application.created_at,
-        Application.version, Application.assigned_reviewer_id,
-    ).where(or_(
-        Application.assigned_reviewer_id.is_(None), Application.assigned_reviewer_id == user.id,
-    )).order_by(Application.created_at.desc(), Application.id))
+        Application.version, Application.assigned_reviewer_id, candidate,
+    )
+    if job_id is not None:
+        # The detail rail is a name-only directory for this reviewer's own assignments.
+        tickets = tickets.where(Job.id == job_id, Application.assigned_reviewer_id == user.id)
+    else:
+        tickets = tickets.where(or_(
+            Application.assigned_reviewer_id.is_(None), Application.assigned_reviewer_id == user.id,
+        ))
+    rows = await session.execute(tickets.order_by(Application.created_at.desc(), Application.id))
     return success([_ticket(*row) for row in rows])
 
 

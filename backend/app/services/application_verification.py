@@ -64,7 +64,8 @@ from app.tools.visible_checks import (
     visible_code_facts,
 )
 
-VERIFICATION_PROMPT_VERSION = "application-verification-v1-fixed-snapshot"
+PREVIOUS_PROMPT_VERSION = "application-verification-v1-fixed-snapshot"
+VERIFICATION_PROMPT_VERSION = "application-verification-v2-scoped-questions"
 TASK_TYPE = "application_verification"
 USAGE_LEDGER_TIMEOUT_SECONDS = 5
 
@@ -86,6 +87,19 @@ visibleSupport只在原报告verdict为supported或partial时填写，且必须�
 不重新评分、改变等级、证明技能能力或本人贡献，不声称测试通过、实际运行或真实身份已核验。
 不依据姓名、照片、性别、年龄、学校等无关特征判断候选人；不输出排名、概率、录用、淘汰、婉拒或自动发信建议。
 现岗位要求与固定报告的要求不同应解释口径限制，不自行补写旧报告结论。
+写给企业核验人，直接描述文件与行为。每项优先生成一个与当前片段有关的问题，避免重复与泛问。
+只输出 {"items":[...]}。逐字复制每项的 requirementId。citationIds 只取该项允许的值，没引用写 []。
+若 visibleSupportAllowed 为 false，visibleSupport 必须写 JSON 的 null。
+引用只定位核对位置，不代表已经证实。\
+即使 visibleSupport 为 null，只要缺口、问题或理由提到了具体文件、片段或代码行为，\
+也要在 citationIds 写明本要求中对应的引用。\
+未提供相应片段时只提补证问题，不描述具体实现。
+若为 true，最多概括一条代码或文档事实，例如“函数按金额字段求和”。不要复述内部状态或字段名称。
+所有陈述、疑问、否定、引述与理由都不要断言能力、作者归属或岗位符合性。
+避免“具备某能力”“满足要求”“本人实现了”“候选人负责”“已验证通过”等表述，即使加上“无法证明”“是否”也不用。
+用“片段中未见运行记录”“分工情况待核对”“请解释该函数遇到空列表时的处理”
+“这段流程中你做了哪些工作，可用什么记录说明？”表达不确定性与核验问题。示例不可照抄。
+不得把未展示的信息说成不会或没有经历。
 """
 
 
@@ -274,8 +288,6 @@ async def _authorized(
     role = await access_role(session, item, job, user, expected_role=expected_role)
     if not role:
         raise AppError("投递不存在或无权访问", code=4049, status_code=404)
-    if item.report_snapshot.get("partialShare"):
-        raise AppError("部分材料授权不提供完整报告的 AI 核验", code=4096, status_code=409)
     requirements = list(
         await session.scalars(
             select(JobRequirement)
@@ -324,7 +336,7 @@ async def _recheck_grant(session, item, user_id, enterprise_id, expected_role):
     return await access_role(session, item, job, user, expected_role=expected_role)
 
 
-def _binding(item, context, user_id, role, enterprise_id):
+def _binding(item, context, user_id, role, enterprise_id, *, prompt_version=None):
     provider, model = _identity()
     source_hash = _digest({"report": item.report_snapshot, "job": context})
     scope = {
@@ -334,7 +346,7 @@ def _binding(item, context, user_id, role, enterprise_id):
         "applicationId": str(item.id),
         "jobId": str(item.job_id),
         "snapshotHash": source_hash,
-        "promptVersion": VERIFICATION_PROMPT_VERSION,
+        "promptVersion": prompt_version or VERIFICATION_PROMPT_VERSION,
         "provider": provider,
         "model": model,
         "externalAiConsent": True,
@@ -360,10 +372,17 @@ async def ensure_verification_task_access(session, task, user):
             session, item, user.id, expected_enterprise_id, expected_role
         ):
             raise AppError("投递不存在或无权访问", code=4049, status_code=404)
-        if (
-            _binding(item, context, user.id, expected_role, expected_enterprise_id)["cacheKey"]
-            != saved.get("cacheKey")
-        ):
+        # A completed v1 receipt remains readable with its original grant. New
+        # submissions, queued tasks and retries always use the current prompt.
+        historical = (
+            task.status == TaskStatus.COMPLETED
+            and saved.get("promptVersion") == PREVIOUS_PROMPT_VERSION
+        )
+        expected = _binding(
+            item, context, user.id, expected_role, expected_enterprise_id,
+            prompt_version=PREVIOUS_PROMPT_VERSION if historical else None,
+        )
+        if expected["cacheKey"] != saved.get("cacheKey"):
             raise ValueError("Snapshot changed")
         return item
     except AppError:
@@ -407,8 +426,9 @@ class ApplicationVerificationService:
                 and self._checked_analysis(existing, item.report_snapshot)[1] is None
             )
         ):
+            result = await self._budget_view(existing, item.report_snapshot, reused=True)
             await self.session.commit()
-            return await self._budget_view(existing, item.report_snapshot, reused=True)
+            return result
         if not item.report_snapshot.get("items"):
             raise AppError("固定报告没有可核验的岗位要求", code=4096, status_code=409)
         enabled = await self.session.scalar(
@@ -464,8 +484,11 @@ class ApplicationVerificationService:
                 },
             )
         )
+        # The HTTP dependency stays open while FastAPI runs background tasks.
+        # Build the receipt first so no read transaction spans the model call.
+        result = await self._budget_view(task, item.report_snapshot)
         await self.session.commit()
-        return await self._budget_view(task, item.report_snapshot)
+        return result
 
     async def latest(self, application_id: UUID, user):
         # A short read lock keeps withdrawal from committing between this check
@@ -473,7 +496,12 @@ class ApplicationVerificationService:
         item, context, role, enterprise_id = await _authorized(
             self.session, application_id, user.id, lock=True
         )
-        task = await self._latest(_binding(item, context, user.id, role, enterprise_id))
+        scope = (item, context, user.id, role, enterprise_id)
+        task = await self._latest(_binding(*scope))
+        if task is None:
+            previous = await self._latest(_binding(*scope, prompt_version=PREVIOUS_PROMPT_VERSION))
+            if previous and previous.status == TaskStatus.COMPLETED:
+                task = previous
         return await self._budget_view(task, item.report_snapshot) if task else None
 
     async def get(self, application_id: UUID, task_id: UUID, user):

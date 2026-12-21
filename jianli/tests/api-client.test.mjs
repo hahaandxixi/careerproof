@@ -130,18 +130,14 @@ test("application creation transmits the viewed review revision and consent in o
  try{assert.deepEqual(await api.createApplication('r',7),{id:'a'});assert.equal(calls,1);}finally{globalThis.fetch=original;}
 });
 
-test('submission posts the explicit material version allowlist unchanged', async () => {
+test('a stale selection cannot silently become full consent', () => {
   const original = globalThis.fetch;
-  globalThis.fetch = async (url, init) => {
-    assert.ok(url.endsWith('/applications/scoped'));
-    assert.equal(init.method, 'POST');
-    assert.deepEqual(JSON.parse(init.body), {
-      reportId: 'r', shareConsent: true, includeHr: true, expectedReviewRevision: 7, sharedMaterialIds: ['project-only'],
-    });
-    return envelope({id:'a'});
-  };
-  try { assert.equal((await api.createApplication('r', 7, ['project-only'])).id, 'a'); }
-  finally { globalThis.fetch = original; }
+  let calls = 0;
+  globalThis.fetch = async () => { calls++; return envelope({id:'a'}); };
+  try {
+    assert.throws(() => api.createApplication('r', 7, ['project-only']), /重新核对完整报告授权/);
+    assert.equal(calls, 0);
+  } finally { globalThis.fetch = original; }
 });
 
 test("authorized resume download preserves binary bytes and filename after session refresh", async()=>{
@@ -312,7 +308,8 @@ test("validation details become an actionable field message", () => {
     [{ loc: ["body", "email"], msg: "invalid address", type: "value_error" }],
   );
   assert.match(errorMessage(error), /邮箱格式不正确/);
-  assert.match(errorMessage(error), /validation-request/);
+  assert.doesNotMatch(errorMessage(error), /validation-request/);
+  assert.equal(error.requestId, "validation-request");
 });
 
 test("visual generation and review send JSON content types and keep consent separate", async () => {

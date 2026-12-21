@@ -551,7 +551,7 @@ test("staff lookup errors are shown in the dialog and the lookup can be retried"
   h.unmount();
 });
 
-test("multiple active HRs block creation and require a sole active HR", async () => {
+test("multiple active HRs share the queue without silently selecting the first member", async () => {
   const job = {
     jobId: "job-a",
     enterpriseId: "ent-a",
@@ -573,6 +573,9 @@ test("multiple active HRs block creation and require a sole active HR", async ()
           { userId: "owner-1", displayName: "管理员", role: "owner" },
         ];
       }
+      if (path === "/applications/app-multi-hr/interview-requests") {
+        return sampleRequest({ id: "req-multi", applicationId: "app-multi-hr", status: "queued" });
+      }
       throw new Error(`unexpected request ${path}`);
     },
   });
@@ -580,15 +583,14 @@ test("multiple active HRs block creation and require a sole active HR", async ()
   h.click("通知 HR 约一面");
   let tree = await h.settle();
   assert.ok(h.nodes(tree).some(node => node.props?.role === "dialog"));
-  assert.match(h.text(tree), /请联系管理员确认唯一的在职 HR。/);
-  assert.equal(h.nodes(tree).some(node => node.type === "label" && h.text(node).includes("指定 HR")), false);
+  assert.match(h.text(tree), /未指定时由一名 HR 认领/);
   assert.equal(h.nodes(tree).filter(node => node.type === "select").length, 1);
-  h.button("通知 HR 约面", tree).props.onClick();
+  h.click("通知 HR 约面");
   tree = await h.settle();
-  assert.ok(h.nodes(tree).some(node => node.props?.role === "dialog"));
-  assert.ok(h.nodes(tree).some(node =>
-    node.props?.role === "alert" && text(node).includes("请联系管理员确认唯一的在职 HR。")));
-  assert.equal(h.calls.some(call => call.path === "/applications/app-multi-hr/interview-requests"), false);
+  const created = h.calls.filter(call => call.path === "/applications/app-multi-hr/interview-requests");
+  assert.equal(created.length, 1);
+  assert.equal(created[0].body.hrId, null);
+  assert.equal(h.nodes(tree).some(node => node.props?.role === "dialog"), false);
   h.unmount();
 });
 

@@ -33,8 +33,7 @@
     "**/*.ts",
     "**/*.tsx",
     ".next/types/**/*.ts",
-    "next-env.d.ts",
-    ".next-candidate-20261105-review-copy3/types/**/*.ts"
+    "next-env.d.ts"
   ],
   "exclude": [
     "node_modules"

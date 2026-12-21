@@ -37,7 +37,7 @@ async def _status(owner, job_id, status):
 
 def _application(report):
     return {
-        "reportId": report["id"], "shareConsent": True,
+        "reportId": report["id"], "shareConsent": True, "includeHr": True,
         "expectedReviewRevision": report["reviewRevision"],
     }
 
@@ -107,11 +107,8 @@ async def test_two_students_publish_pause_keep_history_and_reopen(matching_db):
         assert (hidden.status_code, hidden.json()["code"]) == (404, 4040)
         blocked = await second.post("/api/v1/matches", json={**materials, "jobId": job["id"]})
         assert (blocked.status_code, blocked.json()["code"]) == (404, 4040)
-        scoped = {**_application(pending), "sharedMaterialIds": materials["projectVersionIds"]}
-        attempts = ((applications, _application(pending)), (applications + "/scoped", scoped))
-        for url, payload in attempts:
-            refused = await second.post(url, json=payload)
-            assert (refused.status_code, refused.json()["code"]) == (409, 4098)
+        refused = await second.post(applications, json=_application(pending))
+        assert (refused.status_code, refused.json()["code"]) == (409, 4098)
         assert not _data(await second.get(applications + "/mine"))["items"]
         for student, saved in ((first, original), (second, pending)):
             private = f"/api/v1/match-reports/{saved['id']}?scope=product"
@@ -131,9 +128,10 @@ async def test_two_students_publish_pause_keep_history_and_reopen(matching_db):
         await _visible(second, job, materials, True)
         assert _data(await first.get(receipt))["jobAcceptingApplications"] is True
         assert _data(await reviewer.post(receipt + "/view")) == opened
-        new = _data(await second.post(applications + "/scoped", json=scoped), 201)
+        new = _data(await second.post(applications, json=_application(pending)), 201)
         assert new["id"] != accepted["id"] and new["reportId"] == pending["id"]
-        assert new["jobAcceptingApplications"] and new["partialShare"]
+        assert new["jobAcceptingApplications"]
+        assert set(new["sharedMaterialIds"]) == {row["id"] for row in pending["materials"]}
         candidates = _data(await reviewer.get(path + "/applications"))
         assert candidates["total"] == 2
         assert {row["id"] for row in candidates["items"]} == {accepted["id"], new["id"]}

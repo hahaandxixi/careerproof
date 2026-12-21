@@ -17,8 +17,10 @@ from app.models.recruitment import Application, ApplicationEvent, HiringRound, J
 from app.models.scheduling import SchedulingRequest
 from app.services.application_scope import (
     TEAM_CONSENT,
+    full_report_clause,
     granted_to_hr,
     iso_utc,
+    managed_by_another_hr,
     member_role,
     memberships,
     revoke_handoff,
@@ -35,6 +37,7 @@ from app.services.recruitment_result import (
     result_options,
     submitted_rounds_started,
 )
+from app.services.recruitment_stage import RecruitmentStage, recruitment_stage
 from app.services.workspace import current_workspace, lock_enterprise
 from app.tools.fixture_provenance import fixture_job_ids
 
@@ -109,6 +112,7 @@ class RecruitmentService:
             raise AppError("投递不存在或无权访问", status_code=404, code=4049)
         _require(item.version == payload.version, "投递已更新，请刷新后再试")
         if role == MembershipRole.HR and not export:
+            _require(not managed_by_another_hr(item, actor.id), "这份投递由其他 HR 跟进")
             _require(not item.hr_archived_at, "已归档的面试记录不可修改")
             if not archive:
                 _require(
@@ -215,7 +219,7 @@ class RecruitmentService:
 
     async def roster(
         self, actor, *, access_only=False, page=None, page_size=25, q=None, job_id=None,
-        application_id=None,
+        application_id=None, stage: RecruitmentStage | None = None,
     ):
         allowed = memberships(actor.id, MembershipRole.HR)
         if (
@@ -228,6 +232,7 @@ class RecruitmentService:
             Application.status.is_not(None),
             Application.status != "withdrawn",
             Application.consent_at.is_not(None),
+            full_report_clause(),
             Application.report_snapshot.is_not(None),
             # Empty snapshots serialize as '{}', or 'null' for a JSON null.
             cast(Application.report_snapshot, Text).notin_(
@@ -251,6 +256,9 @@ class RecruitmentService:
             filters.append(Application.job_id == job_id)
         if application_id is not None:
             filters.append(Application.id == application_id)
+        stage_value = recruitment_stage(_now())
+        if stage:
+            filters.append(stage_value == stage)
 
         def scoped(statement, conditions, *, events=False):
             statement = (
@@ -298,7 +306,7 @@ class RecruitmentService:
             return {"versions": versions}
         statement = (
             scoped(
-                select(Application, Job, User, ApplicationEvent), filters, events=True
+                select(Application, Job, User, ApplicationEvent, stage_value), filters, events=True
             )
             .order_by(Application.created_at.desc(), Application.id.asc())
         )
@@ -307,8 +315,12 @@ class RecruitmentService:
         rows = (await self.session.execute(statement)).all()
         grouped = await self._rounds([item.id for item, *_ in rows])
         items = [
-            _summary(item, job, user, grouped.get(item.id, []), event)
-            for item, job, user, event in rows
+            {
+                **_summary(item, job, user, grouped.get(item.id, []), event),
+                "stage": current,
+                **({"managedByAnotherHr": True} if managed_by_another_hr(item, actor.id) else {}),
+            }
+            for item, job, user, event, current in rows
         ]
         if paged:
             options = (
@@ -342,7 +354,14 @@ class RecruitmentService:
         student = await self.session.get(StudentProfile, item.student_id)
         candidate = await self.session.get(User, student.user_id)
         rounds = (await self._rounds([item.id])).get(item.id, [])
+        await self.session.flush()
         result = _summary(item, job, candidate, rounds, await self._result_event(item.id))
+        result["stage"] = await self.session.scalar(
+            select(recruitment_stage(_now()))
+            .select_from(Application)
+            .join(Job, Application.job_id == Job.id)
+            .where(Application.id == item.id)
+        )
         await self.session.commit()
         return result
 

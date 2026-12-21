@@ -12,7 +12,7 @@ from app.models.enums import MembershipRole
 from app.models.identity import EnterpriseMembership
 from app.models.recruitment import HiringRound, Job
 from app.models.scheduling import SchedulingRequest
-from app.tests.submission_helpers import application_payload
+from app.tests.submission_helpers import submit_receipt as _submit
 from app.tests.test_applications_api import close, setup
 from app.tests.test_jobs_api import organization
 from app.tests.test_recruitment_v3 import _hr_member
@@ -76,14 +76,6 @@ async def _focus(student, report_id):
     item = response.json()["data"]["items"][0]
     title = item.get("requirementTitle") or item.get("skill") or "岗位要求"
     return item["requirementId"], title
-
-
-async def _submit(student, report_id):
-    response = await student.post(
-        f"{API}/applications", json=await application_payload(student, report_id)
-    )
-    assert response.status_code == 201, response.text
-    return response.json()["data"]
 
 
 async def _open(reviewer, application_id):
@@ -198,7 +190,7 @@ async def test_create_matrix_zero_one_hr_focus_auth_and_preinvite_visibility(
     hr = other_hr = None
     try:
         requirement_id, title = await _focus(student, rid)
-        app = await _submit(student, rid)
+        app = await _submit(student, rid, legacy_factory=factory)
         aid, version = app["id"], app["workflowVersion"]
 
         # The assigned reviewer must open the frozen report first.
@@ -308,7 +300,7 @@ async def test_two_hr_queue_claim_reassign_ask_update_and_revocation(
         hr2 = await _hr_member(jobs_db[0], factory, job, "queue-hr2@example.com")
         hr1_id, hr2_id = await _user_id(hr1), await _user_id(hr2)
 
-        app = await _submit(student, rid)
+        app = await _submit(student, rid, legacy_factory=factory)
         aid = app["id"]
         opened = await _open(reviewer, aid)
         created = await _create_ok(
@@ -447,7 +439,7 @@ async def test_invite_reschedule_confirm_scoring_result_and_candidate_projection
     hr = None
     try:
         requirement_id, _ = await _focus(student, rid)
-        app = await _submit(student, rid)
+        app = await _submit(student, rid, legacy_factory=factory)
         aid = app["id"]
         opened = await _open(reviewer, aid)
         hr = await _hr_member(jobs_db[0], factory, job, "flow-hr@example.com")
@@ -675,7 +667,7 @@ async def test_scoped_stats_median_first_pass_and_24h_overdue(
         hr1_id = await _user_id(hr1)
 
         # Request A: explicit HR, invited, candidate reschedule, re-invite, confirm.
-        app_a = await _submit(student, rid)
+        app_a = await _submit(student, rid, legacy_factory=factory)
         aid_a = app_a["id"]
         opened = await _open(reviewer, aid_a)
         req_a = await _create_ok(
@@ -810,7 +802,7 @@ async def test_withdraw_at_multiple_points_and_membership_revocation(
         enterprise_id = UUID(job["enterpriseId"])
 
         # 1. Withdraw while queued (before any invite).
-        app1 = await _submit(student, rid)
+        app1 = await _submit(student, rid, legacy_factory=factory)
         aid1 = app1["id"]
         opened = await _open(reviewer, aid1)
         req1 = await _create_ok(
@@ -839,7 +831,7 @@ async def test_withdraw_at_multiple_points_and_membership_revocation(
         assert "handoff" not in json.dumps(detail1, ensure_ascii=False)
 
         # 2. Withdraw after official invite: the held slot is cancelled and hidden.
-        app2 = await _submit(student, rid)
+        app2 = await _submit(student, rid, legacy_factory=factory)
         aid2 = app2["id"]
         opened = await _open(reviewer, aid2)
         req2 = await _create_ok(
@@ -871,7 +863,7 @@ async def test_withdraw_at_multiple_points_and_membership_revocation(
         assert "handoff" not in dumped2
 
         # 3. Withdraw after candidate confirmation.
-        app3 = await _submit(student, rid)
+        app3 = await _submit(student, rid, legacy_factory=factory)
         aid3 = app3["id"]
         opened = await _open(reviewer, aid3)
         req3 = await _create_ok(
@@ -917,7 +909,7 @@ async def test_withdraw_at_multiple_points_and_membership_revocation(
         }
 
         # 4. Reviewer and HR membership revocation deny immediately; candidate stays valid.
-        app4 = await _submit(student, rid)
+        app4 = await _submit(student, rid, legacy_factory=factory)
         aid4 = app4["id"]
         opened = await _open(reviewer, aid4)
         req4 = await _create_ok(
@@ -976,7 +968,7 @@ async def test_legacy_schedule_score_and_interview_reply_are_obsolete(
     hr = None
     try:
         requirement_id, _ = await _focus(student, rid)
-        app = await _submit(student, rid)
+        app = await _submit(student, rid, legacy_factory=factory)
         aid = app["id"]
         opened = await _open(reviewer, aid)
         hr = await _hr_member(jobs_db[0], factory, job, "legacy-hr@example.com")
@@ -1027,7 +1019,7 @@ async def test_legacy_default_handoff_cancel_keeps_roster_and_closed_archive(
     hr = None
     try:
         requirement_id, _ = await _focus(student, rid)
-        app = await _submit(student, rid)
+        app = await _submit(student, rid, legacy_factory=factory)
         aid = app["id"]
         assert app["consentVersion"] != "application-team-v3"
 
@@ -1142,7 +1134,7 @@ async def test_hr_reschedule_notices_and_withdraw_revokes_hr_access(
     hr = None
     try:
         requirement_id, _ = await _focus(student, rid)
-        app = await _submit(student, rid)
+        app = await _submit(student, rid, legacy_factory=factory)
         aid = app["id"]
         opened = await _open(reviewer, aid)
         hr = await _hr_member(jobs_db[0], factory, job, "resched-notice-hr@example.com")

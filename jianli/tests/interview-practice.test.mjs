@@ -31,6 +31,7 @@ test("feedback uses the recorded follow-up, prioritizes a conflict, and never in
   assert.equal(learnerText("学生表里有学生编号。学生指出了冲突。"), "学生表里有学生编号。你指出了冲突。");
   assert.deepEqual(feedback, before);
   const empty = { covered: [], missing: [], inconsistent: [], reviewSuggestion: "" };
+  assert.equal(practiceFeedbackPreview({ ...feedback, missing: [] }, next).nextLabel, "拓展练习");
   assert.equal(practiceFeedbackPreview(empty).strength, "");
   assert.equal(practiceFeedbackPreview(empty).improvement, "");
 });

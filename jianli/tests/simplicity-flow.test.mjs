@@ -51,9 +51,9 @@ test("application status applies immediately with query and pagination reset; se
   "@/lib/verdict-display.js":{isMaterialGap},
  });
  let tree=await h.settle();assert.equal(calls.at(-1).page,3);nodes(tree).find(n=>n.type==="input").props.onChange({target:{value:"Python"}});tree=h.render();
- nodes(tree).find(n=>n.type==="button"&&text(n)==="待我核对").props.onClick();tree=await h.settle();
+ nodes(tree).find(n=>n.type==="button"&&text(n)==="邀请与反馈").props.onClick();tree=await h.settle();
  assert.deepEqual(calls.at(-1),{page:1,q:"Python",view:"action"});
- assert.equal(nodes(tree).find(n=>n.type==="button"&&text(n)==="待我核对").props["aria-pressed"],true);
+ assert.equal(nodes(tree).find(n=>n.type==="button"&&text(n)==="邀请与反馈").props["aria-pressed"],true);
  assert.ok(nodes(tree).some(n=>n.type==="button"&&text(n)==="搜索"));assert.ok(!nodes(tree).some(n=>n.type==="select"));
  nodes(tree).find(n=>n.type==="button"&&text(n)==="重置").props.onClick();await h.settle();assert.deepEqual(calls.at(-1),{page:1,q:"",view:"all"});
 });
@@ -165,20 +165,26 @@ test("workbench upload links open the chooser or an owned resume with its projec
   await view.settle();
   query = new URLSearchParams({ add: "resume", sourceResumeVersion: "resume-v1" });
   await view.settle();
-  assert.deepEqual(opened, [{ kind: null }, { kind: "resume", title: "个人简历" }]);
+  assert.deepEqual(opened, [{ kind: null }, { kind: "resume", resumeId: "mine", title: "个人简历" }]);
   query = new URLSearchParams({ add: "resume", sourceResumeVersion: "unowned" });
   assert.match(text(await view.settle()), /原简历不在当前材料库/);
   assert.equal(opened.length, 2);
 });
 test("pending uploads are kept instead of being overwritten by a navigation hint",async()=>{
- const h=mount("MaterialUploadIntent",{"next/navigation":{useSearchParams:()=>new URLSearchParams({add:"project"})}},{ready:true,projects:[],onOpen:()=>false},false);
+ let opened=0;
+ const props={ready:true,projects:[],onOpen:()=>false};
+ const h=mount("MaterialUploadIntent",{"next/navigation":{useSearchParams:()=>new URLSearchParams({add:"project"})}},props,false);
  assert.match(text(await h.settle()),/未完成的上传/);
+ props.onOpen=()=>{opened++;return true;};
+ assert.doesNotMatch(text(await h.settle()),/未完成的上传/);
+ await h.settle();
+ assert.equal(opened,1);
 });
 test("reading saved enterprise advice is not presented as generation and only explicit consent can generate",async()=>{
  let publish;const calls={read:0,generate:0};
  const state={task:null,loading:false,error:"",notice:""};
  const session={activate(){},dispose(){},clear(){},load(){calls.read++;publish({...state,loading:true});},generate(consent){assert.equal(consent,true);calls.generate++;publish({...state,loading:true});}};
- const h=mount("ApplicationVerification",{"@/lib/api/client":{api:{},ApiError:Error,errorMessage:String},"./SourceIdentity":{__esModule:true,default:()=>null,SourceIdentityDetails:()=>null},"@/lib/application-verification-session":{initialApplicationVerificationState:state,createApplicationVerificationSession:(_api,set)=>{publish=set;return session;},verificationMatchesReport:()=>true,applicationVerificationSources:()=>[]}},{applicationId:"app",report:{items:[],materials:[]},requirementComparison:{status:"same"},onUnavailable(){}},false);
+ const h=mount("ApplicationVerification",{"@/lib/api/client":{api:{},ApiError:Error,errorMessage:String},"./SourceIdentity":{__esModule:true,default:()=>null,SourceIdentityDetails:()=>null},"@/lib/application-verification-session":{initialApplicationVerificationState:state,createApplicationVerificationSession:(_api,set)=>{publish=set;return session;},verificationMatchesReport:()=>true,verificationReadingSources:()=>({cited:false,sources:[]})}},{applicationId:"app",report:{items:[],materials:[]},requirementComparison:{status:"same"},onUnavailable(){}},false);
  let tree=await h.settle();assert.match(text(tree),/正在读取已保存建议/);assert.doesNotMatch(text(tree),/正在生成核验建议/);assert.equal(calls.generate,0);
  publish(state);tree=await h.settle();nodes(tree).find(n=>n.type==="input").props.onChange({target:{checked:true}});tree=h.render();
  nodes(tree).find(n=>n.type==="button"&&text(n)==="生成核验建议").props.onClick();tree=await h.settle();assert.match(text(tree),/正在生成核验建议/);assert.equal(calls.generate,1);

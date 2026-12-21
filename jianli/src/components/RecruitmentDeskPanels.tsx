@@ -5,15 +5,15 @@ import { completedCount, completedLabel, interviewName, roundLabel } from "@/lib
 import type { ApplicationView } from "@/lib/api/client";
 import { APPLICATION_REPLY_TEXT, applicationReplyText } from "@/lib/application-display";
 import {
-  archiveStep, canExportScores, editableRound, localDateTime, readAppointment, readyToArchive,
+  archiveStep, canExportScores, editableRound, finalResultLabels, localDateTime, readAppointment, readyToArchive,
   hrLabels, scoreLabels, submittedHrReview, submittedScores, type HrLevel,
   type InterviewRound, type RecruitmentEntry, type RecruitmentStep,
 } from "@/lib/recruitment";
 import type { RecruitmentAction } from "@/lib/recruitment-api";
 import { archiveReview, scoreReview } from "@/lib/recruitment-review";
-import { AuthorizedReportReader, CompleteFixedRequirements, FixedReportOverview, frozenReport } from "./ApplicationFixedReport";
+import { CompleteFixedRequirements, FixedReportOverview, frozenReport } from "./ApplicationFixedReport";
 import ApplicationReply from "./ApplicationReply";
-import RecruitmentDeskFinalResult, { FinalResultRecord } from "./RecruitmentDeskFinalResult";
+import RecruitmentDeskFinalResult from "./RecruitmentDeskFinalResult";
 import styles from "./RecruitmentDesk.module.css";
 
 type PanelProps = {
@@ -48,30 +48,52 @@ function RatingList({ scores }: { scores: number[] }) {
   );
 }
 
-export function RoundHistory({ entry, showScores = false, now = Date.now() }: { entry: RecruitmentEntry; showScores?: boolean; now?: number }) {
-  if (!entry.rounds.length) return <p className={styles.muted}>{entry.finalResult ? "未安排面试" : "尚未预约面试"}</p>;
+export function RoundHistory({ entry, showScores = false, detailsOnly = false, now = Date.now() }: { entry: RecruitmentEntry; showScores?: boolean; detailsOnly?: boolean; now?: number }) {
+  const resultLabel = entry.finalResult ? finalResultLabels[entry.finalResult.kind] : null;
+  if (!entry.rounds.length) {
+    if (!resultLabel) return <p className={styles.muted}>{entry.finalResult ? "未安排面试" : "尚未预约面试"}</p>;
+    return (
+      <div className={styles.line}>
+        <span className={styles.muted}>未安排面试</span>
+        <strong>人工确认结果 · {resultLabel}</strong>
+      </div>
+    );
+  }
   const summary = completedLabel(completedCount(entry.rounds));
+  const history = (
+    <ol className={styles.history} aria-label="历轮面试">
+      {entry.rounds.map(round => {
+        const scores = showScores && submittedScores(round);
+        const hr = showScores && submittedHrReview(round);
+        return (
+          <li key={round.roundNumber}>
+            <div className={styles.line}>
+              <strong>{interviewName(round.roundNumber)} · {roundLabel(round, now)}</strong>
+              <AppointmentInfo round={round} />
+            </div>
+            {scores && <RatingList scores={scores} />}
+            {hr && <HrReviewResult review={hr} />}
+            {showScores && round.ratings && round.status === "submitted" &&
+              <RatingResults ratings={round.ratings} previous={entry.rounds.find(r => r.roundNumber === round.roundNumber - 1)?.ratings} />}
+          </li>
+        );
+      })}
+    </ol>
+  );
   return (
     <>
-      {summary && <h3>{summary}</h3>}
-      <ol className={styles.history} aria-label="历轮面试">
-        {entry.rounds.map(round => {
-          const scores = showScores && submittedScores(round);
-          const hr = showScores && submittedHrReview(round);
-          return (
-            <li key={round.roundNumber}>
-              <div className={styles.line}>
-                <strong>{interviewName(round.roundNumber)} · {roundLabel(round, now)}</strong>
-                <AppointmentInfo round={round} />
-              </div>
-              {scores && <RatingList scores={scores} />}
-              {hr && <HrReviewResult review={hr} />}
-              {showScores && round.ratings && round.status === "submitted" &&
-                <RatingResults ratings={round.ratings} previous={entry.rounds.find(r => r.roundNumber === round.roundNumber - 1)?.ratings} />}
-            </li>
-          );
-        })}
-      </ol>
+      {!detailsOnly && <div className={styles.line}>
+        {summary ? <h3>{summary}</h3> : <p className={styles.muted}>尚无已完成轮次</p>}
+        {resultLabel
+          ? <strong>人工确认结果 · {resultLabel}</strong>
+          : showScores && <span className={styles.muted}>尚未确认最终结果</span>}
+      </div>}
+      {showScores ? (
+        <details className={styles.choose}>
+          <summary>查看各轮明细（{entry.rounds.length} 轮）</summary>
+          {history}
+        </details>
+      ) : history}
     </>
   );
 }
@@ -97,7 +119,7 @@ export function RoundPicker({ rounds, value, onChange, disabled }: {
 // A new request can follow an already scored round. A round in the roster
 // alone does not mean that HR has a request to process.
 export function scheduleAction(entry: RecruitmentEntry, requests: MeetingRequest[] = [], now = Date.now()) {
-  if (entry.archived || entry.finalResult) return null;
+  if (entry.archived || entry.finalResult || entry.managedByAnotherHr) return null;
   const last = entry.rounds.at(-1);
   if (entry.teamReview) {
     const active = requests.find(request =>
@@ -115,18 +137,26 @@ export function scheduleAction(entry: RecruitmentEntry, requests: MeetingRequest
 }
 
 function ScheduleLink({ entry, now }: { entry: RecruitmentEntry; now?: number }) {
-  const [requests, setRequests] = useState<MeetingRequest[] | null>([]);
+  const [attempt, setAttempt] = useState(0);
+  const [result, setResult] = useState<{ key: string; rows: MeetingRequest[] | null }>();
+  const enabled = entry.teamReview && !entry.archived && !entry.finalResult && !entry.managedByAnotherHr;
+  const key = `${entry.applicationId}:${entry.version}:${attempt}`;
   useEffect(() => {
-    if (!entry.teamReview || entry.archived || entry.finalResult) return;
+    if (!enabled) return;
     let current = true;
     listRequests(entry.applicationId).then(rows => {
-      if (current) setRequests(rows);
+      if (current) setResult({ key, rows });
     }).catch(() => {
-      if (current) setRequests(null);
+      if (current) setResult({ key, rows: null });
     });
     return () => { current = false; };
-  }, [entry.applicationId, entry.teamReview, entry.archived, entry.finalResult]);
-  const label = requests && scheduleAction(entry, requests, now);
+  }, [entry.applicationId, enabled, key]);
+  if (entry.managedByAnotherHr && !entry.archived) return <span className={styles.muted}>其他 HR 跟进中</span>;
+  const requests = enabled && result?.key === key ? result.rows : [];
+  if (!requests) return <span role="alert">约面记录读取失败
+    <button type="button" className="action-link" onClick={() => setAttempt(n => n + 1)}>重新读取</button>
+  </span>;
+  const label = scheduleAction(entry, requests, now);
   if (entry.teamReview && !entry.archived && !entry.finalResult) {
     const active = requests?.find(row => row.applicationId === entry.applicationId &&
       ["invited", "confirmed"].includes(row.status) && row.ratings &&
@@ -144,6 +174,8 @@ function ScheduleLink({ entry, now }: { entry: RecruitmentEntry; now?: number })
 
 function Preview({ entry, application, busy, act }: PanelProps) {
   const report = application && frozenReport(application);
+  const feedback = !entry.archived && entry.stage === "feedback";
+  const reportPrimary = !feedback && entry.stage !== "rate";
   // No roster change is emitted when the scheduled start time passes.
   const last = entry.rounds.at(-1);
   const startsAt = last?.status === "pending" ? Date.parse(last.startsAt) : 0;
@@ -158,20 +190,21 @@ function Preview({ entry, application, busy, act }: PanelProps) {
     <>
       <RoundHistory entry={entry} now={now} />
       <div className={styles.actions}>
-        {!report && <button type="button" className="btn" disabled={busy} onClick={() => void act({ kind: "view" })}>
+        {!report && <button type="button" className={reportPrimary ? "btn" : "btn-secondary"} disabled={busy} onClick={() => void act({ kind: "view" })}>
           查看授权报告
         </button>}
+        {feedback && (entry.finalResult
+          ? <a className="btn" href="#archive">核对归档</a>
+          : <a className="btn" href="#feedback">{entry.replyKind ? "确认最终结果" : "处理反馈"}</a>)}
         <ScheduleLink entry={entry} now={now} />
         {entry.rounds.some(round => round.status === "submitted") && <a className="action-link" href={`/recruitment?applicationId=${encodeURIComponent(entry.applicationId)}#results`}>面试结果</a>}
       </div>
       {application && report ? (
         <>
-          {application.partialShare ? <AuthorizedReportReader report={report} /> : <>
-            <FixedReportOverview application={application} />
-            <details><summary className="action-link">查看岗位要求与代码证据</summary>
-              <CompleteFixedRequirements report={report} />
-            </details>
-          </>}
+          <FixedReportOverview application={application} />
+          <details><summary className="action-link">查看岗位要求与代码证据</summary>
+            <CompleteFixedRequirements report={report} />
+          </details>
           <ApplicationReply application={application} sent />
         </>
       ) : (
@@ -341,16 +374,23 @@ function Reply({ entry, application, busy, act }: PanelProps) {
   }
   if (entry.archived || entry.finalResult) return <p className={styles.muted}>未另行发送站内回复。</p>;
   if (!entry.reviewed) return <a className="action-link" href="#preview">请先查看授权报告</a>;
+  const risk = (
+    <p className={styles.warning} role="note">
+      每份投递只能回复一次，发出后不能修改。归档后将无法补发最终结果。
+    </p>
+  );
   if (preview) return (
     <>
-      <div className={styles.message}>
+      <p className={styles.muted}>求职者会看到以下内容。</p>
+      <div className={styles.message} aria-label="求职者可见回复预览">
         <strong>收件人 · {entry.name} · {entry.jobTitle}</strong>
         <h4>{applicationReplyText(kind)}</h4><p>{text.trim()}</p>
       </div>
-      <p className={styles.muted}>确认后会发送到对方的求职者端。每份投递只能回复一次。</p>
+      {risk}
       <div className={styles.actions}>
         <button type="button" className="btn-secondary" disabled={busy} onClick={() => setPreview(false)}>继续编辑</button>
         <button type="button" className="btn" disabled={busy} onClick={() => {
+          if (busy || !window.confirm(`确认向【${entry.name}】发送站内回复？\n${entry.jobTitle} · ${applicationReplyText(kind)}\n发出后无法修改。\n\n${text.trim()}`)) return;
           setPreview(false);
           void act({ kind: "reply", replyKind: kind, text: text.trim() });
         }}>确认发送站内回复</button>
@@ -359,14 +399,17 @@ function Reply({ entry, application, busy, act }: PanelProps) {
   );
   return (
     <>
+      {risk}
       <fieldset className={styles.stack} disabled={busy}>
         <label>回复类型
-          <select className="field" value={kind} onChange={event => setKind(event.target.value)}>
+          <select className="field" name="replyKind" value={kind} onChange={event => setKind(event.target.value)}>
             <option value="">请选择</option>
-            {Object.entries(APPLICATION_REPLY_TEXT).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+            {Object.entries(APPLICATION_REPLY_TEXT).filter(([id]) => !entry.teamReview || id !== "interview").map(([id, label]) => <option key={id} value={id}>{label}</option>)}
           </select>
         </label>
-        <label>回复正文<textarea className="field" rows={4} maxLength={2000} value={text} onChange={event => setText(event.target.value)} /></label>
+        <label>给求职者的回复正文<textarea className="field" name="replyText" rows={4} maxLength={2000} value={text}
+          placeholder="写给求职者的建议或下一步安排"
+          onChange={event => setText(event.target.value)} /></label>
       </fieldset>
       <div className={styles.actions}>
         <button type="button" className="btn" disabled={busy || !kind || !text.trim()} onClick={() => setPreview(true)}>预览回复</button>
@@ -379,12 +422,23 @@ function Archive({ entry, busy, act }: PanelProps) {
   const step = archiveStep(entry);
   const review = archiveReview(entry);
   const [confirmed, setConfirmed] = useReviewConfirmation(review?.key);
+  const roundCount = completedLabel(completedCount(entry.rounds));
+  const resultText = entry.finalResult
+    ? finalResultLabels[entry.finalResult.kind]
+    : entry.archived ? "未单独确认最终结果" : "尚未确认最终结果";
+  const replyText = entry.replyKind ? applicationReplyText(entry.replyKind) : "未发送";
   return (
     <>
       <h3>归档清单</h3>
-      <FinalResultRecord entry={entry} />
-      <RoundHistory entry={entry} showScores />
-      <p>站内回复 · {entry.replyKind ? applicationReplyText(entry.replyKind) : "未发送"}</p>
+      <ul className={styles.history} aria-label="归档核对清单">
+        <li><strong>最终结果</strong>：{resultText}
+          {entry.finalResult && Number.isFinite(Date.parse(entry.finalResult.at)) &&
+            <time className={styles.muted} dateTime={entry.finalResult.at}> · {dateFormat.format(new Date(entry.finalResult.at))}</time>}
+        </li>
+        <li><strong>站内回复</strong>：{replyText}</li>
+        <li><strong>面试轮次</strong>：{roundCount ?? "尚无已完成轮次"}{entry.rounds.length ? `（共 ${entry.rounds.length} 轮安排）` : ""}</li>
+      </ul>
+      {entry.rounds.length > 0 && <RoundHistory entry={entry} showScores detailsOnly />}
       {step === "archived" ? canExportScores(entry) ? <>
         <p className={styles.notice}>该投递已归档。导出包括姓名、岗位、轮次、已提交的评分和归档时间。</p>
         <div className={styles.actions}>
@@ -393,16 +447,18 @@ function Archive({ entry, busy, act }: PanelProps) {
       </> : <p className={styles.notice}>该投递已归档，没有可导出的正式面试评分。</p>
         : review ? (
           <>
+            <p className={styles.muted}>{entry.name} · {entry.jobTitle}</p>
             {review.kind !== "final" && (review.kind === "reply_waiting" ? (
               <p className={styles.warning} role="status">
                 有已评分的面试尚未开始，暂时不能确认最终结果。现在归档将无法补发结果，建议等面试开始后刷新再处理。
               </p>
             ) : (
-              <p className={styles.muted}>
+              <p className={styles.warning} role="note">
                 本次已有站内回复，归档后无法再确认最终结果。
                 <a className="action-link" href="#feedback">先确认最终结果</a>
               </p>
             ))}
+            {review.kind === "final" && <p className={styles.warning}>归档后无法更改最终结果或追加站内回复。</p>}
             <label className={styles.check}>
               <input type="checkbox" checked={confirmed} disabled={busy}
                 onChange={event => setConfirmed(!busy && event.target.checked)} />
@@ -413,6 +469,8 @@ function Archive({ entry, busy, act }: PanelProps) {
             <div className={styles.actions}>
               <button className="btn" type="button" disabled={busy || !confirmed} onClick={() => {
                 if (busy || !confirmed) return;
+                const impact = review.kind === "final" ? "归档后无法更改结果或追加回复。" : "本次不发送最终结果，归档后无法补发。";
+                if (!window.confirm(`确认归档【${entry.name}】的投递？\n${entry.jobTitle} · ${resultText}\n${impact}`)) return;
                 setConfirmed(false);
                 void act({ kind: "archive" });
               }}>确认归档</button>
@@ -455,10 +513,21 @@ function HrScores({ entry, busy, onUpdated, buffer }: PanelProps) {
         </p>
         : !past.rounds.length && <p className={styles.muted}>尚无面试安排，请等待用人部门转交。</p>}
     {past.rounds.length > 0 && <RoundHistory entry={past} showScores />}
+    {!current && completedCount(past.rounds) > 0 && <div className={styles.actions}>
+      <a className="btn-secondary" href="#results">查看面试结果</a>
+      {!entry.archived && <a className="action-link" href="#feedback">反馈与汇报 →</a>}
+    </div>}
   </>;
 }
 
 export default function RecruitmentDeskPanels(props: PanelProps) {
+  if (props.entry.managedByAnotherHr && !props.entry.archived && props.step !== "preview") {
+    return <>
+      <p role="status">这份投递由其他 HR 跟进。你可以查看授权材料和已提交的面试结果。</p>
+      <RoundHistory entry={props.entry} showScores />
+      <a className="action-link" href="#preview">查看候选人</a>
+    </>;
+  }
   switch (props.step) {
     case "preview": return <Preview {...props} />;
     case "schedule": return props.entry.teamReview
@@ -468,12 +537,16 @@ export default function RecruitmentDeskPanels(props: PanelProps) {
       : <Score {...props} />;
     case "feedback": return (
       <>
-        <h3>内部汇报</h3>
-        <p className={styles.muted}>仅列出面试事实，评分和内部记录不会随站内回复发送。</p>
-        <RoundHistory entry={props.entry} showScores />
-        <RecruitmentDeskFinalResult {...props} />
-        <h3>站内回复</h3>
-        <Reply {...props} />
+        <section aria-label="内部评估">
+          <h3>内部评估 · 仅企业可见</h3>
+          <p className={styles.muted}>面试评分、评语和记录只供企业内部查看。</p>
+          <RoundHistory entry={props.entry} showScores />
+        </section>
+        <section aria-label="给求职者的反馈">
+          <h3>给求职者的反馈 · 求职者可见</h3>
+          <Reply {...props} />
+          <RecruitmentDeskFinalResult {...props} />
+        </section>
         {readyToArchive(props.entry) && <a className="action-link" href="#archive">核对归档清单</a>}
       </>
     );

@@ -75,6 +75,7 @@ export function writeAttempt(storage: Storage, userId: string, value: ProjectAtt
 }
 
 export interface ResumeAttempt {
+  resumeId?: string;
   requestId: string;
   title: string;
   filename: string;
@@ -82,18 +83,19 @@ export interface ResumeAttempt {
   lastModified: number;
 }
 
-export function newResumeAttempt(title: string, file: File): ResumeAttempt {
+export function newResumeAttempt(title: string, file: File, resumeId?: string): ResumeAttempt {
   return {
     requestId: crypto.randomUUID(),
     title,
+    ...(resumeId ? { resumeId } : {}),
     filename: file.name,
     size: file.size,
     lastModified: file.lastModified,
   };
 }
 
-export function resumeAttemptMatches(attempt: ResumeAttempt | null, title: string, file: File | null): attempt is ResumeAttempt {
-  return !!attempt && !!file && attempt.title === title && attempt.filename === file.name
+export function resumeAttemptMatches(attempt: ResumeAttempt | null, title: string, file: File | null, resumeId?: string): attempt is ResumeAttempt {
+  return !!attempt && !!file && attempt.resumeId === resumeId && attempt.title === title && attempt.filename === file.name
     && attempt.size === file.size && attempt.lastModified === file.lastModified;
 }
 
@@ -103,6 +105,7 @@ export function readResumeAttempt(storage: Storage, userId: string): ResumeAttem
   try {
     const value = JSON.parse(storage.getItem(`${RESUME_ATTEMPT_PREFIX}${userId}`) ?? "null");
     return value && typeof value.requestId === "string" && typeof value.title === "string"
+      && (value.resumeId === undefined || typeof value.resumeId === "string")
       && typeof value.filename === "string" && Number.isFinite(value.size)
       && Number.isFinite(value.lastModified) ? value as ResumeAttempt : null;
   } catch {

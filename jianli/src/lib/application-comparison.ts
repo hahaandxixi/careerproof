@@ -13,7 +13,6 @@ export function pairSourceScroll(anchorTop: number, lineBottom: number, headerBo
 
 /** Snapshot basis plus actual axes must agree; never align unlike requirements by position. */
 export function comparableRadarAxes(a: ApplicationView, b: ApplicationView): boolean {
-  if (a.partialShare || b.partialShare) return false;
   if (a.fixedRequirementBasisComplete!==true || b.fixedRequirementBasisComplete!==true) return false;
   if (!a.comparisonBasis || a.comparisonBasis !== b.comparisonBasis || a.jobId !== b.jobId ||
       !a.dimensions.length || a.dimensions.length !== b.dimensions.length) return false;
@@ -28,7 +27,7 @@ export function comparableRadarAxes(a: ApplicationView, b: ApplicationView): boo
 
 export function mixedComparisonBasis(items: ApplicationView[]): boolean {
   return items.length > 1 && (
-    items.some(item=>item.partialShare || item.fixedRequirementBasisComplete!==true) ||
+    items.some(item=>item.fixedRequirementBasisComplete!==true) ||
     items.some(item => !item.comparisonBasis) ||
     new Set(items.map(item => item.comparisonBasis)).size > 1
   );

@@ -18,6 +18,7 @@ export type JoinCode = Omit<CodeSettings, "validHours"> & {
 };
 export type ReviewTicket = {
   applicationId: string;
+  candidateName?: string;
   jobId: string;
   jobTitle: string;
   departmentName: string;
@@ -33,7 +34,19 @@ function post<T>(url: string, data: object) {
   });
 }
 
-export function joinTeam(code: string) {
+type JoinPreview = Pick<Workspace, "name" | "role" | "departmentName">;
+
+export function confirmJoin(preview: JoinPreview) {
+  const name = preview.name?.trim().replace(/\s+/g, " ");
+  const department = preview.departmentName?.trim().replace(/\s+/g, " ");
+  const role = preview.role === "hr" && !department ? "HR" : preview.role === "reviewer" ? department : "";
+  if (!name || !role) throw new Error("暂时无法核对企业和身份，请重新输入加入码。");
+  return window.confirm(`你将以【${role}】身份加入【${name}】，确认加入？`);
+}
+
+export async function joinTeam(code: string) {
+  const preview = await post<JoinPreview>("/enterprises/join/preview", { code });
+  if (!confirmJoin(preview)) return null;
   return post<Workspace & { identityKey?: string | null }>("/enterprises/join", { code });
 }
 export function joinCodes() {
@@ -48,8 +61,9 @@ export function stopCode(id: string) {
 export function departments() {
   return request<Department[]>("/enterprises/departments", { cache: "no-store" });
 }
-export function reviewTickets() {
-  return request<ReviewTicket[]>("/workspace/reviews", { cache: "no-store" });
+export function reviewTickets(jobId?: string) {
+  const path = jobId ? `/workspace/reviews?jobId=${encodeURIComponent(jobId)}` : "/workspace/reviews";
+  return request<ReviewTicket[]>(path, { cache: "no-store" });
 }
 export function claimReview(applicationId: string, version: number) {
   return post<ReviewTicket>(`/workspace/reviews/${encodeURIComponent(applicationId)}/claim`, { version });

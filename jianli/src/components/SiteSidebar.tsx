@@ -122,11 +122,11 @@ function SidebarGroup({ title, icon, active, defaultOpen, children }: {
   </div>;
 }
 
-function Navigation({ groups }: { groups: SiteGroup[] }) {
+function Navigation({ groups, reviewer }: { groups: SiteGroup[]; reviewer: boolean }) {
   const path = usePathname();
   const query = useSearchParams();
   const hash = useSyncExternalStore(subscribeToHash, () => window.location.hash, () => "");
-  const current = currentSiteHref(path, query, hash);
+  const current = currentSiteHref(path, query, hash, reviewer);
   return <nav className={styles.navigation} aria-label="主导航" id="site-navigation">
     {groups.map(({ title, links, expandWhenActive }) => {
       const items = links.map(({ href, label, icon }) => {
@@ -165,7 +165,7 @@ export default function SiteSidebar({ children }: { children: ReactNode }) {
       <Link className={styles.brand} href={account?.role === "student" ? "/applications" : "/"} aria-label="职证 CareerProof">
         职证 <span>CareerProof</span>
       </Link>
-      <Suspense fallback={null}><Navigation key={account?.id} groups={sidebar.groups} /></Suspense>
+      <Suspense fallback={null}><Navigation key={account?.id} groups={sidebar.groups} reviewer={membership?.access === "reviewer"} /></Suspense>
     </aside>}
     <div className={styles.content}>
       <SiteHeader compactLinks={compactLinks} workspaceTools={sidebar ? <div className={styles.tools}>

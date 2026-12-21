@@ -22,15 +22,18 @@ function walkSourceFiles(dir) {
 test("Fusion Plan E semantic tokens and accessibility/CJK typography guardrails exist", () => {
   const tokens = fs.readFileSync(path.join(SRC_ROOT, "app/styles/tokens.css"), "utf8");
   for (const requiredToken of [
-    "--bg-canvas: #e6eef5;",
+    "--bg-canvas: #F6F5F1;",
+    "--ink-primary: #102D44;",
+    "--tone-amber-edge: #B77928;",
+    "--status-success: #237965;",
     "--bg-surface: #ffffff;",
-    "--bg-subtle: #f4f7fb;",
+    "--bg-subtle: #f5f6f5;",
     "--bg-code-light: #f7fafd;",
     "--bg-pulse-row: #dceafe;",
     "--bg-anchor-dark: #081c30;",
-    "--border-hairline: #bfd0e0;",
-    "--border-control: #6b829b;",
-    "--accent-primary: #1d4ed8;",
+    "--border-hairline: #dadbd7;",
+    "--border-control: #747f85;",
+    "--accent-primary: #102D44;",
     "--sem-verified-fg: #065f46;",
     "--sem-guardrail-fg: #9a3412;",
     "--sem-revoked-fg: #991b1b;",
@@ -101,5 +104,5 @@ test("page canvas, progress and evidence count tokens meet the surface contrast 
   const result = verifySurfaceTokens(tokens);
   assert.deepEqual(result.pairs.filter(pair => !pair.passed), []);
   assert.equal(result.passed, true);
-  assert.match(tokens, /--font-display:\s*"Noto Serif SC",\s*"Source Han Serif SC",\s*"STSong",\s*"Songti SC",\s*Georgia,\s*serif;/);
+  assert.match(tokens, /--font-display:\s*"Noto Serif SC",\s*"Source Han Serif SC",\s*"Songti SC",\s*"STSong",\s*"SimSun",\s*Georgia,\s*serif;/);
 });

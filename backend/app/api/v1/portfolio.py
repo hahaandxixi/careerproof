@@ -8,6 +8,7 @@ from app.api.dependencies import get_current_user
 from app.api.upload_admission import (
     ProjectUploadForm,
     ResumeUploadForm,
+    ResumeVersionUploadForm,
     authenticated_upload,
     multipart_body,
 )
@@ -40,6 +41,7 @@ from app.services.task_runner import FastAPIBackgroundTaskRunner, TaskSubmission
 
 router = APIRouter()
 resume_upload_form = authenticated_upload(ResumeUploadForm, lambda: RESUME_MAX_BYTES)
+resume_version_upload = authenticated_upload(ResumeVersionUploadForm, lambda: RESUME_MAX_BYTES)
 project_upload_form = authenticated_upload(ProjectUploadForm, lambda: settings.max_archive_bytes)
 
 
@@ -135,6 +137,12 @@ async def list_project_versions(
     return success(await PortfolioService(session).list_project_versions(project_id, current_user))
 
 
+def _submit_resume_parse(background_tasks: BackgroundTasks, accepted: ResumeUploadData) -> None:
+    TaskSubmissionService(FastAPIBackgroundTaskRunner()).submit(
+        background_tasks, execute_resume_parse_task, accepted.task_id, accepted.version_id,
+    )
+
+
 @router.post(
     "/resumes", response_model=ApiResponse[ResumeUploadData], status_code=202,
     openapi_extra=multipart_body(ResumeUploadForm),
@@ -155,12 +163,31 @@ async def upload_resume(
         current_user=current_user,
         request_id=form.request_id,
     )
-    TaskSubmissionService(FastAPIBackgroundTaskRunner()).submit(
-        background_tasks,
-        execute_resume_parse_task,
-        accepted.task_id,
-        accepted.version_id,
+    _submit_resume_parse(background_tasks, accepted)
+    return success(accepted, message="accepted")
+
+
+@router.post(
+    "/resumes/{resume_id}/versions", response_model=ApiResponse[ResumeUploadData], status_code=202,
+    openapi_extra=multipart_body(ResumeVersionUploadForm),
+)
+async def upload_resume_version(
+    resume_id: UUID,
+    background_tasks: BackgroundTasks,
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+    form: ResumeVersionUploadForm = Depends(resume_version_upload),
+) -> ApiResponse[ResumeUploadData]:
+    accepted, created = await PortfolioService(session).append_resume_version(
+        resume_id=resume_id,
+        request_id=form.request_id,
+        filename=form.file.filename or "resume",
+        mime_type=form.file.content_type or "application/octet-stream",
+        content=await form.file.read(RESUME_MAX_BYTES + 1),
+        current_user=current_user,
     )
+    if created:
+        _submit_resume_parse(background_tasks, accepted)
     return success(accepted, message="accepted")
 
 
