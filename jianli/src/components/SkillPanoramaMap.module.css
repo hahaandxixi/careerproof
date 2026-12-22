@@ -77,7 +77,8 @@
 .detail h2 svg { width: 28px; height: 28px; }
 .detail h3 { font-weight: 650; color: var(--ink-secondary); font-size: 14px; margin: 20px 0 4px; }
 .detail p { margin: 6px 0; }
-.detail a { padding: 11px 0; display: flex; justify-content: space-between; gap: 14px; border-bottom: 1px solid var(--line); font-weight: 600; color: var(--tone-blue-ink); }
+.detail .currentJob { margin-top: 14px; color: var(--navy); font-weight: 600; }
+.detail a { margin-top: 12px; padding: 11px 0; display: flex; justify-content: space-between; gap: 14px; border-bottom: 1px solid var(--line); font-weight: 600; color: var(--tone-blue-ink); }
 .detail a:hover { text-decoration: underline; }
 .evidence { border-bottom: 1px solid var(--line); padding-bottom: 16px; }
 .tag { display: inline-block; margin: 14px 0 6px; background: var(--tone-slate-bg); color: var(--tone-slate-ink); border-radius: 9px; padding: 3px 10px; font-weight: 600; font-size: 14px; }

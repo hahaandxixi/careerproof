@@ -643,25 +643,28 @@ export default function ReviewQueue({
 
   return (
     <section className={styles.desk} aria-labelledby="review-queue-title" data-review-queue>
-      {jobId && <Link className={styles.back} href="/jobs/mine">← 返回负责的岗位</Link>}
       <header className={styles.head}>
         <div>
           <h1 id="review-queue-title" className="page-title">{jobId ? job?.title || "岗位投递" : "核验工作区"}</h1>
-          {job && <p className={styles.jobSummary}>
-            {job.departmentName || "用人部门"} · {jobStatus[job.status] || "已分配"}
+          <p className={styles.jobSummary}>
+            {job ? <>{job.departmentName || "用人部门"} · {jobStatus[job.status] || "已分配"}</>
+              : <>{workspace.name} · {workspace.departmentName || "用人部门"}</>}
             {tickets && <> · 当前可处理 {tickets.length} 条投递</>}
-          </p>}
+          </p>
         </div>
-        {!loadError && (
-          <button
-            className="btn-secondary btn-compact"
-            type="button"
-            disabled={checking || busy}
-            onClick={() => void refresh({ background: false })}
-          >
-            刷新待办
-          </button>
-        )}
+        <div className={styles.tools}>
+          {jobId && <Link className={styles.back} href="/jobs/mine">← 返回负责的岗位</Link>}
+          {!loadError && (
+            <button
+              className="btn-secondary btn-compact"
+              type="button"
+              disabled={checking || busy}
+              onClick={() => void refresh({ background: false })}
+            >
+              刷新待办
+            </button>
+          )}
+        </div>
       </header>
 
       <div className={styles.tabs} role="tablist" aria-label="核验待办">

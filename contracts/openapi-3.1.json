@@ -4589,6 +4589,17 @@
             "title": "Status",
             "type": "string"
           },
+          "teamApplicationCount": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Teamapplicationcount"
+          },
           "technicalTags": {
             "items": {
               "type": "string"

@@ -2,7 +2,7 @@
 
 import { useStarted } from "./InterviewRatings";
 import { interviewName, ratingStage } from "@/lib/interview-rounds";
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   actRequest,
   listRequests,
@@ -43,7 +43,7 @@ const FORMAT_LABELS: Record<MeetingRequest["format"], string> = {
 };
 
 function isEnded(request: MeetingRequest) {
-  return request.status === "cancelled" || request.status === "revoked" || request.status === "completed";
+  return request.historyClaim || request.status === "cancelled" || request.status === "revoked" || request.status === "completed";
 }
 
 function formatLabel(format: MeetingRequest["format"]) {
@@ -171,6 +171,7 @@ type QueueProps = {
   workspace: QueueWorkspace;
   applicationId?: string;
   onClaimConflict?: (issue: ClaimConflict) => void;
+  renderHeader?: (actions: ReactNode) => ReactNode;
 };
 
 type Notice = { id: string; text: string };
@@ -593,7 +594,7 @@ function RequestCard({ request, selected, onSelect, busy }: {
   );
 }
 
-export default function HrInterviewQueue({ userId, workspace, applicationId, onClaimConflict }: QueueProps) {
+export default function HrInterviewQueue({ userId, workspace, applicationId, onClaimConflict, renderHeader }: QueueProps) {
   const enterpriseId = workspace?.id ?? "";
   const active = workspace?.role === "hr" && Boolean(enterpriseId) && Boolean(userId);
 
@@ -601,6 +602,7 @@ export default function HrInterviewQueue({ userId, workspace, applicationId, onC
   const [stats, setStats] = useState<Stats | null>(null);
   const [hrStaff, setHrStaff] = useState<StaffMember[]>([]);
   const [selectedId, setSelectedId] = useState("");
+  const [historyOpen, setHistoryOpen] = useState<boolean | null>(null);
   const [checking, setChecking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -659,9 +661,11 @@ export default function HrInterviewQueue({ userId, workspace, applicationId, onC
       ]);
       if (ticket !== operation.current || !mounted.current) return;
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      setRequests(Array.isArray(nextRequests) ? nextRequests.filter(request =>
-        request.status !== "revoked" && (!isEnded(request) || request.assigneeHrId === userId)
-      ) : []);
+      if (!Array.isArray(nextRequests)) throw new Error("无法读取面试请求");
+      setRequests(nextRequests.filter(request =>
+        request.status !== "revoked" &&
+        (request.status === "queued" ? !request.assigneeHrId : request.assigneeHrId === userId)
+      ));
       setStats(nextStats && typeof nextStats === "object" ? nextStats : null);
       setHrStaff(Array.isArray(nextStaff)
         ? nextStaff.filter(member => member && member.role === "hr")
@@ -717,6 +721,7 @@ export default function HrInterviewQueue({ userId, workspace, applicationId, onC
     setActionError("");
     setError("");
     setSelectedId(readRequestIdFromUrl());
+    setHistoryOpen(null);
     void refresh({ background: false });
 
     const scheduler = typeof window !== "undefined" && typeof window.setInterval === "function"
@@ -795,6 +800,7 @@ export default function HrInterviewQueue({ userId, workspace, applicationId, onC
 
   function selectRequest(id: string) {
     setSelectedId(id);
+    setHistoryOpen(null);
     setNotice(null);
     setActionError("");
     updateRequestIdInUrl(id);
@@ -821,6 +827,7 @@ export default function HrInterviewQueue({ userId, workspace, applicationId, onC
     try {
       await actRequest(target.id, { ...payload, version: target.version });
       if (!mounted.current || ticket !== mutation.current) return false;
+      if (target.historyClaim) selectRequest(target.id);
       setNotice({ id: target.id, text: successText });
       writeLock.current = false;
       pendingRefresh.current = false;
@@ -871,9 +878,10 @@ export default function HrInterviewQueue({ userId, workspace, applicationId, onC
 
   const deepLink = readRequestIdFromUrl();
   const deepMissing = Boolean(deepLink && requests && !requests.some(request => request.id === deepLink));
-  const queued = requests?.filter(request => request.status === "queued") ?? [];
+  const queued = requests?.filter(request => request.status === "queued" && !request.historyClaim) ?? [];
   const reschedule = requests?.filter(request => request.status === "reschedule") ?? [];
   const ended = requests?.filter(isEnded) ?? [];
+  const inHistory = ended.length > 0 && (historyOpen ?? Boolean(historyTarget));
   const mine = requests?.filter(request =>
     request.status !== "queued" && request.status !== "reschedule" && !isEnded(request)) ?? [];
   const groups = [
@@ -881,25 +889,34 @@ export default function HrInterviewQueue({ userId, workspace, applicationId, onC
     { key: "mine", title: "我的处理", items: mine },
     { key: "reschedule", title: "待改期", items: reschedule },
   ].filter(group => group.items.length > 0);
-  const firstPending = groups[0]?.items[0];
+  const firstAction = queued[0] ?? mine.find(row => row.status === "claimed") ?? reschedule[0];
+  const firstPending = firstAction ?? mine[0];
 
-  return (
+  const actions = <>
+    {ended.length > 0 && <button type="button" className="action-link" disabled={busy}
+      aria-pressed={inHistory} onClick={() => {
+        if (historyTarget) selectRequest("");
+        setHistoryOpen(!inHistory);
+      }}>{inHistory ? "返回待办" : `查看历史 ${ended.length} 条`}</button>}
+    <button className="btn-secondary btn-compact" type="button" disabled={checking || busy}
+      onClick={() => void refresh({ background: false })}>
+      刷新约面
+    </button>
+  </>;
+
+  return <>
+    {renderHeader?.(actions)}
     <section className={styles.queue} aria-labelledby="hr-queue-title" data-hr-queue>
       <header className={styles.head}>
         <div>
           <p className={styles.kicker}>HR</p>
-          <h2 id="hr-queue-title">{applicationId ? "这份投递的约面记录" : "面试邀请"}</h2>
-          {!applicationId && firstPending && <p className={styles.lede}>选一位候选人，确认时间和地点后发送邀请。</p>}
+          <h2 id="hr-queue-title">{inHistory ? "约面历史" : applicationId ? "这份投递的约面记录" : "面试邀请"}</h2>
+          {!applicationId && !inHistory && firstAction && <p className={styles.lede}>选一位候选人，确认时间和地点后发送邀请。</p>}
         </div>
-        <div className={styles.headActions}>
-          <button className="btn-secondary btn-compact" type="button" disabled={checking || busy}
-            onClick={() => void refresh({ background: false })}>
-            刷新面试请求
-          </button>
-        </div>
+        {!renderHeader && <div className={styles.headActions}>{actions}</div>}
       </header>
 
-      {!applicationId && <QueueStats stats={stats} />}
+      {!applicationId && !inHistory && firstAction && <QueueStats stats={stats} />}
       <ActionNotice notice={notice} error={actionError} />
       {error && (
         <div className={styles.errorBox} role="alert">
@@ -924,14 +941,14 @@ export default function HrInterviewQueue({ userId, workspace, applicationId, onC
           <a className="btn-secondary btn-compact" href="/recruitment">返回候选人名单</a>
         </div>
       )}
-      {requests && !firstPending && (!applicationId || ended.length > 0) && (
+      {requests && !inHistory && !firstPending && (!applicationId || ended.length > 0) && (
         <div className={styles.empty} role="status">
           <p>暂无待约面</p>
-          {!ended.length && <a className="btn-secondary btn-compact" href="/recruitment">查看候选人名单</a>}
+          {!applicationId && <a className="btn-secondary btn-compact" href="/recruitment">查看候选人名单</a>}
         </div>
       )}
-      {firstPending && (
-        <div className={styles.workspace}>
+      {firstPending && (!inHistory || (selected && !historyTarget)) && (
+        <div className={styles.workspace} hidden={inHistory}>
           <div className={styles.rail}>
             {groups.map(group => (
               <section key={group.key} className={styles.group} aria-label={group.title}>
@@ -963,30 +980,31 @@ export default function HrInterviewQueue({ userId, workspace, applicationId, onC
           </div>
         </div>
       )}
-      {ended.length > 0 && (
-        <details className={styles.history} open={Boolean(historyTarget)}>
-          <summary>查看历史 {ended.length} 条</summary>
-          <ul>
-            {ended.map(request => (
-              <li key={request.id} ref={request.id === historyTarget ? historyRow : undefined}
-                aria-current={request.id === historyTarget ? "true" : undefined}>
-                <div>
-                  <strong>{request.candidateName?.trim() || "候选人"}</strong>
-                  <span> · {request.jobTitle} · {interviewName(request.roundNumber)}</span>
-                  <p className={styles.muted}>
-                    {request.startsAt && <time dateTime={request.startsAt}>{formatTime(request.startsAt)} · </time>}
-                    {STATUS_LABELS[request.status]}
-                  </p>
-                </div>
-                {request.status === "completed" && (
-                  <a className="btn-secondary btn-compact"
-                    href={`/recruitment?applicationId=${encodeURIComponent(request.applicationId)}#results`}>查看结果</a>
-                )}
-              </li>
-            ))}
-          </ul>
-        </details>
+      {inHistory && (
+        <ul className={styles.history}>
+          {ended.map(request => (
+            <li key={request.id} ref={request.id === historyTarget ? historyRow : undefined}
+              aria-current={request.id === historyTarget ? "true" : undefined}>
+              <div>
+                <strong>{request.candidateName?.trim() || "候选人"}</strong>
+                <span> · {request.jobTitle} · {interviewName(request.roundNumber)}</span>
+                <p className={styles.muted}>
+                  {request.startsAt && <time dateTime={request.startsAt}>{formatTime(request.startsAt)} · </time>}
+                  {request.historyClaim ? "已评分，接手后可查看结果" : STATUS_LABELS[request.status]}
+                </p>
+              </div>
+              {request.historyClaim && (
+                <button className="btn-secondary btn-compact" type="button" disabled={busy || checking}
+                  onClick={() => void runAction(request, { action: "claim" }, "已接手历史记录。")}>接手历史记录</button>
+              )}
+              {request.status === "completed" && (
+                <a className="btn-secondary btn-compact"
+                  href={`/recruitment?applicationId=${encodeURIComponent(request.applicationId)}#results`}>查看结果</a>
+              )}
+            </li>
+          ))}
+        </ul>
       )}
     </section>
-  );
+  </>;
 }

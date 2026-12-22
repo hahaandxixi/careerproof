@@ -54,12 +54,12 @@ const { ApplicationEmptyState } = await import("../src/components/ApplicationBoa
 const { ReportHistoryCard } = await import("../src/components/ReportList.tsx");
 const nodes=n=>!n||typeof n!=="object"?[]:[n,...React.Children.toArray(n.props?.children).flatMap(nodes)];
 const text=n=>typeof n==="string"||typeof n==="number"?String(n):React.Children.toArray(n?.props?.children).map(text).join("");
-const job={id:"job-a",title:"Python 后端",companyName:"公司",city:"杭州",employmentType:"internship",status:"published",description:"原岗位描述",category:"software",requirementCount:5,applicationCount:3,pendingApplicationCount:2};
+const job={id:"job-a",title:"Python 后端",companyName:"公司",city:"杭州",employmentType:"internship",status:"published",description:"原岗位描述",category:"software",requirementCount:5,teamApplicationCount:5,applicationCount:3,pendingApplicationCount:2};
 
 test("managed job actions retain destinations, true counts and state outside the action group",()=>{
  const tree=ManagedJobCard({job,changing:"",canViewApplications:true,onStatusChange(){}});
  const html=render(tree);
- assert.match(html,/投递 3 · 待回复 2/);assert.match(html,/已发布/);
+ assert.match(html,/团队投递 5 份.*我可查看的材料 3 份.*待回复 2 份/);assert.match(html,/已发布/);
  for(const href of ["/jobs/job-a","/jobs/job-a/edit","/jobs/job-a/applications"])assert.ok(html.includes(`href="${href}"`));
  const detailLinks=nodes(tree).filter(n=>n.props?.href==="/jobs/job-a");
  assert.equal(detailLinks.length,1);
@@ -74,7 +74,7 @@ test("managed job actions retain destinations, true counts and state outside the
  assert.equal(menu.props.open,undefined);
  assert.match(html, /<details[^>]*class="row-action-more"[^>]*><summary[^>]*aria-label="更多操作：Python 后端"/);
  assert.equal(text(nodes(menu).find(n=>n.type==="button")),"关闭岗位");
- assert.doesNotMatch(text(groups[0]),/已发布|投递 3 · 待回复 2/);
+ assert.doesNotMatch(text(groups[0]),/已发布|团队投递|我可查看的材料|待回复/);
  const draft=render(React.createElement(ManagedJobCard,{job:{...job,status:"draft"},changing:"job-a",canViewApplications:true,onStatusChange(){}}));
  assert.match(draft,/草稿/);assert.match(draft,/更新中…/);assert.match(draft,/<button[^>]*disabled/);assert.match(draft,/查看投递/);
  assert.match(draft,/<a class="btn" href="\/jobs\/job-a\/edit">编辑岗位<\/a>/);
@@ -83,11 +83,28 @@ test("managed job actions retain destinations, true counts and state outside the
  assert.match(closed,/<button[^>]+class="btn-ghost"[^>]*>发布岗位<\/button>/);
  assert.doesNotMatch(closed,/关闭岗位/);
 });
+test("a masked HR opens the scoped team roster and cannot mistake a material count for zero applications", () => {
+  let saved = 0;
+  const props = { changing: "", canViewApplications: true, onStatusChange() {}, onViewApplications() { saved++; } };
+  const tree = ManagedJobCard({ ...props, job: { ...job, teamApplicationCount: 1, applicationCount: 0, pendingApplicationCount: 0 } });
+  assert.match(text(tree), /团队投递 1 份.*我可查看的材料 0 份/);
+  assert.doesNotMatch(text(tree), /待回复|查看投递/);
+  const link = nodes(tree).find(n => n.props?.className === "btn");
+  assert.equal(link.props.href, "/recruitment?jobId=job-a#preview");
+  assert.equal(text(link), "查看团队进度");
+  link.props.onNavigate();
+  assert.equal(saved, 1);
+  const empty = text(ManagedJobCard({ ...props, job: { ...job, teamApplicationCount: 0, applicationCount: 0, pendingApplicationCount: 0 } }));
+  assert.match(empty, /团队投递 0 份.*我可查看的材料 0 份.*查看投递/);
+  assert.doesNotMatch(empty, /查看团队进度/);
+  const unknown = text(ManagedJobCard({ ...props, job: { ...job, teamApplicationCount: null } }));
+  assert.doesNotMatch(unknown, /团队投递|查看团队进度/);
+});
 test("the management list offers editing but omits application links for admins in every status", () => {
   for (const status of ["draft", "published", "closed"]) {
     const html = render(ManagedJobCard({ job: { ...job, status }, changing: "", canViewApplications: false, onStatusChange() {} }));
     assert.match(html, /href="\/jobs\/job-a\/edit"/);
-    assert.doesNotMatch(html, /查看投递|\/jobs\/job-a\/applications/);
+    assert.doesNotMatch(html, /查看投递|查看团队进度|团队投递|我可查看的材料|待回复|\/jobs\/job-a\/applications/);
   }
 });
 test("closing needs confirmation, cancelling leaves data unchanged; publishing remains explicit",()=>{

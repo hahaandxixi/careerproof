@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from sqlalchemy import case, func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import AppError
@@ -18,7 +18,7 @@ from app.schemas.jobs import (
     JobUpdate,
     JobView,
 )
-from app.services.application_scope import visible_applications
+from app.services.application_scope import hr_roster_scope, visible_applications
 from app.tools.fixture_provenance import is_fixture_job
 from app.tools.technical_careers import TAXONOMY, classify_title
 
@@ -49,20 +49,22 @@ class JobService:
             include_all=admin,
             **filters,
         )
-        # One aggregate over this authorized page; public listings expose no
-        # candidate counts and no per-job candidate-query N+1 is introduced.
+        # Both counts are scoped to this page. Progress never grants material access.
         application_counts = {}
+        team_counts = {}
         if mine and rows:
+            job_ids = [job.id for job, _ in rows]
             counts = await self.session.execute(
                 select(
                     Application.job_id,
                     func.count(),
-                    func.sum(case((Application.status.in_(
-                        ("submitted", "viewed", "downloaded"),
-                    ), 1), else_=0)),
+                    func.count().filter(
+                        Application.status.in_(("submitted", "viewed", "downloaded")),
+                        Application.hr_archived_at.is_(None),
+                    ),
                 )
                 .where(
-                    Application.job_id.in_([job.id for job, _ in rows]),
+                    Application.job_id.in_(job_ids),
                     Application.consent_at.is_not(None),
                     Application.status != "withdrawn",
                     True if admin else visible_applications(current_user.id),
@@ -70,6 +72,19 @@ class JobService:
                 .group_by(Application.job_id)
             )
             application_counts = {job_id: (count, pending) for job_id, count, pending in counts}
+            if not admin:
+                team = await self.session.execute(
+                    select(Job.id, func.count(Application.id))
+                    .outerjoin(Application, and_(
+                        Application.job_id == Job.id, hr_roster_scope(current_user.id)
+                    ))
+                    .where(
+                        Job.id.in_(job_ids),
+                        Job.enterprise_id.in_(self.jobs.managed_enterprise_ids(current_user.id)),
+                    )
+                    .group_by(Job.id)
+                )
+                team_counts = dict(team.all())
         skills_by_job: dict[UUID, list[str]] = {}
         if rows:
             skills = await self.session.execute(select(
@@ -100,6 +115,7 @@ class JobService:
                     created_at=job.created_at,
                     is_demo=job.is_demo,
                     discovery_visible=job.discovery_visible,
+                    team_application_count=team_counts.get(job.id),
                     application_count=application_counts.get(job.id, (0, 0))[0] if mine else None,
                     pending_application_count=(
                         application_counts.get(job.id, (0, 0))[1] if mine else None

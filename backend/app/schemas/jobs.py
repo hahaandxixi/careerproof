@@ -134,6 +134,7 @@ class JobSummary(APIModel):
     created_at: datetime
     is_demo: bool = False
     discovery_visible: bool = True
+    team_application_count: int | None = None
     application_count: int | None = None
     pending_application_count: int | None = None
     career_direction: str | None = None

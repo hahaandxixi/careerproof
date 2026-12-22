@@ -229,8 +229,43 @@ test("supplement keeps the comparison verdict separate from saved SQL guidance a
  assert.match(followUpCopyText(saved,entry,followUpGuidance(saved,entry,true)),/材料支持状态：部分支持.*补充重复报名的运行记录/s);
 });
 
+test("report and supplement share a requirement-specific example only for a missing source", async () => {
+ const {followUpGuidance}=await import("../src/lib/report-follow-up.ts");
+ const gap="补充与要求直接相关的材料。";
+ const entry=item("Redis","gap",{requirementTitle:"使用 Redis 缓存活动人数并处理缓存失效",evidenceLevelGap:gap});
+ const saved=report([entry],[advice(entry)]);
+ const before=JSON.stringify(saved);
+ const both=(value,r=report([value]))=>[RequirementActionPanel,RequirementSupplementTarget].map(component=>
+  renderToStaticMarkup(React.createElement(component,{report:r,item:value,continuousReading:true})));
+ for(const html of both(entry,saved)) {
+  assert.match(html,/下一步.*缓存失效后重新读取活动人数的代码，并附上测试结果/);
+  assert.equal(count(html,"重新读取活动人数"),1);
+  assert.doesNotMatch(html,/补充与要求直接相关的材料|不会|缺乏能力/);
+ }
+ assert.equal(followUpGuidance(saved,entry).gap,gap);
+ assert.equal(JSON.stringify(saved),before);
+ const another={...entry,skill:"存储",requirementTitle:"缓存商品库存，验证缓存过期"};
+ for(const html of both(another)) assert.match(html,/缓存过期后重新读取商品库存的代码/);
+ const timeout={...entry,skill:"数据接口",requirementTitle:"查询订单状态并处理查询超时"};
+ for(const html of both(timeout)) assert.match(html,/查询订单状态超时时的处理代码/);
+ for(const requirementTitle of ["熟悉 Redis","禁止缓存商品库存，验证缓存过期"]) for(const html of both({...entry,requirementTitle})) {
+  assert.match(html,/现有材料中还没找到这项要求的依据/);
+  assert.doesNotMatch(html,/下一步|重新读取|测试结果/);
+ }
+ const custom=report([entry],[advice(entry,{action:"补充实际过期时间和两次查询的日志。"})]);
+ for(const html of both(entry,custom)) {
+  assert.match(html,/补充实际过期时间和两次查询的日志/);
+  assert.doesNotMatch(html,/重新读取活动人数/);
+ }
+ for(const change of [{verdict:"supported"},{verdict:"unsupported"},{confirmationStatus:"rejected"},
+   {confirmationStatus:"corrected"},{evidenceList:[{filePath:"cache.py"}]},{evidenceLevelGap:"核对读取失败的日志。"}]) {
+  const value={...entry,...change};
+  assert.doesNotMatch(followUpGuidance(report([value]),value,true).gap,/重新读取活动人数/);
+ }
+});
+
 test("supplement does not invent a next step from a verdict or a generic fallback", () => {
- for(const [verdict,label] of [["partial","部分支持"],["claimed_only","简历提及"],["gap","待佐证"]]) {
+ for(const [verdict,label] of [["partial","部分支持"],["claimed_only","简历提及"],["gap","证据不足"]]) {
   const entry=item("SQL",verdict,{evidenceLevelGap:"",explanation:""});
   const html=renderToStaticMarkup(React.createElement(RequirementSupplementTarget,{report:report([entry]),item:entry}));
   assert.ok(html.includes(`SQL · ${label}`));

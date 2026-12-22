@@ -5,7 +5,7 @@ import io
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
-from sqlalchemy import Text, and_, cast, func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 
@@ -18,7 +18,6 @@ from app.models.recruitment import Application, ApplicationEvent, HiringRound, J
 from app.models.scheduling import SchedulingRequest
 from app.services.application_scope import (
     TEAM_CONSENT,
-    full_report_clause,
     granted_to_hr,
     hr_roster_scope,
     iso_utc,
@@ -41,7 +40,6 @@ from app.services.recruitment_result import (
 )
 from app.services.recruitment_stage import RecruitmentStage, recruitment_stage
 from app.services.workspace import current_workspace, lock_enterprise
-from app.tools.fixture_provenance import fixture_job_ids
 
 
 def _require(condition, message):
@@ -262,21 +260,7 @@ class RecruitmentService:
             or not await self.session.scalar(allowed.limit(1))
         ):
             raise AppError("需要有效的 HR 成员身份", code=4033, status_code=403)
-        authorized = (
-            Application.status.is_not(None),
-            Application.status != "withdrawn",
-            Application.consent_at.is_not(None),
-            full_report_clause(),
-            Application.report_snapshot.is_not(None),
-            # Empty snapshots serialize as '{}', or 'null' for a JSON null.
-            cast(Application.report_snapshot, Text).notin_(
-                ("", "{}", "null", "[]", '""', "false", "0")
-            ),
-            Job.enterprise_id.is_not(None),
-            Job.enterprise_id.in_(allowed),
-            hr_roster_scope(Job.enterprise_id, actor.id),
-            Job.id.not_in(fixture_job_ids()),
-        )
+        authorized = (Job.enterprise_id.in_(allowed), hr_roster_scope(actor.id))
         detailed = granted_to_hr(Job.enterprise_id, actor.id)
         owner = aliased(User)
         filters = list(authorized)
@@ -320,9 +304,11 @@ class RecruitmentService:
         total = None
         offset = 0
         if paged:
-            total = await self.session.scalar(
-                scoped(select(func.count(Application.id)), filters)
-            )
+            counts = select(func.count(Application.id))
+            if not access_only:
+                counts = counts.add_columns(func.count(Application.id).filter(detailed))
+            totals = (await self.session.execute(scoped(counts, filters))).one()
+            total = totals[0]
             offset = min((page - 1) * page_size, 1 << 62)
         if access_only:
             # No identity, material, appointment or score payload on a periodic check.
@@ -370,6 +356,7 @@ class RecruitmentService:
             ).all()
             return {
                 "items": items,
+                "visibleMaterialCount": totals[1],
                 "jobs": [
                     {"id": str(option_id), "title": title}
                     for option_id, title in options

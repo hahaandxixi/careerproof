@@ -1,5 +1,8 @@
 .desk {
   container: reviewqueue / inline-size;
+  margin: 0 auto;
+  max-width: 64rem;
+  padding: 1.5rem 0;
   box-sizing: border-box;
   color: var(--workbench-ink);
   font-family: var(--font-sans);
@@ -49,9 +52,14 @@
   background: var(--brand-surface);
 }
 
+.tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+
 .back {
-  display: inline-block;
-  margin-bottom: 16px;
   color: var(--brand-hover);
   font-weight: 600;
 }

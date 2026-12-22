@@ -379,6 +379,7 @@ async def test_two_hr_queue_claim_reassign_ask_update_and_revocation(
             hr2, request_id, version, "ask_update", feedback=FEEDBACK
         )
         assert asked["status"] == "needs_update" and asked["feedback"] == FEEDBACK
+        assert (await _stats(hr2))["pendingSchedule"] == 0
         version = asked["version"]
         assert (await _act(student, request_id, version, "update")).status_code in (403, 404)
         assert (await _act(hr2, request_id, version, "update")).status_code in (403, 404)
@@ -675,11 +676,15 @@ async def test_scoped_stats_median_first_pass_and_24h_overdue(
             focusEvidenceIds=[requirement_id], hrId=str(hr1_id),
         )
         assert req_a["status"] == "claimed" and req_a["assigneeHrId"] == str(hr1_id)
+        assert (await _stats(hr1))["pendingSchedule"] == 1
+        assert (await _stats(hr2))["pendingSchedule"] == 0
         invite_a = await _act_ok(
             hr1, req_a["id"], req_a["version"], "invite",
             startsAt=_slot(3).isoformat(), location="A 室",
         )
+        assert (await _stats(hr1))["pendingSchedule"] == 0
         resched_a = await _act_ok(student, req_a["id"], invite_a["version"], "reschedule")
+        assert (await _stats(hr1))["pendingSchedule"] == 1
         reinvite_a = await _act_ok(
             hr1, req_a["id"], resched_a["version"], "invite",
             startsAt=_slot(3).isoformat(), location="A 室",
@@ -727,6 +732,7 @@ async def test_scoped_stats_median_first_pass_and_24h_overdue(
         assert stats_response.json()["data"] == {
             "total": 2,
             "queued": 1,
+            "pendingSchedule": 1,
             "overdue": 1,
             "medianClaimMinutes": 10.0,
             "medianInviteMinutes": 30.0,
@@ -736,6 +742,7 @@ async def test_scoped_stats_median_first_pass_and_24h_overdue(
         assert await _stats(hr2) == {
             "total": 1,
             "queued": 1,
+            "pendingSchedule": 1,
             "overdue": 1,
             "medianClaimMinutes": None,
             "medianInviteMinutes": None,
@@ -757,6 +764,7 @@ async def test_scoped_stats_median_first_pass_and_24h_overdue(
         assert await _stats(hr2) == {
             "total": 0,
             "queued": 0,
+            "pendingSchedule": 0,
             "overdue": 0,
             "medianClaimMinutes": None,
             "medianInviteMinutes": None,
@@ -775,6 +783,7 @@ async def test_scoped_stats_median_first_pass_and_24h_overdue(
         assert await _stats(hr1) == {
             "total": 2,
             "queued": 0,
+            "pendingSchedule": 0,
             "overdue": 0,
             "medianClaimMinutes": 7.5,
             "medianInviteMinutes": 22.5,
@@ -901,6 +910,7 @@ async def test_withdraw_at_multiple_points_and_membership_revocation(
         assert await _stats(hr1) == {
             "total": 0,
             "queued": 0,
+            "pendingSchedule": 0,
             "overdue": 0,
             "medianClaimMinutes": None,
             "medianInviteMinutes": None,

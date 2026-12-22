@@ -137,7 +137,12 @@ function parseRecruitmentPage(
       return { id: job.id, title: job.title };
     });
   }
-  return { entries: (value.items as RecruitmentEntry[]).map(displayEntry), ...info, jobs };
+  const { visibleMaterialCount } = value;
+  if (visibleMaterialCount !== undefined && (typeof visibleMaterialCount !== "number" ||
+      !Number.isInteger(visibleMaterialCount) || visibleMaterialCount < 0 || visibleMaterialCount > info.total)) {
+    throw new Error("可查看的材料数已变化，请刷新名单。");
+  }
+  return { entries: (value.items as RecruitmentEntry[]).map(displayEntry), ...info, visibleMaterialCount, jobs };
 }
 
 function parseAccessPage(

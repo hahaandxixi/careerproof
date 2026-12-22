@@ -214,7 +214,10 @@ async def _exercise_roster(jobs_db, tmp_path, monkeypatch):
         seen_full, seen_access = [], []
         for page in (1, 2, 3):
             full = await _page(hr, "/recruitment", f"page={page}&page_size=2")
-            assert set(full) == {"items", "jobs", "total", "page", "page_size"}
+            assert set(full) == {
+                "items", "jobs", "total", "page", "page_size", "visibleMaterialCount"
+            }
+            assert full["visibleMaterialCount"] == 5
             assert full["total"] == 5 and full["page"] == page and full["page_size"] == 2
             full_ids = [str(item["applicationId"]) for item in full["items"]]
             assert full_ids == ordered[(page - 1) * 2 : page * 2]
@@ -237,6 +240,7 @@ async def _exercise_roster(jobs_db, tmp_path, monkeypatch):
         beyond = await _page(hr, "/recruitment", "page=4&page_size=2")
         assert beyond["items"] == [] and beyond["total"] == 5
         assert beyond["page"] == 4 and beyond["page_size"] == 2
+        assert beyond["visibleMaterialCount"] == 5
         assert_global_jobs(beyond)
         beyond_access = await _page(
             hr, "/recruitment", "scope=access&page=4&page_size=2"
@@ -331,7 +335,8 @@ async def _exercise_roster(jobs_db, tmp_path, monkeypatch):
         deep = await _params(
             hr, "/recruitment", page=1, page_size=2, application_id=deep_id
         )
-        assert set(deep) == {"items", "jobs", "total", "page", "page_size"}
+        assert set(deep) == {"items", "jobs", "total", "page", "page_size", "visibleMaterialCount"}
+        assert deep["visibleMaterialCount"] == 1
         assert deep["total"] == 1 and deep["page"] == 1 and deep["page_size"] == 2
         assert ids_of(deep) == [deep_id]
         assert_global_jobs(deep)

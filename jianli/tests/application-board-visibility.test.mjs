@@ -12,7 +12,7 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
-import { comparableApplicationGroup, comparableRadarAxes, mixedComparisonBasis } from "../src/lib/application-comparison.ts";
+import { comparableApplicationGroup, comparableRadarAxes, comparisonCandidateIds, mixedComparisonBasis } from "../src/lib/application-comparison.ts";
 import { createApplicationBoardSession, initialApplicationBoardState } from "../src/lib/application-board-session.ts";
 import { evidenceWorkspace } from "../src/lib/evidence-workspace.ts";
 import { createRefreshGate } from "../src/lib/refresh-gate.ts";
@@ -106,7 +106,7 @@ function fixture(count=2,editRow=value=>value,options={}){
       : Promise.resolve(path === "/interview-requests" || path.startsWith("/interview-requests?") ? [] : path === "/workspace/jobs" ? [] : /^\/enterprises\/[^/]+\/staff$/.test(path) ? [] : {});
   }},"@/lib/notification-session":{applicationAnchorId,clearApplicationAnchor:()=>{},includeApplicationTarget:async rows=>rows},
   "@/lib/application-anchor":{createApplicationAnchorRevealer},"./AccessGate":{default:stub("gate"),__esModule:true},"./AuthProvider":{useAuth:()=>({user:{id:ownerId}})},
-  "@/lib/application-comparison":{applicationFilterView:(items)=>({visible:items,empty:false,selectedOutside:false}),mixedComparisonBasis:options.checkMixedBasis?mixedComparisonBasis:()=>false,comparableApplicationGroup,comparableRadarAxes},
+  "@/lib/application-comparison":{applicationFilterView:(items)=>({visible:items,empty:false,selectedOutside:false}),mixedComparisonBasis:options.checkMixedBasis?mixedComparisonBasis:()=>false,comparableApplicationGroup,comparableRadarAxes,comparisonCandidateIds},
   "@/lib/support-index.js":supportIndex,"./SupportMeasureDetails":{default:stub("measure-details"),__esModule:true},"@/lib/evidence-workspace":{evidenceWorkspace},"@/lib/evidence-display":{RULE_SCORE_CAP_NOTE:"规则说明",evidenceLevelName:String},"@/lib/report-display":{reportModeLabel:()=>"规则",reportSummaryText:String},
   "@/lib/heatmap-cell.js":heatmap,"@/lib/application-board-session":{createApplicationBoardSession,initialApplicationBoardState},"@/lib/refresh-gate":{createRefreshGate},
   "@/lib/application-board-history":boardHistory,"@/lib/read-retry-focus":{trackReadRetryFocus},
@@ -796,13 +796,58 @@ test("return after a confirmed send and failed read does not retain a stale retr
  assert.equal(h.counts.reply,1);
 });
 
+function assertNoComparison(tree) {
+ assert.doesNotMatch(text(tree),/双人对照|加入对照|对照名单|再选择一位候选人/);
+ assert.equal(shortlist(tree),undefined);
+ assert.equal(walk(tree).some(node=>node.props?.["aria-label"]?.startsWith("加入对照：")),false);
+}
+
+test("单人总览、核对和固定报告隐藏全部对照入口，仍可选择候选人并阅读证据", async()=>{
+ const h=fixture(1);
+ let tree=await h.settle();
+ assertNoComparison(tree);
+ assert.ok(h.nodes(tree).some(node=>node.props?.["data-overview-requirement"]==="r1"));
+ h.nodes(tree).find(node=>node.props?.["data-overview-action"]==="a").props.onClick();tree=await h.settle();
+ assertNoComparison(tree);
+ assert.ok(h.fixedReading(tree));
+ h.button(tree,"返回核对视图").props.onClick();tree=await h.settle();
+ h.button(tree,"单人核对").props.onClick();tree=await h.settle();
+ assertNoComparison(tree);
+ assert.ok(h.nodes(tree).some(node=>node.props?.["data-candidate-id"]==="a"));
+ assert.ok(h.radar(tree));
+ assert.ok(h.nodes(tree).some(node=>node.props?.["aria-label"]==="当前要求来源"));
+});
+
+test("不兼容的两份报告只能分别核验，展开证据名单也不显示对照入口", async()=>{
+ for(const override of [{comparisonBasis:"other"},{fixedRequirementBasisComplete:false},{candidateId:"user-a"}]){
+  const h=fixture(2,row=>row.id==="b"?{...row,...override}:row);
+  const tree=await h.settle();
+  for(const id of ["a","b"]){
+   const roster=h.reveal(tree,id);
+   assertNoComparison(roster);
+   assert.ok(h.nodes(roster).some(node=>node.props?.["data-overview-report"]===id));
+  }
+  assert.equal(h.counts.open,0);
+ }
+});
+
+test("末页只有一人也能与其他页的候选人对照", async()=>{
+ const h=fixture(21);let tree=await h.settle();
+ changePage(h,tree,2);tree=await h.settle();
+ for(const id of ["u","a"]){choose(h,tree,id);tree=await h.settle();}
+ h.button(tree,"双人对照").props.onClick();tree=await h.settle();
+ assert.deepEqual(h.nodes(tree).find(node=>node.type?.testName==="pair").props.candidates.map(c=>c.id),["u","a"]);
+ assert.equal(h.counts.open,0);
+});
+
 test("comparison selection survives tab return and revoked candidates are pruned",async()=>{
  const h=fixture();let tree=await h.settle();
  for(const id of ["a","b"]){choose(h,tree,id);tree=await h.settle();}
  h.hide();h.show();tree=await h.settle();
  assert.match(text(shortlist(tree)),/2\/4/);
  h.hide();h.revoke();h.show();tree=await h.settle();
- assert.match(text(shortlist(tree)),/1\/4/);
+ assertNoComparison(tree);
+ assert.deepEqual(boardHistory.readApplicationBoardHistory(h.bookmark(),"enterprise-a","job-a").comparisonIds,["b"]);
  assert.equal(h.counts.open,0);
 });
 

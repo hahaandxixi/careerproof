@@ -66,6 +66,20 @@ async def _claim(client, application_id):
     return response.json()["data"]
 
 
+async def _job_counts(client, job_id):
+    response = await client.get(f"{API}/jobs/mine")
+    assert response.status_code == 200, response.text
+    card = next(row for row in response.json()["data"]["items"] if row["id"] == job_id)
+    if card["teamApplicationCount"] is not None:
+        roster = await client.get(f"{API}/recruitment", params={"job_id": job_id, "page": 1})
+        assert roster.status_code == 200, roster.text
+        page = roster.json()["data"]
+        assert (page["total"], page["visibleMaterialCount"]) == (
+            card["teamApplicationCount"], card["applicationCount"]
+        )
+    return card["teamApplicationCount"], card["applicationCount"], card["pendingApplicationCount"]
+
+
 async def _candidate_items(client, job_id):
     response = await client.get(f"{API}/jobs/{job_id}/applications")
     assert response.status_code == 200, response.text
@@ -100,6 +114,8 @@ async def test_team_consent_hr_access_before_claim_and_reviewer_open_gate(
         assert (await student.get(active_path)).json()["data"]["total"] == 1
 
         # Even a sole HR gets only progress before the team's first assignment.
+        assert await _job_counts(hr, job["id"]) == (1, 0, 0)
+        assert await _job_counts(reviewer, job["id"]) == (None, 0, 0)
         assert await _candidate_items(hr, job["id"]) == []
         progress, = await _recruitment_items(hr)
         assert progress["applicationId"] == aid and progress["teamReview"]
@@ -184,6 +200,7 @@ async def test_team_consent_hr_access_before_claim_and_reviewer_open_gate(
 
         # Withdrawal removes HR roster, detail, view and request visibility.
         assert (await student.post(f"{API}/applications/{aid}/withdraw")).status_code == 200
+        assert await _job_counts(hr, job["id"]) == (0, 0, 0)
         assert await _candidate_items(hr, job["id"]) == []
         assert await _recruitment_items(hr) == []
         assert (await hr.get(f"{API}/applications/{aid}")).status_code == 404
@@ -300,6 +317,7 @@ async def test_legacy_consent_hidden_from_hr_until_explicit_transfer(
         )
         assert replay.status_code == 409
 
+        assert await _job_counts(hr, job["id"]) == (0, 0, 0)
         assert await _candidate_items(hr, job["id"]) == []
         assert await _recruitment_items(hr) == []
         assert (await hr.get(f"{API}/applications/{aid}")).status_code == 404
@@ -319,6 +337,7 @@ async def test_legacy_consent_hidden_from_hr_until_explicit_transfer(
         assert [row["id"] for row in await _candidate_items(hr, job["id"])] == [aid]
         rows = await _recruitment_items(hr)
         assert [(row["applicationId"], row["teamReview"]) for row in rows] == [(aid, False)]
+        assert await _job_counts(hr, job["id"]) == (1, 1, 1)
         assert (await hr.get(f"{API}/applications/{aid}")).status_code == 200
         assert (await hr.post(f"{API}/applications/{aid}/view")).status_code == 200
     finally:
@@ -449,6 +468,8 @@ async def test_multiple_hr_can_view_and_only_claimant_can_invite(
         assert (await hr2.post(base + "/view")).status_code == 404
         assert (await hr1.post(base + "/view")).json()["data"]["report"]["id"] == str(rid)
         assert (await _recruitment_items(hr2))[0]["managedByAnotherHr"]
+        assert await _job_counts(hr1, job["id"]) == (1, 1, 1)
+        assert await _job_counts(hr2, job["id"]) == (1, 0, 0)
         assert not (await _recruitment_items(hr1))[0].get("managedByAnotherHr")
         denied = await hr2.post(base + "/reply", json={"kind": "continue", "text": "越权回复"})
         assert denied.status_code == 404
@@ -458,6 +479,8 @@ async def test_multiple_hr_can_view_and_only_claimant_can_invite(
         assert await _requests(hr1) == []
         transferred, = await _requests(hr2)
         assert (await _recruitment_items(hr1))[0]["managedByAnotherHr"]
+        assert await _job_counts(hr1, job["id"]) == (1, 0, 0)
+        assert await _job_counts(hr2, job["id"]) == (1, 1, 1)
         assert not (await _recruitment_items(hr2))[0].get("managedByAnotherHr")
         assert (await hr1.get(base)).status_code == 404
         assert (await hr1.post(base + "/resume-download")).status_code == 404

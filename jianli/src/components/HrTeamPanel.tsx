@@ -152,7 +152,7 @@ export default function HrTeamPanel({ enterpriseName, members, busy, refresh, de
             ? "岗位将解除与该成员的关联。请安排其他 HR 认领待办、跟进面试与反馈。"
             : "进行中的投递将交回部门待办，请安排同部门成员认领并接手面试。";
           const impact = `停用后，该成员立即失去访问权限，未提交的评分草稿将被清除。${handover}`;
-          return <details key={m.membershipId} className={styles.management}>
+          return <details key={m.membershipId} name="member-management" className={styles.management}>
             <summary className={styles.line}>
               <strong>{m.displayName}</strong>
               <span className={styles.meta}>{role} · {hr ? "岗位、约面与反馈" : "核验与评分"}</span>
@@ -162,7 +162,7 @@ export default function HrTeamPanel({ enterpriseName, members, busy, refresh, de
               <p>{impact}</p>
               <button type="button" className="btn-danger-quiet" disabled={busy || working} onClick={() => {
                 if (window.confirm(`确认停用【${m.displayName}】在【${enterpriseName}】的${role}身份？\n${impact}`)) deactivate(m.membershipId);
-              }}>停用成员</button>
+              }}>{`停用 ${m.displayName}`}</button>
             </div>
           </details>;
         })}

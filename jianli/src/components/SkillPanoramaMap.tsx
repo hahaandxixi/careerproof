@@ -118,21 +118,17 @@ export default function SkillPanoramaMap({ left, right, labels, shared, onlyA, o
     </div>
     <aside aria-live="polite" className={styles.detail}>
       <h2><Icon name={skill.category} />{skill.name}</h2>
-      {contexts.length > 1 && <div className={styles.switcher} role="group" aria-label="按岗位查看依据">
+      {contexts.length > 1 ? <div className={styles.switcher} role="group" aria-label="按岗位查看依据">
         {contexts.map(entry => {
           const group = entry.jobId === left.jobId ? a : b;
           return <button type="button" key={entry.key} aria-pressed={entry.key === context.key} onClick={() => setChoice(entry.key)}>
             {labels.get(entry.jobId)}{group.length > 1 && ` · 第 ${group.indexOf(entry) + 1} 条`}</button>;
         })}
-      </div>}
+      </div> : <p className={styles.currentJob}>{labels.get(context.jobId)}</p>}
       <Evidence context={context} />
-      <h3>查看对应报告</h3>
-      {[a, b].map(group => {
-        if (!group.length) return null;
-        const entry = group.find(record => record.key === context.key) ?? group[0];
-        return <Link key={entry.reportId} {...reportLink(entry.reportId, entry.item.requirementId)}>
-          {labels.get(entry.jobId)}<span aria-hidden="true">↗</span></Link>;
-      })}
+      <Link {...reportLink(context.reportId, context.item.requirementId)}>
+        查看当前岗位报告<span aria-hidden="true">↗</span>
+      </Link>
     </aside>
   </section>;
 }

@@ -149,6 +149,7 @@ export function recruitmentContext(value: unknown) {
 
 export interface RecruitmentPageInfo {
   total: number;
+  visibleMaterialCount?: number;
   page: number;
   pageSize: number;
 }
