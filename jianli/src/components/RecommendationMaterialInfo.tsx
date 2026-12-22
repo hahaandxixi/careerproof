@@ -41,7 +41,7 @@ export function MaterialName({ name, versions, resume = false, detailLabel, sear
         })}
       </> : <>
         <strong>{name}</strong>
-        {versions.map(v => <p key={v.id}><b>v{v.versionNumber}</b>　{versionDetails(v, resume)}</p>)}
+        {versions.map(v => <p key={v.id}><b>第 {v.versionNumber} 版</b>　{versionDetails(v, resume)}</p>)}
         {close}
       </>}
     </div>

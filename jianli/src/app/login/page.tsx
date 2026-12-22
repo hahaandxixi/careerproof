@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import IdentityKeyReceipt from "@/components/IdentityKeyReceipt";
 import { useAuth } from "@/components/AuthProvider";
-import { api, errorMessage } from "@/lib/api/client";
+import { api, ApiError, errorMessage } from "@/lib/api/client";
 import { confirmJoin } from "@/lib/departments";
 
 import { authEntry, checkedReturnPath, registrationDefaultRole, safeReturnPath } from "@/lib/auth-return";
@@ -51,7 +51,13 @@ export default function LoginPage() {
       router.replace(target);
       router.refresh();
     } catch (reason) {
-      setError(errorMessage(reason));
+      if (!rejoining && reason instanceof ApiError && reason.code === 4012) {
+        setError(enterpriseEntry
+          ? "登录未成功。请核对邮箱、密码和本人保存的身份密钥。找不到密钥时，请联系企业管理员核对成员身份。"
+          : "登录未成功。请检查邮箱和密码。使用企业账号时，请先切换到「企业」。");
+      } else {
+        setError(errorMessage(reason));
+      }
       setSubmitting(false);
     }
   }
@@ -116,7 +122,7 @@ export default function LoginPage() {
             <input type="password" className="field" value={identityKey} required maxLength={128}
               autoComplete="off" spellCheck={false} placeholder={rejoining ? "输入管理员重新生成的加入码" : "输入个人身份密钥"}
               onChange={event => setIdentityKey(event.target.value)} />
-            <span className="mt-1 block text-sm text-slate-600">{rejoining ? "仅限原身份已停用的同事。重新加入后请保存新密钥。" : "请使用个人密钥。部门加入码用于加入团队。"}</span>
+            <span className="mt-1 block text-sm text-slate-600">{rejoining ? "仅限原身份已停用的同事。重新加入后请保存新密钥。" : "登录用注册或重新加入时保存的个人密钥。管理员发的加入码只用于加入团队。"}</span>
           </label>}
 
           {error && (

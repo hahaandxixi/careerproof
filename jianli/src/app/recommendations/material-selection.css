@@ -36,7 +36,16 @@
 .rec-name:hover { text-decoration: underline; text-underline-offset: 3px; }
 .rec-versions { display: inline-flex; flex-shrink: 0; gap: 5px; max-width: 50%; overflow-x: auto; }
 .rec-version { display: inline-block; flex: none; min-width: 31px; padding: 1px 5px; text-align: center; background: var(--bg-paper); border: 1px solid transparent; border-radius: 4px; color: var(--ink-secondary); font: 500 12px/18px Consolas,monospace; }
-.rec-list button.rec-version { padding: 3px 8px; border-radius: 8px; font-family: inherit; font-size: 14px; line-height: 20px; white-space: nowrap; }
+.rec-list .rec-resume-pick {
+  display: flex; flex: 1; min-width: 0; align-items: center; justify-content: space-between;
+  gap: 8px; height: 100%; cursor: pointer; border-radius: 8px;
+}
+.rec-resume-pick:not(:disabled):hover, .rec-resume-pick[aria-pressed=true] { background: var(--bg-subtle); }
+.rec-resume-pick .rec-name { padding-left: 6px; }
+.rec-resume-pick > .rec-version { border-color: var(--rec-line); background: white; }
+.rec-resume-pick[aria-pressed=true] > .rec-version { color: var(--header-bg); border-color: var(--ink-line); }
+.rec-resume-pick + .rec-name { flex: none; padding: 4px 6px; color: var(--ink-nav); text-decoration: underline; }
+.rec-list button.rec-version, .rec-list .rec-resume-pick > .rec-version { padding: 3px 8px; border-radius: 8px; font-family: inherit; font-size: 14px; line-height: 20px; white-space: nowrap; }
 .rec-summary .rec-version { margin-left: 5px; vertical-align: 1px; }
 .rec-version[aria-pressed=false] { background: white; border-color: var(--rec-line); }
 .rec-version[aria-pressed=true] { background: var(--bg-subtle); border-color: var(--ink-line); color: var(--header-bg); }

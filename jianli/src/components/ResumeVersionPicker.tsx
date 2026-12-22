@@ -64,9 +64,13 @@ export default function ResumeVersionPicker({ resumes, selectedId, onChange, ret
     </div><ul className="rec-list" aria-label="简历版本">{visible.flatMap(resume => resume.versions.map(v => {
       const name = displayMaterialTitle(resume.title, v.id);
       const action = `${selectedId === v.id ? "已选" : "选用"}第 ${v.versionNumber} 版`;
-      return <li key={v.id}><MaterialName name={name} versions={[v]} resume />
-        <button type="button" className="rec-version" aria-label={`${action} · ${name}`} aria-pressed={selectedId === v.id}
-          title={versionDetails(v, true)} onClick={() => choose(v.id)}>{action}</button></li>;
+      return <li key={v.id}>
+        <button type="button" className="rec-resume-pick" aria-label={`${name} · ${action}`}
+          aria-pressed={selectedId === v.id} title={versionDetails(v, true)} onClick={() => choose(v.id)}>
+          <span className="rec-name">{name}</span><span className="rec-version">{action}</span>
+        </button>
+        <MaterialName name={name} versions={[v]} resume detailLabel={`${name} 第 ${v.versionNumber} 版`} />
+      </li>;
     }))}</ul>{!visible.length && <p className="rec-empty" role="status">没有找到匹配的简历。</p>}</div>
   </details>;
 
