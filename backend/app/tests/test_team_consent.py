@@ -96,7 +96,7 @@ async def test_team_consent_hr_access_before_claim_and_reviewer_open_gate(
     jobs_db, tmp_path, monkeypatch
 ):
     reviewer, student, outsider, job, rid, _resume, _raw, factory = await setup(
-        jobs_db, tmp_path, monkeypatch, claimed=False
+        jobs_db, tmp_path, monkeypatch, claimed=False, with_hr=False
     )
     hr = None
     try:
@@ -217,7 +217,7 @@ async def test_team_consent_requires_the_whole_report(
     jobs_db, tmp_path, monkeypatch
 ):
     reviewer, student, outsider, job, rid, _resume, _raw, factory = await setup(
-        jobs_db, tmp_path, monkeypatch, claimed=False
+        jobs_db, tmp_path, monkeypatch, claimed=False, with_hr=False
     )
     hr = None
     try:
@@ -302,7 +302,7 @@ async def test_legacy_consent_hidden_from_hr_until_explicit_transfer(
     jobs_db, tmp_path, monkeypatch
 ):
     reviewer, student, outsider, job, rid, _resume, _raw, factory = await setup(
-        jobs_db, tmp_path, monkeypatch, claimed=False
+        jobs_db, tmp_path, monkeypatch, claimed=False, with_hr=False
     )
     hr = None
     try:
@@ -351,7 +351,7 @@ async def test_team_consent_transfer_requires_new_reviewer_to_open_personally(
     jobs_db, tmp_path, monkeypatch
 ):
     reviewer, student, outsider, job, rid, _resume, _raw, factory = await setup(
-        jobs_db, tmp_path, monkeypatch, claimed=False
+        jobs_db, tmp_path, monkeypatch, claimed=False, with_hr=False
     )
     second = hr = None
     try:
@@ -420,7 +420,7 @@ async def test_multiple_hr_can_view_and_only_claimant_can_invite(
     jobs_db, tmp_path, monkeypatch
 ):
     reviewer, student, outsider, job, rid, _resume, _raw, factory = await setup(
-        jobs_db, tmp_path, monkeypatch, claimed=False
+        jobs_db, tmp_path, monkeypatch, claimed=False, with_hr=False
     )
     hr1 = hr2 = None
     try:
@@ -532,7 +532,7 @@ async def test_multiple_hr_can_view_and_only_claimant_can_invite(
 
 async def test_hr_receives_only_submitted_team_scores(jobs_db, tmp_path, monkeypatch):
     reviewer, student, outsider, job, rid, _, _, factory = await setup(
-        jobs_db, tmp_path, monkeypatch, claimed=False
+        jobs_db, tmp_path, monkeypatch, claimed=False, with_hr=False
     )
     hr = None
     try:

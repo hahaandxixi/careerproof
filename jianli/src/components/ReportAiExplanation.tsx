@@ -45,7 +45,7 @@ export default function ReportAiExplanation({ report, item, applicant = false, s
     <li key={index}><EvidenceLink className="inline-flex min-h-10 items-center text-brand-ink underline" targetId={sourceLocationId(item.requirementId, source, index)}>{labels[index]}</EvidenceLink></li>,
   )}</ul>;
   return <section aria-label={`${item.skill}的AI证据解释`}>
-    <h4 className="font-semibold text-brand-ink">AI 解释</h4>
+    <h4 className="font-semibold text-brand-ink">{applicant && report.aiProvider === "deepseek" ? "已采信的 DeepSeek 解释" : "AI 解释"}</h4>
     {unsent.length>0 && <details className="mt-3 text-sm">
       <summary className="cursor-pointer text-amber-900">本次 AI 只分析了部分来源</summary>
       <p className="mt-2">以下片段没有发给 AI。请结合原文再判断这项要求是否有依据。</p>

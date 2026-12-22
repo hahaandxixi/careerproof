@@ -14,6 +14,7 @@ from app.models.enums import MembershipRole
 from app.models.identity import EnterpriseMembership, TeamJoinCode
 from app.models.recruitment import Application, ApplicationEvent, Job
 from app.tests import test_real_matching as pg_fixtures
+from app.tests.submission_helpers import application_payload
 from app.tests.test_applications_api import close, setup
 from app.tests.test_jobs_api import login_as_test_admin, register, seed_member
 from app.tests.test_recruitment_postgres import _race
@@ -81,8 +82,45 @@ async def _queue(client):
     return response.json()["data"]
 
 
+@pytest.mark.parametrize("pause_first", [True, False])
+async def test_last_hr_suspension_serializes_with_new_delivery(
+    jobs_db, tmp_path, monkeypatch, pause_first,
+):
+    owner, student, outsider, job, rid, _resume, _raw, factory = await setup(
+        jobs_db, tmp_path, monkeypatch, claimed=False,
+    )
+    try:
+        await login_as_test_admin(owner)
+        team = (await owner.get(f"{API}/enterprises/hr-team")).json()["data"]["owned"][0]
+        hr, = [row for row in team["members"] if row["role"] == "hr"]
+        base = f"{API}/enterprises/{job['enterpriseId']}/hr-members"
+        payload = await application_payload(student, rid)
+
+        async def pause():
+            return await owner.post(
+                f"{base}/{hr['membershipId']}/deactivate", params={"confirmLastMember": True},
+            )
+
+        async def submit():
+            return await student.post(f"{API}/applications", json=payload)
+
+        first, second = (pause, submit) if pause_first else (submit, pause)
+        a, b = await _race(monkeypatch, factory, first, second, table="enterprises")
+        paused, submitted = (a, b) if pause_first else (b, a)
+        assert paused.status_code == 200
+        assert submitted.status_code == (409 if pause_first else 201)
+        listed = (await student.get(f"{API}/applications/mine")).json()["data"]
+        assert listed["total"] == (0 if pause_first else 1)
+        if not pause_first:
+            receipt, = listed["items"]
+            assert receipt["id"] == submitted.json()["data"]["id"]
+            assert receipt["jobAcceptingApplications"] is False
+    finally:
+        await close(owner, student, outsider)
+
+
 async def test_one_person_concurrent_department_joins_and_department_rotation(jobs_db, monkeypatch):
-    from app.tests.test_jobs_api import admin_organization
+    from app.tests.test_jobs_api import admin_organization, seed_hr
     from app.tests.test_team_codes import codes_of, issue, make_client, redeem
 
     async with (
@@ -91,6 +129,7 @@ async def test_one_person_concurrent_department_joins_and_department_rotation(jo
     ):
         await register(creator, "race-company@example.com")
         org = await admin_organization(creator)
+        await seed_hr(jobs_db[0], org)
         await register(employee, "race-worker@example.com")
         await register(peer, "race-peer@example.com")
         tech = await issue(creator, org, role="reviewer", departmentName="技术部")
@@ -131,7 +170,7 @@ async def test_concurrent_hr_code_redeem_has_one_winner_then_new_code_admits_sec
     jobs_db, tmp_path, monkeypatch
 ):
     owner, student, outsider, job, _report_id, _resume_id, _raw, factory = await setup(
-        jobs_db, tmp_path, monkeypatch, claimed=False
+        jobs_db, tmp_path, monkeypatch, claimed=False, with_hr=False
     )
     app = jobs_db[0]
     enterprise_id = job["enterpriseId"]

@@ -56,6 +56,27 @@ const nodes=n=>!n||typeof n!=="object"?[]:[n,...React.Children.toArray(n.props?.
 const text=n=>typeof n==="string"||typeof n==="number"?String(n):React.Children.toArray(n?.props?.children).map(text).join("");
 const job={id:"job-a",title:"Python 后端",companyName:"公司",city:"杭州",employmentType:"internship",status:"published",description:"原岗位描述",category:"software",requirementCount:5,teamApplicationCount:5,applicationCount:3,pendingApplicationCount:2};
 
+test("岗位待分工与关闭提示使用团队在办数", () => {
+  const prompts = [];
+  const previous = globalThis.window;
+  try {
+    globalThis.window = { confirm: value => { prompts.push(value); return false; } };
+    const tree = ManagedJobCard({
+      job: { ...job, staffingStatus: "pending_assignment", teamInProgressCount: 4 },
+      changing: "", canViewApplications: true, onStatusChange() { assert.fail("cancelled"); },
+    });
+    const html = render(tree);
+    assert.match(html, /待分工，暂不接收新投递/);
+    assert.match(html, /href="\/jobs\/mine#assignments"/);
+    assert.match(html, /团队投递 5 份.*在办 4 份.*我可查看的材料 3 份/);
+    nodes(tree).find(n => n.type === "button").props.onClick();
+    assert.match(prompts[0], /Python 后端.*团队在办 4 份.*保留/s);
+  } finally {
+    if (previous === undefined) delete globalThis.window;
+    else globalThis.window = previous;
+  }
+});
+
 test("managed job actions retain destinations, true counts and state outside the action group",()=>{
  const tree=ManagedJobCard({job,changing:"",canViewApplications:true,onStatusChange(){}});
  const html=render(tree);

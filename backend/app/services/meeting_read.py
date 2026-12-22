@@ -164,6 +164,22 @@ async def list_requests(session, user, application_id=None, *, request_id=None):
         .order_by(Meeting.updated_at.desc(), Meeting.id)
     )
     rows = (await session.execute(query)).all()
+    # Only a candidate's own proposed time may cross the enterprise boundary.
+    # Never echo staff availability, notes, actor IDs or raw audit data.
+    changed_ids = [r[0].id for r in rows if r[0].status in {"reschedule", "cancelled"}]
+    changes = {}
+    if changed_ids:
+        changes = {
+            request: (action, suggested_at)
+            for request, action, suggested_at in await session.execute(
+                select(Event.request_id, Event.action, Event.details["suggestedAt"].as_string())
+                .where(
+                    Event.request_id.in_(changed_ids),
+                    Event.action.in_(("reschedule", "decline", "cancel", "no_show")),
+                )
+                .order_by(Event.details["version"].as_integer())
+            )
+        }
     now = datetime.now(UTC)
     result = []
     for req, app, job, slot, name, examiner, hr in rows:
@@ -188,6 +204,11 @@ async def list_requests(session, user, application_id=None, *, request_id=None):
             "confirmedAt": iso_utc(req.confirmed_at) if req.confirmed_at else None,
             "candidateMessage": req.candidate_message or "",
         }
+        action, suggested_at = changes.get(req.id, (None, None))
+        if req.status == "cancelled" and action in {"decline", "cancel", "no_show"}:
+            public["cancellationReason"] = action
+        if req.status == "reschedule" and suggested_at:
+            public["suggestedAt"] = suggested_at
         if not student:
             unclaimed = is_hr and not req.assignee_hr_id
             team_queue = unclaimed and app.consent_version == TEAM_CONSENT
@@ -196,6 +217,7 @@ async def list_requests(session, user, application_id=None, *, request_id=None):
             if team_queue:
                 public["teamReview"] = True
             if unclaimed:
+                public.pop("suggestedAt", None)
                 name = masked_candidate(name) if team_queue else "待认领候选人"
                 # Preserve masked handoffs without treating finished rounds as scheduling work.
                 if req.status == "completed":

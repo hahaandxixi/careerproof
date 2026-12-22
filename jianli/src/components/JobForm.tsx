@@ -31,6 +31,8 @@ export default function JobForm({ jobId, managementHref = "/jobs/mine" }: { jobI
   const [city, setCity] = useState("不限");
   const [employmentType, setEmploymentType] = useState("internship");
   const [jobStatus, setJobStatus] = useState("draft");
+  const [savedStatus, setSavedStatus] = useState("");
+  const [staffing, setStaffing] = useState("");
   const [requirements, setRequirements] = useState<RequirementInput[]>([{ rawText: "", skillName: "", weight: 3, isRequired: true }]);
   const lastRequirementInput = useRef<HTMLInputElement>(null);
   const focusAddedRequirement = useRef(false);
@@ -94,6 +96,8 @@ export default function JobForm({ jobId, managementHref = "/jobs/mine" }: { jobI
       const [choices, job] = await Promise.all([api.jobOptions(), jobId ? api.getJob(jobId) : Promise.resolve(null)]);
       if (!current) return;
       setOrganizations(orgs); setOptions(choices);
+      setSavedStatus(job?.status ?? "");
+      setStaffing(job?.staffingStatus ?? "");
       setEnterpriseId(user?.role === "enterprise" ? orgs[0]?.id ?? "" : (job?.enterpriseId ?? orgs[0]?.id ?? ""));
       if (job) {
         setTitle(job.title); setDescription(job.description); setCategory(job.category); setCity(job.city); setEmploymentType(job.employmentType); setJobStatus(job.status);
@@ -167,6 +171,8 @@ export default function JobForm({ jobId, managementHref = "/jobs/mine" }: { jobI
     if (!enterpriseId || !title.trim() || !requirements.length || requirements.some(r => !r.rawText.trim() || !r.skillName.trim())) {
       showSaveError("请选择所属企业，填写岗位名称和至少一项完整的岗位要求。"); return;
     }
+    if (jobStatus === "closed" && jobId && savedStatus !== "closed" &&
+      !window.confirm(`确认关闭【${title.trim()}】？关闭后将停止接收新投递，原投递和固定报告保留。在办投递仍需跟进。`)) return;
     submitting.current = true; setBusy(true);
     // Keep the server's canonical source intact; JS trim has different Unicode rules.
     const fields = { title: title.trim(), description, category, city: city.trim() || "不限", employmentType, status: jobStatus, requirements: requirements.map(r => ({ ...r, rawText: r.rawText.trim(), skillName: r.skillName.trim() })) };
@@ -217,6 +223,14 @@ export default function JobForm({ jobId, managementHref = "/jobs/mine" }: { jobI
           <label className="form-label">工作城市<input className="field mt-1" maxLength={100} value={city} onChange={e => setCity(e.target.value)} placeholder="如：杭州 / 远程" /></label>
           <label className="form-label">工作类型<select className="field mt-1" value={employmentType} onChange={e => setEmploymentType(e.target.value)}>{Object.entries(EMPLOYMENT_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
           <label className="form-label">岗位状态<select className="field mt-1" value={jobStatus} onChange={e => setJobStatus(e.target.value)}><option value="draft">保存草稿</option><option value="published">公开发布</option><option value="closed">关闭</option></select></label>
+          {jobStatus === "published" && staffing !== "ready" && <p className="text-sm text-amber-800 sm:col-span-2">
+            {!jobId || staffing === "pending_assignment" ? "发布后待分工。请为岗位指定用人部门，HR 和核验人到位后才接收新投递。"
+              : "人员尚未到位。请管理员补齐 HR 和本部门核验人，再接收新投递。"}
+          </p>}
+          {jobId && jobStatus === "closed" && <p className="text-sm text-amber-800 sm:col-span-2">
+            关闭后不再接收新投递，已有投递仍需跟进。{" "}
+            <Link className="action-link" href={`/recruitment?jobId=${encodeURIComponent(jobId)}#preview`}>查看团队在办投递</Link>
+          </p>}
           <label className="form-label sm:col-span-2">岗位描述<textarea ref={descriptionRef} className="field job-description-field mt-1" rows={5} maxLength={20000} value={description} onChange={e => {draftRequests.current.sourceChanged(); setDescription(e.target.value);}} /><span className="mt-1 block text-sm text-slate-600">{description.length} 字{!requirementsLocked && " · AI 提取要求支持20–6000字"}</span></label>
         </div>
         {!requirementsLocked && <details className="rounded-xl border border-slate-200 bg-white px-4"><summary className="cursor-pointer py-3 text-base font-medium text-brand-hover">从岗位描述提取要求</summary><div className="space-y-4 pb-4">

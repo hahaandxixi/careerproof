@@ -48,6 +48,7 @@ registerHooks({
 const React = require("react");
 const { renderToStaticMarkup } = require("react-dom/server");
 const meeting = await import(pathToFileURL(path.join(SRC, "components/CandidateMeeting.tsx")).href);
+const { suggestedStart } = await import(pathToFileURL(path.join(SRC, "components/CandidateMeetingReply.tsx")).href);
 const appointments = await import(pathToFileURL(path.join(SRC, "components/ApplicationAppointments.tsx")).href);
 
 function fixture(overrides = {}) {
@@ -99,7 +100,7 @@ test("仅展示本投递且候选人可见的状态，并去掉同轮旧记录�
   const html = renderList(visible);
   assert.doesNotMatch(html, /已面试|已完成 0 轮/);
   assert.match(html, /二面/);
-  assert.match(html, /已邀请 · 无需回复/);
+  assert.match(html, /已邀请/);
   assert.match(html, /在线/);
   assert.match(html, /45 分钟/);
   assert.match(html, /2026年12月21日/);
@@ -111,33 +112,52 @@ test("仅展示本投递且候选人可见的状态，并去掉同轮旧记录�
   }
 });
 
-test("求职者收邀请只读展示，不出现操作、时间提报或写接口", () => {
-  const html = renderList([fixture()]);
-  assert.match(html, /一面/);
-  assert.match(html, /已邀请/);
-  assert.doesNotMatch(html, /<button|<form|<input|<select|<textarea|<progress|确认|改期|提交|备选时间|进度/);
-
-  const source = readFileSync(new URL("../src/components/CandidateMeeting.tsx", import.meta.url), "utf8");
-  assert.doesNotMatch(source, /actRequest|createRequest|buildConfirmAction|buildRescheduleAction|action:\s*["'](?:confirm|reschedule)/);
+test("未开始的邀请允许回复，确认后仍可改期，过期、撤回及冲突时停用", () => {
+  const future = fixture({ startsAt: "2099-03-01T03:00:00Z" });
+  const active = { onReply() {} };
+  assert.match(renderList([future], active), /确认参加.*申请改期.*放弃面试.*未回复也可按原时间参加/);
+  const confirmed = renderList([{ ...future, status: "confirmed" }], active);
+  assert.match(confirmed, /已确认参加.*申请改期/);
+  assert.doesNotMatch(confirmed, />确认参加<|未回复也可/);
+  assert.doesNotMatch(renderList([future], { ...active, withdrawn: true }), /<button|企业留言/);
+  assert.doesNotMatch(renderList([future], { ...active, notice: { kind: "error", refresh: true } }), /申请改期|放弃面试/);
+  const late = renderList([fixture({ startsAt: "2020-03-01T03:00:00Z" })], active);
+  assert.match(late, /回执已截止/);
+  assert.doesNotMatch(late, /<button|申请改期/);
+  const paused = renderList([{ ...future, status: "reschedule", suggestedAt: "2099-04-01T00:00:00Z" }], active);
+  assert.match(paused, /你建议的时间.*08:00.*原时间已暂停/);
+  assert.doesNotMatch(paused, /<button|线上会议链接|秘密/);
+  const declined = renderList([{ ...future, status: "cancelled", cancellationReason: "decline" }], active);
+  assert.match(declined, /已放弃本轮.*投递和材料授权仍然保留/);
+  assert.doesNotMatch(declined, /<button|线上会议链接|秘密/);
+  assert.match(renderList([{ ...future, status: "cancelled", cancellationReason: "no_show" }], active), /未出席/);
 });
 
-test("不同方式与时长文案简洁，旧 confirmed 兼容为只读邀请，取消或撤回后隐藏时间地点和公开说明", () => {
+test("改期建议遵循北京时间，拒绝无效、过去和原时间", () => {
+  const now = Date.parse("2026-03-01T03:00Z");
+  assert.equal(suggestedStart("2026-03-01T13:30", null, now), "2026-03-01T05:30:00.000Z");
+  for (const value of ["", "2030-02-30T09:00", "2026-03-01T11:00", "2026-03-01T14:00"]) {
+    assert.equal(suggestedStart(value, "2026-03-01T06:00Z", now), null);
+  }
+});
+
+test("不同方式与时长文案简洁，已确认状态清晰，取消或撤回后隐藏时间地点和公开说明", () => {
   const formats = [["onsite", "现场"], ["phone", "电话"]];
   for (const [format, label] of formats) {
     const html = renderList([fixture({ format, status: "confirmed", durationMin: 30, location: "二楼会议室" })]);
     assert.match(html, new RegExp(label));
     assert.match(html, /30 分钟/);
     assert.match(html, /二楼会议室/);
-    assert.match(html, /已邀请/);
+    assert.match(html, /已确认参加/);
     assert.doesNotMatch(html, /已面试|已完成 0 轮/);
-    assert.doesNotMatch(html, /<button|<form|确认参加|申请改期|<input/);
+    assert.doesNotMatch(html, /<button|<form|申请改期|<input/);
   }
 
   const legacyConfirmed = renderList([fixture({ status: "confirmed", startsAt: "2026-12-21T06:30:00Z" })]);
   assert.match(legacyConfirmed, /2026年12月21日/);
   assert.match(legacyConfirmed, /14:30/);
-  assert.match(legacyConfirmed, /已邀请/);
-  assert.doesNotMatch(legacyConfirmed, /<button|<form|确认参加|申请改期|<input/);
+  assert.match(legacyConfirmed, /已确认参加/);
+  assert.doesNotMatch(legacyConfirmed, /<button|<form|申请改期|<input/);
 
   for (const [status, withdrawn] of [["cancelled", false], ["revoked", false], ["invited", true], ["confirmed", true]]) {
     const html = renderList([fixture({ status })], { withdrawn });

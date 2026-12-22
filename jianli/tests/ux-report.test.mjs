@@ -186,7 +186,8 @@ test("雷达轴点选走既有选择回调，选中项也在轴上保持高亮",
 
 test("来源位置先展示文件、版本与行号，权重和来源细节按需展开", () => {
   const reading = readFileSync(path.join(SRC, "components/ReportRequirementReading.tsx"), "utf8");
-  assert.match(reading, /const label = `\$\{fullPath \? sourceRelativePath\(source\) : fileName\} · \$\{versionName\} · \$\{range\}/);
+  assert.match(reading, /source\.citationId && cited\.includes\(source\.citationId\) \? "AI 引用 · " : ""/);
+  assert.match(reading, /\$\{fullPath \? sourceRelativePath\(source\) : fileName\} · \$\{versionName\} · \$\{range\}/);
   assert.match(reading, /<details className=\{styles\.weightDetails\}>/);
   assert.match(reading, /<summary>岗位权重<\/summary>/);
   assert.match(reading, /岗位权重 \{item\.weight\} \/ 5/);

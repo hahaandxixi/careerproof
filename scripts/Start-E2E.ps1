@@ -1,8 +1,8 @@
-# Isolated E2E environment (E2E-01): cp_e2e_<RunId> database, ports 8001/3001,
+# Isolated E2E environment (E2E-01): cp_e2e_<RunId> database, ports 8001/3101,
 # independent storage directory and Next build directory, AI forced to mock.
 # Review-gated: creating the cp_e2e_ database, running Alembic and starting the
 # services only happen when this script is executed after Codex sign-off.
-# Existing services on 8000/3000, the careerproof database and Docker volumes are
+# Existing services on 8000/3001, the business database and Docker volumes are
 # never touched; connection strings and passwords are never printed.
 param(
     [Parameter(Mandatory = $true)][string]$RunId,
@@ -36,7 +36,7 @@ $nextPath = Join-Path $frontendRoot 'node_modules\next\dist\bin\next'
 $stateRoot = Join-Path $backendRoot '.tmp\e2e-run'
 $statePath = Join-Path $stateRoot "processes-$RunId.json"
 $backendPort = 8001
-$frontendPort = 3001
+$frontendPort = 3101
 $backendTarget = 'evals.e2e_verification:create_app --factory'
 $backendArguments = "-m uvicorn $backendTarget --no-proxy-headers --host 127.0.0.1 --port $backendPort"
 
@@ -254,7 +254,7 @@ try {
         }
     } finally { Pop-Location }
 
-    # 6. Frontend on 3001 with its own build directory and backend origin.
+    # 6. Frontend on 3101 with its own build directory and backend origin.
     $env:BACKEND_ORIGIN = "http://127.0.0.1:$backendPort"
     $env:NEXT_DIST_DIR = '.next-e2e'
     if (!$SkipBuild) {

@@ -80,3 +80,35 @@ test("MaterialPreview guards VisualEvidencePanel for multi-file zips and VisualE
   assert.match(visualSource, /IMAGE_FILENAME_RE/);
   assert.match(visualSource, /api\.listProjects\(true\)/);
 });
+
+test("an unavailable image review consumes only the current consent", async () => {
+  const fn = visualSource.slice(visualSource.indexOf("  async function observe()"),
+    visualSource.indexOf("  async function review("));
+  const state = Function("api", `
+    let busy = false, consent = false, result, error, selected;
+    const setBusy = v => busy = v, setConsent = v => consent = v,
+      setResult = v => result = v, setError = v => error = v,
+      setSelected = v => selected = v, versionId = 'image', errorMessage = String;
+    ${fn}
+    return { observe, setConsent, snapshot: () => ({ consent, busy }) };
+  `);
+  for (const networkError of [false, true]) {
+    let calls = 0;
+    const ui = state({ async observeImage(id) {
+      assert.equal(id, "image");
+      calls++;
+      if (networkError) throw new Error("offline");
+      return { status: "unavailable" };
+    } });
+    await ui.observe();
+    assert.equal(calls, 0);
+    ui.setConsent(true);
+    await ui.observe();
+    assert.deepEqual(ui.snapshot(), { consent: false, busy: false });
+    await ui.observe();
+    assert.equal(calls, 1);
+    ui.setConsent(true);
+    await ui.observe();
+    assert.equal(calls, 2);
+  }
+});

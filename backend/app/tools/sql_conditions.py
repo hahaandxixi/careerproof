@@ -9,6 +9,8 @@ from decimal import Decimal
 
 from app.tools.code_analyzer import CodeEvidence, ProjectFileSnapshot, _parsed_python
 from app.tools.condition_evidence import anchor
+from app.tools.python_conditions import _body, _functions
+from app.tools.sql_signup import _tables as _visible_tables
 from app.tools.sql_signup import assess_signup
 from app.tools.test_evidence_conditions import _checks, _route
 
@@ -170,6 +172,17 @@ def _db_call(stmt):
         if isinstance(node, ast.Await):
             node = node.value
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            # A cursor read directly chained to execute still has one literal query.
+            inner = node.func.value
+            if (
+                node.func.attr in {"fetchone", "fetchall"} and not node.args and not node.keywords
+                and isinstance(inner, ast.Call) and isinstance(inner.func, ast.Attribute)
+                and inner.func.attr == "execute" and inner.args
+                and isinstance(inner.args[0], ast.Constant)
+                and isinstance(inner.args[0].value, str)
+                and re.match(r"\s*SELECT\b", inner.args[0].value, re.I)
+            ):
+                return inner
             return node
     return None
 
@@ -1153,6 +1166,69 @@ def _reopen_test(trees, endpoint):
     return None
 
 
+def _storage_and_read(title, statements, trees, subject):
+    """Keep the schema, INSERT and SELECT on one table; never infer a successful write."""
+    reachable = {
+        node for file, _ in trees for fn, _, _ in _functions(file)
+        for node in _body(fn) if isinstance(node, ast.Call)
+    }
+    statements = [
+        s for s in statements if s.file.path.lower().endswith(".sql") or s.call in reachable
+    ]
+    definitions = [(m[1], s, m[2]) for s in statements if (m := _SCHEMA.fullmatch(s.sql))]
+    tables = _visible_tables(definitions, statements, trees)
+    named = _table_name(title)
+    options = []
+    for write in statements:
+        insert = re.fullmatch(r"insert into (\w+) *\(([\w, ]+)\) *values *\(([?, ]+)\)", write.sql)
+        if not insert or not write.call or len(write.call.args) != 2:
+            continue
+        table = insert[1]
+        if (subject and not _contains(table, subject)) or (named and table != named):
+            continue
+        columns = tuple(c.strip() for c in insert[2].split(","))
+        values = write.call.args[1]
+        if (
+            not isinstance(values, ast.Tuple | ast.List)
+            or len(columns) != len(set(columns)) or len(columns) != len(values.elts)
+            or [v.strip() for v in insert[3].split(",")] != ["?"] * len(columns)
+        ):
+            continue
+        read = next((
+            s for s in statements
+            if re.match(rf"select [\w, .*]+ from {re.escape(table)}(?: |$)", s.sql)
+            and _read_query(title, s, subject, None, None)
+        ), None)
+        schema = tables.get(table)
+        missing = []
+        found = ["参数化写入"]
+        if read:
+            found.append("同表查询")
+        else:
+            missing.append("对应表的查询")
+        key = schema.keys.get(tuple(sorted(columns))) if schema else None
+        if (
+            key and len(columns) >= 2
+            and all(re.search(r"\bnot null\b", schema.columns.get(c, "")) for c in columns)
+        ):
+            found.append("写入字段的非空联合唯一约束")
+        else:
+            missing.append("对应写入字段的非空联合唯一约束")
+        pending = [] if write.commit else ["写入是否成功提交需结合运行记录核实"]
+        evidence = [write.cite(missing, "找到" + "、".join(found), pending=pending)]
+        if schema:
+            definition = (key or schema.stmt).cite([], "找到对应表的定义")
+            evidence.append(replace(definition, strength="medium"))
+        if read:
+            query = read.cite([], "找到同表查询语句")
+            if len(evidence) == 2:
+                # Use the reserved retrieval slot instead of increasing the direct quota.
+                query = replace(query, evidence_type="retrieved_context", strength="low")
+            evidence.append(query)
+        options.append((len(missing), evidence))
+    return min(options, key=lambda row: row[0])[1] if options else []
+
+
 def assess_sql(
     title: str, files: list[ProjectFileSnapshot], detected: list[CodeEvidence]
 ) -> list[CodeEvidence] | None:
@@ -1210,6 +1286,12 @@ def assess_sql(
     statements.extend(
         s for f, tree in trees if "execute" in f.content for s in _python_sql(f, tree)
     )
+    if (
+        read and re.search(r"唯一|防重|防止重复|重复.{0,12}约束", title)
+        and (persist or "保存" in title)
+        and not (latest or aggregate or requested or numeric or scalar or signup)
+    ):
+        return _storage_and_read(title, statements, trees, subject)
     if read and not (latest or aggregate or requested or persist):
         reads = [
             hit

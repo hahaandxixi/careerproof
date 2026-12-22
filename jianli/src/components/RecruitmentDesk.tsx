@@ -6,7 +6,7 @@ import { ApiError, api, type ApplicationView } from "@/lib/api/client";
 import { pageBounds } from "@/lib/list-pagination.js";
 import { createRefreshGate } from "@/lib/refresh-gate";
 import {
-  finalResultLabels, hrScoreDue, mergeJobOptions, readyToArchive, recruitmentContext, recruitmentStages, recruitmentStep, recruitmentSteps,
+  canClaimFeedback, finalResultLabels, hrScoreDue, mergeJobOptions, readyToArchive, recruitmentContext, recruitmentStages, recruitmentStep, recruitmentSteps,
   rosterPageMatches, rosterPageRevoked,
   type RecruitmentEntry, type RecruitmentJobOption, type RecruitmentPageInfo, type RecruitmentStep,
   type RecruitmentViewQuery,
@@ -54,12 +54,13 @@ function managedByMe(entry: RecruitmentEntry) {
 }
 
 function historyHandoff(entry: RecruitmentEntry) {
-  return entry.awaitingHrClaim && (entry.archived || entry.stage === "feedback");
+  return entry.awaitingHrClaim && entry.archived;
 }
 
 function teamProgress(entry: RecruitmentEntry) {
   const stage = entry.archived ? "已归档" : entry.stage ? recruitmentStages[entry.stage] : "";
   if (historyHandoff(entry)) return `${stage}　待接手`;
+  if (canClaimFeedback(entry)) return "待认领反馈";
   if (entry.awaitingHrClaim && !entry.archived) {
     return entry.stage === "verify" ? "待技术部发起约面" : [stage, "待认领"].filter(Boolean).join("　");
   }
@@ -73,6 +74,7 @@ function successText(action: RecruitmentAction) {
     case "schedule": return `第 ${action.roundNumber} 轮面试预约已保存。`;
     case "score": return action.submit ? "评分已提交，可在面试结果中查看。" : "评分草稿已保存，尚未计入面试结果。";
     case "reply": return "站内回复已发送。";
+    case "claim-feedback": return "已认领这份投递，请核对后发送结果。";
     case "result": return "最终结果已确认，求职者可在站内查看。";
     case "archive": return "这份投递已归档。";
     case "export": return "已请求下载该投递的已提交评分。";
@@ -128,7 +130,7 @@ export default function RecruitmentDesk() {
 function MemberDesk({ userId }: { userId: string }) {
   const step = useSyncExternalStore<RecruitmentStep>(watchStep, () => recruitmentStep(window.location.hash || (new URLSearchParams(window.location.search).has("requestId") ? "#schedule" : "")), () => "preview");
   const [entries, setEntries] = useState<RecruitmentEntry[] | null>(null);
-  const [claimConflict, setClaimConflict] = useState<ClaimConflict | null>(null);
+  const [claimConflict, setClaimConflict] = useState<(ClaimConflict & { feedback?: boolean }) | null>(null);
   const [pagination, setPagination] = useState<RecruitmentPageInfo | null>(null);
   const [jobOptions, setJobOptions] = useState<RecruitmentJobOption[]>([]);
   const [initial] = useState(() => initialDesk(userId));
@@ -167,7 +169,8 @@ function MemberDesk({ userId }: { userId: string }) {
   const applyPage = useCallback((page: RecruitmentPageResult) => {
     setEntries(page.entries);
     setClock(Date.now());
-    setRatingEdit(edit => edit && page.entries.some(row => !row.managedByAnotherHr && row.applicationId === edit.applicationId) ? edit : null);
+    setRatingEdit(edit => edit && page.entries.some(row => row.applicationId === edit.applicationId &&
+      !row.managedByAnotherHr && !row.awaitingHrClaim && !row.finalResult && !row.archived) ? edit : null);
     setPagination({
       total: page.total, visibleMaterialCount: page.visibleMaterialCount, page: page.page, pageSize: page.pageSize,
     });
@@ -228,6 +231,7 @@ function MemberDesk({ userId }: { userId: string }) {
           controller.signal.throwIfAborted();
           if (ticket !== operation.current || !mounted.current) return;
           if (!candidate) {
+            setRatingEdit(null);
             setApplication(null);
             setPagination(null);
             setJobOptions([]);
@@ -302,6 +306,7 @@ function MemberDesk({ userId }: { userId: string }) {
       setPagination(null);
       setJobOptions([]);
       setApplication(null);
+      if (reason instanceof ApiError && [401, 403].includes(reason.status)) setRatingEdit(null);
       setLoadError(reason instanceof ApiError && [401, 403].includes(reason.status)
         ? "当前账号已无法访问招聘名单。" : "暂时无法读取招聘名单，请稍后重试。");
     } finally {
@@ -607,6 +612,8 @@ function MemberDesk({ userId }: { userId: string }) {
     ? item.rounds.some(round => round.status === "submitted" || round.ratings?.hr.status === "submitted")
     : item.archived);
   const inHistory = historyStep === step && history.length > 0;
+  const canClaim = workspace?.role === "hr" && !!workspace.id;
+  const feedbackQueue = taskView && resultsView && !inHistory && canClaim ? team.filter(canClaimFeedback) : [];
   // Archive can also link here to close an application without an interview.
   const tasks = owned.filter(item => step === "score" ? hrScoreDue(item, clock)
     : !item.archived && (!item.stage || item.stage === "feedback" || item.finalResult ||
@@ -622,9 +629,9 @@ function MemberDesk({ userId }: { userId: string }) {
   // interview and candidate records remain locked until ownership is confirmed.
   const assignedElsewhere = selected?.managedByAnotherHr && !selected.awaitingHrClaim;
   const recentClaim = claimConflict && claimConflict.enterpriseId === workspace?.id &&
-    visible.some(row => row.applicationId === claimConflict.applicationId &&
+    (claimConflict.feedback ? team : visible).some(row => row.applicationId === claimConflict.applicationId &&
       row.managedByAnotherHr && !row.awaitingHrClaim && row.version === claimConflict.version) &&
-    (!selected || selected.applicationId === claimConflict.applicationId)
+    (claimConflict.feedback ? (resultsView || step === "preview") && !inHistory : !selected || selected.applicationId === claimConflict.applicationId)
     ? claimConflict.text : "";
   const hasDetails = roster.some(item => !item.managedByAnotherHr);
   const showRoster = step !== "schedule" || roster.some(item => !item.teamReview);
@@ -650,7 +657,8 @@ function MemberDesk({ userId }: { userId: string }) {
   }, [showScheduleCount, entries, workspace?.id]);
 
   async function act(action: RecruitmentAction, target = selected) {
-    if (!target || target.managedByAnotherHr || busy || checking || writeLock.current) return;
+    if (!target || busy || checking || writeLock.current) return;
+    if (action.kind === "claim-feedback" ? !canClaim || !canClaimFeedback(target) : target.managedByAnotherHr) return;
     if (document.visibilityState === "hidden") return;
     if (typeof navigator !== "undefined" && navigator.onLine === false) return;
     const ticket = ++operation.current;
@@ -678,6 +686,13 @@ function MemberDesk({ userId }: { userId: string }) {
       } else {
         setEntries(rows => rows?.map(row => row.applicationId === id ? result.entry : row) ?? null);
       }
+      if (action.kind === "claim-feedback") {
+        select(id);
+        setPagination(page => page?.visibleMaterialCount == null ? page :
+          { ...page, visibleMaterialCount: Math.min(page.total, page.visibleMaterialCount + 1) });
+        setHistoryStep(null);
+        if (!resultsView) window.location.hash = "#results";
+      }
       setApplication(result.application ?? null);
       setNotice({ id, error: false, text: successText(action) });
     } catch (reason) {
@@ -691,6 +706,12 @@ function MemberDesk({ userId }: { userId: string }) {
         setApplication(null);
         setLoadError(reason instanceof RecruitmentRefreshError ? reason.message : failureText(reason));
       } else {
+        if (action.kind === "claim-feedback" && workspace && reason instanceof ApiError && reason.status === 409) {
+          // The poll can reset notice immediately after a competing HR wins.
+          // Only repeat this refusal for the same newly assigned roster version.
+          setClaimConflict({ enterpriseId: workspace.id, applicationId: id, version: target.version + 1,
+            feedback: true, text: failureText(reason) });
+        }
         setNotice({ id, error: true, text: failureText(reason) });
       }
     } finally {
@@ -736,7 +757,16 @@ function MemberDesk({ userId }: { userId: string }) {
         <p role={notice.error ? "alert" : "status"} className={notice.error ? styles.warning : styles.notice}>{notice.text}</p>}
       <RecruitmentDeskPanels entry={entry} step="feedback" resultShown={resultShown}
         application={application?.id === entry.applicationId ? application : null}
-        busy={busy || checking} act={action => act(action, entry)} buffer={[ratingEdit, setRatingEdit]} />
+        busy={busy || checking} act={action => act(action, entry)} buffer={[ratingEdit, setRatingEdit, userId]} />
+    </div>;
+  }
+
+  function claimFeedback(entry: RecruitmentEntry) {
+    if (!canClaim || !canClaimFeedback(entry)) return null;
+    return <div className={styles.claimAction}>
+      <button type="button" disabled={busy || checking} className="btn-secondary btn-compact"
+        onClick={() => void act({ kind: "claim-feedback" }, entry)}>认领反馈</button>
+      {notice?.id === entry.applicationId && notice.error && <p role="alert" className={styles.warning}>{notice.text}</p>}
     </div>;
   }
 
@@ -770,7 +800,7 @@ function MemberDesk({ userId }: { userId: string }) {
       </header>
       {queueActions && selected && !view.applicationId &&
         <button type="button" className="action-link" onClick={() => select()}>查看所有约面</button>}
-      {queueActions && recentClaim && <p role="alert" className={styles.warning}>{recentClaim}</p>}
+      {(queueActions || claimConflict?.feedback) && recentClaim && <p role="alert" className={styles.warning}>{recentClaim}</p>}
     </>;
   }
 
@@ -846,7 +876,7 @@ function MemberDesk({ userId }: { userId: string }) {
               {step === "schedule" ? "本页可安排" : view.stage || view.q ? "符合筛选" : "团队投递"} {step === "schedule" ? roster.length : pagination.total} 份
               {step === "preview" && pagination.visibleMaterialCount != null && <> · 我可查看的材料 {pagination.visibleMaterialCount} 份</>}
             </span>}
-            {taskView && <strong aria-live="polite">{paged && "本页"}{inHistory ? "历史记录" : taskLabel} {visible.length} 份</strong>}
+            {taskView && <strong aria-live="polite">{paged && "本页"}{inHistory ? "历史记录" : taskLabel} {visible.length + feedbackQueue.length} 份</strong>}
             {view.stage && step !== "preview" && <span className="status-chip">{recruitmentStages[view.stage]}</span>}
             {(activeFilters || queryInput) && (
               <button type="button" className="btn-ghost" disabled={busy} onClick={clearFilters}>清除筛选</button>
@@ -865,7 +895,13 @@ function MemberDesk({ userId }: { userId: string }) {
               </div>
             </nav>
           )}
-          {taskView && !visible.length ? (
+          {feedbackQueue.length > 0 && <section className={styles.claimQueue} aria-label="待认领反馈">
+            <h2>待认领反馈</h2>
+            {feedbackQueue.map(item => <div key={item.applicationId} className={styles.claimRow}>
+              <strong>{item.name}</strong><span>{item.jobTitle}</span>{claimFeedback(item)}
+            </div>)}
+          </section>}
+          {taskView && !visible.length ? feedbackQueue.length ? null : (
             <section className={styles.empty} role="status">
               <h2>{paged ? "本页" : activeFilters ? "当前筛选下" : ""}{step === "score" ? "暂无待评分的面试" : "暂无待处理的结果"}</h2>
               {notice && !notice.error && notice.text && <p>{notice.text}</p>}
@@ -880,7 +916,9 @@ function MemberDesk({ userId }: { userId: string }) {
               <div>
                 <strong>{selected.name} · {selected.jobTitle}</strong>
                 <p>{teamProgress(selected)}</p>
-                {historyHandoff(selected)
+                {canClaimFeedback(selected)
+                  ? claimFeedback(selected)
+                  : historyHandoff(selected)
                   ? <a className="action-link" href="#schedule">查看约面历史</a>
                   : selected.awaitingHrClaim && !selected.archived && selected.stage !== "verify"
                   ? <a className="action-link" href="#schedule">去约面待办认领</a>
@@ -924,9 +962,9 @@ function MemberDesk({ userId }: { userId: string }) {
                   if (item.managedByAnotherHr) return (
                     <li key={item.applicationId}>
                       <div className={styles.teamProgress}>
-                        <strong>{item.name}<span className={styles.progressOnly}>仅查看进度</span></strong>
+                        <strong>{item.name}{!canClaimFeedback(item) && <span className={styles.progressOnly}>仅查看进度</span>}</strong>
                         <span>{item.jobTitle}</span>
-                        <small>{teamProgress(item)}</small>
+                        {canClaimFeedback(item) && canClaim ? claimFeedback(item) : <small>{teamProgress(item)}</small>}
                         {historyHandoff(item) && <a className="action-link"
                           href={`/recruitment?applicationId=${encodeURIComponent(item.applicationId)}#schedule`}>查看约面历史</a>}
                       </div>
@@ -943,7 +981,7 @@ function MemberDesk({ userId }: { userId: string }) {
                         <span>{item.jobTitle}</span>
                         <small>
                           {item.archived ? "已归档" : step === "archive" && readyToArchive(item) ? "待归档" : item.finalResult ? finalResultLabels[item.finalResult.kind]
-                            : item.stage && ["arrange", "verify"].includes(item.stage) ? recruitmentStages[item.stage]
+                            : item.stage && ["arrange", "verify", "feedback"].includes(item.stage) ? recruitmentStages[item.stage]
                             : rosterProgress(item.rounds)}
                           {managedByMe(item) && "　我负责"}
                         </small>
@@ -968,7 +1006,7 @@ function MemberDesk({ userId }: { userId: string }) {
                   )}
                   <RecruitmentDeskPanels key={`${selected.applicationId}:${selected.version}`} entry={selected}
                     application={application?.id === selected.applicationId ? application : null}
-                    step={step} busy={busy || checking} act={act} buffer={[ratingEdit, setRatingEdit]} onUpdated={() => void refresh()} />
+                    step={step} busy={busy || checking} act={act} buffer={[ratingEdit, setRatingEdit, userId]} onUpdated={() => void refresh()} />
                 </div>
               )}
             </div>

@@ -30,6 +30,8 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from app.core.config import settings
 from app.models.recruitment import Application
 from evals.seed_e2e import (
+    E2E_BACKEND_PORT,
+    E2E_FRONTEND_PORT,
     _windows_process_started_at,
     assert_unlinked_state_path,
     verify_startup_manifest,
@@ -88,8 +90,8 @@ def validate_run(
         credentials.get("runId") != run
         or manifest.get("runId") != run
         or credentials.get("apiBaseUrl") != "http://127.0.0.1:8001/api/v1/"
-        or manifest.get("backendPort") != 8001
-        or manifest.get("frontendPort") != 3001
+        or manifest.get("backendPort") != E2E_BACKEND_PORT
+        or manifest.get("frontendPort") != E2E_FRONTEND_PORT
         or manifest.get("databaseName") != f"cp_e2e_{run}"
         or manifest.get("aiProvider") != "mock"
         or str(manifest.get("aiExternalEnabled")).lower() != "false"

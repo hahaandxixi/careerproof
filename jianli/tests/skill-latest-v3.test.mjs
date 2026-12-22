@@ -13,19 +13,17 @@ const modules = {
 };
 const compiled = { exports: {} };
 new Function("require", "module", "exports", transform(
-  readFileSync(new URL("../src/components/SkillOverviewRadar.tsx", import.meta.url), "utf8"),
+  readFileSync(new URL("../src/components/SkillRecordScope.tsx", import.meta.url), "utf8"),
   { transforms: ["typescript", "jsx", "imports"], jsxRuntime: "automatic", production: true },
 ).code)(id => modules[id], compiled, compiled.exports);
-const Radar = compiled.exports.default, { SkillRecordScope } = compiled.exports;
+const SkillRecordScope = compiled.exports.default;
 
 const item = (id, skill, verdict, extra = {}) => ({ requirementId: id, skill, verdict, requirementTitle: id, ...extra });
 const report = (id, jobId, createdAt, items, extra = {}) => ({
   id, candidateId: "owner", jobId, jobTitle: "同名岗位", createdAt, materials: [], items, ...extra,
 });
 const pythonSkill = (reports) => buildSkillPanorama(reports).skills.find(skill => skill.name === "Python");
-const markup = (skills, selected = null) => renderToStaticMarkup(React.createElement(Radar, {
-  skills, selected, onSelect() {}, onBrowseGroup() {},
-}));
+const markup = skill => renderToStaticMarkup(React.createElement(SkillRecordScope, { skill }));
 
 test("server latest flag wins over a newer unflagged report in the same job", () => {
   const flagged = report("r-old", "job-a", "2026-01-05T00:00:00Z", [item("r1", "Python", "supported")], { isLatestForJob: true });
@@ -35,7 +33,7 @@ test("server latest flag wins over a newer unflagged report in the same job", ()
   const { current, omitted } = currentJobContexts(skill.contexts);
   assert.deepEqual(current.map(context => [context.jobId, context.reportId]), [["job-a", "r-old"], ["job-b", "r-other"]]);
   assert.equal(omitted, 1);
-  assert.deepEqual(skillJobMeasure(skill), { supported: 1, total: 2, review: 0, unassessed: 0, jobs: 2, omitted: 1, ratio: 0.5 });
+  assert.deepEqual(skillJobMeasure(skill), { supported: 1, total: 2, review: 0, unassessed: 0, jobs: 2, omitted: 1 });
 });
 
 test("without flags the newest loaded report per jobId is current, never merged by shared title", () => {
@@ -49,62 +47,63 @@ test("without flags the newest loaded report per jobId is current, never merged 
   assert.equal(skillJobMeasure(skill).omitted, 1);
 });
 
-test("unknown and not-evaluated records stay out of the denominator", () => {
+test("unknown and not-evaluated records have their own count", () => {
   const mixed = report("mixed", "job-u", "2026-01-01T00:00:00Z", [
     item("a", "Python", "supported"), item("b", "Python", "unknown"), item("c", "Python", "not_evaluated"),
   ]);
-  assert.deepEqual(skillJobMeasure(pythonSkill([mixed])), { supported: 1, total: 1, review: 0, unassessed: 2, jobs: 1, omitted: 0, ratio: 1 });
+  assert.deepEqual(skillJobMeasure(pythonSkill([mixed])), { supported: 1, total: 1, review: 0, unassessed: 2, jobs: 1, omitted: 0 });
   const blank = report("blank", "job-v", "2026-01-01T00:00:00Z", [item("a", "Python", "unknown")]);
-  assert.equal(skillJobMeasure(pythonSkill([blank])).ratio, null);
+  assert.equal(skillJobMeasure(pythonSkill([blank])).total, 0);
   const unsupportedOnly = report("only", "job-w", "2026-01-01T00:00:00Z", [item("a", "Python", "unsupported")]);
-  assert.equal(skillJobMeasure(pythonSkill([unsupportedOnly])).ratio, null);
+  assert.equal(skillJobMeasure(pythonSkill([unsupportedOnly])).total, 0);
 });
 
 test("several requirements for one skill inside one current report each count once", () => {
   const current = report("r", "job-r", "2026-01-01T00:00:00Z", [
     item("a", "Python", "supported", { confirmationStatus: "rejected" }), item("b", "Python", "gap"),
   ]);
-  assert.deepEqual(skillJobMeasure(pythonSkill([current])), { supported: 1, total: 2, review: 1, unassessed: 0, jobs: 1, omitted: 0, ratio: 0.5 });
+  assert.deepEqual(skillJobMeasure(pythonSkill([current])), { supported: 1, total: 2, review: 1, unassessed: 0, jobs: 1, omitted: 0 });
 });
 
-test("per-job measure keeps older loaded records, while legacy record measure is unchanged", () => {
+test("per-job counts distinguish latest requirements from all loaded records", () => {
   const old = report("old", "job-l", "2026-01-01T00:00:00Z", [item("a", "Python", "gap")]);
   const current = report("new", "job-l", "2026-02-01T00:00:00Z", [item("a", "Python", "supported")]);
   const other = report("other", "job-o", "2026-01-01T00:00:00Z", [item("a", "Python", "unsupported")]);
   const skill = pythonSkill([old, current, other]);
   assert.equal(skill.contexts.length, 3);
-  assert.deepEqual(skillRecordMeasure(skill), { supported: 1, total: 3, review: 0, unassessed: 1, ratio: 1 / 3 });
-  assert.deepEqual(skill.jobMeasure, { supported: 1, total: 1, review: 0, unassessed: 1, jobs: 2, omitted: 1, ratio: 1 });
+  assert.deepEqual(skillRecordMeasure(skill), { supported: 1, total: 3, review: 0, unassessed: 1 });
+  assert.deepEqual(skill.jobMeasure, { supported: 1, total: 1, review: 0, unassessed: 1, jobs: 2, omitted: 1 });
 });
 
-test("the overview marks the current-report denominator and keeps retained history explicit", () => {
+test("the selected skill keeps current and older records separate even with multiple jobs", () => {
   const old = report("old", "job-p", "2026-01-01T00:00:00Z", [item("a", "Python", "gap")]);
   const current = report("cur", "job-p", "2026-02-01T00:00:00Z", [item("a", "Python", "supported")]);
   const sql = report("sql", "job-s", "2026-02-01T00:00:00Z", [item("a", "SQL", "supported")]);
   const pytest = report("pytest", "job-t", "2026-02-01T00:00:00Z", [item("a", "pytest", "supported")]);
   const skills = buildSkillPanorama([old, current, sql, pytest]).skills;
-  const html = markup(skills);
-  assert.match(html, /Python，项目里有依据 1\/1 条，按各岗位当前报告统计，旧报告另有 1 条，不计入占比/);
-  assert.match(html, /项目里有依据的占比，选择技能/);
-  assert.doesNotMatch(html, /另有 0 项|需复核 0 条/);
+  const html = markup(skills.find(skill => skill.key === "python"));
+  assert.match(html, /Python · 当前 1 个岗位 · 1 项要求 · 项目里有依据 1 项 · 旧报告另有 1 条/);
+  assert.doesNotMatch(html, /%|占比|<svg/);
+  assert.doesNotMatch(html, /未识别或未核对 0 条|需复核 0 条/);
 });
 
-test("one or two assessed skills keep the available list form with the same denominator", () => {
+test("a single skill shows unassessed and review counts without a second indicator", () => {
   const old = report("old", "job-p", "2026-01-01T00:00:00Z", [item("a", "Python", "gap")]);
   const current = report("cur", "job-p", "2026-02-01T00:00:00Z", [item("a", "Python", "supported")]);
-  const html = markup(buildSkillPanorama([old, current]).skills);
-  assert.doesNotMatch(html, /<svg/);
-  assert.match(html, /100% · 项目里有依据 1\/1 条/);
-  assert.match(html, /旧报告另有 1 条，不计入占比/);
+  current.items[0].confirmationStatus = "rejected";
+  current.items.push(item("b", "Python", "unknown"));
+  const html = markup(pythonSkill([old, current]));
+  assert.doesNotMatch(html, /<svg|%|占比/);
+  assert.match(html, /项目里有依据 1 项 · 未识别或未核对 1 条 · 需复核 1 条 · 旧报告另有 1 条/);
 });
 
 test("the scope note states the current-report rule without claiming unloaded history", () => {
   const old = report("old", "job-p", "2026-01-01T00:00:00Z", [item("a", "Python", "gap")]);
   const current = report("cur", "job-p", "2026-02-01T00:00:00Z", [item("a", "Python", "supported")]);
-  const html = renderToStaticMarkup(React.createElement(SkillRecordScope, { skill: pythonSkill([old, current]) }));
+  const html = markup(pythonSkill([old, current]));
   assert.match(html, /优先看标为“最新”的报告/);
-  assert.match(html, /旧报告另有 1 条，不计入占比/);
-  assert.match(html, /还没识别或核对的要求不算在内/);
+  assert.match(html, /旧报告另有 1 条/);
+  assert.match(html, /同一项要求只算一次/);
   assert.doesNotMatch(html, /全部历史/);
 });
 
@@ -112,7 +111,7 @@ test("a superseded skill remains available as evidence without being treated as 
   const old = report("old", "job", "2026-01-01T00:00:00Z", [item("a", "Python", "supported")]);
   const fresh = report("new", "job", "2026-02-01T00:00:00Z", [item("b", "SQL", "gap")]);
   const skill = buildSkillPanorama([old, fresh]).skills.find(s => s.key === "python");
-  assert.equal(skill.jobMeasure.ratio, null);
+  assert.equal(skill.jobMeasure.total, 0);
   assert.equal(skill.jobMeasure.omitted, 1);
   assert.equal(skill.contexts[0].reportId, "old");
 });
@@ -123,6 +122,8 @@ test("four pytest reports for three jobs yield two supported current requirement
       [item("a", "pytest", verdict)]));
   const skill = buildSkillPanorama(reports).skills[0];
   assert.equal(skill.jobMeasure.jobs, 3);
-  assert.equal(skill.jobMeasure.ratio, 2 / 3);
-  assert.equal(skillRecordMeasure(skill).ratio, 2 / 4);
+  assert.equal(skill.jobMeasure.supported, 2);
+  assert.equal(skill.jobMeasure.total, 3);
+  assert.equal(skillRecordMeasure(skill).supported, 2);
+  assert.equal(skillRecordMeasure(skill).total, 4);
 });

@@ -102,28 +102,52 @@ class SharedBudgetService:
                        AiUsageLog.output_tokens, AiUsageLog.cost_rmb)
                 .where(AiUsageLog.analysis_task_id == task.id).order_by(AiUsageLog.id)
             )).all()
-            # A completed match cannot be retried. The verification route starts a
-            # new task, so only the explicit old admission rejection is eligible.
+            # The original career planner and enterprise verifier wrote finished
+            # results before per-request accounting. Only review terminal results.
+            # Their old usage stays unknown even when an aggregate log exists.
             denied = (task.task_type == "application_verification"
                       and task.status == TaskStatus.FAILED
                       and snapshot.get("failureKind") == "budget_cutover_not_enabled"
                       and task.id not in modern and not ledger)
-            immutable = task.task_type == "job_match" and task.status == TaskStatus.COMPLETED
+            verification = task.task_type == "application_verification"
+            offline = (
+                verification and snapshot.get("syntheticFixture") is True
+                and snapshot.get("usageResponseCount") == 0
+                and not snapshot.get("usage") and not ledger and task.id not in modern
+                and task.attempt == 0 and task.started_at is None and task.heartbeat_at is None
+                and task.run_token is None and task.status == TaskStatus.COMPLETED
+            )
+            finished_result = (
+                task.run_token is None and task.id not in modern and task.progress == 100
+                and (
+                    (task.task_type == "career_plan" and snapshot.get("resultId"))
+                    or (verification and snapshot.get("aiStatus") == "validated"
+                        and (ledger or offline))
+                )
+            )
+            immutable = task.status == TaskStatus.COMPLETED and (
+                task.task_type == "job_match" or finished_result
+            )
             timestamps = (task.created_at, task.completed_at, task.updated_at)
             activity = (*timestamps, task.started_at, task.heartbeat_at)
             if (
                 not (denied or immutable)
                 or any(value is None for value in timestamps)
-                or task.created_at > task.completed_at
+                # Offline fixtures can be completed before their INSERT default
+                # assigns created_at. Both timestamps must predate this budget day.
+                or (not offline and task.created_at > task.completed_at)
+                or task.created_at > task.updated_at
                 or task.completed_at > task.updated_at
                 or any(
                     value.replace(tzinfo=value.tzinfo or UTC).astimezone(SHANGHAI).date()
-                    >= self.today() for value in activity if value is not None
+                    >= self.today()
+                    for value in (*activity, *(row.created_at for row in ledger))
+                    if value is not None
                 )
             ):
                 raise BudgetAdmissionError("legacy_external_run_requires_audit_gate_remains_closed")
             skipped = (report or {}).get("skippedReason") == "no_evidence"
-            unsent = denied or (
+            unsent = denied or offline or (
                 skipped and (report or {}).get("requestCount") == 0
                 and task.id not in modern and not ledger
             )

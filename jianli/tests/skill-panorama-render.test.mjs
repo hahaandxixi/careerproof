@@ -19,16 +19,16 @@ const modules = {
   "@/lib/demo-display-identity.js": presentation, "@/lib/skill-panorama": panorama,
   "./EvidenceSnippet": { __esModule: true, default: ({ evidence, theme }) => React.createElement("code", { className: theme }, evidence.snippet) },
   "./SourceIdentity": { __esModule: true, default: ({ source, materials }) => React.createElement("span", null, evidenceModules["@/lib/source-label"].sourceLabel(source, materials)) },
-  "./SkillOverviewRadar": { __esModule: true, default: () => React.createElement("div", { "aria-label": "技能记录概览" }), SkillRecordScope: () => React.createElement("summary", null, "统计范围") },
   "./AuthProvider": { useAuth: () => auth }, "./AccessGate": { __esModule: true, default: ({ children }) => children },
   "./SkillPanorama.module.css": { __esModule: true, default: new Proxy({}, { get: (_, key) => key }) },
 };
-const mapSource = readFileSync(new URL("../src/components/SkillPanoramaMap.tsx", import.meta.url), "utf8");
-modules["./SkillPanoramaMap.module.css"] = modules["./SkillPanorama.module.css"];
-const mapModule = { exports: {} };
-new Function("require", "module", "exports", transform(mapSource, { transforms: ["typescript", "jsx", "imports"], jsxRuntime: "automatic", production: true }).code)(
-  id => modules[id], mapModule, mapModule.exports);
-modules["./SkillPanoramaMap"] = mapModule.exports;
+for (const name of ["SkillPanoramaTable", "SkillRecordScope"]) {
+  const child = readFileSync(new URL(`../src/components/${name}.tsx`, import.meta.url), "utf8");
+  const mod = { exports: {} };
+  new Function("require", "module", "exports", transform(child, { transforms: ["typescript", "jsx", "imports"], jsxRuntime: "automatic", production: true }).code)(
+    id => modules[id], mod, mod.exports);
+  modules["./" + name] = mod.exports;
+}
 const evaluate = new Function("require", "module", "exports", transform(source, { transforms: ["typescript", "jsx", "imports"], jsxRuntime: "automatic", production: true }).code);
 function loadPanorama(overrides = {}) {
   const mod = { exports: {} };
@@ -44,7 +44,7 @@ const state = { ...panorama.initialPanoramaState(), summaries: reports, reports,
 const props = { state, selected: null, onSelect() {}, loadMore() {}, retryFailed() {} };
 const render = overrides => renderToStaticMarkup(React.createElement(SkillPanoramaView, { ...props, ...overrides }));
 
-// The graph has its own active skill. Test the drawer and its filter in the statistics section.
+// Historical records and their filters stay separate from the current reports table.
 const renderStatistics = overrides => render(overrides).split('<details class="statistics"')[1];
 
 function mountWorkspace(t, client, restore) {
@@ -70,15 +70,11 @@ function mountWorkspace(t, client, restore) {
         slots[i] = next;
       }];
     },
-    useRef: current => memo(() => ({ current }), []), useMemo: memo, useEffect: effect, useLayoutEffect: effect,
+    useRef: current => memo(() => ({ current }), []), useMemo: memo, useEffect: effect,
   };
   const { SkillPanoramaWorkspace } = loadPanorama({ react: hooks, "@/lib/api/client": client });
-  const originalWindow = globalThis.window;
-  globalThis.window = { matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) };
   t.after(() => {
     for (const cleanup of cleanups) cleanup?.();
-    if (originalWindow === undefined) delete globalThis.window;
-    else globalThis.window = originalWindow;
   });
   function commit() {
     let current;
@@ -143,7 +139,7 @@ test("sparse overview presents each saved status count in grouped rows once", ()
   const html = render();
   assert.match(html, /编程语言/); assert.doesNotMatch(html, /数据与存储|<progress|熟练度：|综合评分|岗位技能雷达/);
   assert.doesNotMatch(html, /技能记录概览/);
-  assert.match(html, /data-grouped-overview="true"/);
+  assert.match(html, /aria-label="按原报告状态筛选"/);
   assert.match(html, /统计范围/);
   assert.match(html, /aria-label="材料待补充 1\/2 条 · 暂未自动识别 1\/2 条"/);
   assert.match(html, /data-status="gap"><\/i><strong>1<\/strong> 还需说明/);
@@ -335,7 +331,7 @@ test("browser Back and report return restore the same merged link, then Escape r
   const effects = [];
   const hooks = {
     useState: initial => [typeof initial === "function" ? initial() : initial, () => {}],
-    useRef: current => ({ current }), useEffect(fn) { effects.push(fn); }, useLayoutEffect() {}, useMemo: fn => fn(),
+    useRef: current => ({ current }), useEffect(fn) { effects.push(fn); }, useMemo: fn => fn(),
   };
   const { SkillPanoramaView, SkillPanoramaWorkspace } = loadPanorama({ react: hooks });
   function find(node, match) {
@@ -436,7 +432,7 @@ test("restoring the second page and an older same-name job keeps source links sc
       evidenceList: [citation({ sourceId: "original-" + index })] }], 1, { jobTitle: "同名岗位", jobId: "job-" + (index % 2) }));
   rows[12].items.push(item("a", "Python", "supported"), item("b", "SQL", "supported"));
   const html = render({ state: { ...state, reports: rows, summaries: rows, total: 13, hasMore: false },
-    singleColumn: true, restoredInOverview: true, selected: "pytest", filter: "supported", restoredKey: JSON.stringify(["r12", "req12"]) });
+    restoredInOverview: true, selected: "pytest", filter: "supported", restoredKey: JSON.stringify(["r12", "req12"]) });
   assert.equal((html.match(/class="sourceLink"/g) ?? []).length, 1);
   const href = html.match(/data-source-id="original-12" href="([^"]+)"/)[1];
   const url = new URL(href, "https://test.invalid");
@@ -690,48 +686,36 @@ test("skill selection and evidence are separate sibling controls with distinct a
   assert.doesNotMatch(html, /aria-pressed="(?:true|false)" aria-haspopup="dialog"/);
 });
 
-test("a single-column overview places only the selected skill's existing evidence action next to the radar", () => {
+test("statistics keep one evidence action per visible skill and restore older overview links to that skill", () => {
   const records = [report("mixed", [
     item("a", "Python", "supported"), item("b", "SQL", "gap"), item("c", "Git", "supported"),
   ], 1)];
-  const single = render({ state: { ...state, reports: records, summaries: records, total: 1, hasMore: false }, selected: "sql", singleColumn: true });
-  assert.doesNotMatch(single, /技能记录概览/);
-  assert.match(single, /暂无充分依据/);
+  const single = renderCurrent(records, { selected: "sql" });
+  assert.match(single, /材料待补充 1\/1 条/);
   assert.match(single, /id="skill-evidence-sql"/);
   records.push(report("second", [item("d", "Python", "supported")], 1));
-  const current = { ...state, reports: records, summaries: records, total: 2, hasMore: false };
-  const regions = html => html.split('<section class="cards"');
   for (const key of ["sql", "python"]) {
-    const action = `id="skill-evidence-${key}"`;
-    const html = render({ state: current, selected: key, singleColumn: true });
-    const [overview, cards] = regions(html);
-    assert.ok(overview.includes('class="overviewEvidence"><button'));
-    assert.ok(overview.includes(action));
-    assert.ok(!cards.includes(action));
-    assert.equal((html.match(/aria-haspopup="dialog"/g) ?? []).length, 3);
-
-    const [wideOverview, wideCards] = regions(render({ state: current, selected: key }));
-    assert.ok(!wideOverview.includes(action));
-    assert.ok(wideCards.includes(action));
+    const html = renderCurrent(records, { selected: key });
+    const stats = html.split('<details class="statistics"')[1].split("<dialog")[0];
+    assert.doesNotMatch(stats, /<svg|占比|技能记录概览|currentBar|[0-9]%/);
+    assert.equal(stats.split(`id="skill-evidence-${key}"`).length, 2);
+    assert.equal((stats.match(/aria-haspopup="dialog"/g) ?? []).length, 3);
+    assert.match(stats, /aria-pressed="true"><span class="skillCardBody"/);
   }
-  const [sparse, sparseCards] = regions(render({ selected: "python", singleColumn: true }));
-  assert.ok(!sparse.includes("overviewEvidence"));
-  assert.ok(sparseCards.includes('id="skill-evidence-python"'));
-  const [filtered] = regions(render({ state: current, selected: "sql", filter: "supported", singleColumn: true }));
-  assert.ok(!filtered.includes("overviewEvidence"));
-
-  const restore = { state: current, selected: "sql", singleColumn: true, restoredKey: JSON.stringify(["mixed", "b"]) };
+  const filtered = renderCurrent(records, { selected: "python", filter: "supported" });
+  assert.doesNotMatch(filtered, /id="skill-evidence-sql"/);
+  assert.match(filtered, /id="skill-evidence-python"/);
   for (const restoredInOverview of [true, false]) {
-    const [overview, cards] = regions(render({ ...restore, restoredInOverview }));
-    assert.equal(overview.includes('id="skill-evidence-sql"'), restoredInOverview);
-    assert.equal(cards.includes('id="skill-evidence-sql"'), !restoredInOverview);
+    const html = renderCurrent(records, { selected: "sql", restoredKey: JSON.stringify(["mixed", "b"]), restoredInOverview });
+    assert.match(html, /<details class="statistics" open=""/);
+    const cards = html.split('<section class="cards"')[1];
+    assert.equal(cards.match(/id="skill-evidence-sql"/g)?.length, 1);
     const reportHref = cards.match(/href="(\/reports\/mixed[^"]*)"/)[1];
     const origin = new URL(reportHref, "https://test.invalid").searchParams.get("from");
     const back = reportNavigation.reportBackLink(origin);
     assert.equal(new URL(back.href, "https://test.invalid").searchParams.get("action"), restoredInOverview ? "overview" : null);
   }
 });
-
 test("skill panorama lists assessed skills while leaving saved unsupported requirements in their report",()=>{
   const rows=[report("qa",[
     item("a","测试用例","unsupported"), item("b","接口测试","unsupported"), item("c","Python","supported"),
@@ -762,124 +746,107 @@ test("comparison picker needs two current jobs even when an older report is visi
   assert.match(current, /当前涉及 2 个岗位/);
 });
 
-function renderMap(rows, mapOrigin) {
-  const html = render({ mapOrigin, state: { ...state, reports: rows, summaries: rows, total: rows.length, hasMore: false } });
-  return html.match(/<section class="map".*?<\/aside><\/section>/)?.[0] ?? "";
+function renderCurrent(rows, options = {}) {
+  return render({state:{...state,reports:rows,summaries:rows,total:rows.length,hasMore:false},...options});
 }
-test("map keeps both graph links but links only the selected requirement beside its evidence", () => {
+
+test("latest skills table separates diagnosis from support, and keeps the two detail sections collapsed", () => {
   const a = report("a", [item("a1", "JS", "partial"), item("a2", "Gantt", "supported")], 1);
-  const b = report("b", [{...item("b1", "JavaScript", "supported"), evidenceList: [citation()]}, item("b2", "SQLite", "gap")], 1);
-  const history = report("old", [item("old1", "Rust", "gap")], 1, {isLatestForJob:false});
-  const html = renderMap([a, history, b]);
-  assert.match(html, /两岗有 1 项共同技能/);
-  assert.match(html, /部分支持/);
-  assert.doesNotMatch(html, /Rust|test_tasks.py/);
-  const edges = [...html.matchAll(/<g data-active="(true|false)">(.*?)<\/g>/g)];
-  assert.deepEqual(edges.map(match => (match[2].match(/<path/g) ?? []).length), [2, 1, 1]);
-  assert.match(edges[1][2], /M13 /);
-  assert.match(edges[2][2], /M87 /);
-  assert.match(html, /data-side="left"[^>]*\/reports\/a\?from=[^"#]+"/);
-  assert.match(html, /data-side="right"[^>]*\/reports\/b\?from=[^"#]+"/);
-  const detail = html.split("<aside")[1];
-  assert.equal(detail.match(/<a /g)?.length, 1);
-  assert.equal(detail.match(/Job [ab]/g)?.length, 2);
-  assert.match(detail, /\/reports\/a\?from=[^"]+#requirement-a1">查看当前岗位报告/);
-  const origin = "/skills?action=map&left=b&report=b&requirement=b1&right=a";
-  const restored = renderMap([a, history, b], origin);
-  assert.match(restored, /test_tasks.py/);
-  assert.match(restored, /Original requirement b1/);
-  assert.doesNotMatch(restored, /Original requirement a1/);
-  const href = restored.match(/href="(\/reports\/b\?from=[^"]+#requirement-b1)">查看当前岗位报告/)[1];
-  const from = new URL(href, "https://example.test").searchParams.get("from");
-  assert.deepEqual(reportNavigation.reportBackLink(from), { href: origin, label: "技能全景" });
-  assert.equal(reportNavigation.skillPracticeOrigin(from, "b"), null);
-});
-test("map supports one report, pagination, changed pairs and an exclusive skill on a later page", () => {
-  const all = Array.from({ length: 8 }, (_, n) => item("r"+n, "Topic"+n, "supported"));
-  const a = report("a", all, 1);
-  const b = report("b", [item("b1", "Alt", "partial")], 2);
-  const c = report("c", [item("c1", "Other", "gap")], 3);
-  assert.equal(renderMap([]), "");
-  assert.equal(renderMap([report("empty", [], 1)]), "");
-  assert.match(renderMap([a]), /报告列出 8 项技能/);
-  const html = renderMap([b, c, a], "/skills?action=map&left=c&report=a&requirement=r7&right=a");
-  assert.match(html, /Original requirement r7/);
-  assert.match(html, /<p class="currentJob">Job a<\/p>/);
-  assert.doesNotMatch(html, /按岗位查看依据/);
-  assert.match(html, /\/reports\/a\?from=[^"]+#requirement-r7">查看当前岗位报告/);
-  assert.match(html, /下一组/);
-  assert.match(html, /data-side="left"[^>]*\/reports\/c/);
-  assert.doesNotMatch(html, /\/reports\/b/);
-  assert.equal(reportNavigation.skillEvidenceReturnHref(new URLSearchParams("action=map&left=a&report=b&requirement=r7")), null);
-  assert.equal(reportNavigation.skillEvidenceReturnHref(new URLSearchParams("action=map&left=a&report=a&requirement=r7&right=//bad")), null);
+  const b = report("b", [{ ...item("b1", "JavaScript", "supported"), evidenceList: [citation()] },
+    { ...item("b2", "SQLite", "gap"), finalScore: 0, formulaVersion: "evidence-v5" }], 1);
+  const history = report("old", [item("old1", "Rust", "gap")], 1, { isLatestForJob: false });
+  const html = renderCurrent([a, history, b]);
+  const table = html.split('<details class="comparison"')[0];
+  assert.match(table, /目标岗位.*Job a · Job b/);
+  assert.match(table, /技能体检总览.*待补材料<b>1 项.*待完善<b>1 项.*有依据<b>1 项/);
+  assert.match(table, /优先补充 <b>SQLite<\/b>/);
+  assert.equal([...table.matchAll(/scope="col"/g)].length, 4);
+  assert.equal([...table.matchAll(/scope="row"/g)].length, 3);
+  assert.match(table, /skill-table-sqlite.*?data-zero="true".*?>0%<\/span>/);
+  assert.match(table, /skill-table-javascript.*?2 岗共同.*?未记录.*?部分支持/);
+  assert.match(table, /skill-table-gantt.*?材料支持/);
+  assert.doesNotMatch(table, /Rust|test_tasks.py|预计提升|能力评分|<aside|<g data-active/);
+  assert.match(html, /<details class="comparison"><summary>岗位技能对照/);
+  assert.match(html, /<details class="statistics"><summary>详细统计与筛选/);
+  assert.match(table, /先在岗位内平均，再按岗位平均/);
 });
 
-test("keyboard and click selection preserve the same pair and requirement for both return methods", () => {
-  const a = report("a", [item("a1", "AnySkill", "supported")], 1);
-  const b = report("b", [item("b1", "AnotherSkill", "gap")], 1);
-  const { skills } = panorama.buildSkillPanorama([a, b]);
-  const props = { ...panorama.compareJobSkills(skills, a.jobId, b.jobId), left: a, right: b,
-    labels: new Map([[a.jobId, a.jobTitle], [b.jobId, b.jobTitle]]), restore: new URLSearchParams(), pages: 2, missing: 0 };
-  const state = [], links = [], buttons = [], switches = [];
-  let cursor = 0, focused, browserOrigin;
-  const mod = { exports: {} };
-  const history = { state: { route: "preserved" }, replaceState(next, title, origin) {
-    assert.equal(next, history.state);
-    browserOrigin = origin;
-  } };
-  const jsx = (type, attrs) => {
-    if (type === "button" && attrs.onKeyDown) buttons.push(attrs);
-    if (type === "button" && !attrs.onKeyDown && "aria-pressed" in attrs) switches.push(attrs);
-    if (attrs.onNavigate) links.push(attrs);
-  };
-  const dependencies = { ...modules,
-    react: { useState() {
-      const index = cursor++;
-      return [state[index], next => { state[index] = next; }];
-    } },
-    "react/jsx-runtime": { jsx, jsxs: jsx },
-  };
-  new Function("require", "module", "exports", "window", "requestAnimationFrame", transform(mapSource, {
-    transforms: ["typescript", "jsx", "imports"], jsxRuntime: "automatic", production: true,
-  }).code)(id => dependencies[id], mod, mod.exports, { history }, callback => callback());
-  const refresh = () => {
-    cursor = 0; links.length = buttons.length = switches.length = 0;
-    mod.exports.default(props);
-  };
-  refresh();
-  buttons[0].onKeyDown({ key: "ArrowDown", preventDefault() {}, currentTarget: { parentElement: {
-    querySelectorAll: () => buttons.map((_, i) => ({ focus() { focused = i; } })),
-  } } });
-  refresh();
-  assert.equal(focused, 1);
-  assert.equal(buttons[1]["aria-pressed"], true);
-  assert.equal(links.length, 3);
-  for (const link of links) {
-    link.onNavigate();
-    const from = new URL(link.href, "https://example.test").searchParams.get("from");
-    assert.equal(browserOrigin, reportNavigation.reportBackLink(from).href);
-    assert.match(browserOrigin, /left=a&report=b&requirement=b1&right=b&pages=2/);
-    assert.match(renderMap([b, a], browserOrigin), /Original requirement b1/);
+test("single supplement targets the exact requirement, multi-job choices return to that skill and report", () => {
+  const a = report("a", [item("a1", "SQL", "partial"), item("a2", "Git", "gap")], 1);
+  const b = report("b", [{ ...item("b1", "SQL", "claimed_only"), formulaVersion:"evidence-v6", finalScore: 13 }], 1);
+  const first = renderCurrent([a,b]);
+  assert.match(first, /优先补充 <b>SQL<\/b> · 2 个岗位的 2 条要求待完善/);
+  assert.match(first, /选择要补充的 SQL 要求.*?选择岗位/);
+  assert.match(first, /href="\/reports\/a\?from=[^"]+#supplement-a2"/);
+  assert.doesNotMatch(first, /#supplement-(?:a1|b1)/);
+  const restoredKey = JSON.stringify(["b", "b1"]);
+  const second = renderCurrent([a,b], { selected:"sql", restoredInTable:true, restoredKey, filter:"supported" });
+  const choices = second.match(/<div class="supplementChoices">(.*?)<\/div>/)[1];
+  assert.match(choices, /Job a · Original requirement a1/);
+  assert.match(choices, /aria-current="location".*?Original requirement b1/);
+  assert.match(second, /本项支持度　20%/);
+  assert.match(second, /材料依据.*?Job b · .*?原报告 · 简历提过/);
+  const links = [...choices.matchAll(/href="([^"]+)"/g)].map(match => new URL(match[1], "https://test.invalid"));
+  assert.deepEqual(links.map(url => url.hash), ["#supplement-a1", "#supplement-b1"]);
+  for (const url of links) {
+    const from = url.searchParams.get("from");
+    const {href, label} = reportNavigation.reportBackLink(from);
+    assert.equal(href, from);
+    assert.equal(label, "技能全景");
+    assert.match(href, /skill=sql&action=table&filter=supported/);
+    assert.equal(new URL(href,"https://test.invalid").searchParams.get("report"),url.pathname.split("/").at(-1));
   }
-  buttons[0].onClick();
-  refresh();
-  assert.equal(buttons[0]["aria-pressed"], true);
-  const shared = report("b", [item("b2", "AnySkill", "gap"), item("b3", "AnySkill", "partial")], 1);
-  const pair = panorama.buildSkillPanorama([a, shared]);
-  Object.assign(props, panorama.compareJobSkills(pair.skills, a.jobId, shared.jobId), { right: shared });
-  refresh();
-  assert.equal(switches.length, 3);
-  for (const [i, job, requirement] of [[1, "b", "b2"], [2, "b", "b3"], [0, "a", "a1"]]) {
-    switches[i].onClick();
-    refresh();
-    assert.equal(switches[i]["aria-pressed"], true);
-    const targeted = links.filter(link => link.href.includes("#requirement-"));
-    assert.equal(targeted.length, 1);
-    const url = new URL(targeted[0].href, "https://example.test");
-    assert.equal(url.pathname, "/reports/" + job);
-    assert.equal(url.hash, "#requirement-" + requirement);
-    targeted[0].onNavigate();
-    assert.equal(browserOrigin, reportNavigation.reportBackLink(url.searchParams.get("from")).href);
-    assert.ok(renderMap([shared, a], browserOrigin).includes("Original requirement " + requirement));
+});
+
+test("return from a comparison restores the actual two jobs and the exact requirement, never arbitrary destinations", () => {
+  const rows = ["a","b","c"].map(id => report(id, [item("r" + id,"Python","supported")],1));
+  const comparisonOrigin = "/skills?action=map&left=c&report=a&requirement=ra&right=a";
+  const html = renderCurrent(rows, {comparisonOrigin});
+  const comparison = html.split('<details class="comparison" open="">')[1].split('<details class="statistics"')[0];
+  assert.match(comparison, /<option value="job-c" selected=""/);
+  assert.match(comparison, /<option value="job-a" selected=""/);
+  assert.match(comparison, /\/reports\/c\?from=[^"]+#requirement-rc/);
+  assert.match(comparison, /aria-current="location".*?Original requirement ra/);
+  assert.doesNotMatch(comparison, /\/reports\/b/);
+  for (const path of ["action=map&left=a&report=b&requirement=r7", "action=map&left=a&report=a&requirement=r7&right=//bad",
+    "action=table&report=//outside&skill=sql&requirement=r1", "action=table&report=a&skill=sql&requirement=//outside"]) {
+    assert.equal(reportNavigation.skillEvidenceReturnHref(new URLSearchParams(path)),null);
   }
+});
+
+test("native row button opens evidence independently of the supplement link, browser Back and report return agree", t => {
+  const rows = [report("a",[item("a1","Redis","gap")],1,{candidateId:"owner"})];
+  const previous = globalThis.window;
+  let origin, selected, opened = 0;
+  globalThis.window = { scrollY: 199, history: {state: {preserved:true}, replaceState(state,title,value){
+    assert.equal(state, this.state); origin = value;
+  }}};
+  t.after(() => { if (previous) globalThis.window = previous; else delete globalThis.window; });
+  const hooks = {
+    useState: initial => [typeof initial === "function" ? initial() : initial, () => {}],
+    useRef: current => ({current}), useEffect() {}, useMemo: fn => fn(),
+  };
+  const view = loadPanorama({react:hooks}).SkillPanoramaView({...props, state:{...state, summaries:rows,reports:rows},
+    onSelect(key){ selected=key; }});
+  function find(node, match) {
+    if (!React.isValidElement(node)) return;
+    if (match(node)) return node;
+    for (const child of React.Children.toArray(node.props.children)) {
+      const result = find(child, match);
+      if (result) return result;
+    }
+  }
+  find(view,node=>node.type==="dialog").props.ref.current={showModal(){ opened++; }};
+  const table = find(view,node=>node.type===modules["./SkillPanoramaTable"].default);
+  const markup = table.type(table.props);
+  const row = find(markup,node=>node.props.id==="skill-table-redis");
+  assert.equal(row.type, "button");
+  assert.equal(row.props["aria-controls"], "skill-evidence-drawer");
+  row.props.onClick();
+  assert.equal(selected, "redis"); assert.equal(opened, 1);
+  const supplement = find(markup,node=>node.props.className==="rowSupplement");
+  supplement.props.onNavigate();
+  const from = new URL(supplement.props.href,"https://test.invalid").searchParams.get("from");
+  assert.equal(origin, reportNavigation.reportBackLink(from).href);
+  assert.equal(origin, "/skills?report=a&requirement=a1&skill=redis&action=table");
 });

@@ -93,6 +93,25 @@ function retainedApplicantItem(report: MatchReport, item: ReportItem): boolean {
     && invalidNarrativeCitations(item).length === 0;
 }
 
+/** Read only the saved item. A provider name alone says nothing about adoption. */
+export function applicantAiReview(report: MatchReport, item: ReportItem) {
+  if (report.aiProvider?.startsWith("mock")) return "example";
+  if (item.confirmationStatus === "corrected" || item.confirmationStatus === "rejected") return "manual";
+  if (report.guardAudit?.interceptions.some(hit => hit.requirementId === item.requirementId && hit.action === "blocked_fallback")) return "blocked";
+  if (adoptedReportExplanation(report, item, true)) {
+    const ids = item.aiCitationIds;
+    if (!ids?.length || new Set(ids).size !== ids.length || invalidNarrativeCitations(item).length) return "blocked";
+    return "adopted";
+  }
+  // Only requirements with a project excerpt enter the model's evidence check.
+  // Older reports marked every other row as fallback if one check failed.
+  if (report.aiProcess?.skippedReason === "no_evidence" ||
+      (report.analysisMode === "ai_evidence" && !item.evidenceList?.length && !item.evidence)) return "noSource";
+  if (item.aiStatus === "fallback" && report.aiProcess?.fallbackReason === "invalid_output_or_config") return "blocked";
+  if (report.aiFallbackUsed || item.aiStatus === "failed") return "unavailable";
+  return "local";
+}
+
 /** Action-plan entries are bounded suggestions, not another list of requirements. */
 export function savedRequirementGuidance(report: MatchReport, item: ReportItem, applicant = false) {
   const partial = applicant && retainedApplicantItem(report, item);

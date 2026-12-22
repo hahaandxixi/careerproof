@@ -30,7 +30,7 @@ ENTERPRISE_ONLY = {
 
 async def _prepare(jobs_db, tmp_path, monkeypatch):
     reviewer, student, outsider, job, report_id, _resume, _raw, factory = await setup(
-        jobs_db, tmp_path, monkeypatch
+        jobs_db, tmp_path, monkeypatch, with_hr=False
     )
     user = (await reviewer.get(f"{API}/users/me")).json()["data"]
     reviewer_id = UUID(user["id"])
@@ -190,7 +190,14 @@ async def test_create_matrix_zero_one_hr_focus_auth_and_preinvite_visibility(
     hr = other_hr = None
     try:
         requirement_id, title = await _focus(student, rid)
-        app = await _submit(student, rid, legacy_factory=factory)
+        initial = await _hr_member(jobs_db[0], factory, job, "leaving-hr@example.com")
+        try:
+            app = await _submit(student, rid, legacy_factory=factory)
+            await _deactivate(
+                factory, UUID(job["enterpriseId"]), await _user_id(initial), MembershipRole.HR,
+            )
+        finally:
+            await close(initial)
         aid, version = app["id"], app["workflowVersion"]
 
         # The assigned reviewer must open the frozen report first.
@@ -440,10 +447,10 @@ async def test_invite_reschedule_confirm_scoring_result_and_candidate_projection
     hr = None
     try:
         requirement_id, _ = await _focus(student, rid)
+        hr = await _hr_member(jobs_db[0], factory, job, "flow-hr@example.com")
         app = await _submit(student, rid, legacy_factory=factory)
         aid = app["id"]
         opened = await _open(reviewer, aid)
-        hr = await _hr_member(jobs_db[0], factory, job, "flow-hr@example.com")
         created = await _create_ok(
             reviewer, aid, opened["workflowVersion"],
             focusEvidenceIds=[requirement_id], internalNote=INTERNAL, urgent=True,
@@ -978,10 +985,10 @@ async def test_legacy_schedule_score_and_interview_reply_are_obsolete(
     hr = None
     try:
         requirement_id, _ = await _focus(student, rid)
+        hr = await _hr_member(jobs_db[0], factory, job, "legacy-hr@example.com")
         app = await _submit(student, rid, legacy_factory=factory)
         aid = app["id"]
         opened = await _open(reviewer, aid)
-        hr = await _hr_member(jobs_db[0], factory, job, "legacy-hr@example.com")
         created = await _create_ok(
             reviewer, aid, opened["workflowVersion"],
             focusEvidenceIds=[requirement_id],
@@ -1029,12 +1036,12 @@ async def test_legacy_default_handoff_cancel_keeps_roster_and_closed_archive(
     hr = None
     try:
         requirement_id, _ = await _focus(student, rid)
+        hr = await _hr_member(jobs_db[0], factory, job, "legacy-cancel-hr@example.com")
         app = await _submit(student, rid, legacy_factory=factory)
         aid = app["id"]
         assert app["consentVersion"] != "application-team-v3"
 
         opened = await _open(reviewer, aid)
-        hr = await _hr_member(jobs_db[0], factory, job, "legacy-cancel-hr@example.com")
         handed = await reviewer.put(
             f"{API}/applications/{aid}/handoff",
             json={"version": opened["workflowVersion"], "transferred": True},
@@ -1144,10 +1151,10 @@ async def test_hr_reschedule_notices_and_withdraw_revokes_hr_access(
     hr = None
     try:
         requirement_id, _ = await _focus(student, rid)
+        hr = await _hr_member(jobs_db[0], factory, job, "resched-notice-hr@example.com")
         app = await _submit(student, rid, legacy_factory=factory)
         aid = app["id"]
         opened = await _open(reviewer, aid)
-        hr = await _hr_member(jobs_db[0], factory, job, "resched-notice-hr@example.com")
         created = await _create_ok(
             reviewer, aid, opened["workflowVersion"],
             focusEvidenceIds=[requirement_id], internalNote=INTERNAL,

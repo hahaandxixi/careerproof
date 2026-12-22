@@ -92,6 +92,23 @@ def test_build_retrieval_summary_honestly_distinguishes_all_modes_and_invalid_va
     assert malformed["lexicalCandidateCount"] is None
 
 
+def test_partial_guard_history_distinguishes_blocked_items_from_repairs():
+    stored = {
+        "mode": "ai_evidence", "fallbackUsed": True,
+        "guardAudit": {"status": "repaired", "repaired": False, "interceptions": [
+            {"action": "blocked_fallback", "requirementId": "sql", "reasonCode": "overclaim"},
+        ]},
+    }
+    projected = _derive_guard_audit(stored, {"sql"})
+    assert projected["status"] == "partial_fallback"
+    assert not projected["repaired"] and projected["interceptionCount"] == 1
+    assert stored["guardAudit"]["status"] == "repaired"
+    assert _derive_guard_audit({"mode": "ai_evidence", "fallbackUsed": True})[
+        "status"
+    ] == "partial_fallback"
+    assert _derive_guard_audit({**stored, "mode": "rules"})["status"] == "blocked_fallback"
+
+
 def test_derive_guard_audit_strips_free_text_and_validates_requirement_ids():
     req_id = str(uuid4())
     stored = {

@@ -78,10 +78,13 @@ def confirmed_result_kind(rounds, kind, confirmed):
     return kind
 
 
-def final_result_view(events):
+def final_result_view(events, message=None):
     for event in events:
         if event.event_type == FINAL_RESULT_EVENT and event.detail in FINAL_RESULT_LABELS:
-            return {"kind": event.detail, "at": iso_utc(event.created_at)}
+            return {
+                "kind": event.detail, "at": iso_utc(event.created_at),
+                **({"message": message} if message else {}),
+            }
     return None
 
 

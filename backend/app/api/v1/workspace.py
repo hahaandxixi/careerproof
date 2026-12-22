@@ -19,6 +19,7 @@ from app.models.recruitment import Application, Job
 from app.schemas.common import APIModel, ApiResponse, success
 from app.services.application_scope import department_jobs
 from app.services.meeting_team import release_reviews
+from app.services.staffing import job_staffing, require_hr, staffing_status
 from app.services.workspace import lock_enterprise, require_workspace
 from app.tools.fixture_provenance import fixture_job_ids, retired_demo_job_ids
 
@@ -37,12 +38,13 @@ class AssignmentEdit(APIModel):
     hr_id: UUID | None
 
 
-def _summary(job, department):
+def _summary(job, department, staffing):
     return {
         "jobId": str(job.id),
         "enterpriseId": str(job.enterprise_id),
         "title": job.title,
         "status": job.status,
+        "staffingStatus": staffing,
         "departmentId": str(job.department_id) if job.department_id else None,
         "departmentName": department,
         "hrId": str(job.hr_id) if job.hr_id else None,
@@ -86,7 +88,7 @@ async def jobs(
 ):
     eid, role = await require_workspace(session, user)
     statement = (
-        select(Job, Department.name)
+        select(Job, Department.name, staffing_status())
         .outerjoin(
             Department, (Department.id == Job.department_id) & (Department.enterprise_id == eid)
         )
@@ -95,7 +97,7 @@ async def jobs(
     if role == MembershipRole.REVIEWER:
         statement = statement.where(department_jobs(user.id))
     rows = await session.execute(statement.order_by(Job.created_at.desc(), Job.id))
-    return success([_summary(job, department) for job, department in rows])
+    return success([_summary(*row) for row in rows])
 
 
 @router.put("/workspace/jobs/{job_id}", response_model=ApiResponse[dict])
@@ -118,6 +120,7 @@ async def assign(
         raise AppError("岗位分工已更新，请刷新确认", status_code=409, code=4098)
     department = None
     if payload.department_id:
+        await require_hr(session, eid)
         department = await session.scalar(
             select(Department.name).where(
                 Department.enterprise_id == eid,
@@ -141,7 +144,9 @@ async def assign(
         raise AppError("请重新选择本企业的 HR", status_code=409, code=4098)
     if (job.department_id, job.hr_id) != (payload.department_id, payload.hr_id):
         if job.department_id != payload.department_id:
-            await release_reviews(session, Application.job_id == job.id, user)
+            await release_reviews(
+                session, Application.job_id == job.id, user, department_changed=True
+            )
         job.department_id, job.hr_id = payload.department_id, payload.hr_id
         job.version += 1
         session.add(
@@ -156,6 +161,7 @@ async def assign(
                 },
             )
         )
-    result = _summary(job, department)
+    await session.flush()
+    result = _summary(job, department, await job_staffing(session, job.id))
     await session.commit()
     return success(result)

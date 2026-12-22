@@ -114,6 +114,8 @@ export interface AnalysisTask {
   completedAt: string | null;
   reportId: string | null;
   explanationSourceReportId?: string | null;
+  matchJobId?: string | null;
+  matchExternalAiConsent?: boolean | null;
   // Async career-plan tasks expose the generated business result on completion.
   resultId?: string | null;
   steps: AgentStep[];
@@ -526,7 +528,9 @@ export interface ApplicationView {
   canTransfer?: boolean;
   sharedMaterialIds?: string[];
   canDownloadResume?: boolean;
-  finalResult?: { kind: "passed" | "declined" | "closed_without_interview"; at: string } | null;
+  finalResult?: { kind: "passed" | "declined" | "closed_without_interview"; at: string; message?: string } | null;
+  reviewDecision?: "closed_without_interview" | "passed" | "declined" | null;
+  canRecommend?: boolean;
   transferredToHr?: boolean;
   appointments?: {
     roundNumber: number;
@@ -556,6 +560,11 @@ export const api = {
   readNotification(id: string) { return request<{ unreadCount: number }>(`/notifications/${id}/read`, { method: "POST" }); },
   readAllNotifications() { return request<{ unreadCount: number }>("/notifications/read-all", { method: "POST" }); },
   notificationTarget(id: string) { return request<{ href: string }>(`/notifications/${id}/target`); },
+  submitReviewDecision(id: string, version: number, kind: NonNullable<ApplicationView["reviewDecision"]>) {
+    return applicationEvent(request<ApplicationView>(`/applications/${encodeURIComponent(id)}/review-decision`, {
+      method: "POST", ...jsonBody({ version, kind, confirmed: true }),
+    }));
+  },
   createApplication(reportId: string, expectedReviewRevision: number) {
     if (arguments.length !== 2) throw new Error("请刷新页面后重新核对完整报告授权");
     return applicationEvent(request<ApplicationView>("/applications", {
@@ -668,7 +677,14 @@ export const api = {
     const { targetJobId, ...materials } = payload;
     return request<GrowthTask>(`/growth-tasks/${id}/materials`, { method: "PUT", ...jsonBody(targetJobId ? { ...materials, targetJobId } : materials) });
   },
-  analyzeGrowth(id: string, externalAiConsent: boolean) { return request<GrowthTask>(`/growth-tasks/${id}/analyze`, { method: "POST", ...jsonBody({ externalAiConsent }) }); },
+  analyzeGrowth(id: string, expectedSelection: false | {
+    targetJobId: string; resumeVersionId: string; projectVersionIds: string[];
+  }) {
+    const payload = expectedSelection
+      ? { externalAiConsent: true, expectedSelection }
+      : { externalAiConsent: false };
+    return request<GrowthTask>(`/growth-tasks/${id}/analyze`, { method: "POST", ...jsonBody(payload) });
+  },
   // PRODUCT-01 私人回答草稿：只读写本人草稿与可选引用，不触发分析、通知或任何外发。
   getAnswerDraft(taskId: string) { return request<PrivateAnswerDraft | null>(`/growth-tasks/${taskId}/answer-draft`); },
   saveAnswerDraft(taskId: string, payload: PrivateAnswerSave) { return request<PrivateAnswerDraft>(`/growth-tasks/${taskId}/answer-draft`, { method: "PUT", ...jsonBody(payload) }); },

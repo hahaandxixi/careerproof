@@ -14,7 +14,7 @@ export type JoinCode = Omit<CodeSettings, "validHours"> & {
   usedCount: number;
   expiresAt: string;
   revokedAt: string | null;
-  status: "active" | "expired" | "revoked" | "full";
+  status: "active" | "expired" | "revoked" | "full" | "paused";
 };
 export type ReviewTicket = {
   applicationId: string;

@@ -45,9 +45,11 @@ const hrJobs: SiteGroup = { title: "岗位管理", expandWhenActive: true, links
   { href: "/jobs/mine", label: "岗位列表", icon: "briefcase" },
   { href: "/jobs/mine#assignments", label: "岗位分工", icon: "people" },
 ] };
+// Global scheduling bypasses the saved roster selection. In-detail links keep their own scope.
+const scheduleQueue = "/recruitment?queue=all#schedule";
 const recruitment: SiteGroup = { title: "招聘管理", expandWhenActive: true, links: [
   { href: "/recruitment", label: "候选人", icon: "people" },
-  { href: "/recruitment#schedule", label: "面试预约", icon: "calendar" },
+  { href: scheduleQueue, label: "面试预约", icon: "calendar" },
   { href: "/recruitment#score", label: "面试评分", icon: "score" },
   { href: "/recruitment#results", label: "结果与反馈", icon: "results" },
   { href: "/recruitment#archive", label: "归档查询", icon: "archive" },
@@ -88,8 +90,8 @@ export function currentSiteHref(path: string, query: Pick<URLSearchParams, "has"
   if (path === "/growth" || path.startsWith("/growth/")) return "/reports";
   if (path === "/recruitment") {
     if (hash === "#feedback") return "/recruitment#results";
-    const target = path + (hash || (query.has("requestId") ? "#schedule" : ""));
-    return recruitment.links.find(link => link.href === target)?.href ?? recruitment.links[0].href;
+    if (hash === "#schedule" || (!hash && query.has("requestId"))) return scheduleQueue;
+    return recruitment.links.find(link => link.href === path + hash)?.href ?? recruitment.links[0].href;
   }
   if (path === "/hr-team" && (hash === "#invite" || hash === "#codes")) return "/hr-team#invite";
   if (path === "/jobs/mine" && hash === "#assignments") return path + hash;

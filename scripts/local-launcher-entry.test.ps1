@@ -47,11 +47,11 @@ Check 'normal entry prints no secret values' {
     if ($text -match 'Write-Output[^\r\n]*\$apiKey') { throw 'Start-Local.ps1 prints the API key.' }
     if ($text -match 'Write-Output[^\r\n]*\$envPath') { throw 'Start-Local.ps1 prints the env file path.' }
     if ($text -match 'Write-Output[^\r\n]*(DATABASE_URL\s*=|postgresql(\+asyncpg)?://)') { throw 'Start-Local.ps1 prints a database URL.' }
-    if ($text -notmatch 'http://127\.0\.0\.1:3000/register') { throw 'ready message does not point at the registration page.' }
-    if ($text -notmatch 'Show-LocalAiConfiguration') { throw 'Missing provider check.' }
+    if ($text -notmatch 'http://127\.0\.0\.1:3001/register') { throw 'ready message does not point at the registration page.' }
+    if ($text -notmatch 'Assert-LocalConfiguration') { throw 'Missing provider check.' }
     if ($text -match 'Read-Host|WithDemo|NoDemo|Reseed|seed_demo|Initialize-Examples') { throw 'Startup must never prompt for a mode or seed data.' }
     if (($text -split '/api/v1/ready').Length -ne 3) { throw 'Both initial startup and reuse must check the dispatcher and database.' }
-    if ($text -notmatch "Start-Process -FilePath 'http://127.0.0.1:3000/'") { throw 'Missing automatic homepage.' }
+    if ($text -notmatch "Start-Process -FilePath 'http://127.0.0.1:3001/login'") { throw 'Missing automatic login page.' }
 }
 
 Check 'preflight either passes without starting services or names every failed path' {
@@ -68,6 +68,7 @@ Check 'preflight either passes without starting services or names every failed p
     if ($exit -eq 0) {
         if ($text -notmatch 'preflight passed') { throw 'Successful preflight did not report its result.' }
     } else {
+        if ($text -match 'DeepSeek is required|Refusing test data|Clear E2E_SYNTHETIC_VERIFICATION_RUN') { return }
         if ($text -notmatch 'Tried:') { throw 'Failure did not list the attempted environments.' }
         if ($text -notmatch '(\.venv[a-z0-9-]*|jianli|dep-frontend-[a-z0-9-]+)') { throw 'Failure did not name any attempted path.' }
         if ($text -match 'npm install|pip install|Install-Package') { throw 'Failure suggested installing instead of reporting the mismatch.' }

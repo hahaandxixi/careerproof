@@ -17,7 +17,7 @@ from sqlalchemy import select, tuple_
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agents.contracts import overclaim_flags, runtime_plan_without_implementation_step
+from app.agents.contracts import overclaim_flags
 from app.agents.evidence_workflow import _model_semaphore
 from app.agents.provider import (
     OpenAICompatibleProvider,
@@ -58,7 +58,7 @@ from app.tools.visible_checks import (
     visible_code_facts,
 )
 
-PLAN_VERSION = "career-plan-v13-requirement-citations"
+PLAN_VERSION = "career-plan-v14-requirement-actions"
 PLAN_HISTORY_PAGE_SIZE = 32
 
 # Stages an async plan reports on its SSE stream. The labels are the contract the
@@ -140,19 +140,81 @@ class CareerPlanChangeFactConflict(ValueError):
 
 
 class CareerTaskEvidenceGapConflict(ValueError):
-    def __init__(self, claim: str):
+    def __init__(self, skill: str, claim: str):
         super().__init__("AI career task requests runtime without implementation evidence")
+        self.skill = skill
         self.claim = claim
 
+
+_RUNTIME = re.compile(r"运行|执行|日志|响应|输出|测试结果|查询结果")
+_OPTIONAL = re.compile(
+    r"可选|选做|非必[须需]|不是必须|并非必须|可不提交|可以不|可省略|如有需要|optional", re.I
+)
+_CLAUSE = re.compile(r"[。！？；;，,、\n]")
+_NOT_REQUIRED = re.compile(
+    r"无需|不必|不用|不要|不需要|不得|尚未|未实现|没有|只交|仅交|[不未](?:提交|提供|上传|编写)"
+    r"|(?:同学|老师|面试官|评审|对方|他人)\s*曾?(?:建议|要求|提到)"
+)
+_ARTIFACT = re.compile(
+    r"客户端调用|读写|缓存逻辑|实现|代码|源码|脚本|配置|查询语句|测试文件|(?:测试)?用例"
+)
+_ACTION = re.compile(r"补充|补全|补齐|编写|实现|提供|提交|上传|完善|修复|修改|展示")
+_RESULT_ONLY = re.compile(
+    r"(?<!不能)(?<!不可)(?<!不要)(?<!不得)(?:只|仅)(?:需要|需)?(?:交|提交|提供|上传)"
+    r"\s*(?:运行|执行|测试)?(?:结果|输出|截图|日志)"
+    r"|(?:无需|不用|不必|不需要|不)(?:提交|提供|上传)\s*(?:代码|源码|脚本|测试文件|用例)"
+)
+
+
+def _skill_pattern(skill: str) -> re.Pattern[str]:
+    return re.compile(rf"(?<![a-zA-Z0-9_]){re.escape(skill)}(?![a-zA-Z0-9_])", re.I)
+
+
+def _named_implementation(clause: str, skill: re.Pattern[str], *, deliverable: bool) -> bool:
+    """A named source file may be a noun in the deliverable. Steps require an action."""
+    match = skill.search(clause)
+    if not match or _OPTIONAL.search(clause) or _NOT_REQUIRED.search(clause):
+        return False
+    before, after = clause[:match.start()], clause[match.end():]
+    artifact = _ARTIFACT.search(after)
+    if not artifact or artifact.start() > 30 or _RUNTIME.search(after[:artifact.start()]):
+        return False
+    if re.match(
+        r"(?:源码|代码|脚本)?(?:文件)?\s*的?\s*(?:运行|执行|测试|验证)?"
+        r"(?:结果|输出|截图|日志|记录)",
+        after[artifact.end():],
+    ):
+        return False
+    if _RUNTIME.search(before) or re.search(r"为了|用于|用来|以便", after[:artifact.start()]):
+        return False
+    if _ACTION.search(before) or _ACTION.search(after[:artifact.start()]):
+        return True
+    return bool(
+        deliverable and re.fullmatch(r"\s*(?:一份|一个|一组|一套|以及|和)?\s*", before)
+        and re.search(r"代码|源码|脚本|测试文件", after)
+    )
 
 
 def career_runtime_plan_without_implementation(
     deliverable: str, steps: list[str], *, skill: str
 ) -> bool:
+    work = "；".join([deliverable, *steps])
+    runtime_requested = bool(_RUNTIME.search(work))
     if skill.casefold() != "sql":
-        return runtime_plan_without_implementation_step(deliverable, steps, skill=skill)
-    work = " ".join([deliverable, *steps])
-    runtime_requested = bool(re.search(r"运行|执行|日志|响应|输出|测试结果|查询结果", work))
+        if not runtime_requested or _RESULT_ONLY.search(work):
+            return runtime_requested
+        named = _skill_pattern(skill)
+        clauses = _CLAUSE.split(work)
+        if any(
+            named.search(c) and re.search(r"(?:无需|不用|不必|不需要|不)(?:提交|提供|上传)", c)
+            and _ARTIFACT.search(c) for c in clauses
+        ):
+            return True
+        return not any(
+            _named_implementation(clause, named, deliverable=index == 0)
+            for index, text in enumerate([deliverable, *steps])
+            for clause in _CLAUSE.split(text)
+        )
     action = r"编写|设计|实现|补全|补充|完善|修复|修改|提供|提交|上传"
     output_suffix = (
         r"\s*的?\s*(?:运行|执行|验证|测试|统计|核对|异常|分析)?(?:结果|输出|截图|日志|记录)"
@@ -191,7 +253,7 @@ def career_runtime_plan_without_implementation(
                     continue
             if re.search(no_artifact, clause, re.I) or re.search(optional_artifact, clause, re.I):
                 return runtime_requested
-            if re.search(negation, clause):
+            if re.search(negation, clause) or _OPTIONAL.search(clause):
                 sql_context = False
                 continue
             if (
@@ -499,21 +561,36 @@ def validate_plan(
             for text in task_texts:
                 if conflicts_with_visible_checks(text, facts):
                     raise VisibleCodeFactConflict("task_plan", text, facts)
-            work = " ".join([item.task_plan.deliverable, *item.task_plan.steps])
-            uncited_gap_skills = {
+            work = [item.task_plan.deliverable, *item.task_plan.steps]
+            clauses = _CLAUSE.split("；".join(work))
+            uncited_gap_skills = dict.fromkeys(
                 requirement.skill
                 for requirement in job.requirements
                 if requirement.rule_verdict in {"gap", "claimed_only"}
                 and requirement.skill.strip()
-                and re.search(re.escape(requirement.skill), work, re.I)
-            }
-            if any(
-                career_runtime_plan_without_implementation(
+            )
+            for skill in uncited_gap_skills:
+                named = _skill_pattern(skill)
+                mentions = [clause for clause in clauses if named.search(clause)]
+                if not mentions:
+                    continue
+                # A side option is not a deliverable or a reason to demand its runtime.
+                # A named runtime step (or a task with only optional code) still needs code.
+                if skill.casefold() != "sql" and all(
+                    _OPTIONAL.search(c) and not _RUNTIME.search(c) for c in mentions
+                ) and any(
+                    _named_implementation(c, _skill_pattern(req.skill), deliverable=True)
+                    for req in job.requirements if req.skill.strip() and req.skill != skill
+                    for c in _CLAUSE.split(item.task_plan.deliverable)
+                ):
+                    continue
+                if career_runtime_plan_without_implementation(
                     item.task_plan.deliverable, item.task_plan.steps, skill=skill
-                )
-                for skill in uncited_gap_skills
-            ):
-                raise CareerTaskEvidenceGapConflict("；".join(task_texts[:3]))
+                ):
+                    runtime = next((c for c in mentions if _RUNTIME.search(c)), None)
+                    raise CareerTaskEvidenceGapConflict(
+                        skill, runtime or next(text for text in work if _RUNTIME.search(text))
+                    )
         _reject_change_causality(item.reason, item.key_gap, item.next_task, *task_texts)
         if any(
             overclaim_flags(text)
@@ -540,10 +617,35 @@ def diverse_shortlist(recommendations: list[JobRecommendationView]) -> list[JobR
     return selected
 
 
+def _task_focus(requirements: list[dict], evidence: list[dict]) -> dict | None:
+    """Choose within the rows already approved for this job's prompt."""
+    candidates = [row for row in requirements if row["requirementId"]]
+    if not candidates:
+        return None
+    row = max(candidates, key=lambda item: (
+        item["required"],
+        item["ruleVerdict"] in {"gap", "claimed_only"},
+        item["ruleVerdict"] == "partial",
+        item["ruleVerdict"] != "supported",
+        item["weight"],
+    ))
+    ids = [
+        ref["citationId"] for ref in evidence
+        if ref["requirementId"] == row["requirementId"] and ref["citationId"]
+    ]
+    if row["ruleVerdict"] in {"gap", "claimed_only"}:
+        action = "先提交具名实现，再记录测试输入与预期结果"
+    elif ids:
+        action = "指出引用片段中的具体操作，只补仍待核验的环节"
+    else:
+        action = "人工核对该条要求，列出可复查的材料和核对步骤"
+    return {"requirementId": row["requirementId"], "citationIds": ids, "action": action}
+
+
 def _planning_input(
     shortlist: list[JobRecommendationView], changes: list[CareerPlanChange]
 ) -> dict:
-    return {
+    prompt = {
         "jobs": [
             {
                 "jobId": str(job.job_id),
@@ -593,6 +695,9 @@ def _planning_input(
             change.model_dump(mode="json", by_alias=True) for change in changes
         ],
     }
+    for job in prompt["jobs"]:
+        job["taskFocus"] = _task_focus(job["requirements"], job["evidence"])
+    return prompt
 
 
 PLAN_PROMPT = (
@@ -608,8 +713,11 @@ PLAN_PROMPT = (
     "如果gaps为空，不得虚构其他岗位要求；可指出运行记录、本人贡献或更完整实现尚未核验。"
     "按相同的requirementId把每条引用与要求对应起来，不按顺序或技能名猜测。"
     "supportedCount只计算完整支持，partialCount表示部分支持。"
-    "对于ruleVerdict为gap或claimed_only的要求，即使同技能的另一条要求有证据，"
-    "任务若包含运行日志或输出，应先要求具名实现或代码材料，再安排运行记录；不能只要结果。"
+    "有taskFocus时，按其requirementId和action只安排这一项任务，不混入其他技能或可选扩展。"
+    "其citationIds只对应这条要求；为空时其他引用仅能说明别的已见事实，不能作为该项证明。"
+    "gap或claimed_only即使同技能另有证据，涉及运行时也要在deliverable写明技能名和源码、"
+    "测试文件或查询脚本，steps先写具体实现，再用样例核对预期与实际结果，不能只交日志。"
+    "acceptanceChecks写出可复查的输入、预期行为或文件位置，不预设结果已通过。"
     "requirements是岗位原文要求；ruleVerdict为unsupported或not_evaluated表示规则暂不能判断，"
     "不能说申请者缺乏能力或没有材料，应说明需要人工核对并提出对应的补证产物。"
     "没有证据时直接说当前材料未展示，不推断没有能力。"
@@ -892,7 +1000,10 @@ async def create_career_plan(
             failure("task_plan_evidence_gap_conflict", exc)
             response.ai_validation_issues = [
                 CareerValidationIssue(
-                    reason="AI只要求运行结果，但当前该技能缺少可定位实现证据；请先补具名实现材料。",
+                    reason=(
+                        f"未能确认 AI 建议是否要求提交「{_redact_external_value(exc.skill)[:40]}」"
+                        "的实现材料。请先核对相应代码或测试文件，再补运行记录。"
+                    ),
                     rejected_claim=_redact_external_value(exc.claim)[:220],
                     citation_ids=[],
                 )

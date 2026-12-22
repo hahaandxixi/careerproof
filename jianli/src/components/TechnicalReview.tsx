@@ -47,7 +47,7 @@ export default function TechnicalReview({ application, report, disabled, onRefre
   application: ApplicationView; report: MatchReport; disabled: boolean;
   onRefresh: () => Promise<void>; children: ReactNode; buffer: RatingBuffer; legacyHandoff?: ReactNode;
 }) {
-  const { rows, error, refresh, completed, current } = useMeetings(application.id, application.workflowVersion, !legacyHandoff);
+  const { rows, error, refresh, completed, current } = useMeetings(application.id, application.workflowVersion, !legacyHandoff, buffer);
   const started = useStarted(current?.startsAt);
   const axes = application.technicalAxes?.length ? application.technicalAxes : report.items.map(item => ({
     requirementId: item.requirementId, label: item.skill || item.requirementTitle,
@@ -59,7 +59,7 @@ export default function TechnicalReview({ application, report, disabled, onRefre
   const nextRound = (completed.at(-1)?.roundNumber ?? 0) + 1;
   const scoring = !!(current?.ratings || current?.scores) && started && !application.finalResult;
   const waiting = current?.ratings?.technical.status === "submitted";
-  const state = application.finalResult ? "已结束" : scoring && current
+  const state = application.finalResult ? "已结束" : application.reviewDecision ? "待 HR 反馈" : scoring && current
     ? `${interviewName(current.roundNumber)} · ${ratingStage(current.ratings)}`
     : current?.startsAt ? "已安排面试" : current ? "已转交 HR"
     : completedLabel(completedCount(completed)) ?? (application.transferredToHr ? "已转交 HR" : "待核验");
@@ -84,25 +84,29 @@ export default function TechnicalReview({ application, report, disabled, onRefre
   }
   const handoff = legacyHandoff ?? (rows && !application.finalResult && <TechnicalHandoff
     key={current ? `${current.id}:${current.status}:${current.version}` : nextRound}
-    application={application} disabled={disabled} current={current} nextRound={nextRound} scoring={scoring}
+    application={application} disabled={disabled} current={current} nextRound={nextRound} scoring={scoring} started={started}
     onChange={update} />);
-  const target = scoring ? "technical-score" : current ? "technical-handoff" : completed.length ? "technical-history" : "technical-handoff";
-  const action = scoring ? waiting ? "查看评分" : "填写技术评分" : current ? "面试安排" : completed.length ? "查看评分" : "填写核验意见";
-  const historyOnly = !current && completed.length > 0;
+  const feedbackDue = !current && !!completed.length && application.canRecommend;
+  const historyOnly = !current && completed.length > 0 && !feedbackDue;
+  const target = scoring ? "technical-score" : historyOnly ? "technical-history" : "technical-handoff";
+  const action = scoring ? waiting ? "查看评分" : "填写技术评分" : current ? "面试安排"
+    : historyOnly ? "查看评分" : feedbackDue ? "提交本轮意见" : application.reviewDecision ? "查看意见" : "填写核验意见";
   const cancelled = rows?.filter(row => row.status === "cancelled") ?? [];
   const changed = application.requirementComparison?.status === "changed" &&
     <p role="status">岗位要求后来有变动，这里按投递时的要求核验。</p>;
   const cancelledBlock = !!cancelled.length && <details className={styles.cancelled}>
     <summary>已取消的安排</summary>
     {cancelled.map(row => <p key={row.id}>
-      {interviewName(row.roundNumber)} · {new Date(row.createdAt).toLocaleDateString("zh-CN")} 发起</p>)}
+      {interviewName(row.roundNumber)} · {new Date(row.createdAt).toLocaleDateString("zh-CN")} 发起 · {
+        row.cancellationReason === "decline" ? "求职者已放弃" : row.cancellationReason === "no_show" ? "未出席" : "企业已取消"
+      }</p>)}
   </details>;
 
   return <article className={styles.detail}>
     <header className={styles.title}>
-      <h1>{identityLabel(application.candidateName, application.candidateId)} · {scoring ? "面试评分" : "技术核验"}</h1>
+      <h1><span className={styles.candidateName}>{identityLabel(application.candidateName, application.candidateId)}</span> · {scoring ? "面试评分" : "技术核验"}</h1>
       <div><Link href="/#mine" className="action-link">返回待办</Link>
-        <button className={historyOnly || waiting ? "btn-secondary" : "btn"} type="button" onClick={() => {
+        {(handoff || historyOnly) && <button className={historyOnly || waiting ? "btn-secondary" : "btn"} type="button" onClick={() => {
           const section = document.getElementById(target);
           if (historyOnly) {
             const rounds = section?.querySelectorAll("details");
@@ -110,7 +114,7 @@ export default function TechnicalReview({ application, report, disabled, onRefre
             if (latest) latest.open = true;
           }
           section?.scrollIntoView?.({ block: "start" });
-        }}>{action} ↓</button>
+        }}>{action} ↓</button>}
       </div>
     </header>
         {scoring && current ? <>
@@ -133,7 +137,9 @@ export default function TechnicalReview({ application, report, disabled, onRefre
               </div>
               <section className={styles.panel} aria-label="填写技术评分">
                 <InterviewRatings key={current.id} meeting={current} side="technical" buffer={buffer} busy={disabled}
-                  onEvidence={chooseRequirement} onSaved={() => update("技术评分已保存。")} />
+                  onEvidence={chooseRequirement}
+                  onRecheck={lost => { refresh(); if (lost) void onRefresh(); }}
+                  onSaved={() => { setNotice(""); refresh(); void onRefresh(); }} />
               </section>
             </div>
           </section>
@@ -142,7 +148,7 @@ export default function TechnicalReview({ application, report, disabled, onRefre
           <section className={styles.tools}>{children}</section>
         </> : <>
           <div className={styles.profile}>
-            <CandidateProfile application={application} report={report} state={historyOnly && !application.finalResult && !application.replyKind ? `${state} · 待 HR 反馈` : state}/>
+            <CandidateProfile application={application} report={report} state={feedbackDue ? "待提交本轮意见" : state}/>
             <JobPortrait axes={axes} onChoose={chooseRequirement} selectedId={selectedId} />
           </div>
           {changed}
@@ -154,11 +160,7 @@ export default function TechnicalReview({ application, report, disabled, onRefre
             <div className={styles.panel}>
               <MaterialEvidence axes={axes} application={application} report={report}
                 scoring={false} onChoose={chooseRequirement} chosen={selectedId} />
-              <section id="technical-handoff">
-                {!current && completed.length > 0 && handoff ? <details className={styles.again}>
-                  <summary>请 HR 安排{interviewName(nextRound)}</summary>{handoff}
-                </details> : handoff}
-              </section>
+              <section id="technical-handoff">{handoff}</section>
             </div>
           </div>
           {cancelledBlock}

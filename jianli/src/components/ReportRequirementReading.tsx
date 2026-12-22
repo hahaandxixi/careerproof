@@ -2,7 +2,7 @@ import type { MatchReport, ReportItem } from "@/lib/api/domain";
 import { navigateEvidenceFragment } from "@/lib/evidence-anchor";
 import { evidenceWorkspace } from "@/lib/evidence-workspace";
 import { reportMaterialSource } from "@/lib/report-reader";
-import { adoptedReportExplanation, workspaceStatusLabel, type WorkspaceFilter } from "@/lib/report-workspace";
+import { adoptedReportExplanation, applicantAiReview, workspaceStatusLabel, type WorkspaceFilter } from "@/lib/report-workspace";
 import { compactSourceLabel, sourceLocationId, sourceRelativePath } from "@/lib/source-label";
 import { sourceLimit } from "@/lib/source-limits";
 import EvidenceLink from "./EvidenceLink";
@@ -16,6 +16,7 @@ import styles from "./ReportRequirementReading.module.css";
 /** Link to the exact saved excerpt. Never substitute the latest project file. */
 function SourceLinks({ report, item, onMaterialOpen }: { report: MatchReport; item: ReportItem; onMaterialOpen?: () => void }) {
   const labels = item.evidenceList.map(source => compactSourceLabel(source, report.materials));
+  const cited = applicantAiReview(report, item) === "adopted" ? item.aiCitationIds : [];
   const links = item.evidenceList.map((source, index) => {
     const version = report.materials.find(m => m.kind === "project" && m.id === source.projectVersionId);
     const { fileName, material } = labels[index];
@@ -26,7 +27,7 @@ function SourceLinks({ report, item, onMaterialOpen }: { report: MatchReport; it
     const reference = source.provenance === "reference" || version?.materialRole === "reference";
     const limit = sourceLimit(report, source);
     if (limit?.readable === false) return <span key={index}>{limit.label} · {limit.detail}</span>;
-    const label = `${fullPath ? sourceRelativePath(source) : fileName} · ${versionName} · ${range}${reference ? " · 第三方参考" : ""} ↗`;
+    const label = `${source.citationId && cited.includes(source.citationId) ? "AI 引用 · " : ""}${fullPath ? sourceRelativePath(source) : fileName} · ${versionName} · ${range}${reference ? " · 第三方参考" : ""} ↗`;
     const target = reportMaterialSource(report, item, index);
     if (!target) return <EvidenceLink key={index} targetId={sourceLocationId(item.requirementId, source, index)} className="report-source-link">{label}</EvidenceLink>;
     const hash = `#${target.targetId}`;
@@ -38,8 +39,9 @@ function SourceLinks({ report, item, onMaterialOpen }: { report: MatchReport; it
       navigateEvidenceFragment(hash);
     }}>{label}</a>;
   });
-  const first = links.findIndex(link => link.type === "a" || link.type === EvidenceLink);
-  const primary = first < 0 ? 0 : first;
+  const firstCited = links.findIndex((link, index) => (link.type === "a" || link.type === EvidenceLink)
+    && cited.includes(item.evidenceList[index].citationId ?? ""));
+  const primary = firstCited >= 0 ? firstCited : Math.max(0, links.findIndex(link => link.type === "a" || link.type === EvidenceLink));
   return <div className="report-source-links">
     <strong>材料出处</strong>
     {links[primary]}
@@ -62,6 +64,7 @@ export default function ReportRequirementReading({ report, item, canOpenMaterial
   const blocked = canOpenMaterial && item.evidenceList.length > 0 &&
     item.evidenceList.every(source => sourceLimit(report, source)?.readable === false);
   const number = report.items.findIndex(entry => entry.requirementId === item.requirementId) + 1;
+  const check = canOpenMaterial ? applicantAiReview(report, item) : null;
 
   return <div className={styles.reading}>
     <header className={styles.heading}>
@@ -88,13 +91,16 @@ export default function ReportRequirementReading({ report, item, canOpenMaterial
       </details>
       </>}
     </header>
+    {check === "blocked" && <p className="text-sm leading-6 text-amber-900">AI 解释未通过核验，以下采用站内判断。请对照材料原文。</p>}
+    {check === "noSource" && <p className="text-sm leading-6 text-slate-600">没有可供 AI 核对的片段，可补充项目证明。</p>}
+    {check === "unavailable" && report.aiFallbackUsed && <p className="text-sm leading-6 text-slate-600">未获得可用的 AI 解释，以下采用站内判断。</p>}
     <RequirementScope report={report} item={item} applicant={canOpenMaterial} />
     <RequirementActionPanel
       report={report} item={item}
       continuousReading={canOpenMaterial}
       narrowReading={narrowReading}
-      explanationVisible={!!adoptedReportExplanation(report, item, canOpenMaterial)}
-      explanationPanel={<ReportAiExplanation report={report} item={item} applicant={canOpenMaterial} showAdditionalSources={!canOpenMaterial} />}
+      explanationVisible={canOpenMaterial ? check === "adopted" : !!adoptedReportExplanation(report, item)}
+      explanationPanel={check !== "blocked" && <ReportAiExplanation report={report} item={item} applicant={canOpenMaterial} showAdditionalSources={!canOpenMaterial} />}
       sourceLinks={blocked ? <div className="report-source-links requirement-source-context">
         {item.evidenceList.map((source, index) => {
           const id = sourceLocationId(item.requirementId, source, index);

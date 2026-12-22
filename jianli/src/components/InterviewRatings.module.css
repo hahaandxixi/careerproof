@@ -37,6 +37,9 @@
 .editor h3 { font-size:19px; font-weight:700; margin:0; }
 .editor .muted,.heading span,.resultLine dd span { color:var(--ink-muted); font-size:14px; }
 .editor .error { color:var(--sem-revoked-fg); }
+.editor .saved { color:var(--sem-verified-fg); font-size:14px; font-weight:600; }
+.editor .conflict { display:grid; gap:8px; padding:14px; color:var(--sem-guardrail-fg); background:var(--sem-guardrail-bg); border-radius:10px; overflow-wrap:anywhere; }
+.editor .conflict p { white-space:pre-wrap; }
 .columns { display:grid; grid-template-columns:minmax(0,1fr) 6.6em; gap:8px; align-items:center; padding:8px 0; border-bottom:1px solid var(--slate-line); }
 .columns:first-child { font-size:14px; color:var(--ink-muted); padding-top:0; }
 .columns>* { overflow-wrap:anywhere; }

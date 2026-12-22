@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$NodePath = 'node',
     [ValidatePattern('^auto$|^\.venv(?:-[a-z0-9-]+)?$')][string]$BackendVenv = 'auto',
     [ValidatePattern('^$|^[a-z0-9][a-z0-9-]{0,63}$')][string]$FrontendStage = 'auto',
@@ -78,7 +78,7 @@ foreach ($candidate in $backendCandidates) {
     $probeErrorAction = $ErrorActionPreference
     try { $ErrorActionPreference = 'Continue'; $metadata = & $pythonCandidate -m evals.verify_dependency_environment 2>&1; $verified = $LASTEXITCODE -eq 0 }
     finally { $ErrorActionPreference = $probeErrorAction; Pop-Location }
-    if ($verified) { $BackendVenv = $candidate; $backendMetadata = $metadata | ConvertFrom-Json; $backendVerified = $true; break }
+    if ($verified) { $BackendVenv = $candidate; $backendVerified = $true; break }
     $reason = ($metadata | Where-Object { $_ } | Select-Object -First 1)
     if ($reason) { $reason = ([string]$reason).Trim().Substring(0, [Math]::Min(200, ([string]$reason).Trim().Length)) }
     $backendAttempts += "$candidate -> python $pythonCandidate -> $reason"
@@ -99,7 +99,7 @@ foreach ($candidate in $frontendCandidates) {
     $probeErrorAction = $ErrorActionPreference
     try { $ErrorActionPreference = 'Continue'; $metadata = & $nodeExecutable (Join-Path $projectRoot 'scripts\dependencies\verify-frontend-runtime.mjs') --project-root $directory --expected-root (Join-Path $projectRoot 'jianli') 2>&1; $verified = $LASTEXITCODE -eq 0 }
     finally { $ErrorActionPreference = $probeErrorAction }
-    if ($verified) { $FrontendStage = $candidate; $frontendMetadata = $metadata | ConvertFrom-Json; $frontendVerified = $true; break }
+    if ($verified) { $FrontendStage = $candidate; $frontendVerified = $true; break }
     # Keep the verifier's own reason (stale lock / stale next runtime / stale source) so the
     # operator sees the exact path and mismatch instead of a generic failure. Take the text
     # after "AssertionError[...]: " / "Error: " and ignore stack frames, source lines and the
@@ -131,7 +131,8 @@ if (!(Test-Path -LiteralPath $pythonPath)) { throw 'Backend dependencies missing
 if (!(Test-Path -LiteralPath $nextPath)) { throw 'Frontend dependencies missing. Run npm ci in jianli/ first.' }
 Write-Output "Verified runtime: backend $BackendVenv; frontend $frontendRoot"
 if (!$BuildOnly) {
-    Show-LocalAiConfiguration -PythonPath $pythonPath -BackendRoot $backendRoot
+    $configHash = Get-LocalConfigDigest $envPath
+    Assert-LocalConfiguration -PythonPath $pythonPath -BackendRoot $backendRoot
 }
 if ($CheckOnly) {
     Write-Output 'Runtime/source preflight passed; no services, migrations, builds or model calls started.'
@@ -143,11 +144,11 @@ $buildState = & $nodeExecutable $cacheScript inspect $frontendRoot $buildStamp |
 if ($LASTEXITCODE -ne 0) { throw 'Could not fingerprint the production build.' }
 if ($SkipBuild -and !$buildState.reusable) { throw 'No verified current production build. Run without -SkipBuild.' }
 function Show-LocalReady {
-    Write-Output 'CareerProof is ready at http://127.0.0.1:3000'
-    Write-Output 'Sign in with your existing account, or register at http://127.0.0.1:3000/register.'
+    Write-Output 'CareerProof is ready at http://127.0.0.1:3001/login'
+    Write-Output 'Sign in with your existing account, or register at http://127.0.0.1:3001/register.'
     if (!$NoBrowser) {
-        try { Start-Process -FilePath 'http://127.0.0.1:3000/' -ErrorAction Stop }
-        catch { Write-Warning 'Open http://127.0.0.1:3000/ in your browser.' }
+        try { Start-Process -FilePath 'http://127.0.0.1:3001/login' -ErrorAction Stop }
+        catch { Write-Warning 'Open http://127.0.0.1:3001/login in your browser.' }
     }
 }
 New-Item -ItemType Directory -Path $stateRoot -Force | Out-Null
@@ -159,7 +160,6 @@ $savedNextDistDir = $env:NEXT_DIST_DIR
 try {
     try { $launchLock = [System.IO.File]::Open((Join-Path $stateRoot 'launcher.lock'), 'OpenOrCreate', 'ReadWrite', 'None') }
     catch { throw 'Another local launch/stop is in progress. Wait for it to finish.' }
-    $configHash = Get-LocalConfigDigest $envPath
     $backendDigest = Get-LocalBackendDigest $backendRoot
     $existing = Read-LocalRunManifest $statePath
     if ($null -ne $existing) {
@@ -169,14 +169,14 @@ try {
             Assert-LocalReusableManifest $existing $statePath
             if ($Rebuild -or $existing.backendVenv -ne $BackendVenv -or $existing.backendDigest -ne $backendDigest -or $existing.frontendRoot -ne $frontendRoot -or $existing.configHash -ne $configHash -or !$buildState.reusable) { throw 'Existing run differs from the selected code/runtime/config/build. Stop-Local.ps1, then start again.' }
             Wait-LocalService 'http://127.0.0.1:8000/api/v1/ready' 8000 $existing.processes[0]
-            Wait-LocalService 'http://127.0.0.1:3000' 3000 $existing.processes[1]
+            Wait-LocalService 'http://127.0.0.1:3001/login' 3001 $existing.processes[1]
             Write-Output 'Existing owned CareerProof services are healthy; reused without migration or rebuild.'
             Show-LocalReady
             return
         }
         Remove-Item -LiteralPath $statePath -Force
     }
-    foreach ($port in @(3000, 8000)) {
+    foreach ($port in @(3001, 8000)) {
         if (!$BuildOnly -and (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue)) { throw "Port $port belongs to another run. No process was stopped." }
     }
     if (!$BuildOnly) {
@@ -196,6 +196,7 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Could not record successful production build.' }
     } else { Write-Output 'Reusing verified unchanged production build.' }
     if ($BuildOnly) { Write-Output 'Production build ready; no Docker, migrations, services, seeding or model calls started.'; return }
+    if ($configHash -ne (Get-LocalConfigDigest $envPath)) { throw 'Configuration changed during startup. Run Start-Local.cmd again.' }
     Push-Location $backendRoot
     try {
         Invoke-LocalNative 'docker' @('--host', $pipe, 'compose', 'up', '-d', '--wait', 'postgres')
@@ -206,10 +207,10 @@ try {
     $owned += @{ Id = $backendProcess.Id; Started = $backendProcess.StartTime.ToUniversalTime().ToString('o'); Needle = $pythonPath; Invocation = 'uvicorn app.main:app --no-proxy-headers --host 127.0.0.1 --port 8000' }
     $manifest.processes = @($owned); Save-LocalRunManifest $statePath $manifest
     Wait-LocalService 'http://127.0.0.1:8000/api/v1/ready' 8000 $owned[0]
-    $frontendProcess = Start-Process -FilePath $nodeExecutable -ArgumentList @(('"' + $nextPath + '"'), 'start', '-H', '127.0.0.1', '-p', '3000') -WorkingDirectory $frontendRoot -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $stateRoot 'frontend.out.log') -RedirectStandardError (Join-Path $stateRoot 'frontend.err.log')
+    $frontendProcess = Start-Process -FilePath $nodeExecutable -ArgumentList @(('"' + $nextPath + '"'), 'start', '-H', '127.0.0.1', '-p', '3001') -WorkingDirectory $frontendRoot -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $stateRoot 'frontend.out.log') -RedirectStandardError (Join-Path $stateRoot 'frontend.err.log')
     $owned += @{ Id = $frontendProcess.Id; Started = $frontendProcess.StartTime.ToUniversalTime().ToString('o'); Needle = $nextPath; Invocation = $nextPath }
     $manifest.processes = @($owned); Save-LocalRunManifest $statePath $manifest
-    Wait-LocalService 'http://127.0.0.1:3000' 3000 $owned[1]
+    Wait-LocalService 'http://127.0.0.1:3001/login' 3001 $owned[1]
     Show-LocalReady
 } catch {
     $originalError = $_

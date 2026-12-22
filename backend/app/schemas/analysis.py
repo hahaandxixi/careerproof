@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import Field, StringConstraints
+from pydantic import Field, StrictBool, StringConstraints, model_validator
 
 from app.models.enums import ConfirmationStatus, TaskStatus
 from app.schemas.common import APIModel
@@ -18,8 +18,20 @@ class MaterialSelection(APIModel):
 
 class MatchCreate(MaterialSelection):
     job_id: UUID
-    external_ai_consent: bool = False
-    use_previous_report: bool = False
+    external_ai_consent: StrictBool = False
+    use_previous_report: StrictBool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def unambiguous_selection(cls, data):
+        # Both naming styles are supported. Do not silently prefer one consent
+        # or set of materials over a second value in the same request.
+        if isinstance(data, dict) and any(
+            field.alias != name and name in data and field.alias in data
+            for name, field in cls.model_fields.items()
+        ):
+            raise ValueError("岗位、材料和授权选项请各提交一次。")
+        return data
 
 
 class JobRecommendationRequest(MaterialSelection):
@@ -227,6 +239,8 @@ class AnalysisTaskView(APIModel):
     completed_at: datetime | None
     report_id: UUID | None = None
     explanation_source_report_id: UUID | None = None
+    match_job_id: UUID | None = None
+    match_external_ai_consent: bool | None = None
     # Async flows hand the client a business result handle on task.completed
     # (career plan id for POST /career-plans/async) instead of a report.
     result_id: UUID | None = None

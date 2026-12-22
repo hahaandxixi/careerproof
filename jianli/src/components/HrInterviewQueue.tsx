@@ -29,7 +29,7 @@ const STATUS_LABELS: Record<RequestState, string> = {
   claimed: "待约面",
   needs_update: "待用人部门补充",
   invited: "已邀请",
-  confirmed: "已邀请",
+  confirmed: "已确认参加",
   reschedule: "待改期",
   cancelled: "已取消",
   revoked: "已撤销",
@@ -51,6 +51,11 @@ function formatLabel(format: MeetingRequest["format"]) {
 }
 
 function statusLabel(request: MeetingRequest, started: boolean) {
+  if (request.status === "cancelled") {
+    if (request.cancellationReason === "decline") return "候选人已放弃本轮";
+    if (request.cancellationReason === "no_show") return "未出席";
+  }
+  if (request.status === "reschedule" && request.suggestedAt) return "候选人申请改期";
   if (started && (request.status === "invited" || request.status === "confirmed") && request.ratings) {
     return ratingStage(request.ratings);
   }
@@ -208,14 +213,14 @@ function RequestDetail({ request, userId, hrStaff, busy, onAct }: DetailProps) {
     : otherHrs[0]?.userId ?? "";
   const queued = request.status === "queued";
   const activeStatus = ["claimed", "needs_update", "invited", "confirmed", "reschedule"].includes(request.status);
-  const mine = !queued && activeStatus &&
-    (request.assigneeHrId === userId || request.assigneeHrId == null);
+  const mine = !queued && activeStatus && request.assigneeHrId === userId;
   const canInvite = mine && (request.status === "claimed" || request.status === "reschedule");
   const canAsk = mine && request.status === "claimed";
   const canRelease = mine && request.status === "claimed" && otherHrs.length > 0;
   const canReassign = mine && ["claimed", "needs_update"].includes(request.status) && otherHrs.length > 0;
   const started = useStarted(request.startsAt);
   const canCancel = mine && request.ratings?.technical.status !== "submitted" && request.ratings?.hr.status !== "submitted";
+  const canMarkAbsent = canCancel && started && (request.status === "invited" || request.status === "confirmed");
   const focusLabels = Array.isArray(request.focusLabels)
     ? request.focusLabels.filter((label): label is string => typeof label === "string" && label.trim().length > 0)
     : [];
@@ -288,19 +293,23 @@ function RequestDetail({ request, userId, hrStaff, busy, onAct }: DetailProps) {
     return onAct({ action: "reassign", hrId: chosenTarget }, `已转交给 ${targetName}。`);
   }
 
-  function cancel() {
-    if (busy) return undefined;
+  function closeRound(action: "cancel" | "no_show") {
+    const absent = action === "no_show";
+    if (busy || !canCancel || (absent && !canMarkAbsent)) return undefined;
     const summary = [
-      "确认取消这次面试安排？",
+      absent ? "确认候选人未出席本轮面试？" : "确认取消这次面试安排？",
       `候选人：${displayName}`,
       `岗位：${request.jobTitle}`,
       `轮次：${interviewName(request.roundNumber)}`,
-      request.invitedAt ? "求职者会收到取消通知。" : "还未发送邀请，求职者不会收到通知。",
+      ...(request.startsAt ? ["时间：" + formatTime(request.startsAt)] : []),
+      "仅结束本轮，清除本轮草稿，保留以往评分和投递授权。",
+      absent ? "求职者和用人部门会收到未出席通知。"
+        : request.invitedAt ? "求职者会收到取消通知。" : "还未发送邀请，求职者不会收到通知。",
     ].join("\n");
     if (typeof window === "undefined" || typeof window.confirm !== "function" || !window.confirm(summary)) {
       return undefined;
     }
-    return onAct({ action: "cancel" }, "面试请求已取消。");
+    return onAct({ action }, absent ? "已标记未出席，求职者和用人部门已收到通知。" : "面试请求已取消。");
   }
 
   if (queued) {
@@ -366,7 +375,7 @@ function RequestDetail({ request, userId, hrStaff, busy, onAct }: DetailProps) {
       </div>
 
       {canInvite && <section className={styles.section} aria-label="建议可约时间">
-        <h4>建议可约时间</h4>
+        <h4>{request.suggestedAt ? "候选人建议的时间" : "建议可约时间"}</h4>
         {preferredSlots.length ? (
           <ul className={styles.slots}>
             {preferredSlots.map(({ label, value }, index) => (
@@ -412,7 +421,7 @@ function RequestDetail({ request, userId, hrStaff, busy, onAct }: DetailProps) {
       )}
       {request.status === "invited" && (
         <p className={styles.inviteState}>
-          已通知求职者{request.invitedAt ? ` · ${formatTime(request.invitedAt)}` : ""}。
+          已通知求职者{request.invitedAt ? ` · ${formatTime(request.invitedAt)}` : ""}。尚未回复，原安排仍有效。
         </p>
       )}
       {request.status === "confirmed" && (
@@ -421,7 +430,12 @@ function RequestDetail({ request, userId, hrStaff, busy, onAct }: DetailProps) {
         </p>
       )}
       {request.status === "reschedule" && (
-        <p className={styles.warning}>收到改期申请，请确认新时间后重新发送邀请。</p>
+        <p className={styles.warning}>原时间已暂停。{request.suggestedAt
+          ? "候选人申请改期，请核对建议时间并重新发送邀请。"
+          : "收到改期申请，请确认新时间后重新发送邀请。"}</p>
+      )}
+      {!canInvite && request.candidateMessage && (
+        <p className={styles.noteText}>给候选人的留言　{request.candidateMessage}</p>
       )}
 
       {request.startsAt && !canInvite && (
@@ -524,9 +538,13 @@ function RequestDetail({ request, userId, hrStaff, busy, onAct }: DetailProps) {
               释放回队列
             </button>
           )}
+          {canMarkAbsent && (
+            <button className="btn-secondary btn-compact" type="button" disabled={busy}
+              onClick={() => closeRound("no_show")}>标记未出席</button>
+          )}
           {canCancel && (
             <button className="btn-ghost btn-ghost-danger" type="button" disabled={busy}
-              onClick={cancel}>取消面试</button>
+              onClick={() => closeRound("cancel")}>取消面试</button>
           )}
         </div>
       )}
@@ -990,7 +1008,7 @@ export default function HrInterviewQueue({ userId, workspace, applicationId, onC
                 <span> · {request.jobTitle} · {interviewName(request.roundNumber)}</span>
                 <p className={styles.muted}>
                   {request.startsAt && <time dateTime={request.startsAt}>{formatTime(request.startsAt)} · </time>}
-                  {request.historyClaim ? "已评分，接手后可查看结果" : STATUS_LABELS[request.status]}
+                  {request.historyClaim ? "已评分，接手后可查看结果" : statusLabel(request, false)}
                 </p>
               </div>
               {request.historyClaim && (
@@ -1000,6 +1018,11 @@ export default function HrInterviewQueue({ userId, workspace, applicationId, onC
               {request.status === "completed" && (
                 <a className="btn-secondary btn-compact"
                   href={`/recruitment?applicationId=${encodeURIComponent(request.applicationId)}#results`}>查看结果</a>
+              )}
+              {request.status === "cancelled" && request.assigneeHrId === userId && request.applicationId &&
+                !requests?.some(row => row.applicationId === request.applicationId && !isEnded(row)) && (
+                <a className="btn-secondary btn-compact"
+                  href={`/recruitment?applicationId=${encodeURIComponent(request.applicationId)}#feedback`}>查看反馈</a>
               )}
             </li>
           ))}

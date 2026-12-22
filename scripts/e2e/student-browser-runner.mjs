@@ -1,5 +1,5 @@
 // E2E-03 student growth browser runner (task card 20261005-E2E-student-growth).
-// Drives the REAL product pages at http://127.0.0.1:3001 over raw CDP with an
+// Drives the REAL product pages at http://127.0.0.1:3101 over raw CDP with an
 // independent browser profile per role. Every business action (login, upload,
 // parse, report, task create, materials save, target job save, analyze,
 // comparison, enterprise re-check) goes through the UI only — no report is
@@ -22,7 +22,7 @@ import { parseCredentialDocument, prepareEvidenceRecord, redactSecrets, validate
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const CHROME = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
-const FRONTEND = "http://127.0.0.1:3001";
+const FRONTEND = "http://127.0.0.1:3101";
 const BACKEND_DIR = path.join(ROOT, "backend");
 const MATERIALS_DIR = path.join(ROOT, "docs", "evidence", "20261005-E2E-student-preflight", "materials");
 

@@ -15,6 +15,7 @@ from app.schemas.common import ApiResponse, PaginatedData, success
 from app.schemas.recruitment import (
     FinalResultEdit,
     HandoffEdit,
+    ReviewDecisionEdit,
     ScheduleEdit,
     ScoreEdit,
     WorkflowEdit,
@@ -88,6 +89,22 @@ async def score(
     user: User = Depends(get_current_user), session: AsyncSession = Depends(get_session),
 ):
     return success(await RecruitmentService(session).score(application_id, number, user, payload))
+
+
+@router.post("/applications/{application_id}/review-decision", response_model=ApiResponse[dict])
+async def review_decision(
+    application_id: UUID, payload: ReviewDecisionEdit, user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    return success(await RecruitmentService(session).review_decision(application_id, user, payload))
+
+
+@router.post("/applications/{application_id}/claim-feedback", response_model=ApiResponse[dict])
+async def claim_feedback(
+    application_id: UUID, payload: WorkflowEdit, user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    return success(await RecruitmentService(session).claim_feedback(application_id, user, payload))
 
 
 @router.post("/applications/{application_id}/result", response_model=ApiResponse[dict])

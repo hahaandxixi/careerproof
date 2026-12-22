@@ -73,6 +73,7 @@ DATABASE_NAME_PATTERN = re.compile(r"cp_e2e_[a-z0-9](?:[a-z0-9-]{0,62})")
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
 POSTGRESQL_SCHEME = "postgresql+asyncpg"
 E2E_BACKEND_PORT = 8001
+E2E_FRONTEND_PORT = 3101
 E2E_DATABASE_PORT = 5432
 DEFAULT_BASE_URL = f"http://127.0.0.1:{E2E_BACKEND_PORT}/api/v1"
 DEFAULT_STATE_DIR = Path(__file__).resolve().parents[1] / ".tmp" / "e2e"
@@ -313,6 +314,7 @@ def verify_startup_manifest(
         "runId": run_id,
         "databaseName": expected_database_name(run_id),
         "backendPort": backend_port,
+        "frontendPort": E2E_FRONTEND_PORT,
         "aiExternalEnabled": "false",
         "aiProvider": "mock",
         "backendTarget": "evals.e2e_verification:create_app --factory",

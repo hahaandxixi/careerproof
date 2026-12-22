@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_current_user
@@ -38,9 +38,13 @@ async def read_team(team: HrTeamService = Depends(hr_team)):
     "/{enterprise_id}/hr-members/{membership_id}/deactivate", response_model=ApiResponse[dict]
 )
 async def deactivate_hr(
-    enterprise_id: UUID, membership_id: UUID, team: HrTeamService = Depends(hr_team)
+    enterprise_id: UUID, membership_id: UUID,
+    confirm_last_member: bool = Query(False, alias="confirmLastMember"),
+    team: HrTeamService = Depends(hr_team),
 ):
-    return success(await team.deactivate(enterprise_id, membership_id))
+    return success(await team.deactivate(
+        enterprise_id, membership_id, confirm_last_member=confirm_last_member,
+    ))
 
 
 @router.post("/resolve", response_model=ApiResponse[list[EnterpriseView]])

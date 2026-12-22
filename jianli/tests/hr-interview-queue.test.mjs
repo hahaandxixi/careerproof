@@ -331,6 +331,232 @@ function withSessionStorage(t) {
   return storage;
 }
 
+// Both editors share a workflow version, while their drafts stay private.
+function ratingPair(t) {
+  const env = environment();
+  t.after(() => env.restore());
+  const fresh = labels => ({ status: "pending", axes: labels.map(label => ({ label, base: null })), scores: null, note: "" });
+  const row = {
+    id: "m", applicationId: "a", jobId: "j", roundNumber: 1, version: 1, status: "confirmed",
+    startsAt: "2020-01-08T10:00Z", interviewerId: "tech1", assigneeHrId: "hr1",
+    ratings: { technical: fresh(["SQL", "Python", "Git", "接口测试"]), hr: fresh(recruitment.hrLabels) },
+  };
+  const requests = [];
+  function mount(side) {
+    const vm = makeVm();
+    const client = { actor: side === "hr" ? row.assigneeHrId : row.interviewerId, reads: 0, writes: 0 };
+    const peer = side === "hr" ? "technical" : "hr";
+    function snapshot() {
+      const result = structuredClone(row);
+      if (result.ratings[peer].status === "draft") result.ratings[peer] = fresh(result.ratings[peer].axes.map(a => a.label));
+      return result;
+    }
+    const scheduling = {
+      async listRequests() {
+        client.reads++;
+        if (client.readError) throw client.readError;
+        return client.revoked ? [] : [snapshot()];
+      },
+      async actRequest(id, payload) {
+        client.writes++;
+        requests.push({ side, id, ...payload });
+        if (client.beforeWrite) await client.beforeWrite();
+        if (client.revoked) throw { status: 403 };
+        if (payload.version !== row.version || row.ratings[side].status === "submitted") throw { status: 409 };
+        Object.assign(row.ratings[side], {
+          status: payload.submit ? "submitted" : "draft", note: payload.ratingNote,
+          ...(side === "hr" ? { levels: payload.levels } : { scores: payload.scores }),
+        });
+        if (payload.submit && row.ratings[peer].status === "submitted") row.status = "completed";
+        row.version++;
+        if (client.lostResponse) throw new Error("connection closed");
+        return snapshot();
+      },
+    };
+    const ratings = compileTsx("components/InterviewRatings.tsx", {
+      react: vm.hooks, "react/jsx-runtime": runtime, "@/lib/scheduling": scheduling,
+      "@/lib/recruitment": recruitment, "@/lib/interview-rounds": interviewRounds,
+      "./InterviewRatings.module.css": { __esModule: true, default: cssModule },
+    });
+    function Host() {
+      const [edit, updateEdit] = vm.hooks.useState(null);
+      const buffer = [edit, vm.hooks.useCallback(updateEdit, []), client.actor];
+      const { current, refresh, error } = ratings.useMeetings("a", client.version, true, buffer);
+      client.edit = edit;
+      client.refresh = refresh;
+      if (error) return error;
+      return current && runtime.jsx(ratings.default, {
+        meeting: current, side, buffer, onSaved: refresh, onRecheck: refresh,
+      }, current.id + "-" + (client.epoch ?? 0));
+    }
+    const page = vm.mount(Host, {});
+    t.after(() => page.unmount());
+    const settle = page.settle;
+    const values = side === "hr" ? ["正常", "优秀", "良好", "优秀"] : [0, 80, 96, 100];
+    async function fill(note) {
+      let tree = await settle();
+      for (const [i, value] of values.entries()) {
+        const inputs = flat(tree).filter(node => node.type === "input");
+        if (side === "hr") inputs[i * 4 + recruitment.hrLevels.indexOf(value)].props.onChange();
+        else inputs[i].props.onChange({ target: { value: String(value) } });
+        tree = await settle();
+      }
+      flat(tree).find(node => node.type === "textarea").props.onChange({ target: { value: note } });
+      return settle();
+    }
+    async function click(label, twice = false) {
+      const button = buttonByText(await settle(), label);
+      assert.ok(button && !button.props.disabled, side + " missing enabled action: " + label);
+      button.props.onClick();
+      if (twice) button.props.onClick();
+      return settle();
+    }
+    function verify(tree, note) {
+      const inputs = flat(tree).filter(node => node.type === "input" && (side !== "hr" || node.props.checked));
+      assert.deepEqual(inputs.map(node => node.props.value), values.map(String));
+      assert.equal(flat(tree).find(node => node.type === "textarea").props.value, note);
+    }
+    return Object.assign(client, { settle, fill, click, verify });
+  }
+  return { row, requests, mount };
+}
+
+for (const side of ["technical", "hr"]) {
+  const other = side === "hr" ? "technical" : "hr";
+  test("双评 · " + side + " 后存草稿遇到 409，保留四项和评语，核对后只重试一次", async t => {
+    const { row, requests, mount } = ratingPair(t);
+    const first = mount(other), second = mount(side);
+    await first.fill("对方未公开的草稿");
+    await second.fill("本页未保存评语");
+    await first.click("保存草稿");
+    const firstCard = structuredClone(row.ratings[other]);
+    const before = second.reads;
+    const failed = await second.click("保存草稿", true);
+    assert.equal(second.writes, 1);
+    assert.equal(second.reads, before + 1);
+    assert.match(text(failed), /评分未保存.*本页输入已保留/);
+    assert.doesNotMatch(text(failed), /对方未公开的草稿|草稿已保存/);
+    second.verify(failed, "本页未保存评语");
+    second.epoch = 1; // The authorized page keeps its buffer across editor remounts.
+    second.refresh();
+    second.verify(await second.settle(), "本页未保存评语");
+    const saved = await second.click("重新保存草稿", true);
+    assert.match(text(saved), /草稿已保存/);
+    second.verify(saved, "本页未保存评语");
+    assert.equal(second.edit, null);
+    assert.deepEqual(requests.map(x => [x.side, x.version]), [[other, 1], [side, 1], [side, 2]]);
+    assert.deepEqual(row.ratings[other], firstCard);
+  });
+
+  test("双评 · " + side + " 确认期间另一方交卷，必须再次明确确认，交齐后不恢复旧草稿", async t => {
+    const { row, mount } = ratingPair(t);
+    const first = mount(other), second = mount(side);
+    await first.fill("先交卷");
+    await second.fill("后交卷");
+    await second.click("提交评分");
+    await first.click("提交评分");
+    await first.click("确认提交评分");
+    const failed = await second.click("确认提交评分");
+    second.verify(failed, "后交卷");
+    assert.ok(!buttonByText(failed, "确认提交评分"));
+    assert.equal(row.ratings[side].status, "pending");
+    await second.click("提交评分");
+    assert.equal(second.writes, 1);
+    await second.click("确认提交评分", true);
+    assert.equal(second.writes, 2);
+    assert.equal(row.status, "completed");
+    assert.equal(row.ratings[side].note, "后交卷");
+    assert.equal(row.ratings[other].note, "先交卷");
+    assert.equal(second.edit, null);
+  });
+}
+
+test("双评 · 已存草稿提交时发生冲突，读回相同草稿也要明确提示未交卷", async t => {
+  const { mount, row } = ratingPair(t);
+  const editor = mount("technical");
+  await editor.fill("先存再交");
+  await editor.click("保存草稿");
+  await editor.click("提交评分");
+  const peer = mount("hr");
+  await peer.fill("HR 已经交卷");
+  await peer.click("提交评分");
+  await peer.click("确认提交评分");
+  const conflict = await editor.click("确认提交评分");
+  editor.verify(conflict, "先存再交");
+  assert.match(text(conflict), /评分未提交.*请核对后再次提交/);
+  assert.match(text(conflict), /草稿已保存/);
+  assert.equal(row.ratings.technical.status, "draft");
+  assert.equal(editor.writes, 2);
+  await editor.click("提交评分");
+  await editor.click("确认提交评分");
+  assert.equal(row.status, "completed");
+});
+
+test("双评 · 同一人另一页修改草稿时并列核对，采用服务器草稿不额外写入", async t => {
+  const { mount } = ratingPair(t);
+  const first = mount("technical"), second = mount("technical");
+  await first.fill("另一页已保存");
+  await second.fill("此页本地");
+  await first.click("保存草稿");
+  const conflict = await second.click("保存草稿");
+  assert.match(text(conflict), /本人草稿已在其他页面修改.*另一页已保存/);
+  second.verify(conflict, "此页本地");
+  assert.ok(buttonByText(conflict, "提交评分").props.disabled);
+  second.verify(await second.click("采用最新草稿"), "另一页已保存");
+  assert.equal(second.writes, 1);
+});
+
+test("双评 · 未知保存结果先回读，已到达的草稿不重发", async t => {
+  const { mount } = ratingPair(t);
+  const editor = mount("hr");
+  editor.lostResponse = true;
+  await editor.fill("已收到但响应中断");
+  const tree = await editor.click("保存草稿");
+  assert.match(text(tree), /草稿已保存/);
+  assert.equal(editor.writes, 1);
+  assert.equal(editor.edit, null);
+});
+
+test("双评 · 撤回、改派、切换账号、改期或本人已交卷后不再带出原评语", async t => {
+  const { mount, row } = ratingPair(t);
+  const editor = mount("technical");
+  const initial = structuredClone(row);
+  for (const change of [
+    () => { editor.revoked = true; }, () => { row.interviewerId = "tech2"; },
+    () => { editor.actor = "another"; }, () => { row.status = "reschedule"; },
+    () => { row.ratings.technical.status = "submitted"; }, () => { editor.readError = { status: 403 }; },
+  ]) {
+    await editor.fill("不得恢复的评语");
+    change();
+    editor.refresh();
+    const tree = await editor.settle();
+    assert.equal(editor.edit, null);
+    assert.ok(!flat(tree).some(node => node.type === "textarea"));
+    Object.assign(row, structuredClone(initial));
+    Object.assign(editor, { actor: "tech1", revoked: false, readError: null });
+    editor.refresh();
+    assert.equal(flat(await editor.settle()).find(node => node.type === "textarea").props.value, "");
+  }
+  assert.equal(editor.writes, 0);
+});
+
+test("双评 · 回执晚于撤权时不能恢复旧页输入", async t => {
+  const { mount } = ratingPair(t);
+  const editor = mount("hr");
+  await editor.fill("不能恢复");
+  let release;
+  editor.beforeWrite = () => new Promise(resolve => { release = resolve; });
+  await editor.click("保存草稿");
+  editor.revoked = true;
+  editor.refresh();
+  await editor.settle();
+  assert.equal(editor.edit, null);
+  release();
+  await editor.settle();
+  assert.equal(editor.edit, null);
+  assert.equal(editor.writes, 1);
+});
+
 function createQueueHarness(props, handlers = {}) {
   const calls = { listRequests: [], requestStats: 0, staff: [], actRequest: [] };
   const scheduling = {
@@ -614,6 +840,125 @@ const pastRequest = {
   assigneeHrId: "hr-1", internalNote: "不显示历史备注", startsAt: "2026-12-19T01:00:00Z",
 };
 
+function mountCandidate(t, actRequest) {
+  const env = environment();
+  const vm = makeVm();
+  const deps = {
+    react: vm.hooks, "react/jsx-runtime": runtime, "@/lib/interview-rounds": interviewRounds,
+  };
+  let row = { ...pastRequest, status: "invited", startsAt: "2099-03-01T03:00Z", candidateMessage: "带好材料" };
+  const calls = [];
+  const component = compileTsx("components/CandidateMeeting.tsx", {
+    ...deps,
+    "./ApplicationAppointments": compileTsx("components/ApplicationAppointments.tsx", deps),
+    "./CandidateMeetingReply": compileTsx("components/CandidateMeetingReply.tsx", deps),
+    "@/lib/scheduling": {
+      listRequests: async () => [{ ...row }],
+      actRequest: async (id, payload) => {
+        calls.push({ id, payload });
+        row = await actRequest(row, payload);
+        return row;
+      },
+    },
+  }).default;
+  const h = vm.mount(component, { applicationId: row.applicationId, withdrawn: false, version: row.version });
+  t.after(() => { h.unmount(); env.restore(); });
+  return { ...h, calls };
+}
+
+test("回执防双击，已确认仍能按北京时间申请改期，等待重发时原邀请失效", async t => {
+  const h = mountCandidate(t, async (row, payload) => ({
+    ...row, version: row.version + 1, status: payload.action === "confirm" ? "confirmed" : "reschedule",
+    suggestedAt: payload.preferredSlots?.[0],
+  }));
+  let tree = await h.settle();
+  const confirm = buttonByText(tree, "确认参加");
+  confirm.props.onClick();
+  confirm.props.onClick();
+  tree = await h.settle();
+  assert.deepEqual(h.calls, [{ id: "finished", payload: { action: "confirm", version: 2 } }]);
+  assert.match(text(tree), /已确认参加/);
+  assert.equal(buttonByText(tree, "确认参加"), undefined);
+  buttonByText(tree, "申请改期").props.onClick();
+  tree = await h.settle();
+  formByLabel(tree, "申请面试改期").props.onSubmit({ preventDefault() {} });
+  tree = await h.settle();
+  assert.match(text(tree), /另选一个晚于现在的时间/);
+  assert.equal(h.calls.length, 1);
+  flat(tree).find(node => node.type === "input").props.onChange({ target: { value: "2099-04-07T17:15" } });
+  tree = await h.settle();
+  formByLabel(tree, "申请面试改期").props.onSubmit({ preventDefault() {} });
+  tree = await h.settle();
+  assert.deepEqual(h.calls[1].payload, { action: "reschedule", version: 3, preferredSlots: ["2099-04-07T09:15:00.000Z"] });
+  assert.match(text(tree), /已送达.*你建议的时间.*17:15.*原时间已暂停/);
+  assert.doesNotMatch(text(tree), /放弃面试|确认参加|不显示历史备注/);
+});
+
+test("放弃只在二次确认时提交，冲突后先刷新再操作", async t => {
+  const h = mountCandidate(t, async (row, payload) => {
+    if (h.calls.length === 1) {
+      row.version++;
+      throw Object.assign(new Error("stale"), { status: 409 });
+    }
+    return { ...row, status: "cancelled", cancellationReason: payload.action, version: row.version + 1 };
+  });
+  let tree = await h.settle();
+  buttonByText(tree, "放弃面试").props.onClick();
+  tree = await h.settle();
+  assert.match(text(tree), /确定放弃.*开发工程师.*一面.*投递和材料授权仍然保留/);
+  buttonByText(tree, "返回").props.onClick();
+  tree = await h.settle();
+  assert.equal(h.calls.length, 0);
+  buttonByText(tree, "放弃面试").props.onClick();
+  tree = await h.settle();
+  buttonByText(tree, "确认放弃本轮").props.onClick();
+  tree = await h.settle();
+  assert.match(text(tree), /已有更新.*刷新安排/);
+  assert.doesNotMatch(text(tree), /确认放弃本轮|已通知企业|已放弃本轮/);
+  buttonByText(tree, "刷新安排").props.onClick();
+  tree = await h.settle();
+  buttonByText(tree, "放弃面试").props.onClick();
+  tree = await h.settle();
+  buttonByText(tree, "确认放弃本轮").props.onClick();
+  tree = await h.settle();
+  assert.deepEqual(h.calls.at(-1).payload, { action: "decline", version: 3 });
+  assert.match(text(tree), /已放弃本轮.*投递和材料授权仍然保留/);
+  assert.doesNotMatch(text(tree), /带好材料|确认参加/);
+});
+
+test("HR 到时可标记未出席，正式评分后不能结束本轮", async t => {
+  const env = environment();
+  let row = { ...pastRequest, status: "invited", startsAt: "2020-01-01T00:00Z", ratings: {
+    technical: { status: "submitted" }, hr: { status: "pending" },
+  } };
+  const h = createQueueHarness({
+    userId: "hr-1", workspace: { id: "ent-1", role: "hr" }, applicationId: row.applicationId,
+  }, {
+    listRequests: async () => [row],
+    actRequest: async (_, payload) => {
+      row = { ...row, status: "cancelled", cancellationReason: payload.action, version: 3 };
+      return row;
+    },
+  });
+  t.after(() => { h.unmount(); env.restore(); });
+  let tree = await h.settle();
+  assert.doesNotMatch(text(tree), /标记未出席|取消面试/);
+  row = { ...row, ratings: null, startsAt: "2099-01-01T00:00Z" };
+  buttonByText(tree, "刷新约面").props.onClick();
+  tree = await h.settle();
+  assert.doesNotMatch(text(tree), /标记未出席/);
+  assert.match(text(tree), /原安排仍有效.*取消面试/);
+  row = { ...row, startsAt: "2020-01-01T00:00Z" };
+  buttonByText(tree, "刷新约面").props.onClick();
+  tree = await h.settle();
+  buttonByText(tree, "标记未出席").props.onClick();
+  tree = await h.settle();
+  assert.match(env.confirmCalls[0], /未出席.*[\s\S]*丁宁[\s\S]*保留以往评分和投递授权/);
+  assert.deepEqual(h.calls.actRequest, [["finished", { action: "no_show", version: 2 }]]);
+  assert.match(text(tree), /已标记未出席/);
+  assert.ok(flat(tree).some(node => node.props?.href === "/recruitment?applicationId=app-77#feedback"));
+});
+
 test("HR 只看到自己负责的历史，默认收起，已取消不显示结果入口", async t => {
   const env = environment();
   const h = createQueueHarness({
@@ -641,7 +986,7 @@ test("HR 只看到自己负责的历史，默认收起，已取消不显示结�
   assert.doesNotMatch(text(tree), /暂无待约面|处理统计/);
   assert.doesNotMatch(text(tree), /已撤权|同事的人选|无人负责|打开第一条请求|选一位候选人|历史备注/);
   assert.deepEqual(flat(tree).filter(node => node.type === "a").map(node => node.props.href),
-    ["/recruitment?applicationId=app-77#results"]);
+    ["/recruitment?applicationId=app-77#results", "/recruitment?applicationId=cancelled-app#feedback"]);
   buttonByText(tree, "返回待办").props.onClick();
   tree = await h.settle();
   assert.match(text(tree), /暂无待约面/);
@@ -1453,7 +1798,7 @@ test("job assignments load enterprise jobs, assign only departments and save ver
     { id: "dep-3", name: "设计部" },
   ];
   let jobs = [
-    { jobId: "job-1", enterpriseId: "ent-1", title: "后端工程师", status: "published", departmentId: "dep-1", departmentName: "研发部", hrId: "hr-1", version: 2 },
+    { jobId: "job-1", enterpriseId: "ent-1", title: "后端工程师", status: "published", departmentId: "dep-1", departmentName: "研发部", hrId: "hr-1", version: 2, staffingStatus: "missing_reviewer" },
     { jobId: "job-2", enterpriseId: "ent-1", title: "前端工程师", status: "draft", departmentId: null, departmentName: null, hrId: "hr-2", version: 4 },
     { jobId: "job-other", enterpriseId: "ent-2", title: "别家企业岗位", status: "published", departmentId: "dep-1", departmentName: "研发部", hrId: null, version: 1 },
   ];
@@ -1480,7 +1825,8 @@ test("job assignments load enterprise jobs, assign only departments and save ver
   assert.deepEqual(h.calls.departments, [[]]);
   assert.equal(h.calls.workspaceJobs, 1);
   const loadedText = text(tree);
-  assert.match(loadedText, /管理员维护团队，HR 管理岗位/);
+  assert.match(loadedText, /HR 和本部门核验人都到位后，已发布的岗位才能接收新投递/);
+  assert.match(loadedText, /暂停接收新投递，请管理员邀请本部门核验人/);
   assert.match(loadedText, /后端工程师/);
   assert.match(loadedText, /前端工程师/);
   assert.doesNotMatch(loadedText, /别家企业岗位/);

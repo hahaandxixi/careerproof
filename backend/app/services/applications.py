@@ -47,6 +47,8 @@ from app.services.recruitment_result import (
     final_result_view,
     has_final_result,
 )
+from app.services.staffing import job_staffing, staffing_status
+from app.services.workspace import lock_enterprise
 from app.tools.fixture_provenance import fixture_job_ids, is_fixture_job
 from app.tools.requirement_versions import compare_requirements
 from app.tools.storage import LocalStorage
@@ -126,6 +128,10 @@ class ApplicationService:
         # the lock through snapshot commit; review writes use the exclusive lock.
         report_view = await AnalysisService(self.session).get_report(request.report_id, user)
         report = await self.session.get(MatchReport, request.report_id)
+        # Join, reassignment and suspension lock the enterprise before the job.
+        eid = await self.session.scalar(select(Job.enterprise_id).where(Job.id == report.job_id))
+        if eid is not None:
+            await lock_enterprise(self.session, eid)
         # Serialize submissions and job closure against the same job row lock.
         job = await self.session.scalar(
             select(Job).where(Job.id == report.job_id).with_for_update()
@@ -150,6 +156,11 @@ class ApplicationService:
                            status_code=409, code=4098)
         if job.status != "published":
             raise AppError("岗位已关闭，不能投递", status_code=409, code=4098)
+        if await job_staffing(self.session, job.id) != "ready":
+            raise AppError(
+                "企业正在安排招聘人员，暂不接收新投递。报告已保留，请稍后再试。",
+                status_code=409, code=4097,
+            )
         if request.expected_review_revision != report_view.review_revision:
             raise AppError(
                 "报告已更新，请重新读取并核对最新版本后再授权投递", status_code=409, code=4098
@@ -209,6 +220,7 @@ class ApplicationService:
             .order_by(ApplicationEvent.created_at, ApplicationEvent.id)
         ))
         appointments = await appointment_map(self.session, [item.id])
+        staffing = await job_staffing(self.session, job.id)
         role = None
         if viewer is not None and viewer.role == UserRole.ENTERPRISE:
             # A member can lose access while the related records are being read.
@@ -222,6 +234,7 @@ class ApplicationService:
             student,
             user,
             events,
+            staffing=staffing,
             include_report=include_report,
             appointments=appointments.get(item.id, []),
             department=role == MembershipRole.REVIEWER,
@@ -229,7 +242,7 @@ class ApplicationService:
         )
 
     def _render(
-        self, item, job, current_requirements, student, user, events, *,
+        self, item, job, current_requirements, student, user, events, *, staffing,
         include_report: bool = False, appointments=None, department=False, hr=False,
     ) -> dict:
         """Pure projection shared by the single and the paged view.
@@ -253,7 +266,7 @@ class ApplicationService:
             "jobId": str(job.id),
             "jobTitle": job.title,
             "companyName": job.company_name,
-            "jobAcceptingApplications": job.status == "published",
+            "jobAcceptingApplications": job.status == "published" and staffing == "ready",
             "candidateId": str(user.id),
             "candidateName": user.display_name,
             "reportId": str(item.report_id),
@@ -272,7 +285,7 @@ class ApplicationService:
             "canDownloadResume": (
                 item.status != "withdrawn" and shared_resume(item.report_snapshot) is not None
             ),
-            "finalResult": final_result_view(events),
+            "finalResult": final_result_view(events, item.result_message),
             "replyKind": item.reply_kind,
             "replyText": item.reply_text,
             "replyReferences": read_reply_references(item),
@@ -284,6 +297,11 @@ class ApplicationService:
                 and (department or e.event_type.split(":")[0] not in {"handoff", "revoked"})
             ],
         }
+        if department and item.consent_version == TEAM_CONSENT:
+            result["reviewDecision"] = item.review_decision
+            result["canRecommend"] = not (
+                item.review_decision or result["finalResult"] or item.hr_archived_at
+            )
         result.update(project_application_report(item.report_snapshot))
         if include_report:
             result["report"] = item.report_snapshot
@@ -304,11 +322,12 @@ class ApplicationService:
         page = min(page, max(1, (total + page_size - 1) // page_size))
         rows = []
         jobs = {}
+        staffing = {}
         if total != 0:
             page_query = (
-                select(Application) if job is not None
-                else select(Application, Job).join(Job, Job.id == Application.job_id)
-            )
+                select(Application, staffing_status())
+                if job is not None else select(Application, staffing_status(), Job)
+            ).join_from(Application, Job, Job.id == Application.job_id)
             page_rows = await self.session.execute(
                 page_query
                 .where(*conditions)
@@ -318,7 +337,8 @@ class ApplicationService:
             )
             for record in page_rows:
                 rows.append(record[0])
-                jobs[record[0].job_id] = job if job is not None else record[1]
+                staffing[record[0].job_id] = record[1]
+                jobs[record[0].job_id] = job if job is not None else record[2]
         if not rows:
             return PaginatedData(items=[], total=total, page=page, page_size=page_size)
         # One prefetch per related table: the enterprise candidate list used to
@@ -356,6 +376,7 @@ class ApplicationService:
                 student,
                 user,
                 events_by_application.get(row.id, []),
+                staffing=staffing[row.job_id],
                 appointments=appointments.get(row.id, []), department=department, hr=hr,
             ))
         return PaginatedData(items=items, total=total, page=page, page_size=page_size)
@@ -574,6 +595,8 @@ class ApplicationService:
         item, job = await self._access(application_id, user, enterprise=True, lock=True)
         if request.kind == "interview":
             raise AppError("请通过约面请求，由 HR 发送正式邀请", status_code=409, code=4098)
+        if item.consent_version == TEAM_CONSENT and request.kind == "declined":
+            raise AppError("请由负责 HR 在结果与反馈中发送正式结果。", status_code=409, code=4098)
         if await has_final_result(self.session, item.id):
             raise AppError("招聘结果已确认，不能追加站内回复", status_code=409, code=4098)
         if item.status not in {"viewed", "downloaded"}:

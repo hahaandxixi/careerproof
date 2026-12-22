@@ -368,7 +368,7 @@ function ReportWorkspace({ id, renderSelectedAction }: ReportProps) {
     {!student && brief}
     <ReportEvidenceWorkspace key={`requirements-${report.id}`} report={report} overview={studentOverview} selectedRequirementId={radarRequirementId} onRequirementChange={chooseRequirement} filter={filter} onFilterChange={changeFilter}
       bonusIds={bonusIds}
-      comparison={student ? { anchor: readingAnchor, highlight, onHighlight: setHighlight, advice: brief } : undefined} openSourceRequirementId={openSourceRequirementId} onSourceExpandedChange={changeSourceExpanded}>{report.items.map(item => {
+      comparison={student ? { report, anchor: readingAnchor, highlight, onHighlight: setHighlight, advice: brief } : undefined} openSourceRequirementId={openSourceRequirementId} onSourceExpandedChange={changeSourceExpanded}>{report.items.map(item => {
       const hasSupplement = student && supplementItems.includes(item);
       return <article id={`requirement-${item.requirementId}`} key={item.requirementId} className={`requirement-reading-panel workspace-sheet scroll-mt-24 ${item.evidenceList.length ? "requirement-has-sources" : ""}`}>
       <ReportRequirementReading report={report} item={item} canOpenMaterial={user?.role === "student"} narrowReading={narrowReading} filter={filter} origin={origin}

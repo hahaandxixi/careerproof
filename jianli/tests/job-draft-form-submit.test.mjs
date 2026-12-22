@@ -42,6 +42,28 @@ for (const prefix of ["", "\uFEFF", "🚀"]) {
   }
 }
 
+test("编辑关闭岗位要确认并保留团队在办投递入口", async () => {
+  const row = { rawText: "Python", skillName: "Python", weight: 3, isRequired: true };
+  let allow = false;
+  const prompts = [], writes = [];
+  const context = { submitting: { current: false }, setError() {}, setBusy() {},
+    requirements: [row], description: "", enterpriseId: "org", title: "产品开发", category: "software",
+    city: "不限", employmentType: "internship", jobStatus: "closed", savedStatus: "published",
+    originalRequirements: { current: [row] }, requirementsLocked: false, needsRequirementRestore: false,
+    jobId: "job", quoteStillMatches: () => true,
+    window: { confirm(value) { prompts.push(value); return allow; } },
+    api: { async updateJob(id, update) { writes.push([id, update.status]); return { id }; } },
+    router: { push() {}, refresh() {} }, errorMessage: String };
+  const submit = Function(...Object.keys(context), `${body}; return submit;`)(...Object.values(context));
+  await submit({ preventDefault() {} });
+  assert.equal(writes.length, 0);
+  assert.match(prompts[0], /确认关闭【产品开发】.*在办投递/);
+  allow = true;
+  await submit({ preventDefault() {} });
+  assert.deepEqual(writes, [["job", "closed"]]);
+  assert.match(source, /recruitment\?jobId=.*#preview.*查看团队在办投递/);
+});
+
 test("successful create keeps the submit lock until navigation unmounts the form", async () => {
   const row = { rawText: "Python", skillName: "Python", weight: 3, isRequired: true };
   let calls = 0, release;

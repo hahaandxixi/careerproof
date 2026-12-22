@@ -136,8 +136,8 @@ async def test_reconsent_does_not_bypass_closed_job_or_daily_limit(
 
         before = await read_withdrawn()
         assert before["jobAcceptingApplications"] is True
-        await add_role(hr, {"id": job["enterpriseId"]}, "hr")
-        assert (await hr.patch(job_path, json={"status": "closed"})).status_code == 200
+        await add_role(other, {"id": job["enterpriseId"]}, "hr")
+        assert (await other.patch(job_path, json={"status": "closed"})).status_code == 200
         hidden = await student.get(job_path)
         assert (hidden.status_code, hidden.json()["code"]) == (404, 4040)
         assert await read_withdrawn() == {**before, "jobAcceptingApplications": False}
@@ -146,7 +146,7 @@ async def test_reconsent_does_not_bypass_closed_job_or_daily_limit(
         assert (race.status_code, race.json()["code"], race.json()["message"]) == (
             409, 4098, "岗位已关闭，不能投递",
         )
-        assert (await hr.patch(job_path, json={"status": "published"})).status_code == 200
+        assert (await other.patch(job_path, json={"status": "published"})).status_code == 200
         assert await read_withdrawn() == before
         async with factory() as session:
             old = await session.get(Application, UUID(old_id))

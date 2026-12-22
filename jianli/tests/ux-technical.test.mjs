@@ -34,7 +34,10 @@ test("technical handoff keeps one scheduling area and sends supplement, reschedu
   assert.ok(source.includes('"通知 HR 约面"'));
   assert.ok(source.includes('action: "update"'));
   assert.ok(source.includes('action: "reschedule"'));
-  assert.ok(source.includes('action: "cancel"'));
+  assert.ok(source.includes("action: ending"));
+  assert.ok(source.includes('setEnding("cancel")'));
+  assert.ok(source.includes('setEnding("no_show")'));
+  assert.ok(source.includes("invited && started"));
   assert.ok(source.includes("原可约时间"));
   assert.ok(source.includes("已提交改期时间"));
   assert.ok(source.includes("确认取消"));

@@ -1,9 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { listRequests, type MeetingRequest } from "@/lib/scheduling";
+import { actRequest, listRequests, type MeetingRequest } from "@/lib/scheduling";
+import type { ApplicationView } from "@/lib/api/client";
 import { completedCount, completedLabel, interviewName } from "@/lib/interview-rounds";
 import ApplicationAppointments, { type AppointmentView } from "./ApplicationAppointments";
+import CandidateMeetingReply, { type ReplyHandler } from "./CandidateMeetingReply";
 
 const appointmentTime = new Intl.DateTimeFormat("zh-CN", {
   timeZone: "Asia/Shanghai", year: "numeric", month: "long", day: "numeric",
@@ -16,6 +18,7 @@ const CANDIDATE_VISIBLE_STATES = new Set<MeetingRequest["status"]>([
 
 export type CandidateMeetingNotice = {
   requestId: string | null;
+  version?: number;
   kind: "error" | "status";
   text: string;
   refresh?: boolean;
@@ -33,14 +36,69 @@ export function isCancelledLike(request: Pick<MeetingRequest, "status">, withdra
 export function candidateStatusLabel(status: MeetingRequest["status"] | string, withdrawn = false): string {
   if (withdrawn && status !== "completed") return "已取消";
   switch (status) {
-    case "invited":
-    case "confirmed": return "已邀请";
+    case "invited": return "已邀请";
+    case "confirmed": return "已确认参加";
     case "reschedule": return "待重新安排";
     case "cancelled":
     case "revoked": return "已取消";
     case "completed": return "已完成";
     default: return "面试安排";
   }
+}
+
+function visibleMeetingLabel(row: MeetingRequest, withdrawn = false) {
+  if (!withdrawn && row.status === "cancelled") {
+    if (row.cancellationReason === "decline") return "已放弃本轮";
+    if (row.cancellationReason === "no_show") return "未出席";
+  }
+  return candidateStatusLabel(row.status, withdrawn);
+}
+
+export type CandidateProgress = { applicationId: string; version: number; label: string };
+
+function progressOf(row: MeetingRequest): CandidateProgress {
+  const label = row.status === "invited" ? "已收到面试邀请"
+    : row.status === "confirmed" ? "已确认参加面试"
+    : row.status === "cancelled" && row.cancellationReason === "decline" ? "已放弃本轮面试"
+    : "面试" + visibleMeetingLabel(row);
+  return { applicationId: row.applicationId, version: row.version, label };
+}
+
+export function candidateMeetingProgress(rows: MeetingRequest[], applicationId: string) {
+  const last = candidateMeetingRequests(rows, applicationId).at(-1);
+  return last && progressOf(last);
+}
+
+// The legacy appointment status cannot distinguish a time change from a
+// cancellation. Read the candidate's public replies once for the visible page.
+export function useCandidateProgress(items: ApplicationView[]) {
+  const [page, setPage] = useState(() => new Map<string, CandidateProgress>());
+  const [opened, setOpened] = useState<CandidateProgress>();
+  useEffect(() => {
+    const relevant = items.filter(item => item.status !== "withdrawn" && !item.finalResult &&
+      (item.appointments?.length || item.events.some(event => event.type.startsWith("scheduled:"))));
+    if (!relevant.length) return;
+    let active = true;
+    listRequests().then(rows => {
+      if (!active) return;
+      const next = new Map<string, CandidateProgress>();
+      for (const item of relevant) {
+        const progress = candidateMeetingProgress(rows, item.id);
+        if (progress) next.set(item.id, progress);
+      }
+      setPage(next);
+    }, () => {
+      if (active) setPage(new Map(relevant.map(item => [item.id, {
+        applicationId: item.id, version: item.workflowVersion ?? 0, label: "面试安排待核对",
+      }])));
+    });
+    return () => { active = false; };
+  }, [items]);
+  function progressFor(item: ApplicationView) {
+    const bulk = page.get(item.id);
+    return opened?.applicationId === item.id && (!bulk || opened.version >= bulk.version) ? opened : bulk;
+  }
+  return { progressFor, setOpened };
 }
 
 export function meetingFormatLabel(format: MeetingRequest["format"] | string): string {
@@ -121,9 +179,9 @@ export function candidateActionFailure(error: unknown): {
     return { kind: "unavailable", text: "当前面试安排不可访问，请刷新投递记录。" };
   }
   if (status === 422) {
-    return { kind: "invalid", text: "请求内容无效，请刷新后重试。" };
+    return { kind: "invalid", text: "请核对建议时间，另选一个晚于现在的时间。" };
   }
-  return { kind: "unknown", text: "暂时无法更新面试安排，请刷新后重试。" };
+  return { kind: "unknown", text: "回执是否送达还无法确认，请先刷新安排，避免重复提交。" };
 }
 
 type MeetingListProps = {
@@ -132,10 +190,12 @@ type MeetingListProps = {
   notice?: CandidateMeetingNotice | null;
   legacyAppointments?: readonly AppointmentView[];
   onRefresh?: () => void;
+  onReply?: ReplyHandler;
+  busy?: boolean;
 };
 
 export function CandidateMeetingList({
-  requests, withdrawn, notice = null, legacyAppointments, onRefresh,
+  requests, withdrawn, notice = null, legacyAppointments, onRefresh, onReply, busy = false,
 }: MeetingListProps) {
   const visible = requests.filter(request => isCandidateVisibleStatus(request.status));
   const legacy = legacyAppointmentsWithoutMeetingRequests(legacyAppointments, visible);
@@ -152,15 +212,23 @@ export function CandidateMeetingList({
     {hasRows && <ol role="list" className="mt-2 divide-y divide-brand-line">
       {visible.map(request => {
         const cancelled = isCancelledLike(request, withdrawn);
-        const statusLabel = candidateStatusLabel(request.status, withdrawn);
+        const reason = !withdrawn && request.status === "cancelled" ? request.cancellationReason : null;
+        const statusLabel = visibleMeetingLabel(request, withdrawn);
         const time = meetingTime(request.startsAt);
+        const proposed = meetingTime(request.suggestedAt);
         const message = request.candidateMessage?.trim();
         return <li key={request.id} className="space-y-1 py-2 last:pb-0">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <strong className="font-medium text-brand-ink">{interviewName(request.roundNumber)}</strong>
-            <span className={cancelled ? "font-medium text-amber-800" : "font-medium text-brand-hover"}>{statusLabel}{!cancelled && (request.status === "invited" || request.status === "confirmed") && " · 无需回复"}</span>
+            <span className={cancelled ? "font-medium text-amber-800" : "font-medium text-brand-hover"}>{statusLabel}</span>
           </div>
-          {!cancelled && request.status === "reschedule" && <p>原时间已取消，请等待新邀请。</p>}
+          {reason === "decline" && <p>仅取消本轮面试，投递和材料授权仍然保留。</p>}
+          {reason === "no_show" && <p>企业已将本轮标记为未出席。如有误，请联系招聘方。</p>}
+          {!cancelled && request.status === "reschedule" && <>
+            {proposed && <p>你建议的时间　<time dateTime={proposed.dateTime}>{proposed.text}</time></p>}
+            <p>原时间已暂停，请等待新邀请。</p>
+            {message && <p className="whitespace-pre-wrap break-words">企业留言　{message}</p>}
+          </>}
           {!cancelled && request.status !== "reschedule" && <>
             <p className="text-brand-ink">
               <span>{meetingFormatLabel(request.format)}</span>
@@ -172,7 +240,9 @@ export function CandidateMeetingList({
                 : <span>时间待通知</span>}
             </p>
             {request.status !== "completed" && <p className="whitespace-pre-wrap break-words text-brand-secondary">{meetingLocationLabel(request)}</p>}
-            {request.status !== "completed" && message && <p className="whitespace-pre-wrap break-words text-brand-ink">{message}</p>}
+            {request.status !== "completed" && message && <p className="whitespace-pre-wrap break-words text-brand-ink">企业留言　{message}</p>}
+            {time && onReply && !notice?.refresh && (request.status === "invited" || request.status === "confirmed") &&
+              <CandidateMeetingReply key={request.version} row={request} onReply={onReply} busy={busy} />}
           </>}
         </li>;
       })}
@@ -187,15 +257,21 @@ type CandidateMeetingProps = {
   withdrawn: boolean;
   onRefresh?: () => void | Promise<void>;
   legacyAppointments?: readonly AppointmentView[];
+  onProgress?: (progress: CandidateProgress) => void;
 };
 
 export default function CandidateMeeting({
-  applicationId, version, withdrawn, closed, onRefresh, legacyAppointments,
+  applicationId, version, withdrawn, closed, onRefresh, legacyAppointments, onProgress,
 }: CandidateMeetingProps) {
   const meeting = useCandidateMeeting({ applicationId, version, withdrawn, closed, onRefresh });
   const entries = meeting.entries;
+  const latest = entries.at(-1);
+  useEffect(() => {
+    if (latest && !withdrawn) onProgress?.(progressOf(latest));
+  }, [latest, withdrawn, onProgress]);
   const loadError = !withdrawn ? meeting.loadError : "";
-  const hasNewContent = entries.length > 0 || Boolean(loadError) || (legacyAppointments?.length ?? 0) > 0;
+  const hasNewContent = entries.length > 0 || Boolean(loadError || (!withdrawn && meeting.notice))
+    || (legacyAppointments?.length ?? 0) > 0;
 
   return <ApplicationAppointments
     appointments={legacyAppointments}
@@ -210,6 +286,9 @@ export default function CandidateMeeting({
       <CandidateMeetingList
         requests={entries}
         withdrawn={withdrawn}
+        busy={meeting.busy}
+        notice={withdrawn ? null : meeting.notice}
+        onReply={withdrawn || closed || loadError ? undefined : meeting.reply}
         legacyAppointments={legacyAppointments}
         onRefresh={() => void meeting.refresh()}
       />
@@ -227,6 +306,9 @@ export function meetingChanged(previous: MeetingRequest[], next: MeetingRequest[
 function useCandidateMeeting({ applicationId, version, withdrawn, closed, onRefresh }: CandidateMeetingProps) {
   const [requests, setRequests] = useState<MeetingRequest[] | null>(null);
   const [loadError, setLoadError] = useState("");
+  const [notice, setNotice] = useState<CandidateMeetingNotice | null>(null);
+  const [busy, setBusy] = useState(false);
+  const writing = useRef(false);
   const ticketRef = useRef(0);
   const previousIdRef = useRef<string | null>(null);
   const applicationIdRef = useRef(applicationId);
@@ -243,9 +325,12 @@ function useCandidateMeeting({ applicationId, version, withdrawn, closed, onRefr
     previousIdRef.current = applicationId;
     const ticket = ++ticketRef.current;
     let cancelled = false;
+    writing.current = false;
+    setBusy(false);
     if (identityChanged) {
       setRequests(null);
       setLoadError("");
+      setNotice(null);
     }
     if (!applicationId) return;
     void (async () => {
@@ -262,7 +347,7 @@ function useCandidateMeeting({ applicationId, version, withdrawn, closed, onRefr
       }
     })();
     return () => { cancelled = true; };
-  }, [applicationId, version]);
+  }, [applicationId, version, withdrawn]);
 
   const entries = candidateMeetingRequests(requests, applicationId);
 
@@ -279,7 +364,7 @@ function useCandidateMeeting({ applicationId, version, withdrawn, closed, onRefr
   // Only the open application needs live updates. Reload its invitation list
   // when the workflow version changes and ignore stale responses.
   useEffect(() => {
-    if (!applicationId || withdrawn || closed || !requests || loadError) return;
+    if (!applicationId || withdrawn || closed || !requests || loadError || busy || notice?.refresh) return;
     let cancelled = false;
     let reading = false;
     const ticket = ticketRef.current;
@@ -292,6 +377,7 @@ function useCandidateMeeting({ applicationId, version, withdrawn, closed, onRefr
         const rows = await listRequests(applicationId);
         if (!active() || !meetingChanged(requests, rows, applicationId)) return;
         setRequests(rows);
+        setNotice(null);
         triggerParentRefresh();
       } catch (error) {
         if (!active()) return;
@@ -304,16 +390,17 @@ function useCandidateMeeting({ applicationId, version, withdrawn, closed, onRefr
     };
     const timer = window.setInterval(check, 10_000);
     return () => { cancelled = true; window.clearInterval(timer); };
-  }, [applicationId, version, withdrawn, closed, requests, loadError, triggerParentRefresh]);
+  }, [applicationId, version, withdrawn, closed, requests, loadError, busy, notice?.refresh, triggerParentRefresh]);
 
   const refresh = useCallback(async () => {
-    if (!applicationIdRef.current) return;
-    const ticket = ticketRef.current;
-    setLoadError("");
+    if (!applicationIdRef.current || writing.current) return;
+    const ticket = ++ticketRef.current;
     try {
       const list = await listRequests(applicationIdRef.current);
       if (ticket !== ticketRef.current) return;
-      if (Array.isArray(list)) setRequests(list);
+      setRequests(list);
+      setLoadError("");
+      setNotice(null);
       triggerParentRefresh();
     } catch (error) {
       if (ticket !== ticketRef.current) return;
@@ -322,9 +409,43 @@ function useCandidateMeeting({ applicationId, version, withdrawn, closed, onRefr
     }
   }, [triggerParentRefresh]);
 
-  return {
-    entries,
-    loadError,
-    refresh,
+  const reply: ReplyHandler = async (row, payload) => {
+    if (withdrawn || closed || writing.current || row.applicationId !== applicationId) return;
+    writing.current = true;
+    const ticket = ++ticketRef.current;
+    setBusy(true);
+    setNotice(null);
+    try {
+      const saved = await actRequest(row.id, payload);
+      if (ticket !== ticketRef.current) return;
+      const expected = { confirm: "confirmed", decline: "cancelled", reschedule: "reschedule" }[payload.action];
+      if (!saved || saved.id !== row.id || saved.applicationId !== applicationId
+        || saved.version <= row.version || saved.status !== expected) {
+        setNotice({ requestId: row.id, kind: "error", refresh: true, text: "请刷新安排，核对最新回执。" });
+        return;
+      }
+      setRequests(previous => previous?.map(item => item.id === row.id ? saved : item) ?? [saved]);
+      const text = {
+        confirm: "已确认参加，企业已收到回执。",
+        reschedule: "改期申请已送达，请等待新邀请。",
+        decline: "已通知企业你放弃本轮面试。",
+      }[payload.action];
+      setNotice({ requestId: row.id, version: saved.version, kind: "status", text });
+      triggerParentRefresh();
+    } catch (error) {
+      if (ticket !== ticketRef.current) return;
+      const failure = candidateActionFailure(error);
+      if (failure.kind === "unavailable") setRequests([]);
+      setNotice({ requestId: row.id, kind: "error", text: failure.text, refresh: failure.kind !== "invalid" });
+    } finally {
+      if (ticket === ticketRef.current) {
+        writing.current = false;
+        setBusy(false);
+      }
+    }
   };
+
+  const currentNotice = notice?.version !== undefined &&
+    !entries.some(row => row.id === notice.requestId && row.version === notice.version) ? null : notice;
+  return { entries, loadError, refresh, reply, notice: currentNotice, busy };
 }

@@ -130,6 +130,28 @@ test("application creation transmits the viewed review revision and consent in o
  try{assert.deepEqual(await api.createApplication('r',7),{id:'a'});assert.equal(calls,1);}finally{globalThis.fetch=original;}
 });
 
+test("technical recommendations send a confirmed JSON request for the viewed version", async () => {
+  const original = globalThis.fetch;
+  const requests = [];
+  globalThis.fetch = async (path, init) => {
+    requests.push([path, init.method, new Headers(init.headers).get("content-type"), JSON.parse(init.body)]);
+    return envelope({ id: "a", reviewDecision: JSON.parse(init.body).kind });
+  };
+  try {
+    for (const kind of ["closed_without_interview", "passed", "declined"]) {
+      const result = await api.submitReviewDecision("a", 4, kind);
+      assert.equal(result.reviewDecision, kind);
+      assert.deepEqual(requests.at(-1), [
+        "/backend/api/v1/applications/a/review-decision", "POST", "application/json",
+        { version: 4, kind, confirmed: true },
+      ]);
+    }
+    assert.equal(requests.length, 3);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
 test('a stale selection cannot silently become full consent', () => {
   const original = globalThis.fetch;
   let calls = 0;
@@ -366,8 +388,11 @@ test("growth task reads and version association do not grant model consent or re
     await api.growthTask("growth-1");
     await api.growthMaterials("growth-1", { resumeVersionId: "resume-v1", projectVersionIds: ["project-v2"] });
     await api.analyzeGrowth("growth-1", false);
+    const saved = { targetJobId: "target-2", resumeVersionId: "resume-v1", projectVersionIds: ["project-v2"] };
+    await api.analyzeGrowth("growth-1", saved);
     assert.deepEqual(calls[1].body, { resumeVersionId: "resume-v1", projectVersionIds: ["project-v2"] });
     assert.deepEqual(calls[2].body, { externalAiConsent: false });
+    assert.deepEqual(calls[3].body, { externalAiConsent: true, expectedSelection: saved });
     assert.equal(calls[0].body, undefined);
     assert.ok(calls.every(call => call.url.includes("/growth-tasks/growth-1") && !call.url.includes("applications")));
   } finally { globalThis.fetch = original; }

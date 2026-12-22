@@ -32,6 +32,12 @@
 .review :is(button,a,summary,input,select,textarea):focus-visible { outline: 2px solid var(--brand-primary); outline-offset: 2px; }
 .title,.title>div,.header,.actionLine,.rail nav a>div { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .title { margin: 0 0 clamp(20px, 2vw, 32px); }
+.title h1,.rail nav a,.rail nav a>div,.person dl>div { min-width: 0; }
+.candidateName,.rail nav strong,.person dl>div:first-child dd {
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%;
+}
+.candidateName { display: inline-block; vertical-align: bottom; }
+.rail .header h2,.rail .header span,.rail nav span { white-space: nowrap; }
 .title>div { gap: 16px; }
 .title button,.actionLine button { min-height: 44px; }
 .header { align-items: flex-start; }
@@ -148,7 +154,8 @@
 .scoring > section:not(.handoffSection) { position: sticky; top: 78px; max-height: calc(100dvh - 92px); overflow-y: auto; }
 .scoring .panel { padding: 20px; }
 .scoring .source pre { overscroll-behavior: contain; }
-.history,.again { padding-top: 12px; border-top: 1px solid var(--line); margin-top: 16px; }
+.history { padding-top: 12px; border-top: 1px solid var(--line); margin-top: 16px; }
+.actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .history summary { margin-bottom: 10px; }
 .cancelled { padding-top: 12px; border-top: 1px solid var(--line); }
 .tools { display: grid; gap: 16px; }

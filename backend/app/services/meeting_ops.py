@@ -12,7 +12,7 @@ from app.models.notification import Notification
 from app.models.recruitment import Application, ApplicationEvent, HiringRound, Job
 from app.models.scheduling import SchedulingRequest as Meeting
 from app.models.scheduling import SchedulingRequestEvent
-from app.services.application_scope import iso_utc
+from app.services.application_scope import TEAM_CONSENT, iso_utc
 from app.services.interview_assessments import has_submission, save_card, uses_two_cards
 from app.services.meeting_read import OPEN, active_hr_ids
 
@@ -124,12 +124,34 @@ async def reserve_slot(session, item, job, req, starts_at, location):
     return current
 
 
-async def cancel_slot(session, req):
+async def change_slot(session, req, action, now, *, student):
+    """Check the live invitation under the same lock used for scoring."""
     slot = await _round(session, req)
-    if slot and slot.status in ("pending", "draft") and slot.enterprise_id == req.enterprise_id:
-        _check(not has_submission(slot), "本轮已有正式评分，不能改期或取消")
+    _check(
+        slot and req.invited_at and slot.status in ("pending", "draft")
+        and slot.enterprise_id == req.enterprise_id
+        and slot.interviewer_id == req.interviewer_id,
+        "面试安排已更新，请刷新后核对",
+    )
+    _check(not has_submission(slot), "本轮已有正式评分，不能更改面试安排")
+    if student:
+        _check(_utc(slot.starts_at) > now, "已到面试时间，不能再回复原邀请")
+    if action == "no_show":
+        _check(_utc(slot.starts_at) <= now, "面试尚未开始，不能标记未出席")
+    if action != "confirm":
         slot.assessments = None
         slot.status, slot.scores, slot.assessed_by = "cancelled", None, None
+    return _utc(slot.starts_at)
+
+
+def candidate_time(slots, now, previous_start):
+    try:
+        value = datetime.fromisoformat(slots[0]) if slots and len(slots) == 1 else None
+    except ValueError:
+        value = None
+    if not value or not value.tzinfo or value <= now or value == previous_start:
+        raise AppError("请另选一个晚于现在的建议时间", status_code=422, code=4224)
+    return iso_utc(value)
 
 
 async def submit_scores(session, item, req, actor, scores, submit, *, hr, note):
@@ -185,8 +207,14 @@ async def record_transition(session, item, req, actor, action, previous_status):
         "round": req.round_number,
         "assignee": str(req.assignee_hr_id or ""),
     }
+    candidate_change = action == "reschedule" and actor.role == UserRole.STUDENT
+    event_details = details
+    if candidate_change and item.consent_version == TEAM_CONSENT:
+        event_details = {**details, "suggestedAt": req.preferred_slots[0]}
     session.add(
-        SchedulingRequestEvent(request_id=req.id, actor_id=actor.id, action=action, details=details)
+        SchedulingRequestEvent(
+            request_id=req.id, actor_id=actor.id, action=action, details=event_details
+        )
     )
     session.add(
         AuditLog(
@@ -201,17 +229,31 @@ async def record_transition(session, item, req, actor, action, previous_status):
         await session.flush()
         return
     recipients = {req.interviewer_id, req.assignee_hr_id}
-    if not req.assignee_hr_id and req.status in (*OPEN, "completed"):
+    feedback_queue = (
+        item.consent_version == TEAM_CONSENT and req.status == "cancelled"
+        and req.assignee_hr_id is None and item.assigned_hr_id is None
+    )
+    if not req.assignee_hr_id and (req.status in (*OPEN, "completed") or feedback_queue):
         recipients.update(await active_hr_ids(session, req.enterprise_id))
-    await _notice(session, item, actor, "team_" + req.status, "企业内部约面进度已更新", recipients)
+    kind = "team_" + req.status
+    if feedback_queue:
+        # A released invitation has no owner. Notify the claim queue without
+        # disclosing whether the candidate declined or was marked absent.
+        kind = "team_feedback"
+    elif action in {"decline", "no_show"}:
+        kind = "team_" + action
+    elif candidate_change:
+        kind = "team_time_change"
+    await _notice(session, item, actor, kind, "企业内部约面进度已更新", recipients)
     if req.invited_at and actor.role == UserRole.ENTERPRISE and action in {
-        "invite", "cancel", "reschedule",
+        "invite", "cancel", "reschedule", "no_show",
     }:
         student = await session.get(StudentProfile, item.student_id)
         label = {
             "invite": "面试邀请已发送",
             "cancel": "本轮面试已取消",
-            "reschedule": "原面试时间已取消，请等待新的邀请",
+            "reschedule": "原面试时间已暂停，请等待新的邀请",
+            "no_show": "企业已将本轮面试标记为未出席",
         }[action]
         await _notice(session, item, actor, "scheduled", label, {student.user_id})
     await session.flush()

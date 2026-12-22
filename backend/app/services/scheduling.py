@@ -10,7 +10,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import AppError
-from app.models.audit import AuditLog
 from app.models.enums import MembershipRole, UserRole
 from app.models.identity import EnterpriseMembership, StudentProfile, User
 from app.models.recruitment import Application, ApplicationEvent, Job
@@ -18,7 +17,8 @@ from app.models.scheduling import SchedulingRequest
 from app.schemas.scheduling import RequestAction, RequestForm
 from app.services.application_scope import TEAM_CONSENT, access_role
 from app.services.meeting_ops import (
-    cancel_slot,
+    candidate_time,
+    change_slot,
     record_transition,
     reserve_slot,
     submit_scores,
@@ -34,6 +34,7 @@ from app.services.meeting_read import (
     list_requests,
     request_stats,
 )
+from app.services.recruitment_feedback import opened_by_reviewer
 from app.services.recruitment_result import has_final_result
 from app.services.workspace import lock_enterprise, require_workspace
 from app.tools.fixture_provenance import is_fixture_job
@@ -185,14 +186,7 @@ class SchedulingService:
 
     async def _opened(self, item: Application) -> bool:
         if item.consent_version == TEAM_CONSENT:
-            return bool(await self.session.scalar(
-                select(AuditLog.id).where(
-                    AuditLog.action == "review.open",
-                    AuditLog.actor_id == item.assigned_reviewer_id,
-                    AuditLog.resource_type == "application",
-                    AuditLog.resource_id == str(item.id),
-                ).limit(1)
-            ))
+            return await opened_by_reviewer(self.session, item)
         if item.status != "submitted":
             return True
         viewed = await self.session.scalar(
@@ -249,6 +243,8 @@ class SchedulingService:
 
             self._check_version(item, payload.version)
             await self._check_locked_application(item)
+            if item.review_decision:
+                raise _conflict("已交 HR 核对结果，不能再发起面试。")
             if not await self._opened(item):
                 raise _conflict("请先查看本次投递报告后再发起面试")
 
@@ -355,7 +351,7 @@ class SchedulingService:
             await self._ensure_member(
                 req.enterprise_id, user, MembershipRole.REVIEWER, workspace_role
             )
-        elif action == "confirm":
+        elif action in {"confirm", "decline"}:
             if not await self._student_owns(item, user):
                 raise _no_access()
         elif action == "reschedule":
@@ -374,7 +370,7 @@ class SchedulingService:
                     raise _no_access()
             else:
                 raise _no_access()
-        elif action == "cancel":
+        elif action in {"cancel", "no_show"}:
             if user.role != UserRole.ENTERPRISE:
                 raise _no_access()
             if workspace_role == MembershipRole.REVIEWER:
@@ -466,7 +462,11 @@ class SchedulingService:
                 workspace_role == MembershipRole.HR
                 and item.consent_version == TEAM_CONSENT
                 and action != "claim"
-                and req.assignee_hr_id != user.id
+                and (
+                    req.assignee_hr_id != user.id
+                    or item.assigned_hr_id != user.id
+                    or item.hr_enterprise_id != req.enterprise_id
+                )
             ):
                 raise _no_access()
             await self._authorize_action(item, job, req, user, workspace_role, action)
@@ -485,6 +485,13 @@ class SchedulingService:
 
             previous = req.status
             now = _now()
+            student = user.role == UserRole.STUDENT
+            if action in {"confirm", "reschedule", "decline", "no_show"} or (
+                action == "cancel" and previous in {"invited", "confirmed"}
+            ):
+                if previous not in {"invited", "confirmed"}:
+                    raise _conflict("当前没有可操作的面试邀请，请刷新后核对")
+                previous_start = await change_slot(self.session, req, action, now, student=student)
 
             if action == "claim":
                 if req.assignee_hr_id is not None or req.status not in (
@@ -584,24 +591,24 @@ class SchedulingService:
                 req.status = "confirmed"
                 req.confirmed_at = now
             elif action == "reschedule":
-                if req.status not in {"invited", "confirmed"}:
-                    raise _conflict("当前状态不可申请改期")
-                await cancel_slot(self.session, req)
                 req.status = "reschedule"
                 req.confirmed_at = None
-                if payload.preferred_slots is not None:
+                if student and item.consent_version == TEAM_CONSENT:
+                    req.preferred_slots = [
+                        candidate_time(payload.preferred_slots, now, previous_start)
+                    ]
+                elif payload.preferred_slots is not None:
                     req.preferred_slots = _clean_slots(payload.preferred_slots)
                 # The former invitation no longer applies. Only HR writes candidate-facing copy.
                 req.candidate_message = (
                     payload.candidate_message if workspace_role == MembershipRole.HR else None
                 )
-            elif action == "cancel":
+            elif action in {"cancel", "decline", "no_show"}:
                 if req.status not in ACTIVE_STATUSES:
                     raise _conflict("面试安排已结束，无法取消")
-                if req.status in {"invited", "confirmed", "reschedule"}:
-                    await cancel_slot(self.session, req)
                 # Cancelling a round preserves the handoff for closing and archiving.
                 req.status = "cancelled"
+                req.confirmed_at = None
                 req.candidate_message = None
             elif action == "score":
                 if req.status == "completed":

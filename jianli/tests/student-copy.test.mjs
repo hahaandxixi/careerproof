@@ -9,7 +9,7 @@ const owned = [
   "lib/applicant-workbench.ts",
   "lib/evidence-workspace.ts",
   "lib/bubble-assistant.ts",
-  "components/SkillOverviewRadar.tsx",
+  "components/SkillRecordScope.tsx",
   "components/SkillPanorama.tsx",
   "components/ReportEvidenceTimeline.tsx",
   "components/ReportRequirementReader.tsx",
@@ -93,7 +93,7 @@ test("owned surfaces use the new copy and keep chart labels concise", () => {
   assert.match(source("components/ReportHistoryCard.tsx"), /简历提过，项目佐证不足/);
   assert.match(source("components/ReportHistoryCard.tsx"), /title=\{spokenLabel\(row\)\}/);
   assert.match(source("components/ReportRequirementReader.tsx"), /材料里有依据/);
-  for (const file of ["ReportRequirementReader", "RequirementSupplement", "SkillPanoramaMap"]) {
+  for (const file of ["ReportRequirementReader", "RequirementSupplement", "SkillPanoramaTable"]) {
     assert.match(source(`components/${file}.tsx`), /applicantRequirementLabel\(item\)/);
   }
   assert.match(source("lib/report-workspace.ts"), /case "unsupported": return "暂未自动识别"/);
@@ -104,9 +104,9 @@ test("owned surfaces use the new copy and keep chart labels concise", () => {
   assert.match(source("components/ProjectExploration.tsx"), /项目里有依据/);
   assert.match(source("components/RecommendationCitations.tsx"), /项目里有依据/);
   assert.match(source("components/CareerRequirementsComparison.tsx"), /项目里有依据/);
-  assert.match(source("components/SkillOverviewRadar.tsx"), /项目里有依据/);
+  assert.match(source("components/SkillRecordScope.tsx"), /项目里有依据/);
   const panorama = source("components/SkillPanorama.tsx");
-  assert.match(panorama, /项目里有依据/);
+  assert.match(panorama, /<SkillRecordScope skill=\{selectedSkill\}/);
   assert.match(panorama, /claimed_only: "简历写过"/);
   assert.match(panorama, /unsupported: "未识别"/);
   assert.doesNotMatch(panorama, /缺项目佐证|缺项目经验|可定位引用/);

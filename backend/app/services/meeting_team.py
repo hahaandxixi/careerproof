@@ -2,15 +2,16 @@
 
 from datetime import timedelta
 
-from sqlalchemy import select, update
+from sqlalchemy import and_, false, or_, select, update
 
 from app.core.exceptions import AppError
 from app.models.enums import MembershipRole
-from app.models.recruitment import Application, HiringRound, Job
+from app.models.recruitment import Application, ApplicationEvent, HiringRound, Job
 from app.models.scheduling import SchedulingRequest as Meeting
 from app.services.interview_assessments import discard_draft
 from app.services.meeting_ops import _round, _utc, record_transition
 from app.services.meeting_read import OPEN
+from app.services.recruitment_result import FINAL_RESULT_EVENT
 
 
 async def _check_interviewer(session, slot, reviewer_id):
@@ -56,14 +57,29 @@ async def assign_review(session, item, reviewer_id, actor):
     await record_transition(session, item, req, actor, action, req.status)
 
 
-async def release_reviews(session, condition, actor):
-    rows = await session.scalars(
-        select(Application)
-        .where(condition, Application.assigned_reviewer_id.is_not(None))
+async def release_reviews(session, condition, actor, *, department_changed=False):
+    # A department owns its recommendation, even after the original reviewer leaves.
+    # Reassignment must not carry an unsent recommendation into a different team.
+    pending = false()
+    if department_changed:
+        pending = and_(
+            Application.review_decision.is_not(None),
+            Application.status != "withdrawn",
+            Application.hr_archived_at.is_(None),
+            ~select(ApplicationEvent.id).where(
+                ApplicationEvent.application_id == Application.id,
+                ApplicationEvent.event_type == FINAL_RESULT_EVENT,
+            ).exists(),
+        )
+    rows = await session.execute(
+        select(Application, pending)
+        .where(condition, or_(Application.assigned_reviewer_id.is_not(None), pending))
         .order_by(Application.id)
         .with_for_update()
     )
-    for item in rows:
+    for item, reset_decision in rows:
+        if reset_decision:
+            item.review_decision = None
         await assign_review(session, item, None, actor)
 
 

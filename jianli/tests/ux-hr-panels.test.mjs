@@ -236,6 +236,19 @@ function createResults(props) {
   return vm.mount(Results, props);
 }
 
+test("未面试的投递不显示虚构的一面，轮次切换只取当前选择的投递", async () => {
+  const entries = [
+    { ...baseEntry, applicationId: "new", name: "甲", rounds: [] },
+    { ...baseEntry, applicationId: "other", name: "乙", rounds: [legacyRound(), { ...legacyRound(), roundNumber: 2 }] },
+  ];
+  const first = createResults({ entries, selectedId: "new", renderFollowup: () => "未面试结束" });
+  const direct = text(await first.settle());
+  assert.match(direct, /未面试结束/);
+  assert.doesNotMatch(direct, /第 [12] 轮/);
+  const interview = createResults({ entries, selectedId: "other" });
+  assert.match(text(await interview.settle()), /第 1 轮.*第 2 轮/s);
+});
+
 test("面试结果默认只显示单人，需主动进入对比并手动选择其他人", async () => {
   const entries = [
     { ...baseEntry, applicationId: "app-a", name: "甲", jobTitle: "后端工程师", rounds: [legacyRound()] },
@@ -364,10 +377,12 @@ test("内部评分明细折叠，已发送的最终结果只放在求职者反�
   const tree = await h.settle();
   const body = text(tree);
   assert.match(body, /内部评估 · 仅企业可见/);
-  assert.match(body, /给求职者的反馈 · 求职者可见/);
-  assert.ok(body.indexOf("给求职者的反馈 · 求职者可见") < body.indexOf("最终结果 · 面试通过"));
+  const publicPanel = flat(tree).find(node => node.props?.["aria-label"] === "给求职者的反馈");
+  assert.ok(publicPanel);
+  assert.match(text(publicPanel), /给求职者的反馈.*最终结果 · 面试通过.*已通知求职者/);
+  assert.doesNotMatch(text(publicPanel), /内部评估|面试评分|评语/);
   const internal = flat(tree).find(node => node.props?.["aria-label"] === "内部评估");
-  assert.ok(internal && !text(internal).includes("最终结果 · 面试通过"));
+  assert.ok(internal && !text(internal).includes("面试通过"));
   assert.ok(body.indexOf("已完成 2 轮") < body.indexOf("查看各轮明细（2 轮）"));
   assert.ok(body.indexOf("查看各轮明细（2 轮）") < body.indexOf("一面 · 已提交"));
   assert.match(body, /0 分/);
@@ -428,11 +443,11 @@ test("归档页先列核对清单，轮次与旧评分明细折叠且风险提�
   const body = text(tree);
   assert.match(body, /归档清单/);
   assert.match(body, /最终结果：尚未确认最终结果/);
-  assert.match(body, /站内回复：继续沟通/);
+  assert.match(body, /此前回复：继续沟通/);
   assert.match(body, /面试轮次：已完成 1 轮（共 1 轮安排）/);
   assert.match(body, /归档后无法再确认最终结果/);
   assert.ok(body.indexOf("归档清单") < body.indexOf("查看各轮明细（1 轮）"));
-  assert.ok(body.indexOf("站内回复：继续沟通") < body.indexOf("查看各轮明细（1 轮）"));
+  assert.ok(body.indexOf("此前回复：继续沟通") < body.indexOf("查看各轮明细（1 轮）"));
   const details = flat(tree).find(node => node.type === "details" && text(node).includes("查看各轮明细（1 轮）"));
   assert.ok(details);
   assert.notEqual(details.props.open, true);

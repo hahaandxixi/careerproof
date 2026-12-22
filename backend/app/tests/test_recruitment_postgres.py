@@ -323,6 +323,7 @@ async def test_membership_revocation_serializes_with_result_confirmation(
         return await c.owner.post(
             f"/api/v1/enterprises/{enterprise_id}/hr-members/{membership_id}/deactivate",
             headers={"X-Enterprise-Role": "owner", "X-Enterprise-Id": str(enterprise_id)}, json={},
+            params={"confirmLastMember": True},
         )
 
     pair = (deactivate, confirm) if first_action == "deactivate" else (confirm, deactivate)

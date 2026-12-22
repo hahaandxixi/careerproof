@@ -193,7 +193,7 @@ export function DiscoveryJobCard({ job, compact = false, href = `/jobs/${job.id}
       {!!job.technicalTags?.length && <ul aria-label="岗位要求中已列出的技术" className="discovery-job-skills">{job.technicalTags.slice(0, 4).map(tag => <li key={tag} data-skill={tag}>{tag}</li>)}</ul>}
     </div>
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 md:justify-end">
-      <span className="workspace-meta tabular-nums">{job.requirementCount} 项要求{job.isDemo && " · 体验岗位"}</span>
+      <span className="workspace-meta tabular-nums">{job.requirementCount} 项要求{job.isDemo && " · 体验岗位"}{job.staffingStatus && job.staffingStatus !== "ready" && " · 暂不可投递"}</span>
       {compact && (href ? <Link className="action-link whitespace-nowrap" href={href} onNavigate={onNavigate}>查看要求 →</Link> : <span aria-disabled="true" className="action-link whitespace-nowrap opacity-60">查看要求 →</span>)}
       {!compact && <span aria-hidden="true" className="whitespace-nowrap text-sm font-medium text-brand-primary opacity-0 transition-opacity duration-150 group-hover/job:opacity-100 group-focus-visible/job:opacity-100 motion-reduce:transition-none">查看详情</span>}
     </div>

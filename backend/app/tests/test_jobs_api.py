@@ -135,6 +135,13 @@ async def add_role(client, org, role):
     return uid
 
 
+async def seed_hr(app, org):
+    """Provide the HR prerequisite when the test exercises another role."""
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as hr:
+        await register(hr, f"hr-{uuid4().hex}@example.com")
+        return await add_role(hr, org, "hr")
+
+
 async def organization(client, name="真实组织"):
     """The creator keeps administration and a different person publishes the job."""
     async with AsyncClient(
@@ -359,7 +366,12 @@ async def test_managed_job_keywords_include_literal_descriptions(jobs_db):
         assert {item["id"] for item in managed["items"]} == {published, draft, foreign}
 
 
-async def test_cross_enterprise_student_reviewer_and_inactive_are_denied(jobs_db):
+async def test_cross_enterprise_student_reviewer_and_inactive_are_denied(jobs_db, monkeypatch):
+    def no_model():
+        pytest.fail("AI provider must not be reached by an unauthorized account")
+
+    monkeypatch.setattr("app.services.job_drafting.get_ai_provider", no_model)
+    ai_request = {"description": "使用 Python 开发和维护数据接口。", "externalAiConsent": True}
     app, factory = jobs_db
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as owner:
@@ -370,6 +382,8 @@ async def test_cross_enterprise_student_reviewer_and_inactive_are_denied(jobs_db
         ]
         async with AsyncClient(transport=transport, base_url="http://test") as outsider:
             user = await register(outsider, "outsider@example.com")
+            denied = await outsider.post("/api/v1/jobs/ai-draft", json=ai_request)
+            assert denied.status_code == 403
             assert (await outsider.post("/api/v1/jobs", json=job_payload(org))).status_code == 403
             assert (await outsider.get(f"/api/v1/jobs/{draft['id']}")).status_code == 403
             assert (
@@ -386,6 +400,8 @@ async def test_cross_enterprise_student_reviewer_and_inactive_are_denied(jobs_db
                 await seed_member(session, membership)
                 await session.commit()
                 membership_id = membership.id
+            denied = await outsider.post("/api/v1/jobs/ai-draft", json=ai_request)
+            assert denied.status_code == 403
             assert (await outsider.post("/api/v1/jobs", json=job_payload(org))).status_code == 403
             async with factory() as session:
                 membership = await session.get(EnterpriseMembership, membership_id)
@@ -393,6 +409,8 @@ async def test_cross_enterprise_student_reviewer_and_inactive_are_denied(jobs_db
                 membership.is_active = False
                 await session.commit()
             assert (await outsider.post("/api/v1/jobs", json=job_payload(org))).status_code == 401
+            denied = await outsider.post("/api/v1/jobs/ai-draft", json=ai_request)
+            assert denied.status_code == 401
             async with factory() as session:
                 membership = await session.get(EnterpriseMembership, membership_id)
                 membership.is_active = True

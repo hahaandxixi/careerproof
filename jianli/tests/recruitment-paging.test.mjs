@@ -353,7 +353,7 @@ function createHarness(apiHandlers = {}) {
     for (const cell of cells) cell?.cleanup?.();
     effects.length = 0;
   };
-  return { calls, watchers, Panels, render, settle, unmount };
+  return { calls, watchers, Panels, render, settle, unmount, ApiError };
 }
 
 function environment() {
@@ -969,7 +969,7 @@ test("零约面、待核对、读取失败分别显示，过期响应不得覆�
   assert.equal(h.calls.update.length, 0);
 });
 
-test("已评分交接从名单直达对应约面历史，无活跃待办入口", async t => {
+test("未归档反馈可从名单认领，已归档交接只保留约面历史", async t => {
   const env = environment();
   const row = { ...teamOnly, assignedHrName: "待认领", awaitingHrClaim: true };
   const page = pageResult([row, { ...row, applicationId: "a3", archived: false, stage: "feedback" }], { total: 2 });
@@ -980,8 +980,63 @@ test("已评分交接从名单直达对应约面历史，无活跃待办入口",
   t.after(() => { h.unmount(); env.restore(); });
   const tree = await h.settle();
   assert.deepEqual(flat(tree).filter(n => n.type === "a" && text(n) === "查看约面历史").map(n => n.props.href),
-    ["/recruitment?applicationId=a2#schedule", "/recruitment?applicationId=a3#schedule"]);
+    ["/recruitment?applicationId=a2#schedule"]);
+  assert.equal(flat(tree).filter(n => n.type === "button" && text(n) === "认领反馈").length, 1);
   assert.doesNotMatch(text(tree), /处理约面（|去约面待办认领|我负责/);
+});
+
+test("结果待办显示脱敏的待认领记录，防重提交，成功后再打开自己的详情", async t => {
+  const env = environment();
+  env.windowMock.location.hash = "#results";
+  const row = { ...teamOnly, archived:false, stage:"feedback", assignedHrName:"待认领", awaitingHrClaim:true };
+  const page = pageResult([row],{total:1});
+  const claimed = makeEntry(2,{version:2,teamReview:true,stage:"feedback",reviewDecision:"closed_without_interview"});
+  const pending = deferred();
+  const h = createHarness({
+    workspace: { id:"org", role:"hr" },
+    read:async()=>page, access:async()=>accessFor(page), update:async()=>pending.promise,
+  });
+  t.after(()=>{ h.unmount(); env.restore(); });
+  let tree = await h.settle();
+  assert.match(text(tree), /待处理结果 1 份.*待认领反馈.*何\*\*/);
+  assert.doesNotMatch(text(tree), /暂无待处理|查看约面历史|候选人2/);
+  const claim = button(tree, "认领反馈");
+  claim.props.onClick();
+  claim.props.onClick();
+  assert.equal(h.calls.update.length, 1);
+  assert.deepEqual(h.calls.update[0].action, {kind:"claim-feedback"});
+  assert.equal(h.calls.update[0].selected, row);
+  pending.resolve({entry:claimed});
+  tree = await h.settle();
+  const details = flat(tree).find(n=>n.props?.entries);
+  assert.deepEqual(details.props.entries, [claimed]);
+  assert.equal(details.props.selectedId, claimed.applicationId);
+  assert.doesNotMatch(text(tree), /认领反馈/);
+});
+
+test("反馈认领冲突明确显示最新负责人，名单越过该版本即清除旧提示", async t => {
+  const env = environment();
+  env.windowMock.location.hash = "#results";
+  const row = {...teamOnly, archived:false,stage:"feedback",awaitingHrClaim:true,version:30};
+  let page=pageResult([row],{total:1});
+  const h=createHarness({
+    workspace:{id:"org",role:"hr"},
+    read:async()=>page, access:async()=>accessFor(page),
+    update:async()=>{throw new h.ApiError("该候选人已由同事林晨认领，请刷新。",409);},
+  });
+  t.after(()=>{h.unmount();env.restore();});
+  let tree=await h.settle();
+  button(tree,"认领反馈").props.onClick();
+  tree=await h.settle();
+  assert.match(text(tree),/同事林晨认领/);
+  for(const version of [31,32]){
+    page=pageResult([{...row,version,awaitingHrClaim:false}],{total:1});
+    h.watchers.at(-1).accept(accessFor(page));
+    tree=await h.settle();
+    assert.equal(text(tree).includes("同事林晨认领"),version===31);
+    assert.equal(button(tree,"认领反馈"),undefined);
+    assert.equal(h.calls.update.length,1);
+  }
 });
 
 test("约面页、单人详情与无 HR 权限时不重复读取候选人页约面统计", async t => {

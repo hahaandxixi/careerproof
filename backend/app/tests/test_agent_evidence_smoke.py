@@ -18,7 +18,7 @@ def packet_path() -> Path:
     # Current-source offline regression input is separate from immutable live preflights.
     return (
         Path(__file__).parent
-        / "fixtures/current-20261219-inventory/agent-offline-input.json"
+        / "fixtures/current-20261223-connected/agent-offline-input.json"
     )
 
 
@@ -46,6 +46,8 @@ def test_current_offline_packet_keeps_historical_cases_without_reauthorizing_the
         "backend/app/tools/hybrid_retrieval.py",
         "backend/app/tools/condition_evidence.py",
         "backend/app/tools/frontend_conditions.py",
+        "backend/app/tools/pytest_requests.py",
+        "backend/app/tools/python_business.py",
         "backend/app/tools/python_conditions.py",
         "backend/app/tools/python_numeric.py",
         "backend/app/tools/python_sequence_conditions.py",
@@ -242,8 +244,38 @@ def test_inventory_packet_preserves_examples_and_call_limits():
         "backend/app/tools/requirement_conditions.py",
         "backend/app/tools/test_evidence_conditions.py",
     ):
+        digest = _inventory_packet()["sourceHashes"][source]
+        assert prior["sourceHashes"][source] != digest
+        prior["sourceHashes"][source] = digest
+    assert _inventory_packet() == prior
+
+
+def _inventory_packet():
+    path = packet_path().parents[1] / "current-20261219-inventory" / packet_path().name
+    raw = path.read_bytes().replace(b"\r\n", b"\n")
+    assert hashlib.sha256(raw).hexdigest() == (
+        "78d8423e670ece34687310fe5d5b5b00e29f857b3ac91557ce0b88a232c56d23"
+    )
+    return json.loads(raw)
+
+
+def test_connected_packet_only_refreshes_reviewed_conditions_and_their_helpers():
+    prior = _inventory_packet()
+    with pytest.raises(smoke.SmokeStopped, match="source changed"):
+        smoke.check_agent_packet(prior)
+    prior["version"] = "agent-offline-regression-20261223-connected-v1"
+    for source in (
+        "backend/app/tools/requirement_conditions.py",
+        "backend/app/tools/sql_conditions.py",
+        "backend/app/tools/sql_signup.py",
+        "backend/app/tools/test_evidence_conditions.py",
+    ):
         digest = hashlib.sha256((smoke.ROOT / source).read_bytes()).hexdigest()
         assert prior["sourceHashes"][source] != digest
+        prior["sourceHashes"][source] = digest
+    for source in ("backend/app/tools/python_business.py", "backend/app/tools/pytest_requests.py"):
+        assert source not in prior["sourceHashes"]
+        digest = hashlib.sha256((smoke.ROOT / source).read_bytes()).hexdigest()
         prior["sourceHashes"][source] = digest
     assert packet() == prior
 
@@ -297,6 +329,8 @@ def test_offline_packet_cannot_enable_live_cli(monkeypatch, tmp_path):
     "backend/app/tools/hybrid_retrieval.py",
     "backend/app/tools/condition_evidence.py",
     "backend/app/tools/frontend_conditions.py",
+    "backend/app/tools/pytest_requests.py",
+    "backend/app/tools/python_business.py",
     "backend/app/tools/python_conditions.py",
     "backend/app/tools/python_numeric.py",
     "backend/app/tools/python_sequence_conditions.py",

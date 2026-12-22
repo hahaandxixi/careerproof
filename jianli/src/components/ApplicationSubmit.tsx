@@ -191,7 +191,8 @@ export default function ApplicationSubmit({ report, active = true, blocked = fal
     setRecipient({ status: "loading" });
     void api.getJob(jobId).then(job => {
       if (!current || ticket !== recipientRead.current) return;
-      if (job.id === jobId && job.status && job.status !== "published") {
+      if (job.id === jobId && ((job.status && job.status !== "published") ||
+        (job.staffingStatus && job.staffingStatus !== "ready"))) {
         setJobUnavailable("该岗位已暂停接收新投递，原报告仍可查看。");
         setRecipient({ status: "unavailable" });
         setConsentKey(null);

@@ -93,7 +93,7 @@ function drawer(restoredSource) {
   const { SkillPanoramaView } = load("SkillPanorama", {
     "next/navigation": {}, "@/lib/api/client": {}, "@/lib/skill-panorama": panorama,
     "./EvidenceSnippet": component(({ evidence }) => React.createElement("code", null, evidence.snippet)),
-    "./SourceIdentity": component(() => null), "./SkillPanoramaMap": component(() => null), "./SkillOverviewRadar": { ...component(() => null), SkillRecordScope: () => null },
+    "./SourceIdentity": component(() => null), "./SkillPanoramaTable": component(() => null), "./SkillRecordScope": component(() => null),
     "./SkillPanorama.module.css": component({}),
   });
   const newer = { ...report, id: "current", isLatestForJob: true, createdAt: "2026-12-01",

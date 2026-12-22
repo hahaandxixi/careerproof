@@ -3,6 +3,8 @@
 import { skillIdentity } from "./skill-identity.js";
 export { skillIdentity };
 import { isMaterialGap, VERDICT_LABELS } from "./verdict-display.js";
+import { effectiveReportStatus, reportStatusTone } from "./evidence-workspace.ts";
+import { resolveSupportScale, supportMeasure } from "./support-index.js";
 
 export const PANORAMA_PAGE_SIZE = 12;
 export const PANORAMA_CONCURRENCY = 3;
@@ -59,19 +61,21 @@ export interface PanoramaSkill {
   jobMeasure?: SkillJobMeasure;
 }
 
-/** The denominator is the full loaded, deduplicated record set, never the active status filter. */
+/** All saved counts stay independent of the visible status filter. */
 export function skillRecordMeasure(skill: PanoramaSkill) {
   const total = skill.contexts.length;
-  const { supported, claimed_only, gap, unsupported, unknown } = skill.counts;
-  const assessed = supported + claimed_only + gap;
+  const { supported, unsupported, unknown } = skill.counts;
   const review = skill.contexts.filter(({ item }) => item.confirmationStatus === "rejected" || item.confirmationStatus === "corrected").length;
-  return { supported, total, review, unassessed: unsupported + unknown,
-    ratio: total && assessed ? supported / total : null };
+  return { supported, total, review, unassessed: unsupported + unknown };
+}
+
+export function hasAssessedRecord({ counts }: PanoramaSkill) {
+  return counts.supported + counts.claimed_only + counts.gap > 0;
 }
 
 export interface SkillJobMeasure {
   supported: number; total: number; review: number; unassessed: number;
-  jobs: number; omitted: number; ratio: number | null;
+  jobs: number; omitted: number;
 }
 
 /** One current report per job: an explicit server "latest" flag wins, otherwise the
@@ -102,13 +106,11 @@ export function currentJobContexts(contexts: SkillContext[]): { current: SkillCo
 export function skillJobMeasure(skill: Pick<PanoramaSkill, "contexts">): SkillJobMeasure {
   const { current, omitted } = currentJobContexts(skill.contexts);
   const counts = countContexts(current);
-  const assessed = counts.supported + counts.claimed_only + counts.gap;
-  const total = assessed;
+  const total = counts.supported + counts.claimed_only + counts.gap;
   return { supported: counts.supported, total,
     review: current.filter(({ item }) => item.confirmationStatus === "rejected" || item.confirmationStatus === "corrected").length,
     unassessed: counts.unsupported + counts.unknown,
-    jobs: new Set(current.map(context => context.jobId)).size, omitted,
-    ratio: assessed && total ? counts.supported / total : null };
+    jobs: skillJobCount(current), omitted };
 }
 
 // Category membership never implies two skills are interchangeable.
@@ -167,6 +169,62 @@ export function buildSkillPanorama(reports: MatchReport[]) {
     currentReports: [...latest.values()] };
 }
 
+export const SKILL_MATERIAL_LABELS = {
+  missing: "待补材料", partial: "待完善", supported: "有依据", review: "待核对",
+} as const;
+export type SkillMaterialStatus = keyof typeof SKILL_MATERIAL_LABELS;
+
+function materialStatus(item: ReportItem): SkillMaterialStatus {
+  const tone = reportStatusTone(item);
+  if (tone === "other") return "review";
+  if (tone === "supported") return "supported";
+  return effectiveReportStatus(item) === "gap" ? "missing" : "partial";
+}
+
+const statusOrder = { missing: 0, partial: 1, review: 2, supported: 3 };
+const mean = (values: number[]) => values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
+
+/** The report resolves its scale across all requirements before choosing a skill.
+ * A real zero is valid. Missing, invalid and unassessed scores are not zeroes.
+ * Aggregate within a job first so a longer requirements list never gets more votes. */
+export function skillMaterialRows({ currentReports, skills }: ReturnType<typeof buildSkillPanorama>) {
+  const scales = new Map(currentReports.map(report => [report.id, resolveSupportScale(report.items)]));
+  const rows = skills.flatMap(skill => {
+    const contexts = skill.contexts.filter(context => context.currentForOverview);
+    if (!contexts.length) return [];
+    const groups = groupContextsByJob(contexts);
+    const requirementScores = new Map<string, number>();
+    let unrecorded = 0;
+    const jobs = groups.map(group => {
+      const scores = group.contexts.flatMap(({ key, reportId, item }) => {
+        if (materialStatus(item) === "review") return [];
+        const scale = scales.get(reportId)!;
+        const { value } = supportMeasure({ score: item.finalScore, formulaVersion: item.formulaVersion, verdict: item.verdict }, scale);
+        if (typeof value === "number") {
+          requirementScores.set(key, value);
+          return [value];
+        }
+        unrecorded++;
+        return [];
+      });
+      return { ...group, score: mean(scores) };
+    });
+    const score = mean(jobs.flatMap(job => job.score === null ? [] : [job.score]));
+    const pending = contexts.filter(({ item }) => reportStatusTone(item) === "gap");
+    const pendingJobs = skillJobCount(pending);
+    const order = (context: SkillContext) => statusOrder[materialStatus(context.item)];
+    contexts.sort((a, b) => order(a) - order(b) || b.item.weight - a.item.weight);
+    const status = materialStatus(contexts[0].item);
+    const review = contexts.filter(({ item }) => materialStatus(item) === "review").length;
+    return [{ skill, contexts, status, jobs, score, requirementScores, unrecorded, pendingJobs, pending, review }];
+  });
+  rows.sort((a, b) => statusOrder[a.status] - statusOrder[b.status] || b.pendingJobs - a.pendingJobs
+    || b.contexts[0].item.weight - a.contexts[0].item.weight);
+  const priority = rows.filter(row => row.pendingJobs).sort((a, b) => b.pendingJobs - a.pendingJobs)[0];
+  const rawReports = [...scales.values()].filter(scale => scale.mode === "raw").length;
+  return { rows, priority, rawReports };
+}
+
 /** Compare presence by job, while each requirement keeps its own verdict and provenance. */
 export function compareJobSkills(skills: PanoramaSkill[], left: string, right: string) {
   const rows = skills.flatMap(skill => {
@@ -186,7 +244,7 @@ export function compareJobSkills(skills: PanoramaSkill[], left: string, right: s
  * to the first skill that does, so the rail never describes a hidden card. */
 export function selectionForFilter(landscape: ReturnType<typeof buildSkillPanorama>, selected: string | null, filter: PanoramaFilter): string | null {
   if (selected === null) return null;
-  const assessed = landscape.skills.filter(skill => skillRecordMeasure(skill).ratio !== null);
+  const assessed = landscape.skills.filter(hasAssessedRecord);
   const contexts = selected === "" ? landscape.unclassified : assessed.find(skill => skill.key === selected)?.contexts ?? [];
   if (filterSkillContexts(contexts, filter).length) return selected;
   const first = assessed.find(skill => filterSkillContexts(skill.contexts, filter).length);

@@ -8,7 +8,7 @@ from sqlalchemy import select
 from app.models.audit import AuditLog
 from app.models.enums import MembershipRole
 from app.models.identity import EnterpriseMembership, HrInvitation
-from app.tests.test_jobs_api import admin_organization, sign_in
+from app.tests.test_jobs_api import admin_organization, seed_hr, sign_in
 from app.tests.test_team_codes import (
     API,
     assert_join_code,
@@ -274,6 +274,7 @@ async def test_membership_suspension_and_rejoin_via_new_code(jobs_db):
             second, "rejoin-second@example.com", display_name="技术评审乙"
         )
 
+        hr_id = await seed_hr(jobs_db[0], org)
         code1 = await issue(
             owner, org, role="reviewer", departmentName="技术部", maxUses=3
         )
@@ -299,6 +300,7 @@ async def test_membership_suspension_and_rejoin_via_new_code(jobs_db):
 
         deactivated = await owner.post(
             f"{API}/enterprises/{org['id']}/hr-members/{membership_id}/deactivate",
+            params={"confirmLastMember": True},
             json={},
             headers=scope(org),
         )
@@ -370,6 +372,7 @@ async def test_membership_suspension_and_rejoin_via_new_code(jobs_db):
         assert new_member["departmentName"] == "技术部"
         assert {m["userId"] for m in owned_for(roster, org["id"])["members"]} == {
             owner_user["id"],
+            hr_id,
             first_user["id"],
             second_user["id"],
         }
@@ -720,6 +723,7 @@ async def test_audit_records_actions_without_code_secrets(jobs_db):
         ]
         deactivated = await owner.post(
             f"{API}/enterprises/{org['id']}/hr-members/{membership_id}/deactivate",
+            params={"confirmLastMember": True},
             json={},
             headers=scope(org),
         )
@@ -770,6 +774,7 @@ async def test_audit_records_actions_without_code_secrets(jobs_db):
                 assert event.details == {
                     "enterpriseId": org["id"],
                     "userId": first_user["id"],
+                    "lastMemberConfirmed": True,
                 }
                 assert event.resource_type == "enterprise_memberships"
                 assert_uuid(event.resource_id)

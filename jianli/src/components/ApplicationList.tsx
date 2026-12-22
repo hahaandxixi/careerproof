@@ -13,7 +13,7 @@ import { createRefreshGate } from "@/lib/refresh-gate";
 import { applicationNextAction, applicationStatusText } from "@/lib/application-display";
 import AccessGate from "./AccessGate";
 import ApplicationReply from "./ApplicationReply";
-import CandidateMeeting from "./CandidateMeeting";
+import CandidateMeeting, { useCandidateProgress, type CandidateProgress } from "./CandidateMeeting";
 import { useAuth } from "./AuthProvider";
 import EditorialPageHeader from "./EditorialPageHeader";
 import JobWorkspaceNextStep from "./JobWorkspaceNextStep";
@@ -43,9 +43,10 @@ const RESULT_TEXT: Record<string, string> = {
   passed: "面试通过", declined: "面试未通过", closed_without_interview: "未面试结束",
 };
 
-function publicProgress(item: ApplicationView) {
+export function publicProgress(item: ApplicationView, meeting?: CandidateProgress) {
   if (item.status === "withdrawn") return applicationStatusText(item.status);
-  if (item.finalResult) return "已有招聘结果";
+  if (item.finalResult) return item.finalResult.message?.trim() ? "已有招聘结果 · 含留言" : "已有招聘结果";
+  if (meeting?.applicationId === item.id && meeting.version >= (item.workflowVersion ?? 0)) return meeting.label;
   if (item.appointments?.some(row => row.status === "pending" && Date.parse(row.startsAt) > Date.now())) return "已收到面试邀请";
   return applicationStatusText(item.status);
 }
@@ -84,12 +85,14 @@ export function applicationTimeline(item: Pick<ApplicationView, "status" | "even
 
 // 传智杯44：单条投递卡片是无状态展示组件，突出岗位/公司/状态/企业回复/下一动作；
 // 状态和近期进度基于原事件；撤回、重新投递和报告链接使用既有入口。
-export function ApplicationItemCard({item, confirming, busy, reportOrigin, onRefresh, onRequestWithdraw, onConfirmWithdraw, onCancelWithdraw}: {
+export function ApplicationItemCard({item, confirming, busy, reportOrigin, onRefresh, meeting, onProgress, onRequestWithdraw, onConfirmWithdraw, onCancelWithdraw}: {
   item: ApplicationView;
   confirming: boolean;
   busy: boolean;
   reportOrigin?: string;
   onRefresh?: () => void;
+  meeting?: CandidateProgress;
+  onProgress?: (progress: CandidateProgress) => void;
   onRequestWithdraw(id: string): void;
   onConfirmWithdraw(id: string): void;
   onCancelWithdraw(): void;
@@ -106,11 +109,11 @@ export function ApplicationItemCard({item, confirming, busy, reportOrigin, onRef
   return <article id={`application-${item.id}`} className="workspace-row application-record" tabIndex={-1}>
     <div className="application-record-head">
       <div className="min-w-0"><h2 className="text-xl font-semibold break-words"><Link tabIndex={0} className="application-title-link text-brand-ink" href={jobHref}>{displayJobTitle(item.jobTitle, item.jobId)}</Link></h2><p className="mt-1 break-words text-sm text-slate-600">{displayJobCompany(item.companyName, item.jobId)}</p></div>
-      <span className="status-chip application-status">{publicProgress(item)}</span>
+      <span className="status-chip application-status">{publicProgress(item, meeting)}</span>
     </div>
-    {!item.finalResult && !item.replyText && !withdrawn && !item.appointments?.length && <p className="text-sm leading-6 text-slate-600"><span className="font-medium text-slate-700">下一步：</span>{applicationNextAction(item.status)}</p>}
+    {!item.finalResult && !item.replyText && !withdrawn && !meeting && !item.appointments?.length && <p className="text-sm leading-6 text-slate-600"><span className="font-medium text-slate-700">下一步：</span>{applicationNextAction(item.status)}</p>}
     <ApplicationReply application={item}/>
-    <CandidateMeeting applicationId={item.id} version={item.workflowVersion} withdrawn={withdrawn} closed={!!item.finalResult || confirming} onRefresh={onRefresh} legacyAppointments={item.appointments} />
+    <CandidateMeeting applicationId={item.id} version={item.workflowVersion} withdrawn={withdrawn} closed={!!item.finalResult || confirming} onRefresh={onRefresh} onProgress={onProgress} legacyAppointments={item.appointments} />
     {!!item.replyReferences?.length && <div className="rounded-lg bg-slate-50 p-3 text-sm">
       <p className="font-medium">企业回复对应的原报告位置</p>
       <ul className="mt-2 space-y-2">{item.replyReferences.map(reference => {
@@ -337,6 +340,7 @@ function Workspace() {
   }
 
   const { items, error, loading: busy } = state;
+  const { progressFor, setOpened } = useCandidateProgress(items);
   const listPages = state.pagination ? pageBounds(state.pagination) : null;
   const morePages = Boolean(listPages?.previous || listPages?.next);
   const effectivePage = state.pagination?.page ?? page;
@@ -393,7 +397,7 @@ function Workspace() {
                   <strong className="application-summary-title">{displayJobTitle(item.jobTitle, item.jobId)}</strong>
                   <time className="application-summary-date" dateTime={item.finalResult?.at ?? item.events.at(-1)?.at ?? item.createdAt}>{new Date(item.finalResult?.at ?? item.events.at(-1)?.at ?? item.createdAt).toLocaleDateString("zh-CN")}</time>
                   <span className="application-summary-company">{displayJobCompany(item.companyName, item.jobId)}</span>
-                  <span className="application-summary-status">{publicProgress(item)}</span>
+                  <span className="application-summary-status">{publicProgress(item, progressFor(item))}</span>
                 </button>;
               })}
             </nav>}
@@ -411,6 +415,7 @@ function Workspace() {
             </div>}
             {detailOutsidePage && !busy && <p className="job-workspace-outside">当前详情不在本页的投递列表中。</p>}
             {detail?.item && <ApplicationItemCard key={detail.id} item={detail.item} confirming={revokeId === detail.id} busy={busy}
+              meeting={progressFor(detail.item)} onProgress={setOpened}
               reportOrigin={applicationWorkspaceHref(savedQuery, view, effectivePage, `application-${detail.id}`)}
               onRefresh={refresh}
               onRequestWithdraw={setRevokeId} onCancelWithdraw={() => setRevokeId(null)}

@@ -13,6 +13,7 @@ export type Assignment = {
   departmentId: string | null;
   departmentName: string | null;
   hrId: string | null;
+  staffingStatus?: import("@/lib/api/domain").JobSummary["staffingStatus"];
   version: number;
 };
 export type RequestState =
@@ -44,7 +45,7 @@ export type TeamRatings = { technical: RatingCard; hr: RatingCard };
 export type RequestAction = {
   version: number;
   action: "claim" | "release" | "reassign" | "ask_update" | "update" | "invite" |
-    "confirm" | "reschedule" | "cancel" | "score";
+    "confirm" | "reschedule" | "decline" | "cancel" | "no_show" | "score";
   hrId?: string;
   feedback?: string;
   preferredSlots?: string[];
@@ -69,6 +70,8 @@ export type MeetingRequest = Pick<RequestForm, "version" | "roundNumber" | "form
   createdAt: string;
   invitedAt?: string | null;
   confirmedAt?: string | null;
+  cancellationReason?: "cancel" | "decline" | "no_show";
+  suggestedAt?: string;
   // Only returned to authorized enterprise members.
   candidateName?: string;
   teamReview?: boolean;

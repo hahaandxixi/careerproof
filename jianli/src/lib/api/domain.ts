@@ -21,9 +21,11 @@ export interface JobRequirement extends RequirementInput { id: string; skillId: 
 export interface JobSummary {
   id: string; title: string; companyName: string; description: string; status: string;
   category: string; city: string; employmentType: string; requirementCount: number; createdAt: string;
+  staffingStatus?: "ready" | "pending_assignment" | "missing_hr" | "missing_reviewer";
   // Curated experience sample rather than a real vacancy; the flag comes from the server.
   isDemo?: boolean; discoveryVisible?: boolean;
   teamApplicationCount?: number | null;
+  teamInProgressCount?: number | null;
   applicationCount?: number | null; pendingApplicationCount?: number | null;
   careerDirection?: string | null; technicalTags?: string[];
 }

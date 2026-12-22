@@ -19,6 +19,7 @@ from app.schemas.jobs import (
     JobView,
 )
 from app.services.application_scope import hr_roster_scope, visible_applications
+from app.services.staffing import job_staffing, staffing_status
 from app.tools.fixture_provenance import is_fixture_job
 from app.tools.technical_careers import TAXONOMY, classify_title
 
@@ -49,7 +50,7 @@ class JobService:
             include_all=admin,
             **filters,
         )
-        # Both counts are scoped to this page. Progress never grants material access.
+        # All counts are scoped to this page. Progress never grants material access.
         application_counts = {}
         team_counts = {}
         if mine and rows:
@@ -74,7 +75,10 @@ class JobService:
             application_counts = {job_id: (count, pending) for job_id, count, pending in counts}
             if not admin:
                 team = await self.session.execute(
-                    select(Job.id, func.count(Application.id))
+                    select(
+                        Job.id, func.count(Application.id),
+                        func.count(Application.id).filter(Application.hr_archived_at.is_(None)),
+                    )
                     .outerjoin(Application, and_(
                         Application.job_id == Job.id, hr_roster_scope(current_user.id)
                     ))
@@ -84,9 +88,13 @@ class JobService:
                     )
                     .group_by(Job.id)
                 )
-                team_counts = dict(team.all())
+                team_counts = {jid: (count, active) for jid, count, active in team}
         skills_by_job: dict[UUID, list[str]] = {}
+        staffing = {}
         if rows:
+            staffing = dict((await self.session.execute(
+                select(Job.id, staffing_status()).where(Job.id.in_([job.id for job, _ in rows]))
+            )).all())
             skills = await self.session.execute(select(
                 JobRequirement.job_id, JobRequirement.skill_name,
             ).where(JobRequirement.job_id.in_([job.id for job, _ in rows])))
@@ -108,6 +116,7 @@ class JobService:
                     company_name=job.company_name,
                     description=job.description,
                     status=job.status,
+                    staffing_status=staffing[job.id],
                     category=job.category,
                     city=job.city,
                     employment_type=job.employment_type,
@@ -115,7 +124,8 @@ class JobService:
                     created_at=job.created_at,
                     is_demo=job.is_demo,
                     discovery_visible=job.discovery_visible,
-                    team_application_count=team_counts.get(job.id),
+                    team_application_count=team_counts.get(job.id, (None, None))[0],
+                    team_in_progress_count=team_counts.get(job.id, (None, None))[1],
                     application_count=application_counts.get(job.id, (0, 0))[0] if mine else None,
                     pending_application_count=(
                         application_counts.get(job.id, (0, 0))[1] if mine else None
@@ -142,7 +152,7 @@ class JobService:
         if job.status != "published" and not await self.can_manage(job, current_user):
             raise AppError("岗位不存在或尚未公开", code=4040, status_code=404)
         requirements = await self.jobs.requirements(job_id)
-        return self._view(job, requirements)
+        return await self._view(job, requirements)
 
     async def create(self, request: JobCreate, current_user: User) -> JobView:
         if current_user.role not in {UserRole.ENTERPRISE, UserRole.ADMIN}:
@@ -168,7 +178,7 @@ class JobService:
         requirements = self._requirements(job.id, request.requirements)
         self.jobs.add_requirements(requirements)
         await self.session.commit()
-        return self._view(job, requirements)
+        return await self._view(job, requirements)
 
     async def can_manage(self, job: Job, user: User | None) -> bool:
         if user is None:
@@ -221,7 +231,7 @@ class JobService:
             setattr(job, field, value)
         job.version += 1
         await self.session.commit()
-        return self._view(job, requirements)
+        return await self._view(job, requirements)
 
     async def _validate_skills(self, requirements) -> None:
         skill_ids = {item.skill_id for item in requirements if item.skill_id is not None}
@@ -264,8 +274,7 @@ class JobService:
             for item in items
         ]
 
-    @staticmethod
-    def _view(job: Job, requirements: list[JobRequirement]) -> JobView:
+    async def _view(self, job: Job, requirements: list[JobRequirement]) -> JobView:
         return JobView(
             id=job.id,
             enterprise_id=job.enterprise_id,
@@ -274,6 +283,7 @@ class JobService:
             company_name=job.company_name,
             description=job.description,
             status=job.status,
+            staffing_status=await job_staffing(self.session, job.id),
             category=job.category,
             city=job.city,
             employment_type=job.employment_type,

@@ -59,7 +59,9 @@ export function JobFocus({ description, requirements }: { description: string; r
   </div>;
 }
 
-function EnterpriseJobApplicationsLink({ jobId, enterpriseId }: { jobId: string; enterpriseId: string }) {
+function EnterpriseJobApplicationsLink({ jobId, enterpriseId, staffing }: {
+  jobId: string; enterpriseId: string; staffing?: JobDetail["staffingStatus"];
+}) {
   const [canManage, setCanManage] = useState(false);
   useEffect(() => {
     let current = true;
@@ -68,7 +70,13 @@ function EnterpriseJobApplicationsLink({ jobId, enterpriseId }: { jobId: string;
     }, () => { if (current) setCanManage(false); });
     return () => { current = false; };
   }, [enterpriseId]);
-  return canManage ? <div className="card-actions mt-5"><Link className="btn" href={`/jobs/${jobId}/applications`}>查看投递</Link></div> : null;
+  if (!canManage) return null;
+  return <div className="card-actions mt-5">
+    {staffing && staffing !== "ready" && <Link className="btn" href="/jobs/mine#assignments">
+      {staffing === "pending_assignment" ? "待分工 · 指定用人部门" : "查看岗位分工"}
+    </Link>}
+    <Link className="btn-secondary" href={`/jobs/${jobId}/applications`}>查看投递</Link>
+  </div>;
 }
 
 export default function JobDetailView({
@@ -113,6 +121,7 @@ export default function JobDetailView({
   if (!job) return <p className="py-12 text-center text-slate-500">正在加载岗位…</p>;
   const display = experienceJobCopy(job);
   const matching = job.status === "published" && user?.role === "student";
+  const paused = job.status === "published" && job.staffingStatus !== undefined && job.staffingStatus !== "ready";
   const scenario = jobScenario(job.title, job.id);
   const examples = <ScenarioMaterials title={job.title} companyName={job.companyName} isDemo={job.isDemo} />;
   return <div className={matching ? "job-match-page" : "space-y-6"}>
@@ -125,17 +134,18 @@ export default function JobDetailView({
           {scenario && <span className="status-chip job-scenario">项目场景 · {scenario}</span>}
           <p className="mt-2 text-sm text-slate-500">{display.companyName} · {job.city || "城市未填写"}</p>
         </div>
-        <span className="status-chip">{job.status === "published" ? (job.isDemo ? "体验岗位" : demoJobAlias(job.id) ? "已发布" : "招聘中") : job.status === "draft" ? "草稿" : "已关闭"}</span>
+        <span className="status-chip">{paused ? "暂停接收投递" : job.status === "published" ? (job.isDemo ? "体验岗位" : demoJobAlias(job.id) ? "已发布" : "招聘中") : job.status === "draft" ? "草稿" : "已关闭"}</span>
       </div>
+      {paused && matching && <p className="mt-2 text-sm text-amber-800">可先生成匹配报告，企业恢复招聘后再投递。</p>}
       {matching
         ? <JobFocus description={display.description || ""} requirements={job.requirements} />
         : <p className="mt-5 whitespace-pre-wrap text-sm leading-7 text-slate-600 [overflow-wrap:anywhere]">{display.description || "暂无岗位描述"}</p>}
       {user?.role === "enterprise" && job.enterpriseId && job.recordProvenance !== "test_fixture" &&
-        <EnterpriseJobApplicationsLink key={`${user.id}:${job.enterpriseId}`} jobId={job.id} enterpriseId={job.enterpriseId} />}
+        <EnterpriseJobApplicationsLink key={`${user.id}:${job.enterpriseId}`} jobId={job.id} enterpriseId={job.enterpriseId} staffing={paused ? job.staffingStatus : undefined} />}
     </section>
     {!matching && <>{examples}<JobRequirements requirements={job.requirements} /></>}
     {job.status === "published" && (!user || matching) && <AccessGate roles={["student"]}>
-      <MatchForm key={user?.id} job={job} initialResumeVersionId={initialResumeVersionId} initialProjectVersionIds={initialProjectVersionIds} compareTo={compareTo} sourceRequirement={sourceRequirement} />
+      <MatchForm key={`${user?.id}:${job.id}`} job={job} initialResumeVersionId={initialResumeVersionId} initialProjectVersionIds={initialProjectVersionIds} compareTo={compareTo} sourceRequirement={sourceRequirement} />
     </AccessGate>}
     {matching && examples}
     {job.status !== "published" && <p className="panel text-sm text-amber-700">该岗位尚未发布或已关闭，目前不能创建新的匹配任务。</p>}
@@ -194,6 +204,7 @@ function MatchForm({
   // 传智杯56：投递状态读取与材料加载完全解耦——独立会话、独立错误与重试；
   // 状态读取失败只影响提示行，不重置材料、不阻断生成报告。
   const [applicationStatus, setApplicationStatus] = useState<JobApplicationStatusState>({ kind: "loading" });
+  const [allowAi, setAllowAi] = useState(false);
   const statusSession = useMemo(() => createJobApplicationStatusSession({ api: { myApplications: async () => (await api.myApplications(1, 20, job.id)).items, errorMessage }, publish: setApplicationStatus }), [job.id]);
   useEffect(() => bindJobApplicationStatusLifecycle(statusSession, job.id, { page: window, document }), [statusSession, job.id]);
   useEffect(() => {
@@ -222,12 +233,14 @@ function MatchForm({
     event.preventDefault();
     if (submitting.current || !resumeVersionId) return;
     submitting.current = true; setBusy(true); setError("");
+    // Consent belongs only to this request, even when its response is lost.
+    setAllowAi(false);
     try {
       const task = await api.createMatch({
         jobId: job.id,
         resumeVersionId,
         projectVersionIds,
-        externalAiConsent: false,
+        externalAiConsent: allowAi,
         usePreviousReport: false,
       });
       if (!mounted.current) return;
@@ -247,14 +260,25 @@ function MatchForm({
         <legend className="sr-only">这次用哪些材料</legend>
         {unavailable.length > 0 && <p role="status" className="rec-empty">上次选的{unavailable.join("、")}未载入，请核对版本。</p>}
         <div className="rec-stack">
-          <ResumeVersionPicker compact resumes={resumes} selectedId={resumeVersionId} onChange={setResumeVersionId} returnJob={job.id} jobTitle={displayJobTitle(job.title, job.id)} projectVersionIds={projectVersionIds} />
-          <ProjectVersionPicker compact projects={projects} selectedIds={projectVersionIds} onChange={setProjectVersionIds} />
+          <ResumeVersionPicker compact resumes={resumes} selectedId={resumeVersionId} onChange={id => { setAllowAi(false); setResumeVersionId(id); }} returnJob={job.id} jobTitle={displayJobTitle(job.title, job.id)} projectVersionIds={projectVersionIds} />
+          <ProjectVersionPicker compact projects={projects} selectedIds={projectVersionIds} onChange={ids => { setAllowAi(false); setProjectVersionIds(ids); }} />
         </div>
         <div className="match-form-actions">
           <div className="match-consent">
-            <p className="match-mode-note">先在站内核对材料，不发送给外部 AI，也不会自动投递。</p>
+            {resumeVersionId && projectVersionIds.length > 0 ? <>
+              <label><input type="checkbox" autoComplete="off" checked={allowAi} onChange={event => setAllowAi(event.target.checked)} aria-describedby="match-sending-note" />
+                同意本次将必要片段发给 DeepSeek，逐项核对岗位要求</label>
+              <details className="match-scope">
+                <summary>发送哪些内容？</summary>
+                <p>发送岗位要求、站内判断、简历相关语句和每项最多 3 段项目或参考材料，含文件路径与行号。不附原文件、图片或历史报告。自动脱敏可能遗漏个人信息，请先核对材料。</p>
+                <p>相同内容可复用已保存的核对结果。模型不可用或引用未通过核验的项目，仍显示站内判断。</p>
+              </details>
+              <p className="match-mode-note" id="match-sending-note">{allowAi
+                ? "生成时发送所选材料的相关片段，可能产生费用。不会自动投递。"
+                : "不勾选只用站内规则，不发送给外部 AI，也不会自动投递。"}</p>
+            </> : <p className="match-mode-note">先在站内核对材料，不发送给外部 AI，也不会自动投递。</p>}
           </div>
-          <div className="match-submit"><button type="submit" className="btn" disabled={busy || !resumeVersionId}>{busy ? "正在创建任务…" : "生成岗位匹配报告"}</button></div>
+          <div className="match-submit"><button type="submit" className="btn" disabled={busy || !resumeVersionId}>{busy ? "正在创建任务…" : allowAi ? "确认发送并生成报告" : "生成岗位匹配报告"}</button></div>
         </div>
       </fieldset>
     </form>}

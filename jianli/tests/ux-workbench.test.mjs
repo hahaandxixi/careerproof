@@ -9,7 +9,7 @@ const React = require("react");
 const { renderToStaticMarkup } = require("react-dom/server");
 globalThis.location = new URL("http://localhost/applications");
 
-function loadComponent(file, modules, exports = []) {
+function loadComponent(file, modules) {
   const source = readFileSync(new URL(file, import.meta.url), "utf8");
   const { code } = transform(source, { transforms: ["typescript", "jsx", "imports"], jsxRuntime: "automatic", production: true });
   const componentModule = { exports: {} };
@@ -193,7 +193,7 @@ test("compact matched jobs keep one short reason and a single 查看岗位 prima
     "./MatchMaterialSelect": { __esModule: true, default: () => React.createElement("div") },
     "./MatchedJobs.module.css": { __esModule: true, default: new Proxy({}, { get: (_target, key) => String(key) }) },
   };
-  const matched = loadComponent(new URL("../src/components/MatchedJobs.tsx", import.meta.url), modules, ["shortJobReason"]);
+  const matched = loadComponent(new URL("../src/components/MatchedJobs.tsx", import.meta.url), modules);
 
   assert.equal(matched.shortJobReason({
     requirementCount: 5, assessedCount: 5, supportedCount: 4, partialCount: 0, claimedCount: 0,

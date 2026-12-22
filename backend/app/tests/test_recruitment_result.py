@@ -40,7 +40,9 @@ from app.tests.test_z57_pagination import seed_owned_applications, source_scope
 
 @pytest.fixture
 async def hiring(jobs_db, tmp_path, monkeypatch):
-    owner, student, other, job, rid, _, _, factory = await setup(jobs_db, tmp_path, monkeypatch)
+    owner, student, other, job, rid, _, _, factory = await setup(
+        jobs_db, tmp_path, monkeypatch, with_hr=False,
+    )
     hr = await _hr_member(jobs_db[0], factory, job, "result-hr@example.com")
     try:
         aid = await _submit(student, rid, legacy_factory=factory)
@@ -172,7 +174,9 @@ async def test_uninterviewed_result_is_explicit_once_and_no_empty_export(hiring)
 
 
 async def test_result_and_waiting_views_remain_application_scoped(jobs_db, tmp_path, monkeypatch):
-    owner, student, other, job, rid, _, _, factory = await setup(jobs_db, tmp_path, monkeypatch)
+    owner, student, other, job, rid, _, _, factory = await setup(
+        jobs_db, tmp_path, monkeypatch, with_hr=False,
+    )
     hr = await _hr_member(jobs_db[0], factory, job, "result-two-jobs@example.com")
     try:
         scope = await source_scope(factory, job["id"], str(rid))

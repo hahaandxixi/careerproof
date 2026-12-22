@@ -10,7 +10,7 @@ from sqlalchemy import select, update
 
 from app.models.audit import AuditLog
 from app.models.identity import EnterpriseMembership, TeamJoinCode
-from app.tests.test_jobs_api import admin_organization
+from app.tests.test_jobs_api import admin_organization, seed_hr
 
 API = "/api/v1"
 PASSWORD = "team-code-test-password"
@@ -117,6 +117,7 @@ async def test_owner_only_issue_hash_storage_and_single_active(jobs_db):
         await register(other, "tc1-other@example.com", display_name="乙所有者")
         other_org = await admin_organization(other, "乙企业")
 
+        await seed_hr(jobs_db[0], org)
         hr = assert_join_code(await issue(owner, org, maxUses=1), with_code=True)
         assert hr["role"] == "hr" and hr["maxUses"] == 1 and hr["usedCount"] == 0
         delta = datetime.fromisoformat(hr["expiresAt"].replace("Z", "+00:00")) - datetime.now(UTC)
@@ -187,6 +188,7 @@ async def test_preview_checks_membership_and_code_without_granting_or_reserving(
     async with make_client(jobs_db) as owner, make_client(jobs_db) as person:
         await register(owner, "preview-owner@example.com")
         org = await admin_organization(owner, "云杉科技")
+        await seed_hr(jobs_db[0], org)
         await register(person, "preview-staff@example.com")
         tech = await issue(owner, org, role="reviewer", departmentName="技术部", maxUses=1)
         code = tech["code"]
@@ -233,13 +235,17 @@ async def test_redeem_roles_department_scope_and_no_extra_consumption(jobs_db):
     ):
         await register(owner, "tc2-owner@example.com", display_name="甲所有者")
         org = await admin_organization(owner, "甲企业")
+        hr_user = await register(hr_client, "tc2-hr@example.com", display_name="人事")
         hr = await issue(owner, org)
+        response = await redeem(hr_client, f" {hr['code'].lower()} ")
+        assert response.status_code == 200, response.text
+        assert_workspace(response.json()["data"], org, "hr")
+        assert (await codes_of(owner, org))[hr["id"]]["usedCount"] == 1
+
         tech = await issue(owner, org, role="reviewer", departmentName="技术部")
         finance = await issue(owner, org, role="reviewer", departmentName="财务部")
         await register(other_owner, "tc2-other@example.com", display_name="乙所有者")
         other_org = await admin_organization(other_owner, "乙企业")
-        other_tech = await issue(other_owner, other_org, role="reviewer", departmentName="乙技术部")
-        hr_user = await register(hr_client, "tc2-hr@example.com", display_name="人事")
         tech_user = await register(tech_client, "tc2-tech@example.com", display_name="技术评审")
         fin_user = await register(finance_client, "tc2-fin@example.com", display_name="财务评审")
         await register(
@@ -250,11 +256,6 @@ async def test_redeem_roles_department_scope_and_no_extra_consumption(jobs_db):
             tech["code"].replace("-", "")[cut : cut + 5].lower()
             for cut in range(0, len(tech["code"].replace("-", "")), 5)
         )
-        response = await redeem(hr_client, f" {hr['code'].lower()} ")
-        assert response.status_code == 200, response.text
-        assert_workspace(response.json()["data"], org, "hr")
-        assert (await codes_of(owner, org))[hr["id"]]["usedCount"] == 1
-
         # Duplicate redemption of the same active membership consumes nothing extra.
         assert (await redeem(hr_client, hr["code"])).status_code == 200
         assert (await codes_of(owner, org))[hr["id"]]["usedCount"] == 1
@@ -311,6 +312,7 @@ async def test_redeem_roles_department_scope_and_no_extra_consumption(jobs_db):
         # One person may join a second company; reviewer departments stay per enterprise.
         response = await redeem(hr_client, (await issue(other_owner, other_org))["code"])
         assert response.status_code == 200 and response.json()["data"]["id"] == other_org["id"]
+        other_tech = await issue(other_owner, other_org, role="reviewer", departmentName="乙技术部")
         response = await redeem(tech_client, other_tech["code"])
         assert response.status_code == 200, response.text
         assert_workspace(
@@ -362,6 +364,7 @@ async def test_expiry_full_revocation_disable_and_rotation(jobs_db):
 
         for index, client in enumerate((first, second, third)):
             await register(client, f"tc3-{index}@example.com")
+        await seed_hr(jobs_db[0], org)
         user = await register(quitter, "tc3-quitter@example.com")
         limited = await issue(owner, org, role="reviewer", departmentName="财务部", maxUses=1)
         assert (await redeem(first, limited["code"])).status_code == 200

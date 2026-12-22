@@ -13,6 +13,8 @@ from httpx import ASGITransport, AsyncClient
 from PIL import Image, PngImagePlugin
 from sqlalchemy import select
 
+from app.agents.input_budget import estimate_wire_input_bytes
+from app.agents.provider import ProviderInputBudgetError
 from app.agents.vision_provider import (
     VISION_PROMPT_VERSION,
     DeepSeekVisionProvider,
@@ -111,7 +113,44 @@ async def test_vision_provider_only_sends_one_data_image_and_bounds_request():
         )
 
 
-@pytest.mark.parametrize("failure", [False, True])
+async def test_vision_admits_normal_png_once_and_still_limits_text(monkeypatch):
+    # Include a real PNG whose transport encoding alone exceeds the input limit.
+    raw = io.BytesIO()
+    pixels = hashlib.shake_256(b"visual input").digest(256 * 256 * 3)
+    Image.frombytes("RGB", (256, 256), pixels).save(raw, format="PNG")
+    image = raw.getvalue()
+    monkeypatch.setattr(settings, "ai_per_report_input_token_limit", 60000)
+    sent = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        assert estimate_wire_input_bytes(body) > settings.ai_per_report_input_token_limit
+        block = body["messages"][1]["content"][0]
+        assert base64.b64decode(block["image_url"]["url"].split(",")[1]) == image
+        block["image_url"]["url"] = "data:image/png;base64,"
+        sent.append(estimate_wire_input_bytes(body) + 1024)
+        return httpx.Response(200, json={
+            "choices": [{"message": {"content": json.dumps(visual_answer())}}],
+            "usage": {"prompt_tokens": 411, "completion_tokens": 122},
+        })
+
+    provider = DeepSeekVisionProvider(
+        api_key="synthetic-key", model="deepseek-flash",
+        base_url="https://api.deepseek.com", timeout_seconds=2,
+        transport=httpx.MockTransport(handler),
+    )
+    await provider.observe(image)
+    assert provider.input_preflights[0]["estimatedInputBound"] == sent[0]
+    assert provider.combined_usage().input_tokens == 411
+    monkeypatch.setattr(settings, "ai_per_report_input_token_limit", sent[0] - 1)
+    with pytest.raises(ProviderInputBudgetError):
+        await provider.observe(image)
+    assert len(sent) == 1 and not provider.input_preflights[-1]["allowed"]
+
+
+@pytest.mark.parametrize(
+    "failure", [None, "invalid_response", "invalid_region", "unverified_claim"]
+)
 async def test_visual_owner_consent_fallback_review_and_reuse(matching_db, monkeypatch, failure):  # noqa: F811
     app, factory = matching_db
     calls = []
@@ -121,9 +160,14 @@ async def test_visual_owner_consent_fallback_review_and_reuse(matching_db, monke
 
         async def observe(self, _bytes):
             calls.append(1)
-            if failure:
+            if failure == "invalid_response":
                 raise ValueError("Synthetic malformed output")
-            return visual_answer()
+            raw = visual_answer()
+            if failure == "invalid_region":
+                raw["observations"][0]["region"] = [0, 1, 0.5, 0.2]
+            if failure == "unverified_claim":
+                raw["observations"][0]["description"] = "证明具备部署能力"
+            return raw
 
         def combined_usage(self):
             return None
@@ -160,6 +204,9 @@ async def test_visual_owner_consent_fallback_review_and_reuse(matching_db, monke
             assert b"must-strip-this" not in safe_png(version)
         endpoint = f"/api/v1/project-versions/{version_id}/visual-review"
         assert (await owner.post(endpoint, json={})).status_code == 422
+        for ambiguous in (1, "true"):
+            response = await owner.post(endpoint, json={"externalImageConsent": ambiguous})
+            assert response.status_code == 422
         assert calls == []
         assert (await stranger.get(endpoint)).status_code == 404
         image = f"/api/v1/project-versions/{version_id}/image"
@@ -170,6 +217,9 @@ async def test_visual_owner_consent_fallback_review_and_reuse(matching_db, monke
         assert response.status_code == 200, response.text
         result = response.json()["data"]
         assert result["status"] == ("unavailable" if failure else "completed")
+        assert result["failureKind"] == failure
+        if failure:
+            assert result["observations"] is None
         assert "level" not in result and len(calls) == 1
         assert (await owner.get(endpoint)).json()["data"] == result
         if not failure:
@@ -255,17 +305,6 @@ def test_vision_reuses_deepseek_key_and_disables_legacy_selection(monkeypatch):
     selected = get_vision_provider()
     assert selected.name == "deepseek" and selected.model == settings.deepseek_model
     assert selected._max_attempts == 1
-    # Inline Base64 is transport data, and user caption text is included in the guard.
-    messages = [
-        {
-            "role": "user",
-            "content": [
-                {"type": "image_url", "image_url": {"url": "data:image/png;base64," + "A" * 20000}},
-                {"type": "text", "text": "bounded caption"},
-            ],
-        }
-    ]
-    assert 1024 < selected._estimate_input_tokens(messages) < 2000
     monkeypatch.setattr(settings, "ai_provider", "zhipu")
     with pytest.raises(ValueError):
         get_vision_provider()

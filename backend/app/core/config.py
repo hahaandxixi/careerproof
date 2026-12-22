@@ -28,7 +28,7 @@ class Settings(BaseSettings):
     login_source_limit: int = Field(default=120, ge=1, le=10000)
     login_source_window_seconds: int = Field(default=60, ge=1, le=3600)
     frontend_origins: list[str] = Field(
-        default_factory=lambda: ["http://127.0.0.1:3000", "http://localhost:3000"]
+        default_factory=lambda: ["http://127.0.0.1:3001", "http://localhost:3001"]
     )
     storage_base_dir: Path = Path("./storage")
     max_archive_bytes: int = 30 * 1024 * 1024

@@ -49,7 +49,9 @@ function RatingList({ scores }: { scores: number[] }) {
   );
 }
 
-export function RoundHistory({ entry, showScores = false, detailsOnly = false, now = Date.now() }: { entry: RecruitmentEntry; showScores?: boolean; detailsOnly?: boolean; now?: number }) {
+export function RoundHistory({ entry, showScores = false, detailsOnly = false, now = Date.now(), showOutcome = true }: {
+  entry: RecruitmentEntry; showScores?: boolean; detailsOnly?: boolean; now?: number; showOutcome?: boolean;
+}) {
   if (entry.managedByAnotherHr) return null;
   const resultLabel = entry.finalResult ? finalResultLabels[entry.finalResult.kind] : null;
   if (!entry.rounds.length) {
@@ -86,9 +88,9 @@ export function RoundHistory({ entry, showScores = false, detailsOnly = false, n
     <>
       {!detailsOnly && <div className={styles.line}>
         {summary ? <h3>{summary}</h3> : <p className={styles.muted}>尚无已完成轮次</p>}
-        {resultLabel
+        {showOutcome && (resultLabel
           ? <strong>人工确认结果 · {resultLabel}</strong>
-          : showScores && <span className={styles.muted}>尚未确认最终结果</span>}
+          : showScores && <span className={styles.muted}>尚未确认最终结果</span>)}
       </div>}
       {showScores ? (
         <details className={styles.choose}>
@@ -198,7 +200,7 @@ function Preview({ entry, application, busy, act }: PanelProps) {
           ? <a className="btn" href="#archive">核对归档</a>
           : <a className="btn" href="#feedback">{entry.replyKind ? "确认最终结果" : "处理反馈"}</a>)}
         <ScheduleLink entry={entry} now={now} />
-        {entry.rounds.some(round => round.status === "submitted") && <a className="action-link" href={`/recruitment?applicationId=${encodeURIComponent(entry.applicationId)}#results`}>面试结果</a>}
+        {!feedback && entry.rounds.some(round => round.status === "submitted") && <a className="action-link" href={`/recruitment?applicationId=${encodeURIComponent(entry.applicationId)}#results`}>面试结果</a>}
       </div>
       {application && report ? (
         <>
@@ -365,7 +367,7 @@ function Reply({ entry, application, busy, act }: PanelProps) {
   const [text, setText] = useState("");
   const [preview, setPreview] = useState(false);
   if (entry.replyKind) {
-    if (application?.replyText && application.replyText === entry.replyText) return <ApplicationReply application={application} sent />;
+    if (application?.replyText && !application.finalResult && application.replyText === entry.replyText) return <ApplicationReply application={application} sent />;
     return (
       <blockquote className={styles.message}>
         <strong>已发送 · {applicationReplyText(entry.replyKind)}</strong>
@@ -373,7 +375,7 @@ function Reply({ entry, application, busy, act }: PanelProps) {
       </blockquote>
     );
   }
-  if (entry.archived || entry.finalResult) return <p className={styles.muted}>未另行发送站内回复。</p>;
+  if (entry.teamReview || entry.archived || entry.finalResult) return null;
   if (!entry.reviewed) return <a className="action-link" href="#preview">请先查看授权报告</a>;
   const risk = (
     <p className={styles.warning} role="note">
@@ -405,7 +407,7 @@ function Reply({ entry, application, busy, act }: PanelProps) {
         <label>回复类型
           <select className="field" name="replyKind" value={kind} onChange={event => setKind(event.target.value)}>
             <option value="">请选择</option>
-            {Object.entries(APPLICATION_REPLY_TEXT).filter(([id]) => !entry.teamReview || id !== "interview").map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+            {Object.entries(APPLICATION_REPLY_TEXT).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
           </select>
         </label>
         <label>给求职者的回复正文<textarea className="field" name="replyText" rows={4} maxLength={2000} value={text}
@@ -437,7 +439,8 @@ function Archive(props: PanelProps) {
           {entry.finalResult && Number.isFinite(Date.parse(entry.finalResult.at)) &&
             <time className={styles.muted} dateTime={entry.finalResult.at}> · {dateFormat.format(new Date(entry.finalResult.at))}</time>}
         </li>
-        <li><strong>站内回复</strong>：{replyText}</li>
+        {entry.finalResult?.message && <li className={styles.sentMessage}><strong>结果留言</strong>　{entry.finalResult.message}</li>}
+        {(!entry.teamReview || entry.replyKind) && <li><strong>此前回复</strong>：{replyText}</li>}
         <li><strong>面试轮次</strong>：{roundCount ?? "尚无已完成轮次"}{entry.rounds.length ? `（共 ${entry.rounds.length} 轮安排）` : ""}</li>
       </ul>
       {entry.rounds.length > 0 && !props.resultShown && <RoundHistory entry={entry} showScores detailsOnly />}
@@ -481,7 +484,8 @@ function Archive(props: PanelProps) {
         ) : (
           <div className={styles.line}>
             {step === "invalid" && <p role="alert">面试记录异常，暂时无法归档。请刷新后重新核对。</p>}
-            {step === "schedule" && <>
+            {step === "schedule" && entry.teamReview && <p className={styles.muted}>请等待技术部提交核验意见或发起约面。</p>}
+            {step === "schedule" && !entry.teamReview && <>
               <p className={styles.muted}>尚无已提交的面试评分。如本次不再面试，可确认未面试结束后归档。</p>
               <a href="#schedule" className="action-link">面试预约</a>
               <a href="#feedback" className="action-link">确认未面试结束</a>
@@ -491,7 +495,7 @@ function Archive(props: PanelProps) {
               <a href="#score" className="action-link">核对评分</a>
             </>}
             {step === "feedback" && <>
-              <p className={styles.muted}>评分已提交，确认最终结果或发送站内回复后即可归档。</p>
+              <p className={styles.muted}>{entry.teamReview ? "请先向求职者发送招聘结果。" : "评分已提交，确认最终结果或发送站内回复后即可归档。"}</p>
               <a href="#feedback" className="action-link">前往结果与反馈</a>
             </>}
           </div>
@@ -501,14 +505,21 @@ function Archive(props: PanelProps) {
 }
 
 function HrScores({ entry, busy, onUpdated, buffer }: PanelProps) {
-  const { rows, current, error, refresh } = useMeetings(entry.applicationId, entry.version);
+  const { rows, current, error, refresh } = useMeetings(entry.applicationId, entry.version, true, buffer);
   if (error) return <p role="alert">{error} <button className="action-link" onClick={refresh}>刷新</button></p>;
   if (!rows) return <p role="status">正在读取面试评分…</p>;
   const scheduled = current && ["invited", "confirmed"].includes(current.status);
+  const noShow = scheduled && current.startsAt && Date.parse(current.startsAt) <= Date.now() &&
+    current.ratings?.hr.status !== "submitted" && current.ratings?.technical.status !== "submitted" &&
+    !entry.finalResult && !entry.archived;
   const past = { ...entry, rounds: entry.rounds.filter(r => r.status === "submitted" || r.status === "cancelled") };
   return <>
+    {noShow && <a className="action-link" href={`/recruitment?applicationId=${encodeURIComponent(entry.applicationId)}#schedule`}>
+      候选人未出席？返回本次约面标记
+    </a>}
     {scheduled && current.ratings && !entry.finalResult && !entry.archived
       ? <InterviewRatings key={current.id} meeting={current} side="hr" busy={busy} buffer={buffer}
+          onRecheck={lost => { refresh(); if (lost) onUpdated?.(); }}
           onSaved={() => { refresh(); onUpdated?.(); }} />
       : current ? <p className={styles.muted}>{scheduled ? "本轮沿用历史评分记录。" : "面试开始后可在这里评分。"}
           {!scheduled && <a className="action-link" href={`/recruitment?applicationId=${entry.applicationId}#schedule`}>查看安排</a>}
@@ -516,14 +527,13 @@ function HrScores({ entry, busy, onUpdated, buffer }: PanelProps) {
         : !past.rounds.length && <p className={styles.muted}>尚无面试安排，请等待用人部门转交。</p>}
     {past.rounds.length > 0 && <RoundHistory entry={past} showScores />}
     {!current && completedCount(past.rounds) > 0 && <div className={styles.actions}>
-      <a className="btn-secondary" href="#results">查看面试结果</a>
-      {!entry.archived && <a className="action-link" href="#feedback">反馈与汇报 →</a>}
+      <a className="btn-secondary" href="#results">查看结果与反馈</a>
     </div>}
   </>;
 }
 
 export default function RecruitmentDeskPanels(props: PanelProps) {
-  if (props.entry.managedByAnotherHr) return null;
+  if (props.entry.managedByAnotherHr || props.entry.awaitingHrClaim) return null;
   switch (props.step) {
     case "preview": return <Preview {...props} />;
     case "schedule": return props.entry.teamReview
@@ -533,16 +543,15 @@ export default function RecruitmentDeskPanels(props: PanelProps) {
       : <Score {...props} />;
     case "feedback": return (
       <>
-        {!props.resultShown && <section aria-label="内部评估">
+        {!props.resultShown && props.entry.rounds.length > 0 && <section aria-label="内部评估">
           <h3>内部评估 · 仅企业可见</h3>
-          <p className={styles.muted}>面试评分、评语和记录只供企业内部查看。</p>
-          <RoundHistory entry={props.entry} showScores />
+          <RoundHistory entry={props.entry} showScores showOutcome={false} />
         </section>}
         <section className={styles.feedback} aria-label="给求职者的反馈">
-          <h3>给求职者的反馈 · 求职者可见</h3>
-          {!props.entry.finalResult && <Reply {...props} />}
+          <h3>给求职者的反馈</h3>
+          {!props.entry.teamReview && !props.entry.finalResult && <Reply {...props} />}
           <RecruitmentDeskFinalResult {...props} />
-          {props.entry.finalResult && props.entry.replyKind && (
+          {(props.entry.finalResult || props.entry.teamReview) && props.entry.replyKind && (
             <details className={styles.choose}>
               <summary>查看此前发送的站内回复</summary>
               <Reply {...props} />
@@ -554,7 +563,7 @@ export default function RecruitmentDeskPanels(props: PanelProps) {
             <summary>{props.entry.archived ? "已归档 · 查看记录" : "下一步 · 核对归档清单"}</summary>
             <div className={styles.stack}><Archive {...props} /></div>
           </details>
-        ) : <p className={styles.muted}>确认最终结果或发送站内回复后，可在这里核对归档。</p>}
+        ) : !props.entry.teamReview && <p className={styles.muted}>确认最终结果或发送站内回复后，可在这里核对归档。</p>}
       </>
     );
     case "archive": return <Archive {...props} />;

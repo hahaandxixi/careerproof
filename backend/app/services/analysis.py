@@ -241,6 +241,14 @@ def _derive_guard_audit(metadata: dict, allowed_requirement_ids: set[str] | None
             )
         status = stored.get("status") if isinstance(stored.get("status"), str) else "not_run"
         repaired = bool(stored.get("repaired", False))
+        # Some older rows labeled every intercepted analysis as repaired,
+        # even when only its valid requirements were kept.
+        if metadata.get("mode") == "ai_evidence" and metadata.get("fallbackUsed"):
+            status = "partial_fallback"
+        elif status == "repaired" and not repaired and any(
+            row["action"] == "blocked_fallback" for row in safe_rows
+        ):
+            status = "blocked_fallback"
         return {
             "status": status,
             "repaired": repaired,
@@ -251,7 +259,9 @@ def _derive_guard_audit(metadata: dict, allowed_requirement_ids: set[str] | None
     repaired = bool(metadata.get("repairUsed", False))
     fallback_used = bool(metadata.get("fallbackUsed", False))
     status = (
-        "repaired"
+        "partial_fallback"
+        if mode == "ai_evidence" and fallback_used
+        else "repaired"
         if mode == "ai_evidence" and repaired
         else "passed"
         if mode == "ai_evidence"
@@ -433,6 +443,11 @@ class AnalysisService:
                 "补证分析失败记录需保留；请回到补证任务重新核对并保存材料与目标岗位后发起分析",
                 code=4099, status_code=409,
             )
+        if (original.input_snapshot or {}).get("externalAiConsent"):
+            raise AppError(
+                "请返回岗位，重新选择材料并确认是否发送给 DeepSeek。",
+                code=4099, status_code=409,
+            )
         task = await reset_failed_task(self.session, task_id, user)
         if task.task_type != "job_match" or not task.input_snapshot:
             raise AppError("旧任务未保存输入，请重新发起匹配", code=4094, status_code=409)
@@ -454,6 +469,10 @@ class AnalysisService:
         task = await self._authorized_task(task_id, user)
         steps = await self.analysis.steps(task_id)
         report = await self.analysis.report_by_task(task_id)
+        match = (
+            task.input_snapshot
+            if task.task_type == "job_match" and task.created_by == user.id else None
+        )
         return AnalysisTaskView(
             id=task.id,
             task_type=task.task_type,
@@ -466,6 +485,8 @@ class AnalysisService:
             started_at=task.started_at,
             completed_at=task.completed_at,
             report_id=report.id if report else None,
+            match_job_id=match.get("jobId") if match else None,
+            match_external_ai_consent=match.get("externalAiConsent", False) if match else None,
             explanation_source_report_id=(task.input_snapshot or {}).get(
                 "explanationSourceReportId"
             ),
@@ -912,9 +933,10 @@ async def execute_match_task(task_id: UUID) -> None:
                 "citationValidation": "passed" if workflow.analysis else "not_run",
                 "guardAudit": {
                     "status": (
-                        "repaired"
-                        if workflow.analysis
-                        and (workflow.repaired or workflow.guard_interceptions)
+                        "partial_fallback"
+                        if workflow.analysis and workflow.fallback_used
+                        else "repaired"
+                        if workflow.analysis and workflow.repaired
                         else "passed"
                         if workflow.analysis
                         else "blocked_fallback"
@@ -1112,7 +1134,7 @@ async def execute_match_task(task_id: UUID) -> None:
                                     "validated"
                                     if ai_item
                                     else "fallback"
-                                    if workflow.fallback_used
+                                    if workflow.fallback_used and context and context.evidence
                                     else "not_used"
                                 ),
                                 "explanation": ai_item.explanation if ai_item else None,

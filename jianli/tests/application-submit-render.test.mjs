@@ -132,6 +132,33 @@ test('the exact job shows every fixed material and only the resume is downloadab
   assert.equal(h.calls.length,0);
 });
 
+test("a published job waiting for its team retains matching but cannot collect consent", async () => {
+  for (const staffingStatus of ["pending_assignment", "missing_hr", "missing_reviewer"]) {
+    const h = mount({ getJob: id => ({ id, title: "测试岗位", enterpriseId: "org",
+      companyName: "接收方", status: "published", staffingStatus }) });
+    const tree = await h.settle();
+    assert.match(text(tree), /暂停接收新投递，原报告仍可查看/);
+    assert.equal(checkbox(tree), undefined);
+    assert.equal(h.submit(tree), undefined);
+    assert.equal(h.calls.length, 0);
+  }
+});
+
+test("a team change after authorization clears consent before retry", async () => {
+  const paused = "企业正在安排招聘人员，暂不接收新投递。报告已保留，请稍后再试。";
+  const h = mount({error: new ApiError(paused, 409, 4097)});
+  h.check(await h.settle());
+  h.submit(h.render()).props.onClick();
+  let tree = await h.settle();
+  assert.equal(checkbox(tree), undefined);
+  assert.equal(h.submit(tree), undefined);
+  assert.ok(text(tree).includes(paused));
+  button(tree, "重试读取接收方").props.onClick();
+  tree = await h.settle();
+  assert.equal(checkbox(tree).props.checked, false);
+  assert.equal(h.calls.length, 1);
+});
+
 test("an explicitly closed job cannot be submitted even when its recipient is known", async () => {
   const h = mount({getJob: id => ({id,title:"测试岗位",enterpriseId:"org",companyName:"绑定企业",status:"closed"})});
   const tree = await h.settle();

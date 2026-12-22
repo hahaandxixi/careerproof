@@ -127,6 +127,10 @@ class Application(Base, UUIDPrimaryKeyMixin, TimestampMixin, VersionMixin):
     reply_kind: Mapped[str | None] = mapped_column(String(30), nullable=True)
     reply_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     reply_references: Mapped[list] = mapped_column(JSON, default=list)
+    # Only the assigned team sees the recommendation. A result message belongs
+    # to the single confirmed outcome and never overwrites earlier correspondence.
+    review_decision: Mapped[str | None] = mapped_column(String(32))
+    result_message: Mapped[str | None] = mapped_column(String(500))
     # A department grants access to this application only. Do not infer grants
     # for old submissions, or carry one to another employer on a job change.
     hr_enterprise_id: Mapped[UUID | None] = mapped_column(

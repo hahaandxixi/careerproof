@@ -36,7 +36,7 @@ class JoinCodeView(APIModel):
     max_uses: int
     expires_at: str
     revoked_at: str | None = None
-    status: Literal["active", "expired", "revoked", "full"]
+    status: Literal["active", "expired", "revoked", "full", "paused"]
 
 
 class JoinCodeIssued(JoinCodeView):

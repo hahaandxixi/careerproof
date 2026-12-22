@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
 from app.schemas.common import APIModel
 
@@ -17,12 +17,13 @@ class VisualObservation(BaseModel):
     region: list[float] = Field(min_length=4, max_length=4)
     needs_verification: str = Field(min_length=1, max_length=300)
 
-    @model_validator(mode="after")
-    def ordered_region(self):
-        x1, y1, x2, y2 = self.region
-        if not all(0 <= v <= 1 for v in self.region) or x1 >= x2 or y1 >= y2:
+    @field_validator("region")
+    @classmethod
+    def ordered_region(cls, region: list[float]) -> list[float]:
+        x1, y1, x2, y2 = region
+        if not all(0 <= v <= 1 for v in region) or x1 >= x2 or y1 >= y2:
             raise ValueError("Image region must be an ordered normalized rectangle")
-        return self
+        return region
 
 
 class VisualResponse(BaseModel):
@@ -32,7 +33,7 @@ class VisualResponse(BaseModel):
 
 
 class VisualReviewRequest(APIModel):
-    external_image_consent: bool = False
+    external_image_consent: StrictBool = False
 
 
 class VisualReviewUpdate(APIModel):
