@@ -85,7 +85,8 @@ export function applicationWorkspaceHref(q: string, view: string, page: number, 
   if (["waiting", "action", "withdrawn"].includes(view)) params.set("view", view);
   if (Number.isSafeInteger(page) && page > 1) params.set("page", String(page));
   const section = [WORKBENCH_REPORTS, WORKBENCH_RECOMMENDATIONS, WORKBENCH_GAPS].includes(anchor);
-  const fragment = section || /^(application-[\w-]+|workspace-recent-report|workspace-career-plan)$/.test(anchor) ? "#" + anchor : "";
+  const gap = /^workbench-gaps\/[\w-]{1,200}\/[\w-]{1,200}$/.test(anchor);
+  const fragment = section || gap || /^(application-[\w-]+|workspace-recent-report|workspace-career-plan)$/.test(anchor) ? "#" + anchor : "";
   return "/applications" + (params.size ? "?" + params : "") + fragment;
 }
 

@@ -25,8 +25,8 @@ function statusText(status: string) {
   return "解析中";
 }
 
-export default function ReportSupplementUpload({ report, items, userId }: {
-  report: MatchReport; items: ReportItem[]; userId: string;
+export default function ReportSupplementUpload({ report, items, userId, target }: {
+  report: MatchReport; items: ReportItem[]; userId: string; target?: ReportItem;
 }) {
   const [drafts, setDrafts] = useState<Upload[]>([]);
   const [saved, setSaved] = useState<SavedSupplement[]>([]);
@@ -139,7 +139,10 @@ export default function ReportSupplementUpload({ report, items, userId }: {
 
   return <section className={styles.box} aria-label="统一上传补充证明" id="supplement-upload">
     <header className={styles.row}>
-      <div><h3>上传补充证明</h3><p>每份文件可勾选多项要求。原报告与投递不变。</p></div>
+      <div><h3>上传补充证明</h3>
+        {target && <p className={styles.target} role="status">当前要求 · {target.skill || target.requirementTitle}</p>}
+        <p>每份文件可勾选多项要求。原报告与投递不变。</p>
+      </div>
       <input type="file" ref={picker} multiple accept={MATERIAL_ACCEPT.project} hidden
         aria-label="选择补充证明文件" disabled={busy}
         onChange={event => { pick(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
@@ -164,7 +167,7 @@ export default function ReportSupplementUpload({ report, items, userId }: {
           <button type="button" className="action-link" onClick={() => setDrafts(rows => rows.filter((_, i) => i !== index))}>移除</button>
         </div>
         <div className={styles.options}>
-          {items.map(item => <label key={item.requirementId}>
+          {items.map(item => <label key={item.requirementId} data-target={item === target || undefined}>
             <input type="checkbox" checked={requirements.includes(item.requirementId)}
               onChange={() => edit(index, { requirements: toggleRequirement(requirements, item.requirementId) })} />
             {labels.get(item.requirementId)}

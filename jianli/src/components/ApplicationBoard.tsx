@@ -19,6 +19,8 @@ import CandidateOverview, { SingleReadingSwitch, type EvidenceDrawer, type Scree
 import { otherEvidenceBuckets, primaryEvidenceBuckets, type ApplicationEvidenceCounts, type EvidenceCandidate } from "@/lib/application-evidence-counts";
 import { api, ApiError, errorMessage, request } from "@/lib/api/client";
 import type { ApplicationView } from "@/lib/api/client";
+import ReviewQueue from "./ReviewQueue";
+import type { Enterprise } from "@/lib/api/domain";
 import { enterpriseAccess } from "@/lib/site-navigation";
 import { applicationAnchorId, clearApplicationAnchor, includeApplicationTarget } from "@/lib/notification-session";
 import { createApplicationAnchorRevealer } from "@/lib/application-anchor";
@@ -410,7 +412,7 @@ export default function ApplicationBoard({jobId}:{jobId:string}){
   return <AccessGate roles={["enterprise"]}><BoardEntry key={`${user?.id}:${jobId}`} jobId={jobId} ownerId={user?.id??""}/></AccessGate>;
 }
 function BoardEntry({jobId,ownerId}:{jobId:string;ownerId:string}) {
-  const [access, setAccess] = useState<ReturnType<typeof enterpriseAccess>>();
+  const [memberships, setMemberships] = useState<Enterprise[]>();
   const [reviewId, setReviewId] = useState<string | null>(null);
   const [unverified, setUnverified] = useState("");
   const [error, setError] = useState("");
@@ -426,7 +428,7 @@ function BoardEntry({jobId,ownerId}:{jobId:string;ownerId:string}) {
     window.addEventListener("hashchange", readTarget);
     window.addEventListener("popstate", readTarget);
     void api.listEnterprises().then(rows => {
-      if (active) setAccess(enterpriseAccess(rows));
+      if (active) setMemberships(rows);
     }, reason => { if (active) setError(errorMessage(reason)); });
     return () => {
       active = false;
@@ -435,9 +437,10 @@ function BoardEntry({jobId,ownerId}:{jobId:string;ownerId:string}) {
     };
   }, []);
   if (error) return <p role="alert">{error} <Link href="/">返回工作台</Link></p>;
-  if (!access) return <p role="status">正在确认工作身份…</p>;
+  if (!memberships) return <p role="status">正在确认工作身份…</p>;
+  const access = enterpriseAccess(memberships);
   if (access === "reviewer") {
-    if (!reviewId) return <Link className="action-link" href="/">去部门待办选择候选人</Link>;
+    if (!reviewId) return <ReviewQueue userId={ownerId} workspace={memberships[0]} jobId={jobId} />;
     if (unverified === reviewId) return <section className="space-y-4">
       <p role="alert">授权已变化或暂时无法确认，已隐藏名单和材料。</p>
       <div className="flex items-center gap-4">

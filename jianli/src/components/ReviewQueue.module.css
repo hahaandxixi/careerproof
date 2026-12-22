@@ -25,13 +25,15 @@
 .tabs {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 18px;
+  gap: 4px 8px;
   margin-top: 12px;
   border-bottom: 1px solid var(--workbench-line);
 }
 
 .tabs button {
-  padding: 7px 2px;
+  padding: 9px 12px;
+  min-height: 44px;
+  border-radius: 8px 8px 0 0;
   color: var(--workbench-muted);
   background: transparent;
   border: 0;
@@ -44,6 +46,22 @@
 .tabs button[aria-selected="true"] {
   color: var(--header-bg);
   border-bottom-color: var(--header-bg);
+  background: var(--brand-surface);
+}
+
+.back {
+  display: inline-block;
+  margin-bottom: 16px;
+  color: var(--brand-hover);
+  font-weight: 600;
+}
+.back:hover { text-decoration: underline; }
+.jobSummary { margin: 8px 0 0; color: var(--workbench-muted); }
+.count { font-variant-numeric: tabular-nums; margin-left: 3px; }
+.empty h2 { color: var(--ink-primary); margin-bottom: 8px; }
+@container reviewqueue (max-width: 390px) {
+  .tabs { column-gap: 2px; }
+  .tabs button { flex: 1; padding-inline: 3px; }
 }
 
 .tabs button:enabled:hover {

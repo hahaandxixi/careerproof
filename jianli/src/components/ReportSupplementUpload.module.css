@@ -16,6 +16,8 @@
 .box p, .box small { color: var(--workbench-muted); font-size: 14px; }
 .box [role="alert"] { color: var(--tone-amber-ink); }
 .box [role="status"] { color: var(--sem-verified-fg); }
+.box .target[role="status"] { margin-block: .25rem; color: var(--ink-primary); font-weight: 650; }
+.options label[data-target] { text-decoration: underline; text-underline-offset: .25em; }
 .box > a { justify-self: start; }
 .row, .options, .proof { display: flex; gap: 8px 16px; align-items: center; flex-wrap: wrap; }
 .row, .proof { justify-content: space-between; }

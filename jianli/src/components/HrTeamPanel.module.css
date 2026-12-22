@@ -12,8 +12,15 @@
   color: var(--ink-secondary);
   font-weight: 550;
 }
-.invitationTabs a:hover { background: var(--bg-subtle); }
-.invitationTabs [aria-current] { color: var(--paper-bg); background: var(--ink-nav); }
+.invitationTabs a:not([aria-current]):hover { background: var(--bg-subtle); }
+.invitationTabs a[aria-current="page"] {
+  color: var(--paper-bg);
+  background: var(--ink-nav);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  text-decoration-thickness: 2px;
+}
+.invitationTabs a:focus-visible { outline: 2px solid var(--ink-nav); outline-offset: 2px; }
 .history summary { color: var(--ink-nav); font-weight: 550; cursor: pointer; }
 .history .line { margin-top: 12px; }
 .team {
@@ -72,18 +79,6 @@
 }
 .linkAction:hover { background: var(--bg-subtle); border-color: var(--brand-border); }
 .linkAction:focus-visible { outline: 2px solid var(--brand-primary); outline-offset: 2px; }
-.count {
-  display: inline-flex;
-  align-items: center;
-  min-height: 32px;
-  padding: 4px 12px;
-  border-radius: 999px;
-  background: var(--bg-subtle);
-  color: var(--ink-secondary);
-  font-size: .875rem;
-  font-weight: 600;
-  white-space: nowrap;
-}
 .row, .line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
 .row { align-items: end; margin-top: 8px; }
 .row label { display: grid; gap: 8px; font-weight: 600; font-size: .9375rem; min-width: 7rem; }

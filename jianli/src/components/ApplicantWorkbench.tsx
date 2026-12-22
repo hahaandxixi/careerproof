@@ -19,7 +19,6 @@ import styles from "./ApplicantWorkbench.module.css";
 
 const reportOrigin = `/applications#${WORKBENCH_REPORTS}`;
 const recommendationOrigin = `/applications#${WORKBENCH_RECOMMENDATIONS}`;
-const gapOrigin = `/applications#${WORKBENCH_GAPS}`;
 const reportDate = new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit" });
 
 /** The single latest ready material, comparing only real timestamps across resumes and projects. */
@@ -157,7 +156,7 @@ export default function ApplicantWorkbench() {
   const params = useSearchParams();
   const hash = useSyncExternalStore(subscribeToHash, () => location.hash, () => "");
   if (isApplicationTracking(params, hash)) return <ApplicationList />;
-  return <AccessGate roles={["student"]}><Overview /></AccessGate>;
+  return <AccessGate roles={["student"]}><Overview hash={hash} /></AccessGate>;
 }
 
 async function readReports() {
@@ -176,11 +175,23 @@ async function readReportOverview() {
   return request<{ preview: WorkbenchGap[] }>("/workbench/summary");
 }
 
-function supplementHref(target: SupplementTarget) {
-  return reportVersionHref(target.reportId, gapOrigin, `#supplement-${target.requirementId}`);
+function reminderId(target: SupplementTarget) {
+  return `${WORKBENCH_GAPS}/${target.reportId}/${target.requirementId}`;
 }
 
-export function SupplementReminder({ gap }: { gap: WorkbenchGap }) {
+function supplementLink(target: SupplementTarget, hash: string) {
+  const id = reminderId(target);
+  const fragment = `#${id}`;
+  return {
+    id,
+    href: reportVersionHref(target.reportId, `/applications${fragment}`, `#supplement-${target.requirementId}`),
+    "aria-current": hash === fragment ? "location" as const : undefined,
+    // Preserve the same destination for browser Back and the report's back link.
+    onNavigate: () => window.history.replaceState(window.history.state, "", fragment),
+  };
+}
+
+export function SupplementReminder({ gap, hash = "" }: { gap: WorkbenchGap; hash?: string }) {
   const title = displayFixtureText(gap.title);
   const advice = applicantGuidance(displayFixtureText(gap.hint));
   const hint = specificAdvice(advice, title) ? advice : "";
@@ -189,11 +200,11 @@ export function SupplementReminder({ gap }: { gap: WorkbenchGap }) {
     const targets = [gap, ...gap.related];
     const skill = displayFixtureText(gap.skill);
     return <li className={styles.sharedGap}>
-      <details>
+      <details open={targets.some(target => hash === `#${reminderId(target)}`)}>
         <summary>{skill}{title.includes("接口") && !skill.includes("接口") ? " 接口" : ""}证明 · 涉及 {targets.length} 个岗位</summary>
         <p className={styles.meta}>{title}{hint && ` · ${hint}`}</p>
-        <p className={styles.meta}>请分别核对材料版本和授权。补充的材料不会自动分享。</p>
-        {targets.map(target => <Link key={target.reportId} href={supplementHref(target)}>
+        <p className={styles.meta}>选一个岗位补充证明。每个岗位单独核对版本和授权，补充后不会自动分享。</p>
+        {targets.map(target => <Link key={reminderId(target)} {...supplementLink(target, hash)}>
           {displayJobTitle(target.jobTitle, target.jobId)} <span aria-hidden="true">→</span>
         </Link>)}
       </details>
@@ -204,7 +215,7 @@ export function SupplementReminder({ gap }: { gap: WorkbenchGap }) {
       <h3 title={title}>{title}</h3>
       <p className={styles.meta} title={[job, hint].filter(Boolean).join(" · ")}>{job}{hint && ` · ${hint}`}</p>
     </div>
-    <Link className={styles.secondary} href={supplementHref(gap)}
+    <Link className={styles.secondary} {...supplementLink(gap, hash)}
       aria-label={`补充材料 · ${title}`}>补充材料</Link>
   </li>;
 }
@@ -302,11 +313,18 @@ function ReportRow({ report }: { report: ReportSummary }) {
   </li>;
 }
 
-function Overview() {
+function Overview({ hash }: { hash: string }) {
   const { summary, retryMaterials, retryRecommendations } = useWorkbenchSummary();
   const reports = useWorkbenchRead(readReports);
   const overview = useWorkbenchRead(readReportOverview);
   const gaps = overview.value?.preview;
+  useEffect(() => {
+    if (!gaps || !hash.startsWith(`#${WORKBENCH_GAPS}/`)) return;
+    const link = document.getElementById(hash.slice(1));
+    if (!link) return;
+    link.focus({ preventScroll: true });
+    (link.closest("details") ?? link).scrollIntoView({ block: "nearest" });
+  }, [gaps, hash]);
   const recommendationResult = summary.recommendation;
   const readyMaterials = summary.materials;
   const usedMaterials = recommendationResult?.materials;
@@ -410,7 +428,7 @@ function Overview() {
         {(!!gaps?.length || !!overview.error) && <section className={styles.panel} id={WORKBENCH_GAPS} aria-labelledby="workbench-gap-title">
           <header className={styles.panelHead}><h2 id="workbench-gap-title">还需补充的材料</h2></header>
           {gaps?.length ? <ul className={styles.rows}>{gaps.map(gap =>
-            <SupplementReminder gap={gap} key={`${gap.reportId}:${gap.requirementId}`} />)}</ul> : gaps ? <WorkbenchMessage>暂时没有需要补充的材料。</WorkbenchMessage>
+            <SupplementReminder gap={gap} hash={hash} key={`${gap.reportId}:${gap.requirementId}`} />)}</ul> : gaps ? <WorkbenchMessage>暂时没有需要补充的材料。</WorkbenchMessage>
             : <WorkbenchMessage pending={!overview.error} error={overview.error} retry={overview.retry}>正在查找还需补充的材料…</WorkbenchMessage>}
         </section>}
       </div>

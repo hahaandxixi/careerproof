@@ -46,6 +46,12 @@ function pageSummary(value: RecruitmentPageInfo) {
     + (beyond ? "（当前页已超出范围，请返回上一页）" : "");
 }
 
+// V3 returns a named, detailed HR entry only to the assignee. Legacy
+// handoffs may also be readable before anyone is assigned.
+function managedByMe(entry: RecruitmentEntry) {
+  return entry.teamReview && !!entry.candidateId && !entry.managedByAnotherHr && !entry.awaitingHrClaim;
+}
+
 function teamProgress(entry: RecruitmentEntry) {
   const stage = entry.archived ? "已归档" : entry.stage ? recruitmentStages[entry.stage] : "";
   if (entry.awaitingHrClaim && !entry.archived) {
@@ -664,6 +670,7 @@ function MemberDesk({ userId }: { userId: string }) {
       <header className={styles.person}>
         <h2>{entry.name}</h2>
         <p>{entry.jobTitle}</p>
+        {managedByMe(entry) && <span className="status-chip">我负责</span>}
         <a className="action-link" href="#preview">返回这份投递</a>
       </header>
       {notice?.id === entry.applicationId && notice.text &&
@@ -812,7 +819,7 @@ function MemberDesk({ userId }: { userId: string }) {
                   if (item.managedByAnotherHr) return (
                     <li key={item.applicationId}>
                       <div className={styles.teamProgress}>
-                        <strong>{item.name}</strong>
+                        <strong>{item.name}<span className={styles.progressOnly}>仅查看进度</span></strong>
                         <span>{item.jobTitle}</span>
                         <small>{teamProgress(item)}</small>
                       </div>
@@ -831,6 +838,7 @@ function MemberDesk({ userId }: { userId: string }) {
                           {item.archived ? "已归档" : step === "archive" && readyToArchive(item) ? "待归档" : item.finalResult ? finalResultLabels[item.finalResult.kind]
                             : item.stage && ["arrange", "verify"].includes(item.stage) ? recruitmentStages[item.stage]
                             : rosterProgress(item.rounds)}
+                          {managedByMe(item) && "　我负责"}
                         </small>
                       </button>
                     </li>
@@ -848,6 +856,7 @@ function MemberDesk({ userId }: { userId: string }) {
                     {(step === "preview" || step === "archive") && !view.applicationId && <button type="button" className="action-link" disabled={busy} onClick={() => select()}>返回名单</button>}
                     <h2>{selected.name}</h2>
                     <p>{selected.jobTitle}</p>
+                    {managedByMe(selected) && <span className="status-chip">我负责</span>}
                     {step !== "archive" && selected.finalResult && <span className="status-chip">{finalResultLabels[selected.finalResult.kind]}</span>}
                     {selected.archived && <span className="status-chip">已归档</span>}
                   </header>

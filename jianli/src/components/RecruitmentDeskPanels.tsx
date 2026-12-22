@@ -540,8 +540,14 @@ export default function RecruitmentDeskPanels(props: PanelProps) {
         </section>}
         <section className={styles.feedback} aria-label="给求职者的反馈">
           <h3>给求职者的反馈 · 求职者可见</h3>
-          <Reply {...props} />
+          {!props.entry.finalResult && <Reply {...props} />}
           <RecruitmentDeskFinalResult {...props} />
+          {props.entry.finalResult && props.entry.replyKind && (
+            <details className={styles.choose}>
+              <summary>查看此前发送的站内回复</summary>
+              <Reply {...props} />
+            </details>
+          )}
         </section>
         {props.entry.archived || readyToArchive(props.entry) ? (
           <details className={styles.choose}>

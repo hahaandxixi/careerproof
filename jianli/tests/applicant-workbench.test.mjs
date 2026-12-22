@@ -253,10 +253,21 @@ test("legacy application criteria and exact anchors still open tracking from not
   for (const hash of ["", "#application-unknown", `#${WORKBENCH_REPORTS}`, `#${WORKBENCH_GAPS}`]) {
     assert.equal(isApplicationTracking(new URLSearchParams({ messages: "1" }), hash), false, hash);
   }
-  for (const section of [WORKBENCH_REPORTS, WORKBENCH_GAPS]) {
+  for (const section of [WORKBENCH_REPORTS, WORKBENCH_GAPS, `${WORKBENCH_GAPS}/report-a/req-b`]) {
     const origin = `/applications#${section}`;
     const url = new URL(reportVersionHref("saved", origin, "#report-comparison"), "http://localhost");
     assert.deepEqual(reportBackLink(url.searchParams.get("from")), { href: origin, label: "求职工作台" });
+  }
+});
+
+test("gap return restores only an exact pair of report and requirement ids", () => {
+  const origin = "/applications#workbench-gaps/a/b";
+  const url = new URL(reportVersionHref("a", origin, "#supplement-b"), "https://example.invalid");
+  assert.equal(url.hash, "#supplement-b");
+  assert.equal(isApplicationTracking(new URLSearchParams(), "#workbench-gaps/a/b"), false);
+  assert.equal(reportBackLink(url.searchParams.get("from")).href, origin);
+  for (const suffix of ["a", "a/", "a/b/c", "/b", "a/%20", "a/.."]) {
+    assert.equal(reportBackLink("/applications#workbench-gaps/" + suffix).href, "/applications");
   }
 });
 

@@ -8,17 +8,17 @@ import { CopySupplementAdvice } from "./ReportFollowUpActions";
 import SupplementPlanDetails from "./SupplementPlanDetails";
 
 /** Keep individual advice linkable. File selection belongs to the whole report. */
-export function RequirementSupplementTarget({ report, item }: {
-  report: MatchReport; item: ReportItem;
+export function RequirementSupplementTarget({ report, item, targeted = false }: {
+  report: MatchReport; item: ReportItem; targeted?: boolean;
 }) {
   const guidance = followUpGuidance(report, item, true);
   const { gap, action, plan, text } = guidance;
   const summary = plan?.deliverable || text?.advice || item.requirementTitle;
   const focus = gap === plan?.deliverable ? "" : gap;
   const copyText = followUpCopyText(report, item, guidance);
-  return <section id={`supplement-${item.requirementId}`} className="supplement-reading space-y-3 border-t border-brand-line py-5 scroll-mt-24">
+  return <section id={`supplement-${item.requirementId}`} aria-current={targeted ? "location" : undefined} className="supplement-reading space-y-3 border-t border-brand-line py-5 scroll-mt-24">
     <div className="supplement-reading__head min-w-0">
-      <h3 className="break-words text-lg font-semibold">{item.skill || "岗位要求"} · {workspaceStatusLabel(item)}</h3>
+      <h3 className="break-words text-lg font-semibold">{item.skill || "岗位要求"} · {workspaceStatusLabel(item)}{targeted && <span className="supplement-reading__current">当前要求</span>}</h3>
       <p className="mt-1 break-words text-sm leading-6 text-slate-700">{summary.length > 50 ? summary.slice(0, 49) + "…" : summary}</p>
     </div>
     {(plan || text?.advice || text?.gap || item.aiTaskPlanWarning) && <div className="supplement-reading__body space-y-3">

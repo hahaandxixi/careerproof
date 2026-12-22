@@ -227,6 +227,14 @@
   overflow-wrap: anywhere;
 }
 .sharedGap a:is(:hover, :focus-visible) { text-decoration: underline; }
+.sharedGap details, .gapRow a { scroll-margin-block: 6rem 1.5rem; }
+.sharedGap a[aria-current], .gapRow a[aria-current] {
+  background: var(--bg-subtle);
+  border-radius: .5rem;
+  box-shadow: inset 3px 0 var(--ink-primary);
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}
 
 .rows { margin: 0; padding: 0; list-style: none; }
 .rows > li { border-block-start: 1px solid var(--workbench-line); }

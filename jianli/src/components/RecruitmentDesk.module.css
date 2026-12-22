@@ -93,6 +93,12 @@
   transition: transform 160ms ease, box-shadow 160ms ease, background-color 160ms ease;
 }
 .roster strong { font-size: 16px; }
+.progressOnly {
+  display: inline-block;
+  margin-inline-start: .5rem;
+  font-size: .8125rem;
+  font-weight: 400;
+}
 .directory .roster { margin: 1rem 0 0; padding: 0; gap: 0; background: var(--paper-bg); border-block: 1px solid var(--ink-line); }
 .directory .roster li + li { border-top: 1px solid var(--ink-line); }
 .directory .roster button, .directory .teamProgress {
