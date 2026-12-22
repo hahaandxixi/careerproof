@@ -245,7 +245,7 @@ export default function ApplicationSubmit({ report, blocked = false, onRefresh, 
     <div>
       <h3>{recipient.status === "resolved" && recipient.companyName ? `${recipient.companyName} · ${title}` : title || "岗位名称未记录"}</h3>
       <p>{recipient.status === "resolved"
-        ? recipient.companyName ? "企业 HR 和负责核验的用人部门成员可查看以下全部固定内容。" : "该岗位未记录接收企业。"
+        ? recipient.companyName ? "负责本次投递的 HR 和核验人可查看以下全部固定内容。" : "该岗位未记录接收企业。"
         : recipient.status === "loading" ? "正在读取接收方…" : "接收方暂未核对"}</p>
     </div>
     {!!materials.length && <div className="consent-list" role="group" aria-label="本次授权内容">

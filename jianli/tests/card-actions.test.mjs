@@ -154,15 +154,18 @@ test("the report title links to the saved report and both secondary actions stay
   }
   const hint = elements.find(node => node.type === "span" && text(node) === "点击查看详情");
   assert.equal(hint?.props["aria-hidden"], "true");
+  const chevron = elements.find(node => node.type === "svg" && node.props.viewBox === "0 0 20 20");
+  assert.equal(chevron.props["aria-hidden"], "true");
+  assert.equal(chevron.props.focusable, "false");
   assert.doesNotMatch(text(tree), /查看报告|报告详情|原摘要/);
 });
 
-test("the report title covers the card and hover and focus reveal the hint beneath the secondary actions", () => {
+test("the report row has a visible chevron, larger text and a hint specific to its main link", () => {
   const css = parse(readFileSync(path.join(SRC, "components/ReportList.module.css"), "utf8"));
   const declarations = (scope, selector) => {
-    const rule = scope.nodes.find(node => node.type === "rule" && node.selectors.includes(selector));
-    assert.ok(rule, `Missing ${selector}`);
-    return new Map(rule.nodes.filter(node => node.type === "decl").map(({ prop, value }) => [prop, value]));
+    const rules = scope.nodes.filter(node => node.type === "rule" && node.selectors.includes(selector));
+    assert.ok(rules.length, `Missing ${selector}`);
+    return new Map(rules.flatMap(rule => rule.nodes).filter(node => node.type === "decl").map(({ prop, value }) => [prop, value]));
   };
   const overlay = declarations(css, ".cardLink::after");
   assert.equal(declarations(css, ".card").get("position"), "relative");
@@ -174,12 +177,17 @@ test("the report title covers the card and hover and focus reveal the hint benea
     assert.equal(declarations(css, selector).get("z-index"), "2");
   }
 
+  assert.equal(declarations(css, ".card").get("grid-template-columns"), "auto minmax(0, 1fr) auto");
+  for (const selector of [".meta", ".card :global(.report-verdict-counts)"]) {
+    assert.equal(declarations(css, selector).get("font-size"), ".9375rem");
+  }
+  assert.equal(declarations(css, ".chevron").get("pointer-events"), "none");
   assert.equal(declarations(css, ".cardHint").get("visibility"), "hidden");
   const hover = css.nodes.find(node => node.type === "atrule" && node.params === "(hover: hover)");
   assert.ok(hover);
-  for (const [scope, pseudoClass] of [[hover, ":hover"], [css, ":focus-within"]]) {
+  for (const [scope, pseudoClass, linkState] of [[hover, ":hover", ":hover"], [css, ":focus-within", ":focus-visible"]]) {
     const card = declarations(scope, `.card${pseudoClass}`);
-    const hint = declarations(scope, `.card${pseudoClass} .cardHint`);
+    const hint = declarations(scope, `.card:has(.cardLink${linkState}) .cardHint`);
     assert.equal(card.get("transform"), "translateY(-2px)");
     assert.equal(card.get("box-shadow"), "var(--surface-hover-shadow)");
     assert.equal(hint.get("visibility"), "visible");

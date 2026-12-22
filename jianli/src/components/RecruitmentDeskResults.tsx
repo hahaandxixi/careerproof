@@ -11,7 +11,8 @@ type ResultsProps = {
   onSelect?: (id: string) => void;
 };
 
-export default function RecruitmentDeskResults({ entries, selectedId, onSelect }: ResultsProps) {
+export default function RecruitmentDeskResults({ entries: roster, selectedId, onSelect }: ResultsProps) {
+  const entries = roster.filter(entry => !entry.managedByAnotherHr);
   const rounds = [...new Set([1, ...entries.flatMap(entry => entry.rounds.map(round => round.roundNumber))])].sort((a, b) => a - b);
   const [round, setRound] = useState(1);
   const roundNumber = rounds.includes(round) ? round : 1;
@@ -23,6 +24,10 @@ export default function RecruitmentDeskResults({ entries, selectedId, onSelect }
   const selectedOthers = new Set([...others].filter(id => otherEntries.some(entry => entry.applicationId === id)));
   const singleRows = comparisonRows(entries, new Set(primaryId ? [primaryId] : []), roundNumber);
   const compareRows = comparisonRows(entries, new Set(primaryId ? [primaryId, ...selectedOthers] : [...selectedOthers]), roundNumber);
+
+  if (!primary) return <p className={styles.empty} role="status">
+    本页没有你可查看的面试结果。<a href="#preview" className="action-link">查看团队进度</a>
+  </p>;
 
   function toggle(id: string) {
     setOthers(previous => {

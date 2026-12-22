@@ -34,7 +34,6 @@ from app.services.application_scope import (
     full_report_clause,
     granted_to_hr,
     iso_utc,
-    managed_by_another_hr,
     member_role,
     revoke_handoff,
     visible_applications,
@@ -573,11 +572,6 @@ class ApplicationService:
 
     async def reply(self, application_id, request: ApplicationReply, user):
         item, job = await self._access(application_id, user, enterprise=True, lock=True)
-        if (
-            managed_by_another_hr(item, user.id)
-            and await member_role(self.session, job, user) == MembershipRole.HR
-        ):
-            raise AppError("这份投递由其他 HR 跟进", status_code=409, code=4098)
         if request.kind == "interview":
             raise AppError("请通过约面请求，由 HR 发送正式邀请", status_code=409, code=4098)
         if await has_final_result(self.session, item.id):

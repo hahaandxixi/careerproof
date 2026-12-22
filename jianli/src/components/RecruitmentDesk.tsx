@@ -46,6 +46,15 @@ function pageSummary(value: RecruitmentPageInfo) {
     + (beyond ? "（当前页已超出范围，请返回上一页）" : "");
 }
 
+function teamProgress(entry: RecruitmentEntry) {
+  const stage = entry.archived ? "已归档" : entry.stage ? recruitmentStages[entry.stage] : "";
+  if (entry.awaitingHrClaim && !entry.archived) {
+    return entry.stage === "verify" ? "待技术部发起约面" : [stage, "待认领"].filter(Boolean).join("　");
+  }
+  const owner = entry.assignedHrName ? `负责人 · ${entry.assignedHrName}` : "其他 HR 跟进中";
+  return [stage, owner].filter(Boolean).join("　");
+}
+
 function successText(action: RecruitmentAction) {
   switch (action.kind) {
     case "view": return "";
@@ -139,7 +148,7 @@ function MemberDesk({ userId }: { userId: string }) {
 
   const applyPage = useCallback((page: RecruitmentPageResult) => {
     setEntries(page.entries);
-    setRatingEdit(edit => edit && page.entries.some(row => row.applicationId === edit.applicationId) ? edit : null);
+    setRatingEdit(edit => edit && page.entries.some(row => !row.managedByAnotherHr && row.applicationId === edit.applicationId) ? edit : null);
     setPagination({ total: page.total, page: page.page, pageSize: page.pageSize });
     setJobOptions(previous => mergeJobOptions(page.jobs, previous, page.entries));
   }, []);
@@ -261,7 +270,7 @@ function MemberDesk({ userId }: { userId: string }) {
       // Never retain an opened snapshot after the application leaves the HR page
       // or its workflow version has moved on.
       setApplication(previous => previous && visible.some(row =>
-        row.applicationId === previous.id && row.candidateId === previous.candidateId &&
+        !row.managedByAnotherHr && row.applicationId === previous.id && row.candidateId === previous.candidateId &&
         row.jobId === previous.jobId &&
         (previous.workflowVersion === undefined || row.version === previous.workflowVersion),
       ) ? previous : null);
@@ -384,7 +393,7 @@ function MemberDesk({ userId }: { userId: string }) {
     const row = entries.find(entry => entry.applicationId === picked);
     const version = application?.id === picked && application?.report
       ? application.workflowVersion : pendingReport.current;
-    const openedVersion = row?.reviewed && row.version === version ? version : undefined;
+    const openedVersion = row?.reviewed && !row.managedByAnotherHr && row.version === version ? version : undefined;
     // The router scrolls the destination to the top before unmounting us.
     // Ignore that scroll and wait for the reauthorized report to take up space.
     const awaitingReport = step === "preview" && !openedVersion && (pendingReport.current !== null || busy);
@@ -562,16 +571,20 @@ function MemberDesk({ userId }: { userId: string }) {
   const bounds = pagination ? pageBounds(pagination) : null;
   const hrQueueActive = workspace?.role === "hr" && Boolean(workspace.id) && step === "schedule"
     && entries !== null && !checking && (!view.applicationId || Boolean(selected));
+  // A masked, unclaimed row still leads to the claim queue. The full
+  // interview and candidate records remain locked until ownership is confirmed.
+  const assignedElsewhere = selected?.managedByAnotherHr && !selected.awaitingHrClaim;
   const recentClaim = claimConflict && claimConflict.enterpriseId === workspace?.id &&
     visible.some(row => row.applicationId === claimConflict.applicationId &&
-      row.managedByAnotherHr && row.version === claimConflict.version) &&
+      row.managedByAnotherHr && !row.awaitingHrClaim && row.version === claimConflict.version) &&
     (!selected || selected.applicationId === claimConflict.applicationId)
     ? claimConflict.text : "";
-  const showDirectory = (step === "preview" || step === "archive") && !selected;
+  const hasDetails = visible.some(item => !item.managedByAnotherHr);
+  const showDirectory = !hasDetails || ((step === "preview" || step === "archive") && !selected);
   const showRoster = step !== "schedule" || visible.some(item => !item.teamReview);
 
   async function act(action: RecruitmentAction, target = selected) {
-    if (!target || busy || checking || writeLock.current) return;
+    if (!target || target.managedByAnotherHr || busy || checking || writeLock.current) return;
     if (document.visibilityState === "hidden") return;
     if (typeof navigator !== "undefined" && navigator.onLine === false) return;
     const ticket = ++operation.current;
@@ -634,7 +647,7 @@ function MemberDesk({ userId }: { userId: string }) {
     const version = pendingReport.current;
     pendingReport.current = null;
     if (!initial.key || initial.key !== `cp:roster:${userId}:${workspace?.id}` ||
-        workspace?.role !== "hr" || !selected?.reviewed || selected.version !== version ||
+        workspace?.role !== "hr" || !selected?.reviewed || selected.managedByAnotherHr || selected.version !== version ||
         selected.applicationId !== initial.picked || view.applicationId || application) return;
     // Never persist the snapshot or open a new application on a passive visit.
     // The normal view action rechecks the live identity, grant and roster version.
@@ -659,11 +672,11 @@ function MemberDesk({ userId }: { userId: string }) {
           </button>}
         </div>
       </header>
-      {hrQueueActive && selected?.managedByAnotherHr ? (
+      {hrQueueActive && assignedElsewhere ? (
         <div className={`${styles.line} ${recentClaim ? styles.warning : styles.notice}`}>
           <div>
             <strong>{selected.name} · {selected.jobTitle}</strong>
-            <p role={recentClaim ? "alert" : "status"}>{recentClaim || "这份投递由其他 HR 跟进。"}</p>
+            <p role={recentClaim ? "alert" : "status"}>{recentClaim || teamProgress(selected)}</p>
           </div>
           <a className="btn btn-compact" href="/recruitment?queue=all#schedule">刷新约面待办</a>
         </div>
@@ -674,7 +687,7 @@ function MemberDesk({ userId }: { userId: string }) {
           {recentClaim && <p role="alert" className={styles.warning}>{recentClaim}</p>}
         </>
       )}
-      {hrQueueActive && workspace && !selected?.managedByAnotherHr &&
+      {hrQueueActive && workspace && !assignedElsewhere &&
         <HrInterviewQueue userId={userId} workspace={workspace}
           applicationId={selected?.applicationId ?? view.applicationId}
           onClaimConflict={issue => { if (mounted.current) setClaimConflict(issue); }} />}
@@ -749,6 +762,17 @@ function MemberDesk({ userId }: { userId: string }) {
             <p className={styles.empty} role="status">
               {(pagination?.total ?? 0) > 0 ? "当前页已超出范围，请返回上一页。" : "没有符合当前筛选条件的投递，可清除筛选后查看全部。"}
             </p>
+          ) : selected?.managedByAnotherHr && (view.applicationId || step === "results") ? (
+            <div className={`${styles.line} ${styles.notice}`} role="status">
+              <div>
+                <strong>{selected.name} · {selected.jobTitle}</strong>
+                <p>{teamProgress(selected)}</p>
+                {selected.awaitingHrClaim && !selected.archived && selected.stage !== "verify"
+                  ? <a className="action-link" href="#schedule">去约面待办认领</a>
+                  : <p>仅负责人可查看投递详情和内部评价。</p>}
+              </div>
+              {!view.applicationId && <button className="action-link" onClick={() => select()}>查看其他结果</button>}
+            </div>
           ) : step === "results" && selected && view.applicationId ? (
             <section className={styles.detail}>
               <header className={styles.person}>
@@ -763,9 +787,23 @@ function MemberDesk({ userId }: { userId: string }) {
           ) : (
             <div className={showDirectory || view.applicationId ? styles.directory : styles.workspace}>
               {showDirectory && step === "archive" && <h2>归档清单</h2>}
-              {showDirectory && step === "preview" && <p className={styles.muted}>点姓名查看授权材料，系统会记录本次查看。{picked && "原投递不在当前页，请重新选择。"}</p>}
+              {showDirectory && step === "preview" && hasDetails && <p className={styles.muted}>点姓名查看授权材料，系统会记录本次查看。{picked && !selected && "原投递不在当前页，请重新选择。"}</p>}
+              {visible.some(item => item.managedByAnotherHr) && showDirectory &&
+                <p className={styles.muted}>详情和内部评价仅负责人可见。
+                  {visible.some(item => item.awaitingHrClaim && !item.archived && item.stage !== "verify") &&
+                    <a className="action-link" href="/recruitment?queue=all#schedule">去约面待办认领</a>}
+                </p>}
               {!view.applicationId && <ul ref={rosterRef} aria-label="候选人名单" className={styles.roster}>
                 {visible.map(item => {
+                  if (item.managedByAnotherHr) return (
+                    <li key={item.applicationId}>
+                      <div className={styles.teamProgress}>
+                        <strong>{item.name}</strong>
+                        <span>{item.jobTitle}</span>
+                        <small>{teamProgress(item)}</small>
+                      </div>
+                    </li>
+                  );
                   return (
                     <li key={item.applicationId}>
                       <button type="button" disabled={busy} aria-pressed={selected?.applicationId === item.applicationId}
@@ -785,7 +823,12 @@ function MemberDesk({ userId }: { userId: string }) {
                   );
                 })}
               </ul>}
-              {selected ? (
+              {selected?.managedByAnotherHr ? (
+                !showDirectory && <p className={styles.empty} role="status">
+                  {teamProgress(selected)}。仅负责人可查看详情，请重新选择。
+                  <button type="button" className="action-link" onClick={() => select()}>返回名单</button>
+                </p>
+              ) : selected ? (
                 <div className={styles.detail}>
                   <header className={styles.person}>
                     {(step === "preview" || step === "archive") && !view.applicationId && <button type="button" className="action-link" disabled={busy} onClick={() => select()}>返回名单</button>}

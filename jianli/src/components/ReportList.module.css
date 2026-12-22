@@ -32,14 +32,14 @@
   position: relative;
   isolation: isolate;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) minmax(8rem, 14rem) minmax(12rem, auto);
+  grid-template-columns: auto minmax(0, 1fr) auto;
   grid-template-areas:
     "icon heading actions"
     "icon meta actions"
     "icon verdicts actions"
     "icon same actions";
   align-items: center;
-  gap: 4px 16px;
+  gap: 6px 16px;
   min-width: 0;
   padding: 14px 16px;
   border: 0;
@@ -58,11 +58,6 @@
   background: var(--ledger-rule);
   pointer-events: none;
   content: "";
-}
-
-/* The evidence column keeps one width on every row, whatever its actions. */
-@media (min-width: 1024px) {
-  .card { grid-template-columns: auto minmax(0, 1fr) minmax(10rem, 22rem) minmax(12rem, auto); }
 }
 
 .icon {
@@ -99,10 +94,14 @@
   content: "";
 }
 
-.meta, .historyMark {
+.meta {
   grid-area: meta;
-  color: var(--ink-muted);
-  font-size: 0.875rem;
+  color: var(--ink-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.meta, .card :global(.report-verdict-counts) {
+  font-size: .9375rem;
   line-height: 1.5;
 }
 
@@ -114,7 +113,10 @@
   margin: 0;
 }
 
-.historyMark { grid-area: auto; }
+.historyMark {
+  color: var(--ink-muted);
+  font-size: .875rem;
+}
 
 .sameJob, .actions > a {
   position: relative;
@@ -151,17 +153,20 @@
   white-space: normal;
 }
 
+.chevron {
+  width: 20px;
+  height: 20px;
+  color: var(--ink-secondary);
+  pointer-events: none;
+}
+
 .cardHint {
   visibility: hidden;
   opacity: 0;
   transition: opacity 160ms var(--ease-ui-out), visibility 0s linear 160ms;
-  padding: .175rem .5rem;
-  border: 1px solid var(--brand-border);
-  border-radius: 999px;
-  background: var(--brand-surface);
   color: var(--ink-nav);
-  font-size: .75rem;
-  font-weight: 650;
+  font-size: .875rem;
+  font-weight: 600;
   line-height: 1.35;
   white-space: nowrap;
 }
@@ -173,7 +178,7 @@
   transform: translateY(-2px);
 }
 
-.card:focus-within .cardHint {
+.card:has(.cardLink:focus-visible) .cardHint {
   visibility: visible;
   opacity: 1;
   transition-delay: 0s;
@@ -187,7 +192,7 @@
     transform: translateY(-2px);
   }
 
-  .card:hover .cardHint {
+  .card:has(.cardLink:hover) .cardHint {
     visibility: visible;
     opacity: 1;
     transition-delay: 0s;

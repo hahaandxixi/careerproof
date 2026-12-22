@@ -103,7 +103,8 @@ export default function ReportRequirementHeatmap({ items, filter = "all", select
       </>}
       {axes.map(({ item, measure, kind, label, vertex, end, positive, status }, index) => {
         const id = item.requirementId;
-        const active = id === selectedRequirementId;
+        const enabled = visible.includes(item);
+        const active = enabled && id === selectedRequirementId;
         const caption = labels.get(id)?.chart ?? item.skill;
         const isolated = status === "supported" && positive && !sectors[index] && !sectors[(index + axes.length - 1) % axes.length];
         const verdict = applicantStatusLabel(item);
@@ -111,11 +112,7 @@ export default function ReportRequirementHeatmap({ items, filter = "all", select
         const hitStart = point(index, .2);
         // Partial scores also have a vertex, but do not indicate full support.
         const tone = status === "partial" ? { "--sem-verified-fg": "var(--conclusion-attention)" } as CSSProperties : undefined;
-        return <a key={id} className="report-radar-link" href={`#requirement-${id}`} style={tone}
-          data-highlight={highlight === id || undefined}
-          onPointerEnter={() => onHighlight?.(id)} onPointerLeave={() => onHighlight?.(null)}
-          onFocus={() => onHighlight?.(id)} onBlur={() => onHighlight?.(null)}
-          aria-current={active ? "true" : undefined} aria-label={`${item.requirementTitle || caption}，${text}`} onClick={event => selectRequirement(event, id)}>
+        const axis = <>
           <title>{`${item.requirementTitle} · ${text}`}</title>
           <line className="report-radar-axis" x1={CENTER_X} y1={centerY} x2={end.x} y2={end.y} />
           {isolated && vertex && <g className="report-radar-isolated" aria-hidden="true" pointerEvents="none">
@@ -128,10 +125,19 @@ export default function ReportRequirementHeatmap({ items, filter = "all", select
           {vertex && <circle className="report-radar-vertex" data-kind={kind} cx={vertex.x} cy={vertex.y} r={isolated ? active ? 7 : 6 : active ? 5.5 : 4.25} />}
           <rect x={label.x - 30} y={label.y - 15} width={60} height={30} fill="transparent" aria-hidden="true" />
           <text className="report-radar-label" x={label.x} y={label.y} dy=".32em" textAnchor="middle" style={isolated ? { fill: "var(--sem-verified-fg)" } : undefined}>{caption}</text>
+        </>;
+        // Keep the saved geometry stable while removing filtered axes from navigation.
+        if (!enabled) return <g key={id} className="report-radar-muted" aria-hidden="true" style={tone}>{axis}</g>;
+        return <a key={id} className="report-radar-link" href={`#requirement-${id}`} style={tone}
+          data-highlight={highlight === id || undefined}
+          onPointerEnter={() => onHighlight?.(id)} onPointerLeave={() => onHighlight?.(null)}
+          onFocus={() => onHighlight?.(id)} onBlur={() => onHighlight?.(null)}
+          aria-current={active ? "true" : undefined} aria-label={`${item.requirementTitle || caption}，${text}`} onClick={event => selectRequirement(event, id)}>
+          {axis}
         </a>;
       })}
       </svg>
-      <p className="report-radar-caption">{onHighlight ? "材料支持度 · 点击技能查看依据" : "点选技能查看依据。图中仅表示材料支持度。"}</p>
+      <p className="report-radar-caption">{filter !== "all" ? "全部要求 · 灰色项不在筛选范围内" : onHighlight ? "材料支持度 · 点击技能查看依据" : "点选技能查看依据。图中仅表示材料支持度。"}</p>
     </>}
     <details className="report-requirement-facts" open={!showRadar && !onHighlight}>
       <summary>逐项明细</summary>

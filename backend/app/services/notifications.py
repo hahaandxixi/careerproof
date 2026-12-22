@@ -14,6 +14,7 @@ from app.services.application_scope import (
     TEAM_CONSENT,
     access_role,
     department_jobs,
+    member_role,
     memberships,
     visible_applications,
 )
@@ -136,6 +137,14 @@ class NotificationService:
             # recipient opens a notice, even if a later round has started.
             role = await access_role(self.session, item, job, user)
             if role is None:
+                if (
+                    item.consent_version == TEAM_CONSENT
+                    and await member_role(self.session, job, user) == MembershipRole.HR
+                ):
+                    # Non-owners can follow the team progress row, never a report URL.
+                    queued = item.assigned_hr_id is None and event.event_type.startswith("team_")
+                    section = "#schedule" if queued else ""
+                    return event, f"/recruitment?applicationId={item.id}{section}", job
                 if event.event_type == "submitted" and item.assigned_reviewer_id is None:
                     # _recipient_scope limits this to the department's shared queue.
                     return event, "/", job
@@ -193,6 +202,8 @@ class NotificationService:
                 Application.status != "withdrawn",
                 or_(
                     visible_applications(user.id),
+                    and_(Job.enterprise_id.in_(memberships(user.id, MembershipRole.HR)),
+                         Application.consent_version == TEAM_CONSENT),
                     and_(department_jobs(user.id), Application.assigned_reviewer_id.is_(None)),
                     and_(Job.enterprise_id.in_(memberships(user.id, MembershipRole.HR)),
                          Application.id.in_(select(SchedulingRequest.application_id).where(

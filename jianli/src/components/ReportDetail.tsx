@@ -108,17 +108,16 @@ type ReportProps = {
   renderSelectedAction?: (report: MatchReport, requirementId: string) => React.ReactNode;
 };
 
-/** The first screen stays a concise job report: saved strengths, material gaps,
- * coverage counts and a single next step. It never treats missing material as
- * missing experience and leaves every selection to the existing report handler. */
-export function ReportBrief({ report, selectedRequirementId, student = false, onSelect }: {
+/** Use only the current filter's saved findings for the suggested next step. */
+export function ReportBrief({ report, selectedRequirementId, student = false, onSelect, filter = "all" }: {
+  filter?: WorkspaceFilter;
   report: MatchReport;
   selectedRequirementId?: string | null;
   student?: boolean;
   onSelect?: (id: string) => void;
 }) {
   if (!report.items.length) return <p role="status">还没有保存逐项岗位要求，请核对处理记录。<Link className="ml-2 text-brand-ink underline" href={report.jobId ? `/jobs/${encodeURIComponent(report.jobId)}` : "/jobs"}>返回岗位</Link></p>;
-  const { supported, gaps, other } = evidenceWorkspace(report.items);
+  const { supported, gaps, other } = evidenceWorkspace(workspaceRequirements(report.items, filter));
   const clues = gaps.filter(item => item.evidenceList?.some(source => source.provenance !== "reference"));
   const highlights = (supported.length ? supported : clues).slice(0, 2);
   const missing = gaps.filter(item => !clues.includes(item));
@@ -129,6 +128,16 @@ export function ReportBrief({ report, selectedRequirementId, student = false, on
     event.preventDefault();
     onSelect(id);
   };
+  if (student) {
+    const target = focus ?? supported[0];
+    if (!target) return null;
+    return <p>
+      {focus && supported.length > 0 && `${shortName(supported[0])} 已有依据，`}
+      <a href={`#requirement-${target.requirementId}`} data-report-next="" onClick={select(target.requirementId)}>
+        {gaps.length ? `查看 ${shortName(target)} 缺口` : `核对 ${shortName(target)} 依据`} →
+      </a>
+    </p>;
+  }
   return <section className={styles.brief} aria-label="岗位匹配简报">
     <div>
       <h2>{supported.length ? `材料优势 · ${supported.length} 项` : "可核对的线索"}</h2>
@@ -149,8 +158,7 @@ export function ReportBrief({ report, selectedRequirementId, student = false, on
       <h2>下一步</h2>
       {focus ? <a className={styles.briefNextLink} href={`#requirement-${focus.requirementId}`}
         data-report-next="" onClick={select(focus.requirementId)}>核对 {shortName(focus)} 依据 →</a>
-        : student ? <a className={styles.briefNextLink} data-report-next="" href="#report-sharing">查看投递授权 →</a>
-          : <p>核对材料引用位置</p>}
+        : <p>核对材料引用位置</p>}
     </div>
   </section>;
 }
@@ -178,6 +186,7 @@ function ReportWorkspace({ id, renderSelectedAction }: ReportProps) {
   const student = user?.role === "student";
   const delivery = useReportDelivery(student ? state.report?.jobId : undefined);
   const comparisonDisclosure = useRef<HTMLDetailsElement>(null);
+  const [hasComparison, setHasComparison] = useState(false);
   useLayoutEffect(() => {
     const report = state.report;
     const section = comparisonDisclosure.current;
@@ -290,6 +299,7 @@ function ReportWorkspace({ id, renderSelectedAction }: ReportProps) {
     if (url.href !== window.location.href) window.history[mode](window.history.state, "", url);
   };
   const changeFilter = (next: WorkspaceFilter) => {
+    setHighlight(null);
     const matches = workspaceRequirements(report.items, next);
     const selection = matches.find(item => item.requirementId === radarRequirementId) ?? (student ? undefined : matches[0]);
     updateReadingSelection(next, selection?.requirementId ?? null);
@@ -304,42 +314,19 @@ function ReportWorkspace({ id, renderSelectedAction }: ReportProps) {
   const review = (requirementId: string, status: "pending" | "accepted" | "rejected" | "corrected") =>
     session.review(requirementId, status, reviewNotes[requirementId] ?? report.items.find(item => item.requirementId === requirementId)?.reviewerNote ?? undefined);
   const studentOverview = student ? <ReportRequirementHeatmap items={report.items} filter={filter}
-    selectedRequirementId={radarRequirementId} onRequirementChange={chooseOverviewRequirement}
+    selectedRequirementId={radarRequirementId} onRequirementChange={id => {
+      if (workspaceRequirements(report.items, filter).some(item => item.requirementId === id)) chooseOverviewRequirement(id);
+    }}
     highlight={highlight} onHighlight={setHighlight} /> : null;
-  const brief = <ReportBrief report={report} selectedRequirementId={radarRequirementId} student={student} onSelect={chooseOverviewRequirement} />;
-  const comparison = user?.role === "student" ? <details ref={comparisonDisclosure} className="report-comparison-disclosure">
+  const brief = <ReportBrief report={report} selectedRequirementId={radarRequirementId} student={student} filter={filter} onSelect={chooseOverviewRequirement} />;
+  const comparison = user?.role === "student" ? <details ref={comparisonDisclosure} hidden={!hasComparison && !compareBase && readingAnchor !== "report-comparison"} className="report-comparison-disclosure">
     <summary>报告版本对比</summary>
-    <div id="report-comparison" className="scroll-mt-24"><ReportComparisonPanel report={report} ownerId={user.id} initialBaseId={compareBase} origin={origin} revision={JSON.stringify(report.items.map(item => [item.confirmationStatus, item.confirmedAt, item.reviewerNote]))} /></div>
+    <div id="report-comparison" className="scroll-mt-24"><ReportComparisonPanel report={report} onAvailabilityChange={setHasComparison} ownerId={user.id} initialBaseId={compareBase} origin={origin} revision={JSON.stringify(report.items.map(item => [item.confirmationStatus, item.confirmedAt, item.reviewerNote]))} /></div>
   </details> : null;
-  return <div className={`review-workspace report-recording-layout report-desk layout-closeout applicant-report-workspace min-w-0 ${studentOverview ? styles.workspace : ""}`}>
-    <ReportSections header={<ReportPaperHeader report={report} backHref={back.href} backLabel={back.label} compact={narrowReading} student={student} shared={!!delivery.record} />} sections={[
-      { id: "report-matching", label: "岗位对照", content: <>
-    {referenceCount > 0 && <aside className="report-overview-notice rounded-xl border border-sky-200 bg-sky-50 p-4 text-sm leading-7 text-sky-950">含 {referenceCount} 条第三方参考，仅供技术参考，不计入个人评级。</aside>}
-    {!student && brief}
-    <ReportEvidenceWorkspace key={`requirements-${report.id}`} report={report} overview={studentOverview} footer={comparison} selectedRequirementId={radarRequirementId} onRequirementChange={chooseRequirement} filter={filter} onFilterChange={changeFilter}
-      bonusIds={bonusIds}
-      comparison={student ? { anchor: readingAnchor, highlight, onHighlight: setHighlight, materialCount: report.materials.length } : undefined} openSourceRequirementId={openSourceRequirementId} onSourceExpandedChange={changeSourceExpanded}>{report.items.map(item => {
-      const hasSupplement = student && supplementItems.includes(item);
-      return <article id={`requirement-${item.requirementId}`} key={item.requirementId} className={`requirement-reading-panel workspace-sheet scroll-mt-24 ${item.evidenceList.length ? "requirement-has-sources" : ""}`}>
-      <ReportRequirementReading report={report} item={item} canOpenMaterial={user?.role === "student"} narrowReading={narrowReading} filter={filter} origin={origin}
-        onMaterialOpen={() => updateReadingSelection(filter, item.requirementId, "replaceState")} />
-      {student && radarRequirementId === item.requirementId && renderSelectedAction?.(report, item.requirementId)}
-      {hasSupplement && <EvidenceLink className="report-evidence-link report-supplement-link" targetId={`supplement-${item.requirementId}`}>补充{item.skill || "项目"}证明 →</EvidenceLink>}
-      {(!student || !item.evidenceId) && <div id={`judgement-${item.requirementId}`} />}
-    </article>;
-    })}</ReportEvidenceWorkspace>
-
-    {student && <>
-      <details className="report-comparison-disclosure"><summary>材料优势与下一步</summary>{brief}</details>
-      <details className="report-comparison-disclosure"><summary>报告引用的材料 · {report.materials.length} 份</summary>
-        <ReportMaterialLedger materials={report.materials} />
-      </details>
-    </>}
-    <ReportAgentEvidence report={report} canGrow={user?.role === "student"} />
-    {!!report.visualClaims?.length && <details className="panel report-visual-claims"><summary className="cursor-pointer font-semibold">报告生成时的视觉记录 <span className="font-normal text-slate-600">· 仅供核对，不计入评级</span></summary><div className="mt-3 space-y-3">{report.visualClaims.map(visual => <div key={visual.id} className="rounded-lg bg-slate-50 p-3 text-sm leading-6"><p>{visual.reviewStatus === "accepted" ? "本人已采纳描述" : visual.reviewStatus === "rejected" ? "本人已驳回描述" : "待本人核对"}</p>{visual.observations?.observations.map((item, index) => <p key={index}>{item.description} · 待核验：{item.needs_verification}</p>)}{user?.role === "student" && <Link className="text-brand-ink underline" href={`/materials/project/${visual.projectVersionId}?${materialContext}`}>查看原图与当前核对状态 →</Link>}</div>)}</div></details>}
+  const audit = (
     <details className={`${styles.auditDrawer} report-audit-drawer`} id="report-audit">
       <summary className={styles.auditSummary}>
-        <strong>{student ? "核验记录与高级选项" : "核验记录"}</strong>
+        <strong>核验记录</strong>
       </summary>
       <div className={styles.auditBody}>
         {canReview && <section className={styles.auditReviews} aria-label="按岗位要求核对证据">
@@ -370,9 +357,44 @@ function ReportWorkspace({ id, renderSelectedAction }: ReportProps) {
           </details>)}
         </section>}
         {!student && <ReportEvidenceTimeline report={report} showRetrievalChip={false} />}
-        {user?.role === "student" && <McpAccessPanel key={id} reportId={id} />}
       </div>
     </details>
+  );
+  return <div className={`review-workspace report-recording-layout report-desk layout-closeout applicant-report-workspace min-w-0 ${studentOverview ? styles.workspace : ""}`}>
+    <ReportSections header={<ReportPaperHeader report={report} backHref={back.href} backLabel={back.label} compact={narrowReading} student={student} shared={!!delivery.record} />} sections={[
+      { id: "report-matching", label: "岗位对照", content: <>
+    {referenceCount > 0 && <aside className="report-overview-notice rounded-xl border border-sky-200 bg-sky-50 p-4 text-sm leading-7 text-sky-950">含 {referenceCount} 条第三方参考，仅供技术参考，不计入个人评级。</aside>}
+    {!student && brief}
+    <ReportEvidenceWorkspace key={`requirements-${report.id}`} report={report} overview={studentOverview} selectedRequirementId={radarRequirementId} onRequirementChange={chooseRequirement} filter={filter} onFilterChange={changeFilter}
+      bonusIds={bonusIds}
+      comparison={student ? { anchor: readingAnchor, highlight, onHighlight: setHighlight, advice: brief } : undefined} openSourceRequirementId={openSourceRequirementId} onSourceExpandedChange={changeSourceExpanded}>{report.items.map(item => {
+      const hasSupplement = student && supplementItems.includes(item);
+      return <article id={`requirement-${item.requirementId}`} key={item.requirementId} className={`requirement-reading-panel workspace-sheet scroll-mt-24 ${item.evidenceList.length ? "requirement-has-sources" : ""}`}>
+      <ReportRequirementReading report={report} item={item} canOpenMaterial={user?.role === "student"} narrowReading={narrowReading} filter={filter} origin={origin}
+        onMaterialOpen={() => updateReadingSelection(filter, item.requirementId, "replaceState")} />
+      {student && radarRequirementId === item.requirementId && renderSelectedAction?.(report, item.requirementId)}
+      {hasSupplement && <EvidenceLink className="report-evidence-link report-supplement-link" targetId={`supplement-${item.requirementId}`}>补充{item.skill || "项目"}证明 →</EvidenceLink>}
+      {(!student || !item.evidenceId) && <div id={`judgement-${item.requirementId}`} />}
+    </article>;
+    })}</ReportEvidenceWorkspace>
+
+    {student ? <div className="job-comparison-note">
+      <span>依据本次材料生成 · 材料不足不代表你不会</span>
+      {comparison}
+      <details className={styles.materialTool}>
+        <summary>查看 {report.materials.length} 份材料</summary>
+        <ReportMaterialLedger materials={report.materials} />
+      </details>
+      <details className={styles.moreTools}>
+        <summary>更多</summary>
+        <div className={styles.auditBody}>
+          {audit}
+          <McpAccessPanel key={id} reportId={id} />
+        </div>
+      </details>
+    </div> : audit}
+    <ReportAgentEvidence report={report} canGrow={user?.role === "student"} />
+    {!!report.visualClaims?.length && <details className="panel report-visual-claims"><summary className="cursor-pointer font-semibold">报告生成时的视觉记录 <span className="font-normal text-slate-600">· 仅供核对，不计入评级</span></summary><div className="mt-3 space-y-3">{report.visualClaims.map(visual => <div key={visual.id} className="rounded-lg bg-slate-50 p-3 text-sm leading-6"><p>{visual.reviewStatus === "accepted" ? "本人已采纳描述" : visual.reviewStatus === "rejected" ? "本人已驳回描述" : "待本人核对"}</p>{visual.observations?.observations.map((item, index) => <p key={index}>{item.description} · 待核验：{item.needs_verification}</p>)}{user?.role === "student" && <Link className="text-brand-ink underline" href={`/materials/project/${visual.projectVersionId}?${materialContext}`}>查看原图与当前核对状态 →</Link>}</div>)}</div></details>}
       </> },
       { id: "report-materials", label: "材料来源", defer: true, renderSource: student ? anchor => {
         const target = reportMaterialTarget(report, anchor);

@@ -97,14 +97,11 @@ const briefReport = {
   ],
 };
 
-test("报告首屏先给覆盖数、优势、材料缺口和唯一的一条下一步", () => {
+test("学生只看一句优势和下一步，保留一个操作", () => {
   const html = renderToStaticMarkup(React.createElement(Detail.ReportBrief, { report: briefReport, student: true }));
-  for (const text of ["岗位匹配简报", "材料优势 · 3 项", "FastAPI", "SQL", "材料缺口 · 1 项",
-    "Redis 缺少项目佐证", "1 项需复核", "下一步", "核对 Redis 依据"]) assert.ok(html.includes(text), text);
-  assert.doesNotMatch(html, /缺少项目经验|能力不足|先看结论|报告速览/);
-  assert.equal((html.match(/data-brief-link="strength"/g) ?? []).length, 2);
+  assert.match(html, /FastAPI 已有依据，.*查看 Redis 缺口/);
+  assert.doesNotMatch(html, /材料优势|材料缺口|能力不足|先看结论|报告速览|保留运行记录/);
   assert.equal((html.match(/data-report-next=""/g) ?? []).length, 1);
-  assert.ok(!html.includes("保留运行记录"), "upfront strengths stay capped at two");
   assert.ok(html.includes('href="#requirement-cache"'));
 });
 
@@ -140,10 +137,8 @@ test("只有待核对片段时不伪称达标，也不把第三方参考列为�
     { ...briefReport.items[3], evidenceList: [{ provenance: "reference" }] },
   ] };
   const html = renderToStaticMarkup(React.createElement(Detail.ReportBrief, { report, student: true }));
-  assert.match(html, /可核对的线索/);
-  assert.match(html, /data-brief-link="clue"[^>]*>FastAPI/);
-  assert.match(html, /核对 Redis 依据/);
-  assert.doesNotMatch(html, /材料优势|data-brief-link="strength"/);
+  assert.match(html, /查看 Redis 缺口/);
+  assert.doesNotMatch(html, /材料优势|已有依据|data-brief-link="strength"/);
 });
 
 const Heatmap = compile("ReportRequirementHeatmap.tsx", {

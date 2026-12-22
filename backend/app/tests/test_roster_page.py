@@ -38,7 +38,7 @@ async def _hr_member(app, factory, enterprise_id, email):
     return client
 
 
-async def _seed(factory, scope, base, specs):
+async def _seed(factory, scope, base, specs, hr_id):
     rows = []
     async with factory() as session:
         for index, spec in enumerate(specs):
@@ -66,6 +66,7 @@ async def _seed(factory, scope, base, specs):
                 status=spec.get("status", "submitted"),
                 consent_at=consent_at,
                 consent_version="application-report-v1",
+                assigned_hr_id=hr_id if spec.get("round") else None,
                 hr_enterprise_id=(
                     enterprise if spec.get("granted", True) and enterprise else None
                 ),
@@ -168,7 +169,8 @@ async def _exercise_roster(jobs_db, tmp_path, monkeypatch):
                 "visible": False,
             },
         ]
-        rows = await _seed(factory, scope, base, specs)
+        hr_id = UUID((await hr.get("/api/v1/users/me")).json()["data"]["id"])
+        rows = await _seed(factory, scope, base, specs, hr_id)
         visible = [row for row in rows if row["visible"]]
         ordered = [
             row["id"]

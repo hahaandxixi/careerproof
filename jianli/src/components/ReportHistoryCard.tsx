@@ -64,8 +64,11 @@ export function ReportHistoryCard({ report, onSameJob, origin, own = false }: { 
       : <p className={`${styles.noEvidence} report-verdict-counts`}>暂无逐项证据</p>}
     {onSameJob && <button type="button" className={styles.sameJob} onClick={() => onSameJob(report.jobId, report.candidateId)}>同岗位共{report.jobReportCount !== undefined ? ` ${report.jobReportCount} ` : ""}份报告</button>}
     <div className={styles.actions}>
-      <span className={styles.cardHint} aria-hidden="true">点击查看详情</span>
       {report.jobReportCount !== undefined && report.jobReportCount > 1 && <Link className="btn-ghost" {...cardLink("compare")}>版本对比</Link>}
+      <span className={styles.cardHint} aria-hidden="true">点击查看详情</span>
+      <svg className={styles.chevron} aria-hidden="true" focusable="false" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+        <path d="m7 4 6 6-6 6" />
+      </svg>
     </div>
   </article>;
 }

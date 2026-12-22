@@ -34,7 +34,7 @@ export const RequirementAccordionContext = createContext<{
 
 type JobComparison = {
   anchor: string | null;
-  materialCount: number;
+  advice: ReactNode;
   highlight: string | null;
   onHighlight: (id: string | null) => void;
 };
@@ -339,9 +339,9 @@ export default function ReportRequirementReader({
       </button>
     </p> : null;
   if (comparison) {
-    const { highlight, onHighlight, materialCount } = comparison;
+    const { highlight, onHighlight, advice } = comparison;
     const counts = new Map<string, number>();
-    for (const item of items) {
+    for (const item of visible) {
       const label = shortStatus(item);
       counts.set(label, (counts.get(label) ?? 0) + 1);
     }
@@ -350,7 +350,7 @@ export default function ReportRequirementReader({
     return <>
       <section id="evidence-workspace-title" className="job-comparison" aria-labelledby="report-requirement-heading">
         <header>
-          <h2 id="report-requirement-heading">岗位要求</h2>
+          <div className="job-advice"><h2 id="report-requirement-heading">岗位要求</h2>{advice}</div>
           <div role="group" aria-label="筛选岗位要求">
             <button type="button" aria-pressed={filter === "all"} onClick={() => changeFilter("all")}>全部 {items.length}</button>
             <button type="button" aria-pressed={filter === "gaps"} onClick={() => changeFilter("gaps")}>待完善 {state.gaps.length}</button>
@@ -360,7 +360,7 @@ export default function ReportRequirementReader({
           {hasChart && overview}
           <div className="job-requirements">
             <div className="job-counts">
-              <span>{Array.from(counts, ([label, count]) => `${count} 项${label}`).join("　·　")}</span>
+              <span role="status">{Array.from(counts, ([label, count]) => `${count} 项${label}`).join("　·　") || "0 项"}</span>
               <details ref={filterDetails} onKeyDown={event => { if (event.key === "Escape") closeFilterMenu(); }}>
                 <summary>{filter === "all" || filter === "gaps" ? "更多筛选" : currentFilter?.label}</summary>
                 {filterButtons}
@@ -386,10 +386,6 @@ export default function ReportRequirementReader({
           {!hasChart && overview}
         </div>
       </section>
-      <div className="job-comparison-note">
-        <span>依据本次材料生成 · 材料不足不代表你不会</span>
-        <a href="#report-material-versions">查看 {materialCount} 份材料 ↗</a>
-      </div>
       <RequirementDialog anchor={comparison.anchor} selected={current} onDismiss={() => onRequirementChange?.(null)}>
         {items.map(({ requirementId: id }, index) => <div key={id} hidden={id !== selected}>
           <RequirementAccordionContext.Provider value={{ active: selected === id, sourceExpanded: openSourceRequirementId === id, onSourceExpandedChange }}>

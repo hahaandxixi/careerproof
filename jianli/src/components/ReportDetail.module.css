@@ -892,19 +892,6 @@
 
 
 
-.workspace :global(.report-comparison-disclosure) {
-  min-width: 0;
-  background: var(--paper-bg);
-  border: 1px solid var(--border-subtle);
-  border-radius: .75rem;
-}
-.workspace :global(.report-comparison-disclosure > summary) {
-  min-height: 3.25rem;
-  padding: .875rem 1.125rem;
-  font-size: .9375rem;
-  font-weight: 650;
-  cursor: pointer;
-}
 .workspace :global(#report-comparison > section.panel) { padding: 1.125rem; }
 .workspace :global(#report-comparison > section.panel > h2) {
   position: absolute;
@@ -1008,7 +995,26 @@
 }
 .workspace :global(.job-comparison h2),
 .workspace :global(.job-requirement-dialog h2) { font-weight: 700; font-size: 1.35rem; }
-.workspace :global(.job-comparison > header > div) {
+.workspace :global(.job-advice) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .35rem 1.1rem;
+  min-width: 0;
+}
+.workspace :global(.job-advice p) {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: .875rem;
+  overflow-wrap: anywhere;
+}
+.workspace :global(.job-advice a) {
+  color: var(--ink-primary);
+  font-weight: 600;
+  text-underline-offset: .2rem;
+}
+.workspace :global(.job-advice a:hover) { text-decoration: underline; }
+.workspace :global(.job-comparison > header > [role=group]) {
   display: flex;
   gap: .15rem;
   padding: .2rem;
@@ -1032,6 +1038,9 @@
   gap: 1rem;
   margin-top: 1.25rem;
 }
+.workspace :global(.report-radar-muted) { opacity: .35; }
+.workspace :global(.report-radar-muted),
+.workspace :global(.report-radar-muted *) { pointer-events: none; }
 .workspace :global(.job-comparison-body .report-radar-side) {
   min-width: 0;
   border: none;
@@ -1132,9 +1141,39 @@
 .workspace :global(.job-requirement [data-verdict=supported]) { color: #155f50; background: #e7f5ef; }
 .workspace :global(.job-requirement [data-verdict=partial]) { color: #89530b; background: #fff3db; }
 .workspace :global(.job-requirement span:last-child) { color: var(--ink-muted); font-size: 1.3rem; }
-.workspace :global(.job-comparison-note) { margin: 1rem 0 1.75rem; }
-.workspace :global(.job-comparison-note a) { color: var(--ink-primary); padding: .25rem 0; }
-.workspace :global(.job-comparison-note a:hover) { text-decoration: underline; }
+.workspace :global(.job-comparison-note) {
+  margin: .65rem 0 1.25rem;
+  justify-content: flex-end;
+  gap: .5rem 1.35rem;
+}
+.workspace :global(.job-comparison-note > span) { margin-right: auto; }
+.workspace :global(.job-comparison-note > details) { min-width: 0; color: var(--ink-primary); }
+.workspace :global(.job-comparison-note > details > summary) {
+  padding-block: .6rem;
+  font-weight: 550;
+  cursor: pointer;
+}
+.workspace :global(.job-comparison-note > details > summary:hover) { text-decoration: underline; }
+.workspace :global(.job-comparison-note > details[open]) {
+  order: 1;
+  flex: 0 0 100%;
+  background: var(--paper-bg);
+  border: 1px solid var(--border-subtle);
+  border-radius: .75rem;
+  font-size: .9375rem;
+}
+.workspace :global(.job-comparison-note > details[open] > summary) {
+  padding: .875rem 1.125rem;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.workspace .materialTool :global(.report-material-ledger) {
+  padding: .75rem 1.125rem;
+  border: none;
+  box-shadow: none;
+}
+.moreTools .auditDrawer { margin: 0; border: none; }
+.moreTools .auditSummary { min-height: auto; padding: .5rem 0; display: list-item; }
+.moreTools .auditDrawer .auditBody { padding: .4rem 0; }
 .workspace :global(.job-requirement-dialog:not([open])) { display: none; }
 .workspace :global(.job-requirement-dialog[open]) {
   display: block;
@@ -1180,7 +1219,6 @@
 .workspace :global(.job-requirement-dialog .requirement-reading-panel) { padding: 1.25rem 1.5rem 1.6rem; }
 .workspace :global(.job-requirement-dialog .report-supplement-link) { display: inline-block; margin-top: 1rem; }
 .workspace :global(.job-requirement-dialog:has(.report-source-toggle[aria-expanded=true])) { width: min(58rem, calc(100vw - 2rem)); }
-.workspace :global(#report-matching > .report-comparison-disclosure) { margin-top: .75rem; }
 @container (min-width: 47rem) {
   .workspace :global(.job-comparison-body[data-chart=true]) {
     grid-template-columns: 34% minmax(0, 1fr);

@@ -213,15 +213,20 @@ test("comparison controls disappear only after the same-job list is fully read w
   const { renderToStaticMarkup } = require("react-dom/server");
   const renderState = overrides => {
     const state = { ...ready, ...overrides };
+    let available;
+    const effects = [];
     const Panel = load("../src/components/ReportComparisonPanel.tsx", {
-      react: { useEffect() {}, useMemo: () => ({}), useRef: current => ({ current }), useState: () => [state, () => {}] },
+      react: { useEffect(fn) { effects.push(fn); }, useMemo: () => ({}), useRef: current => ({ current }), useState: () => [state, () => {}] },
       "react/jsx-runtime": require("react/jsx-runtime"), "./ReportComparisonView": { __esModule: true, default: () => null },
       "@/lib/report-pair": pairs,
       "@/lib/report-navigation": navigation,
       "@/lib/api/client": { api: {}, errorMessage: String },
     });
-    const panel = Panel({ report: current, initialBaseId: state.baseId, revision: "" });
-    return renderToStaticMarkup(panel.type(panel.props));
+    const panel = Panel({ report: current, initialBaseId: state.baseId, revision: "", onAvailabilityChange: value => { available = value; } });
+    const html = renderToStaticMarkup(panel.type(panel.props));
+    effects.at(-1)();
+    assert.equal(available, Boolean(state.reports.length > 1 || state.error || (state.page > 0 && state.hasMore)));
+    return html;
   };
 
   const single = renderState({});

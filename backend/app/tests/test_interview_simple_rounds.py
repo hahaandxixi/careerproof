@@ -309,6 +309,35 @@ async def test_invited_without_confirm_start_gate_and_two_round_preservation(
             assert all(row[5:7] == ["", ""] for row in group if row[3] == "HR")
             assert all(row[7] == "" for row in group if row[3] == "用人部门")
         assert (await href(hr, hr_notice)).endswith(f"applicationId={aid}#archive")
+        colleague = await _hr_member(jobs_db[0], factory, job, "progress-hr@example.com")
+        try:
+            _use_scope(colleague, job, "hr")
+            progress, = await _recruitment_items(colleague)
+            assert progress["managedByAnotherHr"] and not progress["awaitingHrClaim"]
+            assert progress["name"] != opened["candidateName"] and progress["assignedHrName"]
+            assert progress["stage"] == "archived" and not progress["candidateId"]
+            assert progress["rounds"] == [] and "finalResult" not in progress
+            assert not progress["replyText"] and not progress["replyKind"]
+            assert await _requests(colleague) == []
+            await _check_stage(colleague, aid, "archived")
+            filtered = await colleague.get(
+                f"{API}/recruitment", params={"application_id": aid, "page": 1}
+            )
+            assert filtered.json()["data"]["items"] == [progress]
+            search = await colleague.get(
+                f"{API}/recruitment", params={"q": opened["candidateName"], "page": 1}
+            )
+            assert search.json()["data"]["total"] == 0
+            base = f"{API}/applications/{aid}"
+            assert (await colleague.get(base)).status_code == 404
+            assert (await colleague.post(base + "/view")).status_code == 404
+            assert (await colleague.post(base + "/resume-download")).status_code == 404
+            assert (await colleague.post(download, json=args)).status_code == 404
+            request = await colleague.get(f"{API}/interview-requests/{request_id}")
+            assert request.status_code == 404
+        finally:
+            await close(colleague)
+
         # Removing the HR seat releases every round, not only the last invite.
         await login_as_test_admin(reviewer)
         _use_scope(reviewer, job, "owner")
@@ -330,6 +359,16 @@ async def test_invited_without_confirm_start_gate_and_two_round_preservation(
         successor = await _hr_member(jobs_db[0], factory, job, "next-seat@example.com")
         try:
             _use_scope(successor, job, "hr")
+            pending, = await _recruitment_items(successor)
+            assert pending["awaitingHrClaim"] and pending["rounds"] == []
+            denied = await successor.post(download, json={"version": pending["version"]})
+            assert denied.status_code == 404
+            released = await _requests(successor)
+            assert [r["roundNumber"] for r in released] == [2]
+            assert not released[0]["ratings"] and not released[0]["scores"]
+            stale = await _act(successor, request_id, pending["version"], "claim")
+            assert stale.status_code == 409
+            await _act_ok(successor, released[0]["id"], pending["version"], "claim")
             history = (await _recruitment_items(successor))[0]
             assert history["archived"] and len(history["rounds"]) == 2
             for row, tech, soft in zip(
