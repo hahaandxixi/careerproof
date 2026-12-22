@@ -101,7 +101,7 @@
 }
 .directory .roster { margin: 1rem 0 0; padding: 0; gap: 0; background: var(--paper-bg); border-block: 1px solid var(--ink-line); }
 .directory .roster li + li { border-top: 1px solid var(--ink-line); }
-.directory .roster button, .directory .teamProgress {
+.directory .roster button, .directory .teamProgress, .directory .historyRow {
   display: grid;
   grid-template-columns: minmax(8rem, 1fr) minmax(10rem, 2fr) minmax(13rem, 1.3fr);
   align-items: center;
@@ -114,8 +114,11 @@
   overflow-wrap: anywhere;
 }
 .directory .roster small { font-size: .9375rem; }
+.directory .historyRow small { color: var(--ink-nav); }
+.directory .historyRow:hover { background: var(--bg-subtle); }
+.empty > a { display: inline-block; margin-top: .75rem; }
 @container desk (width < 520px) {
-  .directory .roster button, .directory .teamProgress { grid-template-columns: 1fr; gap: .35rem; }
+  .directory .roster button, .directory .teamProgress, .directory .historyRow { grid-template-columns: 1fr; gap: .35rem; }
 }
 .roster small { font-size: 13px; }
 .roster button[aria-pressed="true"] {

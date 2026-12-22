@@ -7,7 +7,7 @@ import { assignJob, workspaceJobs, type Assignment } from "@/lib/scheduling";
 import { useAuth } from "./AuthProvider";
 import styles from "./JobAssignments.module.css";
 
-export default function JobAssignments() {
+export default function JobAssignments({ showHeading = false }: { showHeading?: boolean } = {}) {
   const { user } = useAuth();
   const workspace = user?.role === "enterprise" ? readWorkspace(user.id) : null;
   const company = workspace?.role === "owner" || workspace?.role === "hr" ? workspace.id : null;
@@ -71,9 +71,12 @@ export default function JobAssignments() {
   }
 
   if (!company) return null;
-  return <section className={styles.sheet} id="job-assignments" aria-labelledby={prefix + "-title"}>
+  return <section className={styles.sheet} id="job-assignments" aria-label="岗位分工">
     <div className={styles.top}>
-      <h2 id={prefix + "-title"}>岗位分工</h2>
+      <div>
+        {showHeading && <h2>岗位分工</h2>}
+        <p>管理员维护团队，HR 管理岗位。双方都可调整用人部门。</p>
+      </div>
       <button type="button" className="btn-secondary btn-compact" disabled={!!saving} onClick={() => void load()}>刷新岗位</button>
     </div>
     {notice && <p role="status">{notice}</p>}
@@ -88,7 +91,7 @@ export default function JobAssignments() {
       return <form key={job.jobId} className={styles.job} data-dirty={dirty ? "true" : undefined}
         onSubmit={event => { event.preventDefault(); void submit(job, value); }}>
         <label htmlFor={id}>{job.title}</label>
-        <span id={id + "-status"} className={styles.status}>{dirty ? "尚未保存" : job.departmentId ? "已分配" : "待分配"}</span>
+        <span id={id + "-status"} className={styles.status}>{job.departmentName ? `已分配给${job.departmentName}` : job.departmentId ? "已分配" : "待分配"}{dirty && " · 尚未保存"}</span>
         <select className="field" id={id} aria-describedby={id + "-status"} disabled={!!saving || !groups.length} value={value}
           onChange={event => {
             const selected = event.target.value;

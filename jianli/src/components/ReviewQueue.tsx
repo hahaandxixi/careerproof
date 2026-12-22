@@ -11,6 +11,7 @@ import styles from "./ReviewQueue.module.css";
 const POLL_INTERVAL_MS = 15_000;
 const jobStatus: Record<string, string> = { published: "已发布", closed: "已关闭", draft: "草稿" };
 
+const EMPTY_REVIEWS = "当前没有进行中的投递，已归档记录不在这里显示。";
 const TABS = [
   { key: "available", label: "部门待办" },
   { key: "mine", label: "我负责的" },
@@ -456,7 +457,7 @@ export default function ReviewQueue({
   const visible = groups[tab];
 
   useEffect(() => {
-    if (!active || tab === "available" || !tickets?.some(ticket => ticket.state === "mine")) {
+    if (!active || !tickets?.some(ticket => ticket.state === "mine")) {
       setProgress(null);
       return;
     }
@@ -472,7 +473,7 @@ export default function ReviewQueue({
       else setProgress("error");
     });
     return () => { ++operation.current; };
-  }, [active, tab, tickets, clearRevoked]);
+  }, [active, tickets, clearRevoked]);
 
   if (!active) return null;
 
@@ -666,6 +667,8 @@ export default function ReviewQueue({
       <div className={styles.tabs} role="tablist" aria-label="核验待办">
         {TABS.map((item, index) => {
           const selected = item.key === tab;
+          const missingProgress = item.key === "rating" && mineTickets.length > 0 && (progress === null || progress === "error");
+          const count = !tickets || missingProgress ? "—" : groups[item.key].length;
           return (
             <button
               key={item.key}
@@ -679,7 +682,7 @@ export default function ReviewQueue({
               onClick={() => selectTab(item.key)}
               onKeyDown={event => onTabKeyDown(event, index)}
             >
-              {item.label}{groups[item.key].length > 0 && <span className={styles.count}> {groups[item.key].length}</span>}
+              {item.label}<span className={styles.count}> {count}</span>
             </button>
           );
         })}
@@ -713,12 +716,12 @@ export default function ReviewQueue({
           jobId && !tickets.length ? (
             <div className={styles.empty}>
               <h2 className="section-title">这个岗位暂无待处理投递</h2>
-              <p>新投递会显示在「部门待办」。这里只列出可认领和你负责的投递，不含已归档记录。</p>
+              <p role="status">{EMPTY_REVIEWS}</p>
             </div>
           ) : tab === "available" ? (
             <div className={styles.empty}>
-              <p role="status">暂无部门待办。新投递会进入这里，认领后进入「我负责的」。</p>
-              <button
+              <p role="status">{mineTickets.length ? "暂无部门待办。已认领的投递请到「我负责的」查看，已归档记录不在这里显示。" : EMPTY_REVIEWS}</p>
+              {mineTickets.length > 0 && <button
                 className="btn-secondary btn-compact"
                 type="button"
                 disabled={checking || busy}
@@ -728,14 +731,14 @@ export default function ReviewQueue({
                 }}
               >
                 去我负责的
-              </button>
+              </button>}
             </div>
           ) : (
             <p role="status" className={styles.empty}>
               {tab === "rating" ?
                 progress === "error" ? "评分进度读取失败，请刷新待办。" :
-                progress === null && tickets.some(t => t.state === "mine") ? "正在读取评分进度…" : "暂无待评分的面试。"
-                : "暂无我负责的投递。"}
+                progress === null && mineTickets.length > 0 ? "正在读取评分进度…" : "暂无待评分的面试，已归档记录不在这里显示。"
+                : groups.available.length ? "你还没有进行中的投递。可到「部门待办」认领，已归档记录不在这里显示。" : EMPTY_REVIEWS}
             </p>
           )
         )}

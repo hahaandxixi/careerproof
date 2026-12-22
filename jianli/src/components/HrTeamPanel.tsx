@@ -137,19 +137,37 @@ export default function HrTeamPanel({ enterpriseName, members, busy, refresh, de
         <div className={styles.head}>
           <div>
             <h2 id="team-title">团队成员</h2>
-            <p className={styles.meta}>共 {members.length} 人 · 停用后成员会立即失去访问权限，未完成的任务将交回。</p>
+            <p className={styles.meta}>共 {members.length} 人</p>
           </div>
           <button type="button" className="btn-secondary btn-compact" onClick={refresh} disabled={busy}>刷新成员</button>
         </div>
-        {members.map(m => <div key={m.membershipId} className={styles.line}>
-          <strong>{m.displayName}</strong>
-          <span className={styles.meta}>{m.role === "owner" ? "管理员" : m.role === "hr" ? "HR" : m.departmentName}</span>
-          {m.role !== "owner" && <button type="button" className={styles.danger} disabled={busy || working} onClick={() => {
-            if (window.confirm(`确认停用【${m.displayName}】在【${enterpriseName}】的${m.role === "hr" ? "HR" : m.departmentName || "用人部门"}身份？\n该成员会立即失去访问权限，未完成的任务将交回。`)) deactivate(m.membershipId);
-          }}>停用成员</button>}
-        </div>)}
+        {members.map(m => {
+          if (m.role === "owner") return <div key={m.membershipId} className={styles.line}>
+            <strong>{m.displayName}</strong>
+            <span className={styles.meta}>管理员 · 成员与分工</span>
+          </div>;
+          const hr = m.role === "hr";
+          const role = hr ? "HR" : m.departmentName || "用人部门";
+          const handover = hr
+            ? "岗位将解除与该成员的关联。请安排其他 HR 认领待办、跟进面试与反馈。"
+            : "进行中的投递将交回部门待办，请安排同部门成员认领并接手面试。";
+          const impact = `停用后，该成员立即失去访问权限，未提交的评分草稿将被清除。${handover}`;
+          return <details key={m.membershipId} className={styles.management}>
+            <summary className={styles.line}>
+              <strong>{m.displayName}</strong>
+              <span className={styles.meta}>{role} · {hr ? "岗位、约面与反馈" : "核验与评分"}</span>
+              <span className={styles.manage}>管理</span>
+            </summary>
+            <div className={styles.warning}>
+              <p>{impact}</p>
+              <button type="button" className="btn-danger-quiet" disabled={busy || working} onClick={() => {
+                if (window.confirm(`确认停用【${m.displayName}】在【${enterpriseName}】的${role}身份？\n${impact}`)) deactivate(m.membershipId);
+              }}>停用成员</button>
+            </div>
+          </details>;
+        })}
       </section>
-      <JobAssignments key={options.map(o => o.id).join("-")} />
+      <JobAssignments key={options.map(o => o.id).join("-")} showHeading />
     </div>}
     {view === "invite" && <section className={styles.sheet} id="invite" aria-labelledby="invite-title">
       <div className={styles.head}>

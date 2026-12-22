@@ -93,7 +93,10 @@ test("owned surfaces use the new copy and keep chart labels concise", () => {
   assert.match(source("components/ReportHistoryCard.tsx"), /简历提过，项目佐证不足/);
   assert.match(source("components/ReportHistoryCard.tsx"), /title=\{spokenLabel\(row\)\}/);
   assert.match(source("components/ReportRequirementReader.tsx"), /材料里有依据/);
-  assert.match(source("components/ReportRequirementReader.tsx"), /暂未自动识别/);
+  for (const file of ["ReportRequirementReader", "RequirementSupplement", "SkillPanoramaMap"]) {
+    assert.match(source(`components/${file}.tsx`), /applicantRequirementLabel\(item\)/);
+  }
+  assert.match(source("lib/report-workspace.ts"), /case "unsupported": return "暂未自动识别"/);
   assert.match(source("components/ReportEvidenceWorkspace.tsx"), /暂未自动识别，请人工核对岗位要求和已保存材料/);
   assert.match(source("components/ReportEvidenceTimeline.tsx"), /简历提过，项目佐证不足/);
   assert.match(source("components/RecommendationResults.tsx"), /简历提过，项目佐证不足/);

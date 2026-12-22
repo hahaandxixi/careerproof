@@ -1,7 +1,7 @@
 import type { GrowthPlan, MatchReport, ReportItem } from "./api/domain";
 import { applicantGuidance } from "./applicant-guidance";
 import { ACTION_SOURCE_LABELS, distinctActionText } from "./evidence-workspace";
-import { requirementConclusion, savedRequirementGuidance, workspaceStatusLabel } from "./report-workspace";
+import { applicantRequirementLabel, requirementConclusion, savedRequirementGuidance } from "./report-workspace";
 import { displayJobTitle } from "./demo-display-identity.js";
 
 type FollowUpPlan = Pick<GrowthPlan, "deliverable" | "steps" | "acceptanceChecks">;
@@ -18,7 +18,8 @@ export function supplementPlanLines(plan: FollowUpPlan) {
 
 export function followUpGuidance(report: MatchReport, item: ReportItem, applicant = false) {
   const { action, advice } = savedRequirementGuidance(report, item, applicant);
-  const gap = advice?.gap || item.evidenceLevelGap?.trim() || action?.evidenceGap?.trim() || requirementConclusion(item);
+  const savedGap = advice?.gap || item.evidenceLevelGap?.trim() || action?.evidenceGap?.trim();
+  const gap = savedGap || requirementConclusion(item, !applicant);
   const plan = advice?.taskPlan;
   const text = action ? distinctActionText(action, gap) : null;
   if (plan && text) {
@@ -27,13 +28,13 @@ export function followUpGuidance(report: MatchReport, item: ReportItem, applican
     if (displayed.has(normalize(text.advice))) text.advice = "";
     if (displayed.has(normalize(text.gap))) text.gap = "";
   }
-  if (!applicant) return { gap, action, plan, text };
+  if (!applicant) return { gap, savedGap, action, plan, text };
   const summary = applicantGuidance(gap);
   const adviceText = text && {
     ...text, gap: applicantGuidance(text.gap), advice: applicantGuidance(text.advice),
   };
   if (adviceText?.gap === summary) adviceText.gap = "";
-  return { gap: summary, action, plan, text: adviceText };
+  return { gap: summary, savedGap: savedGap ? summary : "", action, plan, text: adviceText };
 }
 
 export function followUpCopyText(report: MatchReport, item: ReportItem, guidance = followUpGuidance(report, item)): string | null {
@@ -43,7 +44,7 @@ export function followUpCopyText(report: MatchReport, item: ReportItem, guidance
   return [
     `岗位：${displayJobTitle(report.jobTitle, report.jobId) || "本报告岗位"}`,
     `岗位要求：${item.requirementTitle}`,
-    `材料支持状态：${workspaceStatusLabel(item)}`,
+    `材料支持状态：${applicantRequirementLabel(item)}`,
     `当前证据缺口/待核对：${gap || "尚无保存说明，请核对来源。"}`,
     ...(text?.advice ? [`已保存补证建议${actionSource ? `（${actionSource}）` : ""}：${text.advice}`] : []),
     ...(text?.gap ? [`报告补充说明：${text.gap}`] : []),

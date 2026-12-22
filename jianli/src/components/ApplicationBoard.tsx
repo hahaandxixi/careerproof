@@ -34,7 +34,7 @@ const SkillRadar = dynamic(() => import("./SkillRadar"), {
 import { comparableApplicationGroup, comparableRadarAxes } from "@/lib/application-comparison";
 import { createApplicationBoardSession, initialApplicationBoardState, type ApplicationReplyResult } from "@/lib/application-board-session";
 import { createRefreshGate } from "@/lib/refresh-gate";
-import { boardAccess, watchRecruitmentAccess } from "@/lib/recruitment-api";
+import { boardAccess, recruitmentAccessPage, watchRecruitmentAccess } from "@/lib/recruitment-api";
 import { trackReadRetryFocus } from "@/lib/read-retry-focus";
 import { applicationBoardHistoryState, readApplicationBoardHistory, type ApplicationBoardFilters } from "@/lib/application-board-history";
 import ApplicationVerification from "./ApplicationVerification";
@@ -173,16 +173,37 @@ function renderUncomparableApplications({ applications, mode, busy, onOpen }: {
       <p className="text-sm leading-6 text-slate-700">投递于 <time dateTime={app.createdAt}>{new Date(app.createdAt).toLocaleString("zh-CN")}</time> · {app.dimensions.length} 项岗位要求</p><p className="break-words text-sm leading-6 text-slate-600">固定材料：{app.report?.materials?.map(material=>`${displayMaterialTitle(material.title, material.id)} v${material.versionNumber}`).join(" · ") || "未记录材料版本"}</p><button type="button" className="btn-secondary" disabled={busy} onClick={()=>onOpen(app.id)}>打开这份固定报告</button></li>)}</ul></section>;
 }
 
-function renderBoardHeading({ activeView, mode, evidenceCounts, filterActive, listPage, singlePage, jobTitle, items, jobId, error, replyNeedsRead, readRetrying, retryFromToolbar, busy, onRetry }: {
-  activeView: "list"|"report"; mode: "matrix"|"radar"|"compare"; evidenceCounts?: ApplicationEvidenceCounts;
-  filterActive: boolean; listPage?: { total: number } | null; singlePage: boolean; jobTitle: string;
+function JobProgress({ ownerId, jobId, page, filtered }: {
+  ownerId: string; jobId: string; page: { total: number }; filtered: boolean;
+}) {
+  const [teamTotal, setTeamTotal] = useState<number | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    // Only request the total for this job, never a second roster with applicant details.
+    void recruitmentAccessPage(ownerId, { jobId, page: 1, pageSize: 1 }, controller.signal).then(
+      result => { if (!controller.signal.aborted) setTeamTotal(result.total); },
+      () => { if (!controller.signal.aborted) setTeamTotal(null); },
+    );
+    return () => controller.abort();
+  }, [ownerId, jobId, page]);
+
+  return <span className="inline-flex flex-wrap items-center gap-x-4 gap-y-1">
+    <a className="action-link" href={`/recruitment?jobId=${encodeURIComponent(jobId)}#preview`}>
+      {teamTotal === null ? "查看团队进度" : `团队投递 ${teamTotal} 份`}
+    </a>
+    <span>{filtered ? "筛选后的授权材料" : "我可查看的材料"} {page.total} 份</span>
+  </span>;
+}
+
+function renderBoardHeading({ activeView, filterActive, listPage, ownerId, jobTitle, items, jobId, error, replyNeedsRead, readRetrying, retryFromToolbar, busy, onRetry }: {
+  activeView: "list"|"report"; ownerId: string;
+  filterActive: boolean; listPage?: { total: number } | null; jobTitle: string;
   items: ApplicationView[]; jobId: string; error: string; replyNeedsRead: boolean; readRetrying: boolean;
   retryFromToolbar: boolean; busy: boolean; onRetry: (source: HTMLButtonElement) => void;
 }) {
-  return <div className="enterprise-head-primary"><div className="review-section-heading"><div><p className="workspace-meta">{activeView==="list"&&mode==="matrix"
-      ? evidenceCounts ? <>{filterActive?"符合筛选":"已授权候选人"} · {evidenceCounts.people.length} 人</>
-        : listPage && <>{filterActive?"符合筛选":"已授权投递"} · {listPage.total} 条</>
-      : filterActive&&listPage ? <>筛选结果 · 共 {listPage.total} 条</> : <>授权投递{singlePage && listPage && <span aria-label="候选人总数"> · 共 {listPage.total} 条</span>}</>}</p><h1 className="page-title">{displayJobTitle(jobTitle || items[0]?.jobTitle || "岗位候选人", jobId)}</h1></div>
+  return <div className="enterprise-head-primary"><div className="review-section-heading"><div><p className="workspace-meta">{activeView === "list" && listPage && !error
+      ? <JobProgress ownerId={ownerId} jobId={jobId} page={listPage} filtered={filterActive} />
+      : "授权材料"}</p><h1 className="page-title">{displayJobTitle(jobTitle || items[0]?.jobTitle || "岗位候选人", jobId)}</h1></div>
     </div>
     {((!error&&!replyNeedsRead&&!readRetrying)||(readRetrying&&retryFromToolbar))&&<ReadRetryButton busy={busy} quiet label="刷新授权投递" onRetry={onRetry}/>}</div>;
 }
@@ -1131,12 +1152,28 @@ function Workspace({jobId,ownerId,reviewId,onUnverified}:{jobId:string;ownerId:s
         onClick={() => window.location.reload()}>重新核对权限</button>}
     </div>;
   }
+  const heading = renderBoardHeading({
+    activeView, filterActive, listPage, ownerId, jobTitle, items, jobId, error, replyNeedsRead, readRetrying,
+    retryFromToolbar: retryFromToolbar.current, busy, onRetry: source => void refreshList(source, true),
+  });
+  if (listPage?.total === 0 && !filterActive && !busy && !error && !items.length && !selected && !replyNeedsRead && !blockedDraft && !replyResult && !anchorFilterTarget) {
+    return <div ref={workspace} className="review-workspace enterprise-review-page">
+      {heading}
+      {feedback}
+      {notice && <p role="status" className="panel">{notice}</p>}
+      {anchorNotice && <p role="status" className="panel">{anchorNotice}</p>}
+      <section className="panel space-y-4 py-10 text-center">
+        <h2 className="section-title">你暂无可查看的授权材料</h2>
+        <p className="text-sm text-slate-600">仅负责这份投递的 HR 可以查看材料。</p>
+        <div className="flex flex-wrap justify-center gap-3">
+          <a className="btn" href={`/recruitment?jobId=${encodeURIComponent(jobId)}#preview`}>查看团队进度</a>
+          <Link className="btn-secondary" href="/jobs/mine">返回岗位列表</Link>
+        </div>
+      </section>
+    </div>;
+  }
   return <div ref={workspace} style={heldHeight?{minHeight:heldHeight}:undefined} className="review-workspace enterprise-recording-layout enterprise-review-page"><header className="enterprise-compact-head">
-    {renderBoardHeading({
-      activeView, mode, evidenceCounts, filterActive, listPage, singlePage, jobTitle, items, jobId,
-      error, replyNeedsRead, readRetrying, retryFromToolbar: retryFromToolbar.current, busy,
-      onRetry: source=>void refreshList(source,true),
-    })}
+    {heading}
     {renderBoardViewSwitch({
       viewTrack, overviewButton, activeView, mode, busy,
       canRadar: !!(selected||matrixItems[0]||items[0]),

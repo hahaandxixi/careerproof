@@ -11,12 +11,14 @@ import {
   PANORAMA_STATUS_LABELS, panoramaStatus, selectionForFilter, skillDisplayName, skillIdentity, skillJobCount, skillRecordMeasure,
   type PanoramaFilter, type PanoramaSkill, type PanoramaState, type SkillContext,
 } from "@/lib/skill-panorama";
+import { applicantRequirementLabel } from "@/lib/report-workspace";
 import { skillEvidence, skillExcerptLinks, type SkillExcerpt } from "@/lib/skill-evidence";
 import { compactSourceLabel, sourceRelativePath } from "@/lib/source-label";
 import { reportVersionHref, skillEvidenceReturnHref } from "@/lib/report-navigation";
 import AccessGate from "./AccessGate";
 import EvidenceSnippet from "./EvidenceSnippet";
 import SourceIdentity from "./SourceIdentity";
+import SkillPanoramaMap from "./SkillPanoramaMap";
 import SkillOverviewRadar, { SkillRecordScope } from "./SkillOverviewRadar";
 import { useAuth } from "./AuthProvider";
 import styles from "./SkillPanorama.module.css";
@@ -45,11 +47,12 @@ export function SkillPanoramaWorkspace({ ownerId, restore }: { ownerId: string; 
   const search = new URLSearchParams(restore?.split("?")[1]);
   const [state, setState] = useState<PanoramaState>(initialPanoramaState);
   const reportId = restore && search.get("report");
-  const restoredKey = reportId ? JSON.stringify([reportId, search.get("requirement")]) : undefined;
+  const mapOrigin = search.get("action") === "map" ? restore : null;
+  const restoredKey = reportId && !mapOrigin ? JSON.stringify([reportId, search.get("requirement")]) : undefined;
   const restorePages = restore ? Math.max(1, Math.min(Number(search.get("pages")) || 1, 25)) : 1;
   const restoredFilter = PANORAMA_FILTERS.find(filter => filter === search.get("filter")) ?? "all";
-  const [selected, setSelected] = useState<string | null>(() => restore ? skillIdentity(search.get("skill") ?? "").key : null);
-  const [filter, setFilter] = useState<PanoramaFilter>(() => restore ? restoredFilter : "all");
+  const [selected, setSelected] = useState<string | null>(() => restore && !mapOrigin ? skillIdentity(search.get("skill") ?? "").key : null);
+  const [filter, setFilter] = useState<PanoramaFilter>(() => restore && !mapOrigin ? restoredFilter : "all");
   const [singleColumn, setSingleColumn] = useState(false);
   const focusedAction = useRef("");
   useEffect(() => {
@@ -72,7 +75,7 @@ export function SkillPanoramaWorkspace({ ownerId, restore }: { ownerId: string; 
   const [restoredPages, setRestoredPages] = useState(1);
   const [resumePages] = useState(() => skillReturnPosition?.ownerId === ownerId && skillReturnPosition.href === restore);
   const restoringPages = Boolean(reportId && state.hasMore && !state.listError && restoredPages < restorePages
-    && (resumePages || !state.summaries.some(report => report.id === reportId)));
+    && (resumePages || mapOrigin || !state.summaries.some(report => report.id === reportId)));
   const selectedByUser = useRef(false);
   const session = useMemo(() => createSkillPanoramaSession(ownerId, { listReports: api.listReports, getReport: api.getReport, errorMessage }, setState), [ownerId]);
   useEffect(() => {
@@ -105,7 +108,7 @@ export function SkillPanoramaWorkspace({ ownerId, restore }: { ownerId: string; 
     selectedByUser.current = false;
     void session.refresh();
   };
-  return <SkillPanoramaView state={state} selected={selected} filter={filter} restoredKey={restoredKey} restoredInOverview={search.get("action") === "overview"}
+  return <SkillPanoramaView mapOrigin={mapOrigin} state={state} selected={selected} filter={filter} restoredKey={restoredKey} restoredInOverview={search.get("action") === "overview"}
     restoredSource={Number(search.get("source"))} restoringPages={restoringPages} singleColumn={singleColumn} onFilterChange={chooseFilter}
     onSelect={value => { selectedByUser.current = true; setSelected(value); }}
     loadMore={() => void session.loadMore()} refresh={refresh} retryFailed={() => void session.retryFailed()} />;
@@ -136,7 +139,7 @@ function SelectedContext({ context, origin, report, restoredSource }: { context:
       <p className={styles.originalSkill}>原报告技能名 · {item.skill}</p>}
     <div className={styles.contextMeta}>
       <h3 className={styles.selectedRequirement}>{item.requirementTitle}</h3>
-      <span data-status={panoramaStatus(item.verdict)}>原报告 · {PANORAMA_STATUS_LABELS[panoramaStatus(item.verdict)]}</span>
+      <span data-status={panoramaStatus(item.verdict)}>原报告 · {applicantRequirementLabel({ ...item, confirmationStatus: null }, false)}</span>
       {item.confirmationStatus && item.confirmationStatus !== "pending" && <strong className={styles.reviewMark}>本人核对：{{ accepted: "已采纳", rejected: "已驳回，需复核", corrected: "已标记修正，需复核" }[item.confirmationStatus]}</strong>}
     </div>
     {panoramaStatus(item.verdict) === "unknown" && <p className={styles.date}>原始状态：{item.verdict || "未提供"}</p>}
@@ -203,17 +206,22 @@ function jobLabels(jobs: JobLabel[]) {
   return labels;
 }
 
-function JobSkillComparison({ jobs, skills, unclassified }: {
-  jobs: JobLabel[]; skills: PanoramaSkill[]; unclassified: SkillContext[];
+function JobSkillComparison({ jobs, skills, unclassified, origin, pages }: {
+  origin?: string | null; pages: number; jobs: PanoramaState["reports"]; skills: PanoramaSkill[]; unclassified: SkillContext[];
 }) {
   const [pair, setPair] = useState<string[]>([]);
   const [expanded, setExpanded] = useState(false);
-  if (jobs.length < 2) return null;
+  if (!jobs.length) return null;
+  const restore = new URLSearchParams(origin?.split("?")[1]);
+  const saved = (side: string) => jobs.find(job => job.id === restore.get(side))?.jobId;
   const labels = jobLabels(jobs);
-  const left = labels.has(pair[0]) ? pair[0] : jobs[0].jobId;
-  const right = labels.has(pair[1]) && pair[1] !== left ? pair[1] : jobs.find(job => job.jobId !== left)!.jobId;
+  const left = labels.has(pair[0]) ? pair[0] : saved("left") ?? jobs[0].jobId;
+  const other = labels.has(pair[1]) ? pair[1] : saved("right");
+  const right = other && other !== left ? other : jobs.find(job => job.jobId !== left)?.jobId ?? "";
   const { shared, onlyA, onlyB } = compareJobSkills(skills, left, right);
   const missing = unclassified.filter(context => context.currentForOverview && [left, right].includes(context.jobId)).length;
+  const rows = [...shared, ...onlyA, ...onlyB];
+  const requirements = rows.reduce((count, row) => count + row.a.length + row.b.length, missing);
   const selectJob = (side: "A" | "B", value: string) => (
     <label>岗位 {side}
       <select value={value} onChange={event => {
@@ -226,11 +234,11 @@ function JobSkillComparison({ jobs, skills, unclassified }: {
   );
   const cell = (side: string, contexts: SkillContext[], name: string) => (
     <div className={styles.compareCell}>
-      <strong>{side}</strong>
+      <strong>{labels.get(side)}</strong>
       <div>{contexts.length ? contexts.map(({ key, item }) =>
         <div key={key} className={styles.compareRequirement}>
           <span>{item.requirementTitle}</span>
-          <small data-verdict={panoramaStatus(item.verdict)}>{PANORAMA_STATUS_LABELS[panoramaStatus(item.verdict)]}
+          <small data-verdict={panoramaStatus(item.verdict)}>{applicantRequirementLabel(item)}
             {item.skill !== name && " · 原名 " + item.skill}
           </small>
         </div>) : <span className={styles.notListed}>本份报告未列出</span>}</div>
@@ -238,29 +246,29 @@ function JobSkillComparison({ jobs, skills, unclassified }: {
   );
   const section = (title: string, rows: typeof shared) => rows.length > 0 &&
     <section className={styles.compareSection}>
-      <h3>{title} · {rows.length} 项</h3>
+      <h3><span>{title} · {rows.length} 项</span><span>{labels.get(left)}</span><span>{labels.get(right)}</span></h3>
       {rows.map(({ skill, a, b }) => <div key={skill.key} className={styles.compareRow}>
         <h4>{skill.name}</h4>
-        {cell("A", a, skill.name)}
-        {cell("B", b, skill.name)}
+        {cell(left, a, skill.name)}
+        {cell(right, b, skill.name)}
       </div>)}
     </section>;
-  return <details className={styles.comparison} onToggle={event => setExpanded(event.currentTarget.open)}>
-    <summary>岗位技能对照<span>{expanded
-      ? "共同 " + shared.length + " 项 · 仅 A " + onlyA.length + " 项 · 仅 B " + onlyB.length + " 项"
-      : "从 " + jobs.length + " 个岗位中任选两个，查看共同与不同的要求"}</span></summary>
+  return <>
+    {jobs.length > 2 && <div className={styles.jobPickers}>{selectJob("A", left)}{selectJob("B", right)}</div>}
+    <SkillPanoramaMap left={jobs.find(job => job.jobId === left)!} right={jobs.find(job => job.jobId === right)}
+      labels={labels} shared={shared} onlyA={onlyA} onlyB={onlyB} restore={restore} pages={pages} missing={missing} />
+    {jobs.length > 1 && <details className={styles.comparison} onToggle={event => setExpanded(event.currentTarget.open)}>
+    <summary>岗位技能对照<span>{rows.length} 项技能 · {requirements} 条岗位要求</span></summary>
     {expanded && <>
-      <div className={styles.jobPickers}>{selectJob("A", left)}{selectJob("B", right)}</div>
-      <p>每个岗位只看一份当前报告。同一项技能放在一起看，具体要求和材料按岗位分开。</p>
       <div aria-live="polite">
         {!shared.length && <p>两份报告未发现共同标注的技能。</p>}
         {missing > 0 && <p>{missing} 条要求未标注技能，未参与对照。</p>}
         {section("共同技能", shared)}
-        {section("仅岗位 A 列出", onlyA)}
-        {section("仅岗位 B 列出", onlyB)}
+        {section("独有技能", [...onlyA, ...onlyB])}
       </div>
     </>}
-  </details>;
+  </details>}
+  </>;
 }
 
 function SkillContextRecords({ reports, contexts, skillKey, filter, restoredKey, restoredSource, pages, fromOverview }: { reports: PanoramaState["reports"]; contexts: SkillContext[]; skillKey: string; filter: PanoramaFilter; restoredKey?: string; restoredSource?: number; pages: number; fromOverview: boolean }) {
@@ -320,12 +328,12 @@ function reportLoadStatus({ total, busy, listError }: PanoramaState, loaded: num
   if (total === 0) return null;
   return <details className={styles.loadDetails}>
     <summary>已统计 {loaded} / {total} 份报告{busy && " · 正在读取…"}</summary>
-    <p>{loaded < total && `还有 ${total - loaded} 份未计入。`}这里只算已加载的报告。加载更多后，要求数量和占比可能会变。</p>
+    <p>{loaded < total ? `还有 ${total - loaded} 份未计入。这里只算已加载的报告。加载更多后，要求数量和占比可能会变。` : "统计包含已加载的历史报告。上方关系图只看每个岗位的最新报告。"}</p>
   </details>;
 }
 
-export function SkillPanoramaView({ state, selected, filter = "all", restoredKey, restoredSource, restoringPages = false, restoredInOverview = false, singleColumn = false, onSelect, onFilterChange, loadMore, refresh, retryFailed }: {
-  state: PanoramaState; selected: string | null; filter?: PanoramaFilter; restoredKey?: string; restoredSource?: number; restoringPages?: boolean; restoredInOverview?: boolean; singleColumn?: boolean;
+export function SkillPanoramaView({ mapOrigin, state, selected, filter = "all", restoredKey, restoredSource, restoringPages = false, restoredInOverview = false, singleColumn = false, onSelect, onFilterChange, loadMore, refresh, retryFailed }: {
+  mapOrigin?: string | null; state: PanoramaState; selected: string | null; filter?: PanoramaFilter; restoredKey?: string; restoredSource?: number; restoringPages?: boolean; restoredInOverview?: boolean; singleColumn?: boolean;
   onSelect(key: string | null): void; onFilterChange?(filter: PanoramaFilter): void; loadMore(): void; refresh?(): void; retryFailed(): void;
 }) {
   const reports = state.summaries.flatMap(summary => state.reports.filter(report => report.id === summary.id));
@@ -409,30 +417,37 @@ export function SkillPanoramaView({ state, selected, filter = "all", restoredKey
     [...assessed.flatMap(entry => entry.contexts), ...landscape.unclassified], value).length;
   const otherStatuses = PANORAMA_STATUSES.filter(status => !PANORAMA_FILTERS.some(value => value === status)
     && landscape.counts[status] > 0);
-  return <div className={styles.panorama}>
-    <header className={styles.heading}>
-      <h1>技能全景</h1>
-    </header>
-    {loadStatus && <div className={styles.loadbar} role="status" aria-live="polite">
+  const complete = !state.busy && !state.hasMore && !listChanged && !state.listError && reports.length === state.total;
+  const progress = loadStatus && <div className={styles.loadbar} role="status" aria-live="polite">
       {loadStatus}
       {canLoadMore && <button type="button" className="btn-secondary btn-compact" disabled={state.busy} onClick={loadMore}>再加载最多 {PANORAMA_PAGE_SIZE} 份报告</button>}
       {listChanged && <div>
         <p>列表有更新。已读记录与当前总数不同，可从第一页重新读取。</p>
         {refresh && <button className="btn-secondary btn-compact" disabled={state.busy} onClick={refresh}>重新读取报告列表</button>}
       </div>}
-    </div>}
+    </div>;
+  return <div className={styles.panorama}>
+    <header className={styles.heading}>
+      <h1>技能全景</h1>
+      <Link href="/reports" className="btn-secondary">我的报告</Link>
+    </header>
+    <JobSkillComparison jobs={landscape.currentReports} skills={landscape.skills} unclassified={landscape.unclassified}
+      origin={mapOrigin} pages={Math.ceil(state.summaries.length / PANORAMA_PAGE_SIZE)} />
+    {!complete && progress}
     {state.listError && <div role="alert" className={styles.error}><p>报告列表读取失败：{state.listError}</p>{!state.blocked && <button className="btn-secondary" disabled={state.busy} onClick={loadMore}>重试列表读取</button>}</div>}
     {failed > 0 && <details className={styles.failures}><summary>{failed} 份报告详情暂不可用，已读取内容仍保留</summary><ul>{state.summaries.filter(report => state.failures[report.id]).map(report => <li key={report.id}>{displayJobTitle(report.jobTitle, report.jobId)} · {new Date(report.createdAt).toLocaleString("zh-CN")}：{state.failures[report.id]}</li>)}</ul>
       <button className="btn-secondary" disabled={state.busy} onClick={retryFailed}>仅重试失败详情</button></details>}
-    <JobSkillComparison jobs={landscape.currentReports} skills={landscape.skills} unclassified={landscape.unclassified} />
-    {empty ? <section className={styles.empty}><p className={styles.eyebrow}>从第一份报告开始</p><h2>还没有已保存报告</h2><p>选个岗位，用已有材料生成报告，就能在这里看到报告里提到的技能。</p><Link href="/jobs" className="btn">选择岗位</Link></section> : !!reports.length && <div className={styles.layout} data-grouped-overview={useGroupedOverview || undefined}>
+    {empty ? <section className={styles.empty}><p className={styles.eyebrow}>从第一份报告开始</p><h2>还没有已保存报告</h2><p>选个岗位，用已有材料生成报告，就能在这里看到报告里提到的技能。</p><Link href="/jobs" className="btn">选择岗位</Link></section> : !!reports.length && <details className={styles.statistics} open={!!restoredKey || filter !== "all" || !landscape.currentReports.length}>
+      <summary>详细统计与筛选</summary>
+      {complete && progress}
+      <div className={styles.layout} data-grouped-overview={useGroupedOverview || undefined}>
       <section className={styles.canvas} aria-label="技能记录统计" aria-busy={state.busy}>
         <div className={styles.statusToolbar}>
           <div className={styles.filters} role="group" aria-label="按原报告状态筛选">
             {PANORAMA_FILTERS.map(value => <button key={value} type="button" aria-pressed={filter === value}
               onClick={() => onFilterChange?.(value)}>
               {value !== "all" && <i className={styles.statusDot} data-status={value} aria-hidden="true" />}
-              {PANORAMA_FILTER_LABELS[value]} <span>{filterCount(value)}</span>
+              {value === "gap" ? "待完善" : PANORAMA_FILTER_LABELS[value]} <span>{filterCount(value)} 条</span>
             </button>)}
           </div>
           {filter === "claimed_only" && landscape.counts.claimed_only > 0 && (
@@ -510,6 +525,6 @@ export function SkillPanoramaView({ state, selected, filter = "all", restoredKey
             fromOverview={Boolean(overviewSkill)} pages={Math.ceil(state.summaries.length / PANORAMA_PAGE_SIZE)} />
         </div>
       </dialog>
-    </div>}
+    </div></details>}
   </div>;
 }

@@ -38,7 +38,7 @@ test("HR invite keeps multiple HR allowed with configurable HR maxUses defaultin
   assert.match(source, /HR 加入码默认 1 人可用，可按需调整人数/);
 });
 
-function renderTeam(view, codes) {
+function renderTeam(view, codes, { confirm, deactivate, buttons = [], busy = false } = {}) {
   const require = createRequire(import.meta.url);
   const React = require("react");
   const { renderToStaticMarkup } = require("react-dom/server");
@@ -47,30 +47,35 @@ function renderTeam(view, codes) {
     transforms: ["typescript", "jsx", "imports"], jsxRuntime: "automatic", production: true,
   });
   const styleSheet = { __esModule: true, default: new Proxy({}, { get: (_t, key) => String(key) }) };
+  const runtime = require("react/jsx-runtime");
   const modules = {
     react: { ...React, useState(initial) {
       if (initial === "team") return [view, () => {}];
       if (initial === undefined) return [codes, () => {}];
       return React.useState(initial);
     } },
-    "react/jsx-runtime": require("react/jsx-runtime"),
+    "react/jsx-runtime": { ...runtime, jsx(type, props, ...rest) {
+      if (type === "button" && props.children === "停用成员") buttons.push(props);
+      return runtime.jsx(type, props, ...rest);
+    } },
     "@/lib/api/client": { errorMessage: reason => String(reason) },
     "@/lib/departments": { departments: async () => [], issueCode: async () => ({}), joinCodes: async () => [], stopCode: async () => ({}) },
     "./JobAssignments": { __esModule: true, default: () => null },
     "./HrTeamPanel.module.css": styleSheet,
   };
   const mod = { exports: {} };
-  new Function("require", "module", "exports", code)(id => {
+  new Function("require", "module", "exports", "window", code)(id => {
     assert.ok(Object.hasOwn(modules, id), `Unexpected dependency: ${id}`);
     return modules[id];
-  }, mod, mod.exports);
+  }, mod, mod.exports, { confirm, location: { hash: "" } });
   const members = [
     { userId: "u1", membershipId: "m1", displayName: "管理员甲", role: "owner", departmentName: null },
     { userId: "u2", membershipId: "m2", displayName: "HR 乙", role: "hr", departmentName: null },
     { userId: "u3", membershipId: "m3", displayName: "HR 丙", role: "hr", departmentName: null },
+    { userId: "u4", membershipId: "m4", displayName: "丁", role: "reviewer", departmentName: "研发部" },
   ];
   return renderToStaticMarkup(React.createElement(mod.exports.default, {
-    members, busy: false, refresh() {}, deactivate() {},
+    enterpriseName: "测试企业", members, busy, refresh() {}, deactivate,
   }));
 }
 
@@ -96,6 +101,34 @@ test("HR team view renders multiple HR members without the old single-HR warning
   assert.match(html, /HR 乙/);
   assert.match(html, /HR 丙/);
   assert.doesNotMatch(html, /旧名单中有多名 HR|请只保留一人/);
+});
+
+test("成员管理默认收起停用入口，按角色说明交接，确认后只停用对应成员", () => {
+  const buttons = [], calls = [], prompts = [];
+  let accepted = false;
+  const html = renderTeam("team", [], {
+    buttons, confirm: message => { prompts.push(message); return accepted; },
+    deactivate: id => calls.push(id),
+  });
+  const panels = html.match(/<details\b[^>]*>.*?<\/details>/gs);
+  assert.equal(panels.length, 3);
+  assert.doesNotMatch(html.replaceAll(/<details\b[^>]*>.*?<\/details>/gs, ""), /停用成员/);
+  for (const panel of panels) {
+    assert.doesNotMatch(panel, /<details[^>]*\bopen\b|管理员甲/);
+    assert.match(panel, /<summary[^>]*>.*管理.*<\/summary>.*立即失去访问权限.*评分草稿.*停用成员/s);
+  }
+  assert.match(panels[0], /HR 乙.*岗位、约面与反馈.*请安排其他 HR 认领/s);
+  assert.match(panels[2], /研发部.*核验与评分.*交回部门待办/s);
+  buttons[0].onClick();
+  assert.deepEqual(calls, []);
+  assert.match(prompts[0], /HR 乙.*测试企业.*认领待办/s);
+  accepted = true;
+  buttons[2].onClick();
+  assert.match(prompts[1], /丁.*研发部.*交回部门待办/s);
+  assert.deepEqual(calls, ["m4"]);
+  const locked = [];
+  renderTeam("team", [], { busy: true, buttons: locked });
+  assert.equal(locked.filter(button => button.disabled).length, 3);
 });
 
 test("HR job list keeps 岗位分工 as a separate hash view and publish/edit links", () => {

@@ -50,6 +50,19 @@ export function workspaceStatusLabel(item: ReportItem): string {
   return status === "unknown" ? "暂无判断" : VERDICT_LABELS[status];
 }
 
+/** Use the same saved judgment for comparison rows, supplement cards and copied guidance. */
+export function applicantRequirementLabel(item: ReportItem, compact = true): string {
+  switch (effectiveReportStatus(item)) {
+    case "partial": return "部分支持";
+    case "gap": return compact ? "待佐证" : "证据不足";
+    case "unsupported": return "暂未自动识别";
+    case "supported": return compact ? "有依据" : workspaceStatusLabel(item);
+    case "claimed_only": return compact ? "简历提及" : workspaceStatusLabel(item);
+    case "rejected": case "corrected": return compact ? "需复核" : workspaceStatusLabel(item);
+  }
+  return workspaceStatusLabel(item);
+}
+
 /** Keep raw technical explanations intact in the evidence reader, not in the scan list. */
 export function requirementConclusion(item: ReportItem, includeFallback = true): string {
   const technical = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f-]{20,}|[\\/][^\s，。；]+\.(?:py|tsx?|jsx?|sql|json|txt)\b|本项静态引用/i;

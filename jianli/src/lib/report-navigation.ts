@@ -105,6 +105,18 @@ export function recommendationWorkbenchOrigin(value: unknown) {
 export function skillEvidenceReturnHref(params: Pick<URLSearchParams, "get">) {
   const report = params.get("report");
   const requirement = params.get("requirement");
+  if (params.get("action") === "map") {
+    const left = params.get("left");
+    const right = params.get("right");
+    const id = /^[\w-]{1,200}$/;
+    if (!left || !id.test(left) || (right && (!id.test(right) || right === left))
+      || !report || (report !== left && report !== right) || !requirement || !id.test(requirement)) return null;
+    const query = new URLSearchParams({ action: "map", left, report, requirement });
+    if (right) query.set("right", right);
+    const pages = Number(params.get("pages"));
+    if (Number.isInteger(pages) && pages > 1) query.set("pages", String(Math.min(pages, 25)));
+    return `/skills?${query}`;
+  }
   const skill = params.get("skill");
   if (!report || !/^[\w-]{1,200}$/.test(report) || !requirement || !/^[\w-]{1,200}$/.test(requirement) || skill === null || skill.length > 200) return null;
   const filter = params.get("filter");
@@ -126,7 +138,7 @@ function skillReportOrigin(value?: string | null) {
 /** Practice accepts only the exact drawer URL for this report, never a free-form return path. */
 export function skillPracticeOrigin(value: string | null | undefined, reportId: string, requirementId?: string) {
   const origin = skillReportOrigin(value);
-  if (!origin || origin !== value) return null;
+  if (!origin || origin !== value || origin.startsWith("/skills?action=map&")) return null;
   const params = new URLSearchParams(origin.slice("/skills?".length));
   if (params.get("report") !== reportId || (requirementId !== undefined && params.get("requirement") !== requirementId)) return null;
   return origin;

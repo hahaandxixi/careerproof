@@ -29,6 +29,8 @@ function component(name) {
   }, mod, mod.exports);
   return mod.exports;
 }
+modules["./SkillPanoramaMap.module.css"] = modules["./SkillPanorama.module.css"];
+modules["./SkillPanoramaMap"] = component("SkillPanoramaMap");
 modules["./SkillOverviewRadar"] = component("SkillOverviewRadar");
 const { SkillPanoramaView } = component("SkillPanorama");
 const render = (state, selected = "sql", filter = "all") =>
@@ -131,7 +133,7 @@ test("grouped skills count repeated jobs once, retain distinct same-title jobs a
   assert.match(view.card, /4 项要求.*2 个岗位/);
   assert.equal(view.progress, "已统计 3 / 3 份报告");
   assert.match(html, /暂未自动识别 1\/4 条/);
-  assert.doesNotMatch(html, /<svg/);
+  assert.doesNotMatch(html.split('<details class="statistics"')[1], /<svg/);
 });
 
 test("unassessed-only skills have no zero ratio, mixed records exclude unassessed items from the ratio", () => {
@@ -143,7 +145,7 @@ test("unassessed-only skills have no zero ratio, mixed records exclude unassesse
     ...unknown, item("SQL", "supported", "query"), item("Python", "gap"), item("Git", "gap"),
   ]);
   const single = render(complete([mixed]));
-  assert.doesNotMatch(single, /<svg|技能记录概览/);
+  assert.doesNotMatch(single.split('<details class="statistics"')[1], /<svg|技能记录概览/);
   assert.match(single, /当前报告：项目里有依据 1\/1 条/);
   assert.match(snapshot(single).scope, /另有 2 项还没识别或核对/);
   const html = render(complete([mixed, report("b", "two", [item("Git", "gap")])]));

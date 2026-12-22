@@ -382,13 +382,14 @@ test("负责的岗位只列出该岗可处理记录，零投递和分工变化�
       assert.deepEqual(args, [], "岗位个人名册不含未认领投递，必须从授权队列筛选");
       return tickets;
     } },
-    "@/lib/scheduling": { workspaceJobs: async () => jobs, staff: async () => [] },
+    "@/lib/scheduling": { workspaceJobs: async () => jobs, staff: async () => [], listRequests: async () => [] },
   }).default;
   const h = vm.mount(component, { userId: "reviewer", workspace: { id: "company", role: "reviewer" }, jobId: job.jobId });
   t.after(() => { h.unmount(); env.restore(); });
   const refresh = () => { for (const timer of env.intervals.values()) timer.fn(); return h.settle(); };
   let tree = await h.settle();
   assert.match(text(tree), /数据开发.*已发布.*当前可处理 0 条投递.*暂无待处理投递/);
+  assert.match(text(tree), /部门待办 0.*我负责的 0.*待评分 0.*已归档记录不在这里显示/);
   assert.ok(flat(tree).some(node => node.props?.href === "/jobs/mine"));
   assert.doesNotMatch(text(tree), /去我负责的|其他岗位/);
   tickets.push({ ...job, jobTitle: job.title, applicationId: "a", state: "available", candidateName: "未认领姓名" },
@@ -449,7 +450,8 @@ test("同岗位待办逐行展示，面试进度按本人的投递和岗位匹�
   assert.match(text(rows(tree)[0]), /认领后显示姓名|姓名未提供/);
   assert.equal(flat(tree).filter(node => node.type === "button" && text(node) === "认领并继续").length, 2);
   assert.doesNotMatch(text(tree), /上一项|下一项|不应出现|a0000000-1234/);
-  assert.deepEqual(reads, []);
+  assert.deepEqual(reads, [[]]);
+  assert.match(text(tree), /部门待办 2.*我负责的 2.*待评分 1/);
   buttonByText(tree, "我负责的 2").props.onClick();
   tree = await h.settle();
   assert.equal(pageTitle(tree), "核验工作区");
@@ -597,7 +599,62 @@ test("HR 从个人详情打开约面只读取该投递，直接选中最近一�
   assert.deepEqual(h.calls.listRequests, [["app-2"]]);
   assert.equal(h.calls.requestStats, 0);
   assert.match(text(tree), /丁宁/);
-  assert.match(text(tree), /查看最终结果/);
+  assert.match(text(tree), /暂无待约面.*查看历史 1/);
+  assert.equal(flat(tree).find(node => node.type === "details").props.open, true);
+  assert.deepEqual(flat(tree).filter(node => node.type === "a").map(node => [text(node), node.props.href]),
+    [["查看结果", "/recruitment?applicationId=app-2#results"]]);
+  assert.doesNotMatch(text(tree), /打开第一条请求|选择一条约面|查看最终结果|查看面试结果/);
+});
+
+const pastRequest = {
+  id: "finished", applicationId: "app-77", jobId: "job-77", jobTitle: "开发工程师",
+  candidateName: "丁宁", version: 2, roundNumber: 1, status: "completed", format: "video",
+  assigneeHrId: "hr-1", internalNote: "不显示历史备注", startsAt: "2026-12-19T01:00:00Z",
+};
+
+test("HR 只看到自己负责的历史，默认收起，已取消不显示结果入口", async t => {
+  const env = environment();
+  const h = createQueueHarness({ userId: "hr-1", workspace: { id: "ent-1", role: "hr" } }, {
+    listRequests: async () => [
+      pastRequest,
+      { ...pastRequest, id: "cancel", status: "cancelled", applicationId: "cancelled-app" },
+      { ...pastRequest, id: "revoked", status: "revoked", candidateName: "已撤权" },
+      { ...pastRequest, id: "another", assigneeHrId: "hr-2", candidateName: "同事的人选" },
+      { ...pastRequest, id: "unassigned", assigneeHrId: null, candidateName: "无人负责的历史" },
+    ],
+  });
+  t.after(() => { h.unmount(); env.restore(); });
+  const tree = await h.settle();
+  assert.match(text(tree), /暂无待约面.*查看历史 2.*已评分.*已取消/);
+  assert.doesNotMatch(text(tree), /已撤权|同事的人选|无人负责|打开第一条请求|选一位候选人|历史备注/);
+  const history = flat(tree).find(node => node.type === "details");
+  assert.equal(history.props.open, false);
+  assert.deepEqual(flat(history).filter(node => node.type === "a").map(node => node.props.href),
+    ["/recruitment?applicationId=app-77#results"]);
+  assert.equal(h.calls.actRequest.length, 0);
+});
+
+test("HR 历史深链精确定位，打开首条请求只选择进行中的记录", async t => {
+  const env = environment({ search: "?requestId=finished" });
+  const h = createQueueHarness({ userId: "hr-1", workspace: { id: "ent-1", role: "hr" } }, {
+    listRequests: async () => [
+      { ...pastRequest, id: "cancel", status: "cancelled", candidateName: "另一人" },
+      pastRequest,
+      { ...pastRequest, id: "pending", applicationId: "app-b", candidateName: "唐启", status: "claimed", startsAt: null },
+    ],
+  });
+  t.after(() => { h.unmount(); env.restore(); });
+  let tree = await h.settle();
+  assert.equal(flat(tree).find(node => node.type === "details").props.open, true);
+  assert.match(text(flat(tree).find(node => node.props?.["aria-current"])), /丁宁.*查看结果/);
+  assert.doesNotMatch(text(tree), /暂无待约面/);
+  assert.equal(requestButton(tree, "丁宁"), undefined);
+  buttonByText(tree, "打开第一条请求").props.onClick();
+  tree = await h.settle();
+  assert.equal(requestButton(tree, "唐启").props["aria-pressed"], true);
+  assert.ok(formByLabel(tree, "发送面试邀请"));
+  assert.deepEqual(env.historyCalls.at(-1), [null, "", "/recruitment?requestId=pending"]);
+  assert.equal(h.calls.actRequest.length, 0);
 });
 
 test("统计样本为空时保留待认领和超时任务，隐藏空统计", async t => {
@@ -970,7 +1027,8 @@ test("HR 确认弹窗取消后不发送且保留草稿，确认后才发送，�
   assert.deepEqual(h.calls.actRequest[1], ["req-confirm", { action: "cancel", version: 3 }]);
   assert.equal(env.confirmCalls.length, 4);
   assert.match(env.confirmCalls[3], /求职者会收到取消通知。/);
-  assert.match(text(tree), /这次面试请求已取消。/);
+  assert.match(text(tree), /面试请求已取消。.*暂无待约面.*查看历史 1.*已取消/);
+  assert.doesNotMatch(text(tree), /查看结果|打开第一条请求/);
 });
 
 test("HR 操作冲突 409 显示服务端原文并刷新，其他错误保留通用提示", async t => {
@@ -1063,7 +1121,8 @@ test("HR 面试队列空状态给出一个直接入口且不触发写入", async
   let tree = await queueHarness.settle();
   assert.equal(queueHarness.calls.actRequest.length, 0);
   const emptyText = text(tree);
-  assert.match(emptyText, /暂无待认领或待处理的面试邀请。/);
+  assert.match(emptyText, /暂无待约面/);
+  assert.doesNotMatch(emptyText, /查看历史|选一位候选人|打开第一条请求/);
   assert.doesNotMatch(emptyText, /暂无可处理的面试请求。/);
   const emptyLinks = flat(tree).filter(node => node.type === "a" && text(node) === "查看候选人名单");
   assert.equal(emptyLinks.length, 1);
@@ -1349,7 +1408,7 @@ test("job assignments load enterprise jobs, assign only departments and save ver
   assert.deepEqual(h.calls.departments, [[]]);
   assert.equal(h.calls.workspaceJobs, 1);
   const loadedText = text(tree);
-  assert.match(loadedText, /岗位分工/);
+  assert.match(loadedText, /管理员维护团队，HR 管理岗位/);
   assert.match(loadedText, /后端工程师/);
   assert.match(loadedText, /前端工程师/);
   assert.doesNotMatch(loadedText, /别家企业岗位/);

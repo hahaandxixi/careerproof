@@ -42,6 +42,10 @@ const FORMAT_LABELS: Record<MeetingRequest["format"], string> = {
   phone: "电话面试",
 };
 
+function isEnded(request: MeetingRequest) {
+  return request.status === "cancelled" || request.status === "revoked" || request.status === "completed";
+}
+
 function formatLabel(format: MeetingRequest["format"]) {
   return FORMAT_LABELS[format] ?? "面试";
 }
@@ -211,7 +215,6 @@ function RequestDetail({ request, userId, hrStaff, busy, onAct }: DetailProps) {
   const canReassign = mine && ["claimed", "needs_update"].includes(request.status) && otherHrs.length > 0;
   const started = useStarted(request.startsAt);
   const canCancel = mine && request.ratings?.technical.status !== "submitted" && request.ratings?.hr.status !== "submitted";
-  const completed = request.status === "completed";
   const focusLabels = Array.isArray(request.focusLabels)
     ? request.focusLabels.filter((label): label is string => typeof label === "string" && label.trim().length > 0)
     : [];
@@ -419,8 +422,6 @@ function RequestDetail({ request, userId, hrStaff, busy, onAct }: DetailProps) {
       {request.status === "reschedule" && (
         <p className={styles.warning}>收到改期申请，请确认新时间后重新发送邀请。</p>
       )}
-      {request.status === "cancelled" && <p className={styles.muted}>这次面试请求已取消。</p>}
-      {request.status === "revoked" && <p className={styles.muted}>这次面试请求已撤销。</p>}
 
       {request.startsAt && !canInvite && (
         <p className={styles.scheduleLine}>
@@ -435,16 +436,6 @@ function RequestDetail({ request, userId, hrStaff, busy, onAct }: DetailProps) {
           ? <p className={styles.muted}>HR 评分已提交，等待技术部评分。</p>
           : <a className="btn" href={`/recruitment?applicationId=${encodeURIComponent(request.applicationId)}#score`}>填写 HR 评分</a>
       )}
-      {completed && (
-        <section className={styles.completed} aria-label="面试评分已提交">
-          <p><strong>{request.ratings ? "双方已提交评分。" : "本轮评分已提交。"}</strong></p>
-          <div className={styles.actions}>
-            <a className="btn-secondary btn-compact" href={`/recruitment?applicationId=${encodeURIComponent(request.applicationId)}#results`}>查看面试结果</a>
-            <a className="action-link" href={`/recruitment?applicationId=${encodeURIComponent(request.applicationId)}#feedback`}>查看最终结果</a>
-          </div>
-        </section>
-      )}
-
       {canInvite && (
         <form className={styles.form} aria-label={request.status === "reschedule" ? "重新发送面试邀请" : "发送面试邀请"} onSubmit={invite}>
           <h4>{request.status === "reschedule" ? "重新发送邀请" : "发送邀请"}</h4>
@@ -668,7 +659,9 @@ export default function HrInterviewQueue({ userId, workspace, applicationId, onC
       ]);
       if (ticket !== operation.current || !mounted.current) return;
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      setRequests(Array.isArray(nextRequests) ? nextRequests : []);
+      setRequests(Array.isArray(nextRequests) ? nextRequests.filter(request =>
+        request.status !== "revoked" && (!isEnded(request) || request.assigneeHrId === userId)
+      ) : []);
       setStats(nextStats && typeof nextStats === "object" ? nextStats : null);
       setHrStaff(Array.isArray(nextStaff)
         ? nextStaff.filter(member => member && member.role === "hr")
@@ -691,7 +684,7 @@ export default function HrInterviewQueue({ userId, workspace, applicationId, onC
         refreshing.current = false;
       }
     }
-  }, [active, enterpriseId, applicationId, clearRevoked]);
+  }, [active, enterpriseId, applicationId, userId, clearRevoked]);
 
   useEffect(() => {
     if (!active) {
@@ -795,7 +788,8 @@ export default function HrInterviewQueue({ userId, workspace, applicationId, onC
       if (previous && requests.some(request => request.id === previous)) return previous;
       const deep = readRequestIdFromUrl();
       if (deep) return requests.some(request => request.id === deep) ? deep : "";
-      return applicationId ? requests[0]?.id ?? "" : "";
+      if (!applicationId) return "";
+      return requests.find(request => !isEnded(request))?.id ?? requests[0]?.id ?? "";
     });
   }, [requests, applicationId]);
 
@@ -866,24 +860,28 @@ export default function HrInterviewQueue({ userId, workspace, applicationId, onC
     }
   }
 
+  const selected = requests?.find(request => request.id === selectedId) ?? null;
+  const historyTarget = selected && isEnded(selected) ? selected.id : "";
+  const historyRow = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (historyTarget) historyRow.current?.scrollIntoView({ block: "nearest" });
+  }, [historyTarget]);
+
   if (!active) return null;
 
-  const selected = requests?.find(request => request.id === selectedId) ?? null;
   const deepLink = readRequestIdFromUrl();
   const deepMissing = Boolean(deepLink && requests && !requests.some(request => request.id === deepLink));
   const queued = requests?.filter(request => request.status === "queued") ?? [];
   const reschedule = requests?.filter(request => request.status === "reschedule") ?? [];
-  const ended = requests?.filter(request =>
-    request.status === "cancelled" || request.status === "revoked" || request.status === "completed") ?? [];
+  const ended = requests?.filter(isEnded) ?? [];
   const mine = requests?.filter(request =>
-    request.status !== "queued" && request.status !== "reschedule" &&
-    request.status !== "cancelled" && request.status !== "revoked" && request.status !== "completed") ?? [];
+    request.status !== "queued" && request.status !== "reschedule" && !isEnded(request)) ?? [];
   const groups = [
     { key: "queued", title: "待认领", items: queued },
     { key: "mine", title: "我的处理", items: mine },
     { key: "reschedule", title: "待改期", items: reschedule },
-    { key: "ended", title: "已结束", items: ended },
   ].filter(group => group.items.length > 0);
+  const firstPending = groups[0]?.items[0];
 
   return (
     <section className={styles.queue} aria-labelledby="hr-queue-title" data-hr-queue>
@@ -891,7 +889,7 @@ export default function HrInterviewQueue({ userId, workspace, applicationId, onC
         <div>
           <p className={styles.kicker}>HR</p>
           <h2 id="hr-queue-title">{applicationId ? "这份投递的约面记录" : "面试邀请"}</h2>
-          {!applicationId && <p className={styles.lede}>选一位候选人，确认时间和地点后发送邀请。</p>}
+          {!applicationId && firstPending && <p className={styles.lede}>选一位候选人，确认时间和地点后发送邀请。</p>}
         </div>
         <div className={styles.headActions}>
           <button className="btn-secondary btn-compact" type="button" disabled={checking || busy}
@@ -926,16 +924,16 @@ export default function HrInterviewQueue({ userId, workspace, applicationId, onC
           <a className="btn-secondary btn-compact" href="/recruitment">返回候选人名单</a>
         </div>
       )}
-      {!applicationId && requests?.length === 0 && (
+      {requests && !firstPending && (!applicationId || ended.length > 0) && (
         <div className={styles.empty} role="status">
-          <p>暂无待认领或待处理的面试邀请。</p>
-          <a className="btn-secondary btn-compact" href="/recruitment">查看候选人名单</a>
+          <p>暂无待约面</p>
+          {!ended.length && <a className="btn-secondary btn-compact" href="/recruitment">查看候选人名单</a>}
         </div>
       )}
-      {requests && requests.length > 0 && (
+      {firstPending && (
         <div className={styles.workspace}>
           <div className={styles.rail}>
-            {groups.length ? groups.map(group => (
+            {groups.map(group => (
               <section key={group.key} className={styles.group} aria-label={group.title}>
                 <h3 className={styles.groupTitle}>{group.title} <span>{group.items.length}</span></h3>
                 <ul className={styles.list}>
@@ -946,15 +944,10 @@ export default function HrInterviewQueue({ userId, workspace, applicationId, onC
                   ))}
                 </ul>
               </section>
-            )) : (
-              <div className={styles.empty} role="status">
-                <p>暂无待约面的面试请求。</p>
-                <a className="btn-secondary btn-compact" href="/recruitment">查看候选人名单</a>
-              </div>
-            )}
+            ))}
           </div>
           <div className={styles.detail}>
-            {selected ? (
+            {selected && !historyTarget ? (
               <RequestDetail key={`${selected.id}:${selected.version}`} request={selected}
                 userId={userId} hrStaff={hrStaff} busy={busy || checking}
                 onAct={(payload, successText) => runAction(selected, payload, successText)} />
@@ -962,13 +955,37 @@ export default function HrInterviewQueue({ userId, workspace, applicationId, onC
               <div className={styles.empty} role="status">
                 <p>选择一条约面请求，查看用人部门的建议。</p>
                 <button className="btn-secondary btn-compact" type="button" disabled={busy || checking}
-                  onClick={() => { if (requests[0]) selectRequest(requests[0].id); }}>
+                  onClick={() => selectRequest(firstPending.id)}>
                   打开第一条请求
                 </button>
               </div>
             )}
           </div>
         </div>
+      )}
+      {ended.length > 0 && (
+        <details className={styles.history} open={Boolean(historyTarget)}>
+          <summary>查看历史 {ended.length} 条</summary>
+          <ul>
+            {ended.map(request => (
+              <li key={request.id} ref={request.id === historyTarget ? historyRow : undefined}
+                aria-current={request.id === historyTarget ? "true" : undefined}>
+                <div>
+                  <strong>{request.candidateName?.trim() || "候选人"}</strong>
+                  <span> · {request.jobTitle} · {interviewName(request.roundNumber)}</span>
+                  <p className={styles.muted}>
+                    {request.startsAt && <time dateTime={request.startsAt}>{formatTime(request.startsAt)} · </time>}
+                    {STATUS_LABELS[request.status]}
+                  </p>
+                </div>
+                {request.status === "completed" && (
+                  <a className="btn-secondary btn-compact"
+                    href={`/recruitment?applicationId=${encodeURIComponent(request.applicationId)}#results`}>查看结果</a>
+                )}
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
     </section>
   );
