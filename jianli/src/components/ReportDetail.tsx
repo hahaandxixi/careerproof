@@ -280,6 +280,7 @@ function ReportWorkspace({ id, renderSelectedAction }: ReportProps) {
   const canReview = student && report.items.some(item => item.evidenceId);
   const { gaps } = evidenceWorkspace(report.items);
   const supplementItems = report.items.filter(item => gaps.includes(item));
+  const supplementTarget = supplementItems.find(item => readingAnchor === `supplement-${item.requirementId}`);
   const referenceCount = report.items.reduce((count, item) => count + item.evidenceList.filter(evidence => evidence.provenance === "reference").length, 0);
   const radarRequirementId = activeRequirementId === undefined
     ? student ? null : initialReportRequirement(report.items)
@@ -416,15 +417,15 @@ function ReportWorkspace({ id, renderSelectedAction }: ReportProps) {
       ...(user?.role === "student" ? [
         { id: "report-supplement", label: "补充项目证明", content: <>
           <h2 className="section-title">补充项目证明 · {supplementItems.length} 项</h2>
-          {supplementItems.length > 0 && <ReportSupplementUpload key={report.id} report={report} items={supplementItems} userId={user.id} />}
+          {supplementItems.length > 0 && <ReportSupplementUpload key={report.id} report={report} items={supplementItems} target={supplementTarget} userId={user.id} />}
           <ReportCareerAdvice report={report} planId={params.get("careerPlan") ?? undefined} jobId={params.get("careerJob") ?? report.jobId} />
           {report.items.filter(item => !supplementItems.includes(item)).map(item =>
             <span key={item.requirementId} id={`growth-${item.requirementId}`} className="block scroll-mt-24" />)}
           {supplementItems.length === 0 ? <div className="panel space-y-3"><p className="text-sm leading-6 text-slate-700">当前没有需要补充的材料。</p><Link className="btn inline-flex min-h-11 items-center" href="#report-sharing">{delivery.record ? "查看授权" : "前往投递授权"}</Link></div> : <>
-            {supplementItems.slice(0, 3).map(item => <RequirementSupplementTarget key={item.requirementId} report={report} item={item} />)}
+            {supplementItems.slice(0, 3).map(item => <RequirementSupplementTarget key={item.requirementId} report={report} item={item} targeted={item === supplementTarget} />)}
             {supplementItems.length > 3 && <details>
               <summary className="disclosure">其余 {supplementItems.length - 3} 项指南</summary>
-              {supplementItems.slice(3).map(item => <RequirementSupplementTarget key={item.requirementId} report={report} item={item} />)}
+              {supplementItems.slice(3).map(item => <RequirementSupplementTarget key={item.requirementId} report={report} item={item} targeted={item === supplementTarget} />)}
             </details>}
           </>}
         </> },

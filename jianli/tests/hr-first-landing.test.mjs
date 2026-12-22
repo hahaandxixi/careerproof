@@ -763,7 +763,7 @@ test("HrTeamDesk keeps account-scoped workspace fallback and owner-only team con
   const team = readFileSync(new URL("../src/components/HrTeamPanel.tsx", import.meta.url), "utf8");
   assert.match(team, /<h1[^>]*>.*团队成员与分工.*成员邀请/);
   assert.match(team, /href="#invite".*>新建邀请</);
-  assert.match(team, /href="#codes".*>已有邀请</);
+  assert.match(team, /href="#codes".*>已有邀请.*activeCodes\.length/);
   assert.match(source, /workspace\.role === "owner" \?\s*<HrTeamPanel/);
   assert.match(source, /: <JobAssignments \/>/);
   assert.match(source, /identityLabel\(m\.displayName, m\.userId\)/);

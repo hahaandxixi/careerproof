@@ -87,6 +87,23 @@ test("one reminder keeps a distinct, read-only entry per saved job report", () =
   assert.match(html, /href="\/reports\/b#supplement-second">岗位二/);
   assert.doesNotMatch(html, /<button|<input|<form/);
   assert.match(html, /补充请求/);
+  assert.match(html, /选一个岗位补充证明。每个岗位单独核对版本和授权，补充后不会自动分享。/);
+  const hash = "#workbench-gaps/b/second";
+  const restored = renderToStaticMarkup(React.createElement(SupplementReminder, { gap, hash }));
+  assert.match(restored, /<details open=""/);
+  assert.match(restored, /href="\/reports\/b#supplement-second" aria-current="location"/);
+  assert.equal((restored.match(/aria-current="location"/g) ?? []).length, 1);
+  const stale = renderToStaticMarkup(React.createElement(SupplementReminder, { gap, hash: "#workbench-gaps/b/first" }));
+  assert.doesNotMatch(stale, /<details open|aria-current/);
+  const links = SupplementReminder({ gap }).props.children.props.children.at(-1);
+  let replaced;
+  const before = globalThis.window;
+  const state = { __NA: true };
+  try {
+    globalThis.window = { history: { state, replaceState(...args) { replaced = args; } } };
+    links[1].props.onNavigate();
+    assert.deepEqual(replaced, [state, "", hash]);
+  } finally { globalThis.window = before; }
   assert.doesNotMatch(render({ ...gap, hint: "核对候选与要求的对应关系，补充直接相关的材料或经校验的 AI 引用解释。" }), /项目代码或测试记录|AI 引用解释/);
   assert.doesNotMatch(render({ ...gap, hint: gap.title + "。" }), /实现报名接口 · 实现报名接口/);
   const single = render({ ...gap, related: [] });

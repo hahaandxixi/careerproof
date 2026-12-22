@@ -8,6 +8,23 @@ section.supplement-reading {
   background: var(--bg-surface);
 }
 
+section.supplement-reading[aria-current="location"] {
+  background: var(--bg-subtle);
+  border-color: var(--ink-primary);
+  box-shadow: inset 4px 0 var(--ink-primary);
+}
+
+.supplement-reading__current {
+  display: inline-block;
+  margin-inline-start: .75rem;
+  padding: .15rem .6rem;
+  border-radius: 1rem;
+  background: var(--ink-primary);
+  color: var(--bg-surface);
+  font-size: .8125rem;
+  vertical-align: middle;
+}
+
 .supplement-reading .supplement-reading__head {
   min-width: 0;
 }

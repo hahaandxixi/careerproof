@@ -368,6 +368,40 @@ function createQueueHarness(props, handlers = {}) {
   return { calls, ...vm.mount(component, props) };
 }
 
+test("负责的岗位只列出该岗可处理记录，零投递和分工变化分别提示", async t => {
+  const env = environment();
+  const vm = makeVm();
+  const job = { jobId: "chosen", enterpriseId: "company", departmentName: "研发部", title: "数据开发", status: "published" };
+  let jobs = [job];
+  const tickets = [{ applicationId: "outside", jobId: "other", state: "mine", candidateName: "其他岗位" }];
+  const component = compileTsx("components/ReviewQueue.tsx", {
+    "next/link": { __esModule: true, default: "a" },
+    "react": vm.hooks, "react/jsx-runtime": runtime, "@/lib/interview-rounds": interviewRounds,
+    "./ReviewQueue.module.css": { __esModule: true, default: cssModule },
+    "@/lib/departments": { reviewTickets: async (...args) => {
+      assert.deepEqual(args, [], "岗位个人名册不含未认领投递，必须从授权队列筛选");
+      return tickets;
+    } },
+    "@/lib/scheduling": { workspaceJobs: async () => jobs, staff: async () => [] },
+  }).default;
+  const h = vm.mount(component, { userId: "reviewer", workspace: { id: "company", role: "reviewer" }, jobId: job.jobId });
+  t.after(() => { h.unmount(); env.restore(); });
+  const refresh = () => { for (const timer of env.intervals.values()) timer.fn(); return h.settle(); };
+  let tree = await h.settle();
+  assert.match(text(tree), /数据开发.*已发布.*当前可处理 0 条投递.*暂无待处理投递/);
+  assert.ok(flat(tree).some(node => node.props?.href === "/jobs/mine"));
+  assert.doesNotMatch(text(tree), /去我负责的|其他岗位/);
+  tickets.push({ ...job, jobTitle: job.title, applicationId: "a", state: "available", candidateName: "未认领姓名" },
+    { ...job, jobTitle: job.title, applicationId: "b", state: "mine", candidateName: "本人投递" });
+  tree = await refresh();
+  assert.match(text(tree), /当前可处理 2 条投递.*部门待办 1.*我负责的 1.*认领后显示姓名/);
+  assert.doesNotMatch(text(tree), /未认领姓名|其他岗位/);
+  jobs = [{ ...job, enterpriseId: "different" }];
+  tree = await refresh();
+  assert.match(text(tree), /当前分工中没有这个岗位/);
+  assert.doesNotMatch(text(tree), /数据开发|认领并继续|暂无待处理投递/);
+});
+
 test("同岗位待办逐行展示，面试进度按本人的投递和岗位匹配，撤权后清空", async t => {
   const env = environment();
   const vm = makeVm();
@@ -380,6 +414,7 @@ test("同岗位待办逐行展示，面试进度按本人的投递和岗位匹�
   let revoked = false;
   const reads = [];
   const component = compileTsx("components/ReviewQueue.tsx", {
+    "next/link": { __esModule: true, default: "a" },
     "react": vm.hooks, "react/jsx-runtime": runtime, "@/lib/interview-rounds": interviewRounds,
     "./ReviewQueue.module.css": { __esModule: true, default: cssModule },
     "@/lib/departments": { reviewTickets: async () => tickets },
@@ -415,7 +450,7 @@ test("同岗位待办逐行展示，面试进度按本人的投递和岗位匹�
   assert.equal(flat(tree).filter(node => node.type === "button" && text(node) === "认领并继续").length, 2);
   assert.doesNotMatch(text(tree), /上一项|下一项|不应出现|a0000000-1234/);
   assert.deepEqual(reads, []);
-  buttonByText(tree, "我负责的").props.onClick();
+  buttonByText(tree, "我负责的 2").props.onClick();
   tree = await h.settle();
   assert.equal(pageTitle(tree), "核验工作区");
   assert.equal(flat(tree).filter(node => node.props?.role === "tab").length, 3);

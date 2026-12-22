@@ -225,6 +225,19 @@ test("确认后只读显示真实时间，不能继续预约和回复，未面�
   assert.match(render("feedback", { ...legacy, archived: true }), /未单独确认最终结果/);
 });
 
+test("确认最终结果后优先展示结果，保留之前的反馈原文并默认折叠", () => {
+  const sent = { ...entry, replyKind: "continue", replyText: "感谢沟通，请留意结果。", rounds: [submitted] };
+  for (const archived of [false, true]) {
+    const html = render("feedback", { ...sent, archived, finalResult: passed });
+    assert.match(html, /最终结果 · 面试通过.*<details[^>]*><summary>查看此前发送的站内回复<\/summary>.*感谢沟通，请留意结果。.*<\/details>/s);
+    assert.doesNotMatch(html, /<details[^>]* open|预览回复|确认发送站内回复/);
+  }
+  const pending = render("feedback", sent);
+  assert.match(pending, /感谢沟通，请留意结果。/);
+  assert.doesNotMatch(pending, /查看此前发送的站内回复/);
+  assert.doesNotMatch(render("feedback", { ...entry, finalResult: closed }), /查看此前发送的站内回复/);
+});
+
 test("结果更换后必须重新确认，切换岗位、投递版本后不沿用先前选择", t => {
   const old = globalThis.window;
   const prompts = [];

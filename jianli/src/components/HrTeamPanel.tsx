@@ -127,7 +127,7 @@ export default function HrTeamPanel({ enterpriseName, members, busy, refresh, de
     <h1 className="page-title">{view === "team" ? "团队成员与分工" : "成员邀请"}</h1>
     {view !== "team" && <nav className={styles.invitationTabs} aria-label="成员邀请">
       <a href="#invite" aria-current={view === "invite" ? "page" : undefined}>新建邀请</a>
-      <a href="#codes" aria-current={view === "codes" ? "page" : undefined}>已有邀请</a>
+      <a href="#codes" aria-current={view === "codes" ? "page" : undefined}>已有邀请{activeCodes && ` · ${activeCodes.length} 个有效`}</a>
     </nav>}
     {feedback && <p role="status" className={styles.notice}>{feedback}</p>}
     {error && <p role="alert" className={styles.error}>{error} <button type="button" className={styles.textButton}
@@ -200,7 +200,6 @@ export default function HrTeamPanel({ enterpriseName, members, busy, refresh, de
           <h2 id="codes-title">有效加入码</h2>
           <p className={styles.meta}>查看当前有效的加入码并随时停用。停用后其他人将无法再用它加入，已加入的成员不受影响。</p>
         </div>
-        {activeCodes && <span className={styles.count}>{activeCodes.length} 个有效</span>}
       </div>
       {!codes && !error && <p role="status" className={styles.meta}>正在读取加入码…</p>}
       {activeCodes?.length === 0 && <div className={styles.empty}>

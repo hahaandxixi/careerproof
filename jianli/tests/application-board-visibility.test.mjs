@@ -89,6 +89,7 @@ function fixture(count=2,editRow=value=>value,options={}){
   replyApplication:async id=>{counts.reply++;if(options.confirmedReplyReadFails)return {...row(id),status:"replied"};throw Error("test must not send");},downloadApplicationResume:async()=>{throw Error("test must not download");}};
  const stub=name=>Object.assign(()=>null,{testName:name});const Radar=stub("radar");
  const modules={"./ReportMaterialVersions":{__esModule:true,default:stub("materials")},"@/lib/demo-display-identity.js":demoIdentity,"./IdentityName":{__esModule:true,default:Object.assign(({name})=>name,{testName:"identity"})},"@/lib/report-citations":{invalidNarrativeCitations,readableCitationText},react:hooks,"react/jsx-runtime":require("react/jsx-runtime"),"next/dynamic":{default:()=>Radar,__esModule:true},"next/link":{default:stub("link"),__esModule:true},
+  "./ReviewQueue":{default:stub("job-queue"),__esModule:true},
   "./TechnicalReview":{ReviewerWorkspace:stub("reviewer-workspace"),default:stub("technical-review"),__esModule:true},
   "./ApplicationReply":{default:stub("reply"),__esModule:true},"./CandidatePairComparison":{default:stub("pair"),PairReadingSwitch:stub("pair-reading-switch"),__esModule:true},"./SourceIdentity":{default:stub("source"),SourceIdentityDetails:stub("source-details"),__esModule:true},"./EvidenceSnippet":{default:stub("evidence"),__esModule:true},"./ListPagination":{default:stub("pagination"),__esModule:true},
   "@/lib/interview-rounds":roundNames,"@/lib/application-evidence-counts":evidenceCounts,"./CandidateOverview.module.css": { __esModule: true, default: new Proxy({}, { get: (_, key) => String(key) }) },
@@ -191,7 +192,12 @@ const reviewed = row => ({ ...row, jobTitle: "数据工程师", canTransfer: tru
 test("部门直达只取一份投递，管理员与没有目标的部门成员都不读取整份名单", async () => {
   for(const role of ["owner","reviewer"]) {
     const h=fixture(2,value=>value,{role});
-    await h.settle();
+    const entry=await h.settle();
+    if (role === "reviewer") {
+      assert.equal(entry.type.testName,"job-queue");
+      assert.equal(entry.props.jobId,"job-a");
+      assert.equal(entry.props.workspace.role,"reviewer");
+    } else assert.notEqual(entry.type.testName,"job-queue");
     assert.equal(h.counts.list,0);
     assert.equal(h.counts.detail,0);
   }

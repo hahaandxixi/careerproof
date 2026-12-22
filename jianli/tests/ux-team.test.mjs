@@ -85,7 +85,8 @@ test("成员邀请保留有效码和历史，历史记录只显示状态，不�
   assert.match(page, /历史邀请 · 3.*部门0.*已到期.*部门1.*已停用.*部门2.*人数已满/s);
   assert.doesNotMatch(page, /复制加入码|测试明文|生成加入码/);
   const invite = renderTeam("invite", codes);
-  assert.match(invite, /成员邀请.*新建邀请.*生成加入码/s);
+  assert.match(invite, /成员邀请.*新建邀请.*已有邀请 · 1 个有效.*生成加入码/s);
+  assert.match(renderTeam("invite", []), /已有邀请 · 0 个有效/);
   assert.doesNotMatch(invite, /历史邀请|测试明文|停用加入码/);
 });
 

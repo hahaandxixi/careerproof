@@ -893,7 +893,7 @@ const teamOnly = makeEntry(2, {
 
 test("团队进度行不可点击，本人负责的候选人仍能正常打开", async t => {
   const env = environment();
-  const page = pageResult([teamOnly, makeEntry(1)], { total: 2 });
+  const page = pageResult([teamOnly, makeEntry(1, { teamReview: true, archived: true }), makeEntry(3)], { total: 3 });
   const h = createHarness({
     workspace: { id: "org", role: "hr" },
     read: async () => page, access: async () => accessFor(page),
@@ -901,11 +901,30 @@ test("团队进度行不可点击，本人负责的候选人仍能正常打开",
   t.after(() => { h.unmount(); env.restore(); });
   const tree = await h.settle();
   const list = flat(tree).find(node => node.props?.["aria-label"] === "候选人名单");
-  assert.match(text(list), /何\*\*研发工程师已归档.*程以宁/);
+  assert.match(text(list), /何\*\*仅查看进度研发工程师已归档.*程以宁/);
+  assert.match(text(rosterButton(tree, "候选人1")), /已归档.*我负责/);
+  assert.doesNotMatch(text(rosterButton(tree, "候选人3")), /我负责/);
   assert.equal(rosterButton(tree, "何**"), undefined);
   assert.ok(rosterButton(tree, "候选人1"));
   assert.equal(h.calls.update.length, 0);
 });
+
+for (const step of ["preview", "archive", "results", "feedback"]) {
+  test(`本人负责的已归档投递在 ${step} 直链标明归属，不触发查看或导出`, async t => {
+    const env = environment();
+    env.windowMock.location.search = "?applicationId=a1";
+    env.windowMock.location.hash = "#" + step;
+    const page = pageResult([makeEntry(1, { archived: true, teamReview: true })], { total: 1 });
+    const h = createHarness({
+      workspace: { id: "org", role: "hr" },
+      read: async () => page, access: async () => accessFor(page),
+    });
+    t.after(() => { h.unmount(); env.restore(); });
+    const tree = await h.settle();
+    assert.match(text(tree), /候选人1.*研发工程师.*我负责/);
+    assert.equal(h.calls.update.length, 0);
+  });
+}
 
 for (const step of Object.keys(desk.recruitmentSteps)) {
   test(`非负责人不能用 ${step} 直链查看已归档的投递详情`, async t => {
@@ -920,6 +939,7 @@ for (const step of Object.keys(desk.recruitmentSteps)) {
     t.after(() => { h.unmount(); env.restore(); });
     const tree = await h.settle();
     assert.match(text(tree), /何\*\*.*研发工程师.*已归档.*程以宁/);
+    assert.doesNotMatch(text(tree), /我负责/);
     assert.equal(panelsNode(tree, h.Panels), undefined);
     assert.ok(!flat(tree).some(node => node.props?.showScores || node.props?.entries || node.props?.onClaimConflict));
     assert.equal(h.calls.update.length, 0);
@@ -938,7 +958,7 @@ test("待认领保留进度和约面队列，认领后才可访问详情", async
   t.after(() => { h.unmount(); env.restore(); });
   let tree = await h.settle();
   assert.match(text(tree), /待技术部发起约面/);
-  assert.doesNotMatch(text(tree), /其他 HR 跟进|去约面待办认领/);
+  assert.doesNotMatch(text(tree), /我负责|其他 HR 跟进|去约面待办认领/);
   assert.equal(rosterButton(tree, "何**"), undefined);
   page = pageResult([{ ...row, version: 2 }], { total: 1 });
   h.watchers.at(-1).accept(accessFor(page));
