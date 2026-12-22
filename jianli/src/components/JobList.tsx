@@ -163,7 +163,10 @@ function HrJobs({ ownerId, initialQuery }: { ownerId: string; initialQuery: stri
         <p className="text-sm text-slate-500">企业 HR</p>
         <h1 className="page-title mt-1">{view === "assignments" ? "岗位分工" : "岗位列表"}</h1>
       </div>
-      {view === "jobs" && <Link className="btn" href="/jobs/new">发布新岗位</Link>}
+      {view === "jobs" && <div className="flex flex-wrap items-center gap-4">
+        <Link className="action-link" href="/jobs">查看公开岗位</Link>
+        <Link className="btn" href="/jobs/new">发布新岗位</Link>
+      </div>}
     </div>
     {view === "assignments"
       ? <div className="space-y-3">

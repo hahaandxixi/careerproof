@@ -96,7 +96,7 @@ export default function SkillOverviewRadar({ skills, selected, onSelect, onBrows
     const x = vertex.x + side * 16;
     const anchor: "end" | "start" | "middle" = side < 0 ? "end" : side > 0 ? "start" : "middle";
     const caption = radarCaption(skill.name);
-    const percentage = `${Math.round(ratio * 100)}%`;
+    const percentage = ratio === 0 ? "暂无充分依据" : `${Math.round(ratio * 100)}%`;
     const value = `${percentage} · ${measure.supported}/${measure.total}${measure.unassessed > 0 ? " · 另有未计入" : ""}`;
     const textWidth = Math.max(visualWidth(caption) * 14, visualWidth(value) * 11);
     const textLeft = x - (side < 0 ? textWidth : side === 0 ? textWidth / 2 : 0);
@@ -149,7 +149,7 @@ export default function SkillOverviewRadar({ skills, selected, onSelect, onBrows
         <button type="button" className="selection-toggle flex w-full flex-wrap items-center justify-between gap-x-3 gap-y-1 text-left"
           aria-pressed={skill.key === selected} onClick={() => onSelect(skill.key)}>
           <span className={styles.skillName}>{skill.name}</span>
-          <span className="text-sm tabular-nums">{Math.round(ratio * 100)}% · 项目里有依据 {measure.supported}/{measure.total} 条
+          <span className="text-sm tabular-nums">{ratio === 0 ? "暂无充分依据" : `${Math.round(ratio * 100)}%`} · 项目里有依据 {measure.supported}/{measure.total} 条
             {pendingText(measure, " · ")}{historyText(measure, " · ")}
           </span>
         </button>

@@ -1,3 +1,21 @@
+.invitationTabs {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--paper-bg);
+  border: 1px solid var(--border-hairline);
+}
+.invitationTabs a {
+  padding: 8px 16px;
+  border-radius: 8px;
+  color: var(--ink-secondary);
+  font-weight: 550;
+}
+.invitationTabs a:hover { background: var(--bg-subtle); }
+.invitationTabs [aria-current] { color: var(--paper-bg); background: var(--ink-nav); }
+.history summary { color: var(--ink-nav); font-weight: 550; cursor: pointer; }
+.history .line { margin-top: 12px; }
 .team {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 29rem), 1fr));

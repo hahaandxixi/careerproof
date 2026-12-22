@@ -990,7 +990,7 @@
   border-radius: 1rem;
   color: var(--ink-primary);
   background: var(--paper-bg);
-  box-shadow: 0 4px 14px #12334d06;
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--ink-primary) 2%, transparent);
   container-type: inline-size;
 }
 .workspace :global(.job-comparison h2),
@@ -1002,6 +1002,7 @@
   gap: .35rem 1.1rem;
   min-width: 0;
 }
+.workspace :global(.job-advice > span) { font-size: .8rem; color: var(--ink-muted); }
 .workspace :global(.job-advice p) {
   margin: 0;
   color: var(--ink-muted);
@@ -1030,7 +1031,7 @@
 .workspace :global(.job-comparison > header button[aria-pressed=true]) {
   background: white;
   font-weight: 650;
-  box-shadow: 0 1px 5px #12334d22;
+  box-shadow: 0 1px 5px color-mix(in srgb, var(--ink-primary) 13%, transparent);
 }
 .workspace :global(.job-comparison-body) {
   display: grid;
@@ -1082,6 +1083,9 @@
 .workspace :global(.job-counts) { min-height: 2.75rem; padding-bottom: .5rem; }
 .workspace :global(.job-counts details) { position: relative; }
 .workspace :global(.job-counts summary) { cursor: pointer; padding: .35rem; }
+.workspace :global(.job-counts summary:has(.job-filter-icon)) { display: flex; border-radius: .5rem; padding: .5rem; }
+.workspace :global(.job-counts summary:has(.job-filter-icon):hover),
+.workspace :global(.job-counts details[open] summary:has(.job-filter-icon)) { background: var(--bg-subtle); color: var(--ink-primary); }
 .workspace :global(.job-counts .report-index-filters) {
   position: absolute;
   z-index: 3;
@@ -1093,7 +1097,7 @@
   padding: .5rem;
   border: 1px solid var(--ink-line);
   border-radius: .75rem;
-  box-shadow: 0 8px 20px #102c401f;
+  box-shadow: 0 8px 20px color-mix(in srgb, var(--ink-primary) 12%, transparent);
 }
 .workspace :global(.job-counts .report-index-filters button) { text-align: left; padding: .55rem; }
 .workspace :global(.job-requirements ul) { margin: 0; padding: 0; list-style: none; }
@@ -1116,7 +1120,7 @@
 }
 .workspace :global(.job-requirement:is(:hover,:focus-visible,[data-highlight])),
 .workspace :global(.job-counts .report-index-filters button:is(:hover,[aria-pressed=true])) {
-  background: #edf4f7;
+  background: var(--brand-surface);
   color: var(--ink-primary);
 }
 .workspace :global(.job-requirement strong) { font-size: 1rem; color: var(--ink-primary); }
@@ -1128,8 +1132,8 @@
   font-size: .78rem;
   padding: .25rem .65rem;
   border-radius: 2rem;
-  color: #495d71;
-  background: #f0f4f7;
+  color: var(--ink-muted);
+  background: var(--brand-surface);
 }
 .workspace :global(.job-requirement [data-verdict]::before) {
   content: "";
@@ -1138,8 +1142,8 @@
   border-radius: 50%;
   background: currentColor;
 }
-.workspace :global(.job-requirement [data-verdict=supported]) { color: #155f50; background: #e7f5ef; }
-.workspace :global(.job-requirement [data-verdict=partial]) { color: #89530b; background: #fff3db; }
+.workspace :global(.job-requirement [data-verdict=supported]) { color: var(--tone-green-ink); background: var(--tone-green-bg); }
+.workspace :global(.job-requirement [data-verdict=partial]) { color: var(--tone-amber-ink); background: var(--tone-amber-bg); }
 .workspace :global(.job-requirement span:last-child) { color: var(--ink-muted); font-size: 1.3rem; }
 .workspace :global(.job-comparison-note) {
   margin: .65rem 0 1.25rem;
@@ -1174,6 +1178,12 @@
 .moreTools .auditDrawer { margin: 0; border: none; }
 .moreTools .auditSummary { min-height: auto; padding: .5rem 0; display: list-item; }
 .moreTools .auditDrawer .auditBody { padding: .4rem 0; }
+@media (hover: hover) and (pointer: fine) {
+  .workspace :global(.job-requirement > span:last-child) { display: none; }
+  @container (min-width: 37.01rem) {
+    .workspace :global(.job-requirement) { grid-template-columns: minmax(5rem, 16%) 1fr auto; }
+  }
+}
 .workspace :global(.job-requirement-dialog:not([open])) { display: none; }
 .workspace :global(.job-requirement-dialog[open]) {
   display: block;
@@ -1187,11 +1197,11 @@
   border-radius: 1rem;
   background: white;
   color: var(--ink-primary);
-  box-shadow: 0 20px 70px #0b273b33;
+  box-shadow: 0 20px 70px color-mix(in srgb, var(--ink-primary) 20%, transparent);
   overflow: auto;
   overscroll-behavior: contain;
 }
-.workspace :global(.job-requirement-dialog::backdrop) { background: #0a233868; }
+.workspace :global(.job-requirement-dialog::backdrop) { background: color-mix(in srgb, var(--ink-primary) 41%, transparent); }
 .workspace :global(.job-requirement-dialog > div > header) {
   position: sticky;
   top: 0;

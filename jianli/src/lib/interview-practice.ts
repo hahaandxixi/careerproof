@@ -169,8 +169,8 @@ export function canSubmit(session: InterviewSession | null, turn: PracticeTurn |
 export function consentItems(session: InterviewSession): string[] {
   const files = Array.from(new Set(session.evidence.map(item => item.filePath.split("/").pop() || item.filePath)));
   const items = ["当前问题", "你在本轮输入的回答", "点评所需的前轮问答与待核对项"];
-  items.push(files.length ? `相关材料片段（${files.join("、")}，共 ${session.evidence.length} 处）` : "当前要求的岗位原文与技术知识条目");
-  items.push(`技术知识条目（${session.knowledge.length} 条标题与原理）`);
+  items.push(files.length ? `相关材料片段（${files.join("、")}，共 ${session.evidence.length} 处）` : "当前要求的岗位原文");
+  if (session.knowledge.length) items.push(`技术知识条目（${session.knowledge.length} 条标题与原理）`);
   return items;
 }
 

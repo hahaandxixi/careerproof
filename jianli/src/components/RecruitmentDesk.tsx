@@ -21,7 +21,7 @@ import { ErrorNotice } from "./AccessGate";
 import { useAuth } from "./AuthProvider";
 import HrInterviewQueue, { type ClaimConflict } from "./HrInterviewQueue";
 import type { RatingEdit } from "./InterviewRatings";
-import RecruitmentDeskPanels, { RoundHistory } from "./RecruitmentDeskPanels";
+import RecruitmentDeskPanels from "./RecruitmentDeskPanels";
 import RecruitmentDeskResults from "./RecruitmentDeskResults";
 import styles from "./RecruitmentDesk.module.css";
 
@@ -566,6 +566,7 @@ function MemberDesk({ userId }: { userId: string }) {
   }
 
   const activeFilters = Boolean(view.q || view.jobId || view.stage);
+  const resultsView = step === "results" || step === "feedback";
   const visible = entries ?? [];
   const selected = visible.find(item => item.applicationId === picked);
   const bounds = pagination ? pageBounds(pagination) : null;
@@ -654,11 +655,30 @@ function MemberDesk({ userId }: { userId: string }) {
     void act({ kind: "view" }, selected);
   });
 
+  function followup(entry: RecruitmentEntry, resultShown: boolean) {
+    // The first result can be shown without a saved selection. Pin it before
+    // following an in-page link; writes always target the displayed entry.
+    const pin = () => { if (pickedRef.current !== entry.applicationId) select(entry.applicationId); };
+    return <div className={styles.detail} key={`${entry.applicationId}:${entry.version}`}
+      onClickCapture={pin} onFocusCapture={pin}>
+      <header className={styles.person}>
+        <h2>{entry.name}</h2>
+        <p>{entry.jobTitle}</p>
+        <a className="action-link" href="#preview">返回这份投递</a>
+      </header>
+      {notice?.id === entry.applicationId && notice.text &&
+        <p role={notice.error ? "alert" : "status"} className={notice.error ? styles.warning : styles.notice}>{notice.text}</p>}
+      <RecruitmentDeskPanels entry={entry} step="feedback" resultShown={resultShown}
+        application={application?.id === entry.applicationId ? application : null}
+        busy={busy || checking} act={action => act(action, entry)} buffer={[ratingEdit, setRatingEdit]} />
+    </div>;
+  }
+
   return (
     <section className={styles.desk} aria-labelledby={step}>
       <nav className={styles.mobileNav} aria-label="招聘步骤">
-        {Object.entries(recruitmentSteps).map(([slug, title]) =>
-          <a key={slug} href={`#${slug}`} aria-current={slug === step ? "page" : undefined}>{title}</a>)}
+        {Object.entries(recruitmentSteps).filter(([slug]) => slug !== "feedback").map(([slug, title]) =>
+          <a key={slug} href={`#${slug}`} aria-current={slug === (resultsView ? "results" : step) ? "page" : undefined}>{title}</a>)}
       </nav>
       <header className={styles.top}>
         <h1 id={step}>{recruitmentSteps[step]}</h1>
@@ -762,7 +782,7 @@ function MemberDesk({ userId }: { userId: string }) {
             <p className={styles.empty} role="status">
               {(pagination?.total ?? 0) > 0 ? "当前页已超出范围，请返回上一页。" : "没有符合当前筛选条件的投递，可清除筛选后查看全部。"}
             </p>
-          ) : selected?.managedByAnotherHr && (view.applicationId || step === "results") ? (
+          ) : selected?.managedByAnotherHr && (view.applicationId || resultsView) ? (
             <div className={`${styles.line} ${styles.notice}`} role="status">
               <div>
                 <strong>{selected.name} · {selected.jobTitle}</strong>
@@ -773,17 +793,11 @@ function MemberDesk({ userId }: { userId: string }) {
               </div>
               {!view.applicationId && <button className="action-link" onClick={() => select()}>查看其他结果</button>}
             </div>
-          ) : step === "results" && selected && view.applicationId ? (
-            <section className={styles.detail}>
-              <header className={styles.person}>
-                <h2>{selected.name}</h2>
-                <p>{selected.jobTitle}</p>
-              </header>
-              <RoundHistory entry={selected} showScores />
-              <a className="action-link" href="#preview">返回这份投递</a>
-            </section>
-          ) : step === "results" ? (
-            <RecruitmentDeskResults key={JSON.stringify([view.page, view.q, view.jobId, view.stage])} entries={visible} selectedId={selected?.applicationId} onSelect={select} />
+          ) : resultsView && selected && view.applicationId ? (
+            followup(selected, false)
+          ) : resultsView ? (
+            <RecruitmentDeskResults key={JSON.stringify([view.page, view.q, view.jobId, view.stage])} entries={visible}
+              selectedId={selected?.applicationId} onSelect={select} busy={busy} renderFollowup={entry => followup(entry, true)} />
           ) : (
             <div className={showDirectory || view.applicationId ? styles.directory : styles.workspace}>
               {showDirectory && step === "archive" && <h2>归档清单</h2>}
@@ -834,7 +848,7 @@ function MemberDesk({ userId }: { userId: string }) {
                     {(step === "preview" || step === "archive") && !view.applicationId && <button type="button" className="action-link" disabled={busy} onClick={() => select()}>返回名单</button>}
                     <h2>{selected.name}</h2>
                     <p>{selected.jobTitle}</p>
-                    {step !== "archive" && step !== "feedback" && selected.finalResult && <span className="status-chip">{finalResultLabels[selected.finalResult.kind]}</span>}
+                    {step !== "archive" && selected.finalResult && <span className="status-chip">{finalResultLabels[selected.finalResult.kind]}</span>}
                     {selected.archived && <span className="status-chip">已归档</span>}
                   </header>
                   {busy && <p role="status" className={styles.notice}>正在处理…</p>}

@@ -126,6 +126,14 @@
 .detail, .stack { min-width: 0; display: grid; align-content: start; gap: 16px; }
 .detail { padding: clamp(18px, 2.2vw, 32px); background: var(--bg-surface); border-radius: 12px; }
 .detail > * { min-width: 0; }
+.feedback {
+  display: grid;
+  gap: .85rem;
+  border-top: 1px solid var(--workbench-line);
+  padding-top: .5rem;
+}
+.feedback h3 { margin: 0; }
+.detail > .choose > summary { padding-block: .5rem; font-weight: 650; color: var(--ink-nav); }
 .detail > section[aria-label="本次授权材料"] > section > h3 {
   font-size: 16px;
   line-height: 1.5;

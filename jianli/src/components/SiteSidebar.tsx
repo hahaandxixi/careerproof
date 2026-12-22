@@ -8,7 +8,6 @@ import { api, type CurrentUser } from "@/lib/api/client";
 import { currentSiteHref, enterpriseAccess, siteNavigation, type SiteGroup, type SiteLink } from "@/lib/site-navigation";
 import { useAuth } from "./AuthProvider";
 import SiteHeader from "./SiteHeader";
-import { ReviewNavigationContext } from "./ReviewNavigationContext";
 import styles from "./SiteSidebar.module.css";
 
 const desktopQuery = "(min-width: 1024px)";
@@ -122,11 +121,11 @@ function SidebarGroup({ title, icon, active, defaultOpen, children }: {
   </div>;
 }
 
-function Navigation({ groups, reviewer }: { groups: SiteGroup[]; reviewer: boolean }) {
+function Navigation({ groups, access }: { groups: SiteGroup[]; access?: ReturnType<typeof enterpriseAccess> }) {
   const path = usePathname();
   const query = useSearchParams();
   const hash = useSyncExternalStore(subscribeToHash, () => window.location.hash, () => "");
-  const current = currentSiteHref(path, query, hash, reviewer);
+  const current = currentSiteHref(path, query, hash, access);
   return <nav className={styles.navigation} aria-label="主导航" id="site-navigation">
     {groups.map(({ title, links, expandWhenActive }) => {
       const items = links.map(({ href, label, icon }) => {
@@ -165,7 +164,7 @@ export default function SiteSidebar({ children }: { children: ReactNode }) {
       <Link className={styles.brand} href={account?.role === "student" ? "/applications" : "/"} aria-label="职证 CareerProof">
         职证 <span>CareerProof</span>
       </Link>
-      <Suspense fallback={null}><Navigation key={account?.id} groups={sidebar.groups} reviewer={membership?.access === "reviewer"} /></Suspense>
+      <Suspense fallback={null}><Navigation key={account?.id} groups={sidebar.groups} access={membership?.access} /></Suspense>
     </aside>}
     <div className={styles.content}>
       <SiteHeader compactLinks={compactLinks} workspaceTools={sidebar ? <div className={styles.tools}>
@@ -182,9 +181,7 @@ export default function SiteSidebar({ children }: { children: ReactNode }) {
         {account?.role === "enterprise" && <Link className="text-sm underline-offset-4 hover:underline" href="/?switch=1">切换身份</Link>}
         {membership && !membership.access && <button type="button" onClick={() => void reload()}>重试读取企业身份</button>}
       </div> : undefined} />
-      <ReviewNavigationContext.Provider value={!!sidebar && !collapsed && membership?.access === "reviewer"}>
-        {children}
-      </ReviewNavigationContext.Provider>
+      {children}
     </div>
   </div>;
 }

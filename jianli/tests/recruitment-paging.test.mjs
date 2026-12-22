@@ -708,6 +708,31 @@ test("post-mutation refresh stays on the current page and filters; refresh error
   assert.match(errorMessage(tree), /名单已变化，请重新读取。/);
 });
 
+test("旧反馈链接打开合并视图，选择另一人后面板操作只发给当前投递", async t => {
+  const env = environment();
+  env.windowMock.location.hash = "#feedback";
+  const rows = [makeEntry(1), makeEntry(2)];
+  const page = pageResult(rows, { total: 2 });
+  const h = createHarness({
+    read: async () => page,
+    access: async () => accessFor(page),
+    update: async (_userId, selected) => ({ entry: selected, page }),
+  });
+  t.after(() => { h.unmount(); env.restore(); });
+  const results = tree => flat(tree).find(node => node.props?.renderFollowup).props;
+  const initial = results(await h.settle());
+  initial.onSelect("a2");
+  const active = results(await h.settle());
+  assert.equal(active.selectedId, "a2");
+  const panel = panelsNode(active.renderFollowup(active.entries[1]), h.Panels);
+  assert.equal(panel.props.step, "feedback");
+  assert.equal(panel.props.entry.applicationId, "a2");
+  assert.equal(h.calls.update.length, 0);
+  await panel.props.act({ kind: "reply", text: "测试回复" });
+  await h.settle();
+  assert.deepEqual(h.calls.update.map(call => call.selected.applicationId), ["a2"]);
+});
+
 test("non-preview draft steps select a candidate first and only act from the panel", async t => {
   const env = environment();
   env.windowMock.location.hash = "#schedule";

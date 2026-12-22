@@ -137,7 +137,7 @@ export default function ReportRequirementHeatmap({ items, filter = "all", select
         </a>;
       })}
       </svg>
-      <p className="report-radar-caption">{filter !== "all" ? "全部要求 · 灰色项不在筛选范围内" : onHighlight ? "材料支持度 · 点击技能查看依据" : "点选技能查看依据。图中仅表示材料支持度。"}</p>
+      <p className="report-radar-caption">{filter !== "all" ? "全部要求 · 灰色项不在筛选范围内" : onHighlight ? "图中仅表示材料支持度" : "点选技能查看依据。图中仅表示材料支持度。"}</p>
     </>}
     <details className="report-requirement-facts" open={!showRadar && !onHighlight}>
       <summary>逐项明细</summary>

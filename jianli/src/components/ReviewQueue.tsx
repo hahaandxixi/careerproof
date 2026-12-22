@@ -1,7 +1,6 @@
 "use client";
 
-import { useCallback, useContext, useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { ReviewNavigationContext } from "./ReviewNavigationContext";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { claimReview, reviewTickets, transferReview, type ReviewTicket } from "@/lib/departments";
 import { listRequests, staff, type MeetingRequest, type StaffMember } from "@/lib/scheduling";
 import { completedCount, completedLabel, interviewName, ratingStage } from "@/lib/interview-rounds";
@@ -214,7 +213,6 @@ export default function ReviewQueue({
   const [tickets, setTickets] = useState<ReviewTicket[] | null>(null);
   const [staffList, setStaffList] = useState<StaffMember[]>([]);
   const [tab, setTab] = useState<Tab>("available");
-  const showTabs = !useContext(ReviewNavigationContext);
   const [checking, setChecking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState("");
@@ -625,8 +623,8 @@ export default function ReviewQueue({
   return (
     <section className={styles.desk} aria-labelledby="review-queue-title" data-review-queue>
       <header className={styles.head}>
-        <h1 id="review-queue-title" className="page-title">{TABS.find(item => item.key === tab)!.label}</h1>
-        {!(tab === "available" && tickets !== null && !visible.length) && (
+        <h1 id="review-queue-title" className="page-title">核验工作区</h1>
+        {!loadError && (
           <button
             className="btn-secondary btn-compact"
             type="button"
@@ -638,7 +636,7 @@ export default function ReviewQueue({
         )}
       </header>
 
-      {showTabs && <div className={styles.tabs} role="tablist" aria-label="核验待办">
+      <div className={styles.tabs} role="tablist" aria-label="核验待办">
         {TABS.map((item, index) => {
           const selected = item.key === tab;
           return (
@@ -658,12 +656,12 @@ export default function ReviewQueue({
             </button>
           );
         })}
-      </div>}
+      </div>
 
       <div
         id="review-queue-panel"
-        role={showTabs ? "tabpanel" : undefined}
-        aria-labelledby={showTabs ? `review-queue-tab-${tab}` : undefined}
+        role="tabpanel"
+        aria-labelledby={`review-queue-tab-${tab}`}
         className={styles.panel}
       >
         {actionError && <p role="alert" className={styles.alert}>{actionError}</p>}
@@ -692,9 +690,12 @@ export default function ReviewQueue({
                 className="btn-secondary btn-compact"
                 type="button"
                 disabled={checking || busy}
-                onClick={() => void refresh({ background: false })}
+                onClick={() => {
+                  selectTab("mine");
+                  document.getElementById("review-queue-tab-mine")?.focus();
+                }}
               >
-                刷新待办
+                去我负责的
               </button>
             </div>
           ) : (

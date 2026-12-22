@@ -38,7 +38,6 @@
 }
 
 .actions,
-.tools,
 .rowActions {
   display: flex;
   align-items: center;
@@ -46,7 +45,6 @@
 }
 
 .actions { flex-wrap: wrap; }
-.tools { gap: 12px; }
 .rowActions { justify-content: end; }
 
 .primary,
@@ -208,23 +206,27 @@
 .textLink { color: var(--workbench-ink); font-size: 13px; font-weight: 650; white-space: nowrap; }
 .textLink:hover { text-decoration: underline; text-underline-offset: 3px; }
 
-.search {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  inline-size: clamp(124px, 14vw, 190px);
-  min-block-size: 32px;
-  padding-inline: 8px;
-  border: 1px solid var(--workbench-control);
-  border-radius: 5px;
-  color: var(--workbench-muted);
+.sharedGap summary {
+  padding-block: 17px;
+  font-size: 15px;
+  font-weight: 650;
+  cursor: pointer;
 }
-
-.search svg { flex: none; }
-.search:focus-within { outline: 2px solid var(--workbench-ink); outline-offset: 1px; }
-.search input { min-inline-size: 0; inline-size: 100%; background: transparent; font-size: 13px; }
-.search input:focus-visible { outline: none; }
-.search input::placeholder { color: var(--workbench-muted); opacity: 1; }
+.sharedGap details[open] summary { padding-block-end: 6px; }
+.sharedGap .meta { margin-bottom: 6px; overflow-wrap: anywhere; }
+.sharedGap a {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 8px;
+  color: var(--workbench-ink);
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.sharedGap a:is(:hover, :focus-visible) { text-decoration: underline; }
 
 .rows { margin: 0; padding: 0; list-style: none; }
 .rows > li { border-block-start: 1px solid var(--workbench-line); }

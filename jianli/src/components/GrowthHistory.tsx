@@ -18,6 +18,8 @@ export default function GrowthHistory({ id }: { id?: string }) {
 
 function History({ id }: { id?: string }) {
   const [page, setPage] = useState(1);
+  const [query, setQuery] = useState("");
+  const [draftQuery, setDraftQuery] = useState("");
   const [revision, setRevision] = useState(0);
   const [result, setResult] = useState<Awaited<ReturnType<typeof api.listGrowthTasks>> | null>(null);
   const [task, setTask] = useState<GrowthTask | null>(null);
@@ -34,7 +36,7 @@ function History({ id }: { id?: string }) {
       const isHidden = document.visibilityState === "hidden";
       setHidden(isHidden); setBusy(!isHidden);
       if (isHidden) return;
-      const operation = id ? api.growthTask(id).then(value => setTaskIfCurrent(value)) : api.listGrowthTasks(page, 20).then(value => { if (ticket === generation) setResult(value); });
+      const operation = id ? api.growthTask(id).then(value => setTaskIfCurrent(value)) : api.listGrowthTasks(page, 20, query).then(value => { if (ticket === generation) setResult(value); });
       function setTaskIfCurrent(value: GrowthTask) {
         if (ticket !== generation) return;
         setTask(value);
@@ -44,14 +46,29 @@ function History({ id }: { id?: string }) {
     };
     read(); document.addEventListener("visibilitychange", read);
     return () => { ++generation; document.removeEventListener("visibilitychange", read); };
-  }, [id, page, revision]);
+  }, [id, page, query, revision]);
   if (hidden) return null;
   const guidance = task ? new Set([task.gap, task.originalAction].map(applicantGuidance).filter(Boolean)) : [];
   return <div className="space-y-4">
-    <div className="flex flex-wrap items-center justify-between gap-3"><h1 className="page-title">材料完善记录</h1><div className="flex flex-wrap gap-2"><Link className="btn-secondary" href="/reports">我的报告</Link><button type="button" className="btn-secondary" disabled={busy} onClick={() => setRevision(value => value + 1)}>刷新</button></div></div>
-    <p className="text-sm text-slate-600">只读记录。继续完善材料，请从报告进入上传。</p>
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <Link className="text-sm text-brand-hover" href={id ? "/reports?tab=supplements" : "/reports"}>← {id ? "补充历史" : "我的报告"}</Link>
+        <h1 className="page-title">{id ? "补充记录" : "补充历史"}</h1>
+      </div>
+      <button type="button" className="btn-secondary" disabled={busy} onClick={() => setRevision(value => value + 1)}>刷新</button>
+    </div>
+    {!id && (query || (result && result.total > 0)) && <form className="report-searchbar" onSubmit={event => {
+      event.preventDefault();
+      setPage(1);
+      setQuery(draftQuery.trim());
+    }}>
+      <input className="field min-w-0 flex-1" type="search" aria-label="按岗位查找补充历史" placeholder="按岗位名称查找补充历史"
+        maxLength={200} value={draftQuery} onChange={event => setDraftQuery(event.target.value)} />
+      <button className="btn" type="submit">查找</button>
+      {query && <button type="button" className="btn-ghost" onClick={() => { setDraftQuery(""); setQuery(""); setPage(1); }}>清除筛选</button>}
+    </form>}
     {busy && <p role="status">正在读取…</p>}{error && <p role="alert" className="text-rose-700">{error}</p>}
-    {result && <><ul className="space-y-3">{result.items.map(value => <li className="panel" key={value.id}><Link className="font-medium text-brand-hover" href={`/growth/${value.id}`}>{value.requirementTitle}</Link><p className="mt-1 text-sm text-slate-600">{displayJobTitle(value.jobTitle, value.jobId)} · {new Date(value.createdAt).toLocaleString("zh-CN")}</p></li>)}</ul>{result.total === 0 && <p>暂无材料完善记录。</p>}{result.unavailableCount > 0 && <p role="status" className="text-amber-800">本页 {result.unavailableCount} 条记录暂不可读，可刷新重试。</p>}<ListPagination label="材料完善分页" value={result} busy={busy} onPage={setPage} /></>}
+    {result && <><ul className="space-y-3">{result.items.map(value => <li className="panel" key={value.id}><Link className="font-medium text-brand-hover" href={`/growth/${value.id}`}>{value.requirementTitle}</Link><p className="mt-1 text-sm text-slate-600">{displayJobTitle(value.jobTitle, value.jobId)} · {new Date(value.createdAt).toLocaleString("zh-CN")}</p></li>)}</ul>{result.total === 0 && (query ? <p>没找到这个岗位的补充记录。</p> : <p>还没有补充记录。<Link href="/reports" className="text-brand-hover underline">从报告补充材料</Link></p>)}{result.unavailableCount > 0 && <p role="status" className="text-amber-800">本页 {result.unavailableCount} 条记录暂不可读，可刷新重试。</p>}<ListPagination label="材料完善分页" value={result} busy={busy} onPage={setPage} /></>}
     {task && <>
       <section className="panel space-y-3"><h2 className="text-lg font-semibold">{task.requirementTitle}</h2><p className="text-sm text-slate-600">{displayJobTitle(task.jobTitle, task.jobId)}</p>
         {Array.from(guidance, line => <p key={line} className="whitespace-pre-wrap">{line}</p>)}

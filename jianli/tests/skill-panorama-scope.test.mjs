@@ -139,9 +139,16 @@ test("unassessed-only skills have no zero ratio, mixed records exclude unassesse
   const only = render(complete([report("a", "one", unknown)]), null);
   assert.match(only, /暂无已核对技能/);
   assert.doesNotMatch(only, /0%|0\/2|查看依据：SQL/);
-  const html = render(complete([report("a", "one", [
+  const mixed = report("a", "one", [
     ...unknown, item("SQL", "supported", "query"), item("Python", "gap"), item("Git", "gap"),
-  ])]));
+  ]);
+  const single = render(complete([mixed]));
+  assert.doesNotMatch(single, /<svg|技能记录概览/);
+  assert.match(single, /当前报告：项目里有依据 1\/1 条/);
+  assert.match(snapshot(single).scope, /另有 2 项还没识别或核对/);
+  const html = render(complete([mixed, report("b", "two", [item("Git", "gap")])]));
+  assert.match(html, /暂无充分依据/);
+  assert.doesNotMatch(html, />0%/);
   assert.match(html, /SQL，项目里有依据 1\/1 条，另有 2 项还没识别或核对/);
   assert.equal(snapshot(html).sql, "100% · 1/1 · 另有未计入");
   assert.match(snapshot(html).scope, /1 项要求中，有 1 项能从项目材料里看出来.*另有 2 项还没识别或核对/);

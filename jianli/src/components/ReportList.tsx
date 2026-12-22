@@ -90,7 +90,7 @@ function HistoryWorkspace() {
     }, reason => { if (current) setResult({ key, error: errorMessage(reason) }); });
     return () => { current = false; };
   }, [key, q, jobId, candidateId, page, includeHistory, router]);
-  return <div className="report-workspace space-y-5"><div className="flex flex-wrap items-end justify-between gap-3"><div><h1 className="page-title">我的报告</h1></div><div className="flex flex-wrap gap-2"><Link className="btn-ghost" href="/jobs">选择岗位</Link></div></div>
+  return <div className="report-workspace space-y-5"><div className="flex flex-wrap items-end justify-between gap-3"><div><h1 className="page-title">我的报告</h1></div><div className="flex flex-wrap gap-2">{user?.role === "student" && <Link className="btn-ghost" href="/reports?tab=supplements">补充历史</Link>}<Link className="btn-ghost" href="/jobs">选择岗位</Link></div></div>
     <form className="report-searchbar" role="search" onSubmit={event => { event.preventDefault(); navigate({ q: draft.trim(), page: 1 }); }}>
       <label className="report-search-field min-w-0 flex-1 text-sm"><span className="sr-only">按岗位名称查找全部报告</span><input id="report-list-search" className="field" type="search" maxLength={200} value={draft} onChange={event => setDraft(event.target.value)} placeholder="按岗位名称查找报告" /></label>
       <button className={`btn ${styles.toolbarIconButton}`} type="submit" aria-label="查找" title="查找" disabled={loading && draft.trim() === q}>

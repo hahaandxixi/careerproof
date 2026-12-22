@@ -387,9 +387,9 @@ export function RecommendationsEntry({ explicitSelection = false, initialResumeV
         <h1 id="matching-title" className="page-title">匹配岗位</h1>
         <p className={styles.entryNote}>按当前材料与岗位要求比对排序，供核对参考；不代表能力认证或录用概率。</p>
       </div>
-      <Link className="btn-secondary btn-compact" href={planHref}>AI 职业规划</Link>
     </div>
     {contents}
+    <p className={styles.entryNote}><Link className="action-link" href={planHref}>需要学习计划？</Link></p>
   </section>;
 }
 

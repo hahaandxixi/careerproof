@@ -6,9 +6,9 @@ export const recruitmentSteps = {
   preview: "候选人",
   schedule: "面试预约",
   score: "面试评分",
-  results: "面试结果",
-  feedback: "反馈与汇报",
-  archive: "材料归档",
+  results: "结果与反馈",
+  feedback: "结果与反馈",
+  archive: "归档查询",
 } as const;
 export type RecruitmentStep = keyof typeof recruitmentSteps;
 

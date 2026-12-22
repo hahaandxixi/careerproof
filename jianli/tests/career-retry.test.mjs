@@ -1065,6 +1065,7 @@ test("career planning without consent submits nothing and claims no explanation"
   f.render(); await f.settle();
   f.get(f.render(), f.ResumePicker).props.onChange("resume-v2");
   const tree = f.render();
+  assert.equal(f.get(tree, "h1").props.children, "学习计划");
   assert.ok(f.nodes(tree).some(n => n.type === "button" && n.props.children === "生成 AI 职业规划" && n.props.disabled));
   await f.get(tree, "form").props.onSubmit({ preventDefault() {} });
   assert.equal(f.calls().createCalls, 0);
