@@ -21,7 +21,7 @@ function SourceLinks({ report, item, onMaterialOpen }: { report: MatchReport; it
     const { fileName, material } = labels[index];
     const peers = labels.filter(label => label.fileName === fileName);
     const fullPath = peers.filter(label => label.material === material).length > 1;
-    const versionName = !version || peers.some(label => label.material !== material) ? material : `v${version.versionNumber}`;
+    const versionName = !version || peers.some(label => label.material !== material) ? material : `第 ${version.versionNumber} 版`;
     const range = source.lineStart === source.lineEnd ? `第 ${source.lineStart} 行` : `第 ${source.lineStart}–${source.lineEnd} 行`;
     const reference = source.provenance === "reference" || version?.materialRole === "reference";
     const limit = sourceLimit(report, source);
@@ -33,7 +33,7 @@ function SourceLinks({ report, item, onMaterialOpen }: { report: MatchReport; it
     return <a key={index} href={hash} className="report-source-link" onClick={event => {
       if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
-      // Record the row actually being read, not a stale citation or a prior hover.
+      // Preserve the open requirement when returning from the exact file.
       onMaterialOpen?.();
       navigateEvidenceFragment(hash);
     }}>{label}</a>;
@@ -41,6 +41,7 @@ function SourceLinks({ report, item, onMaterialOpen }: { report: MatchReport; it
   const first = links.findIndex(link => link.type === "a" || link.type === EvidenceLink);
   const primary = first < 0 ? 0 : first;
   return <div className="report-source-links">
+    <strong>材料出处</strong>
     {links[primary]}
     {links.length > 1 && <details><summary>其余 {links.length - 1} 处来源</summary>{links.filter((_, index) => index !== primary)}</details>}
   </div>;

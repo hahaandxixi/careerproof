@@ -15,11 +15,13 @@ const DENSE_RADAR = { centerY: 176, radius: 92, height: 352 };
 const PENTAGON_RADAR = { centerY: 190, radius: 154, height: 360, labelOffsets: [-24, -54, 25, 25, -54] };
 
 /** Read the saved support measure; unassessed and reviewed axes have no vertex. */
-export default function ReportRequirementHeatmap({ items, filter = "all", selectedRequirementId, onRequirementChange }: {
+export default function ReportRequirementHeatmap({ items, filter = "all", selectedRequirementId, onRequirementChange, highlight, onHighlight }: {
   items: ReportItem[];
   filter?: WorkspaceFilter;
   selectedRequirementId?: string | null;
   onRequirementChange?: (id: string) => void;
+  highlight?: string | null;
+  onHighlight?: (id: string | null) => void;
 }) {
   const fillId = useId();
   if (!items.length) return null;
@@ -109,7 +111,11 @@ export default function ReportRequirementHeatmap({ items, filter = "all", select
         const hitStart = point(index, .2);
         // Partial scores also have a vertex, but do not indicate full support.
         const tone = status === "partial" ? { "--sem-verified-fg": "var(--conclusion-attention)" } as CSSProperties : undefined;
-        return <a key={id} className="report-radar-link" href={`#requirement-${id}`} style={tone} aria-current={active ? "true" : undefined} aria-label={`${item.requirementTitle || caption}，${text}`} onClick={event => selectRequirement(event, id)}>
+        return <a key={id} className="report-radar-link" href={`#requirement-${id}`} style={tone}
+          data-highlight={highlight === id || undefined}
+          onPointerEnter={() => onHighlight?.(id)} onPointerLeave={() => onHighlight?.(null)}
+          onFocus={() => onHighlight?.(id)} onBlur={() => onHighlight?.(null)}
+          aria-current={active ? "true" : undefined} aria-label={`${item.requirementTitle || caption}，${text}`} onClick={event => selectRequirement(event, id)}>
           <title>{`${item.requirementTitle} · ${text}`}</title>
           <line className="report-radar-axis" x1={CENTER_X} y1={centerY} x2={end.x} y2={end.y} />
           {isolated && vertex && <g className="report-radar-isolated" aria-hidden="true" pointerEvents="none">
@@ -125,9 +131,9 @@ export default function ReportRequirementHeatmap({ items, filter = "all", select
         </a>;
       })}
       </svg>
-      <p className="report-radar-caption">点选技能查看依据。图中仅表示材料支持度。</p>
+      <p className="report-radar-caption">{onHighlight ? "材料支持度 · 点击技能查看依据" : "点选技能查看依据。图中仅表示材料支持度。"}</p>
     </>}
-    <details className="report-requirement-facts" open={!showRadar}>
+    <details className="report-requirement-facts" open={!showRadar && !onHighlight}>
       <summary>逐项明细</summary>
       {scale.mode === "raw" && <p className="report-radar-scale">这份报告的部分分值无法直接比较，请逐项查看材料。</p>}
       {visible.length > 0 ? <div className="report-radar-facts-scroll"><table className="report-radar-facts-table">

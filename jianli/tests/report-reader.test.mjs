@@ -279,7 +279,7 @@ test("requirement reading groups the saved judgment and one fixed excerpt withou
   }, React.createElement(RequirementReading, { report, item, canOpenMaterial: true, filter: "all", origin: "" })));
   assert.match(opened, /<details class="report-reading-layout"><summary>阅读布局<\/summary>.*审阅台分栏比例.*源码证据/s);
   assert.ok(opened.indexOf("阅读布局") > opened.indexOf('id="citation-R1-E1"'));
-  assert.match(student, /下一步.*class="report-source-links".*href="#report-materials\/implementation\/1"[^>]*>app.py · v1 · 第 12 行 ↗/s);
+  assert.match(student, /下一步.*class="report-source-links".*href="#report-materials\/implementation\/1"[^>]*>app.py · 第 1 版 · 第 12 行 ↗/s);
   assert.doesNotMatch(render(false), /href="#report-materials\//);
   assert.match(student, /库存服务 · 第 1 版 · 第 12–12 行/);
   assert.equal((student.match(/return inventory/g) ?? []).length, 1);
@@ -622,7 +622,7 @@ test("applicant report uses one accordion and retains filtered links in the save
 const elementNodes = node => React.isValidElement(node) ? [node, ...React.Children.toArray(node.props.children).flatMap(elementNodes)] : [];
 const byClass = (tree, name) => elementNodes(tree).find(node => node.props.className === name);
 
-// Drive the same parent, accordion, source disclosure, and radar handlers used
+// Drive the same parent, dialog, source disclosure, and radar handlers used
 // by the page. The synthetic commit queue models React state, not pointer hit testing.
 async function mountApplicantReport(t, suffix = "") {
   t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -644,8 +644,7 @@ async function mountApplicantReport(t, suffix = "") {
     },
     matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
   });
-  let pointerRow = null;
-  Object.assign(globalThis, { window, document: { getElementById: () => null, elementFromPoint: () => pointerRow } });
+  Object.assign(globalThis, { window, document: { getElementById: () => null } });
 
   const scopes = [];
   const makeScope = () => {
@@ -741,9 +740,11 @@ async function mountApplicantReport(t, suffix = "") {
   const panelScopes = items.map(makeScope);
   const materialLinks = [];
   let accordion, radar, panels, materials;
-  const rows = () => elementNodes(accordion).filter(node => node.props.className === "report-accordion-item");
-  const trigger = index => byClass(rows()[index], "report-accordion-trigger");
-  const body = index => elementNodes(accordion).find(node => node.props.id === trigger(index).props["aria-controls"]);
+  const rows = () => elementNodes(accordion).filter(node => node.type === "li" && node.props.children?.props.className === "job-requirement");
+  const trigger = index => rows().find(node => node.key?.endsWith(items[index].requirementId))?.props.children;
+  const dialog = () => elementNodes(accordion).find(node => node.props.onDismiss);
+  const dialogScope = makeScope();
+  const body = index => React.Children.toArray(dialog().props.children)[index];
   function commit() {
     for (let i = 0; i < 10; i++) {
       dirty = false;
@@ -754,7 +755,7 @@ async function mountApplicantReport(t, suffix = "") {
       const evidence = elementNodes(matching.content).find(node => node.type === EvidenceWorkspace);
       accordion = render(evidence.type(evidence.props), readerScope);
       radar = render(elementNodes(evidence.props.overview).find(node => node.type === Radar), radarScope);
-      panels = rows().map((row, index) => {
+      panels = items.map((row, index) => {
         const provider = elementNodes(body(index)).find(node => node.type === RequirementAccordionContext.Provider);
         const article = elementNodes(provider).find(node => node.type === RequirementReading);
         const reading = article.type(article.props);
@@ -771,11 +772,10 @@ async function mountApplicantReport(t, suffix = "") {
   commit();
   await new Promise(setImmediate);
   commit();
-  const list = () => byClass(accordion, "report-accordion-list");
   const source = index => byClass(panels[index], "report-source-toggle");
-  const returnButton = () => elementNodes(accordion).find(node => node.props["data-filter-return"]);
   return {
     history, trigger, body, source, url,
+    anchor: () => dialog().props.anchor,
     openMaterial(index, overrides = {}) {
       let prevented = false;
       materialLinks[index].props.onClick({button: 0, preventDefault() { prevented = true; }, ...overrides});
@@ -790,14 +790,13 @@ async function mountApplicantReport(t, suffix = "") {
     readers: anchor => elementNodes(anchor ? materials.renderSource(anchor) : materials.content)
       .filter(node => node.type === modules["./ProjectFileReader"].default).map(node => node.props),
     hash(value) { url.hash = value; window.dispatchEvent(new Event("hashchange")); commit(); },
-    visible: () => rows().flatMap((row, index) => row.props.hidden ? [] : [items[index].requirementId]),
+    visible: () => items.filter((_, index) => trigger(index)).map(item => item.requirementId),
     activeFilter: () => elementNodes(accordion).find(node => node.props["aria-pressed"] && node.props["data-status"])?.props["data-status"],
     factCount: () => elementNodes(radar).filter(node => node.props.className === "report-radar-facts-link").length,
-    previewLabel: () => returnButton()?.props.children,
-    returnToFilter() { returnButton().props.onClick(); commit(); },
+    dismiss() { dialog().props.onDismiss(); commit(); },
     escape() {
       let prevented = false;
-      accordion.props.onKeyDown({ key: "Escape", preventDefault() { prevented = true; } });
+      render(dialog(), dialogScope).props.onCancel({ preventDefault() { prevented = true; } });
       commit();
       return prevented;
     },
@@ -805,21 +804,12 @@ async function mountApplicantReport(t, suffix = "") {
       elementNodes(accordion).find(node => node.props["data-status"] === key).props.onClick();
       commit();
     },
-    expanded: () => rows().flatMap((row, index) => row.props["data-expanded"] ? [items[index].requirementId] : []),
-    unlocked: () => list().props["data-hover-browse-unlocked"],
-    hint: index => rows()[index].props["data-hover-hint"] ? byClass(rows()[index], "report-accordion-hint").props.children : undefined,
+    expanded: () => items.flatMap((item, index) => body(index).props.hidden ? [] : [item.requirementId]),
     click(index, detail = 1) { trigger(index).props.onClick({ detail }); commit(); },
-    leave() { pointerRow = null; list().props.onPointerLeave({ pointerType: "mouse", clientX: 0, clientY: 0 }); commit(); },
-    hover(index, { pointerType = "mouse", clientX = 120, clientY = 100 + index * 30, activeBody } = {}) {
-      const row = { isConnected: true, contains: target => target === row, getClientRects: () => [{}], getBoundingClientRect: () => ({ top: clientY }) };
-      if (activeBody) row.parentElement = { querySelector: () => ({ querySelector: () => activeBody }) };
-      if (pointerType === "mouse") pointerRow = row;
-      const pointer = { pointerType, clientX, clientY, buttons: 0, currentTarget: row };
-      if (pointerType === "mouse") rows()[index].props.onMouseEnter();
-      rows()[index].props.onPointerMove(pointer);
-      commit();
-    },
-    settleHover() { t.mock.timers.tick(100); commit(); },
+    hover(index) { trigger(index).props.onPointerEnter(); commit(); },
+    leave(index) { trigger(index).props.onPointerLeave(); commit(); },
+    axis(index) { return elementNodes(radar).filter(node => node.props.className === "report-radar-link")[index]; },
+    focusAxis(index) { this.axis(index).props.onFocus(); commit(); },
     toggleSource(index) { source(index).props.onClick(); commit(); },
     openReadingLayout(index) {
       byClass(panels[index], "report-reading-layout").props.onToggle({ currentTarget: { open: true } });
@@ -842,108 +832,53 @@ async function mountApplicantReport(t, suffix = "") {
   };
 }
 
-test("applicant report only hints until an explicit activation and keeps hover browsing enabled when leaving", async t => {
+test("the full row and radar highlight each other without activating the dialog or editing history", async t => {
   const f = await mountApplicantReport(t);
   assert.deepEqual(f.expanded(), []);
-  assert.equal(f.unlocked(), false);
-  assert.equal(f.body(0).props.inert, true);
-  assert.equal(f.trigger(0).props["aria-controls"], f.body(0).props.id);
-  f.hover(0, { pointerType: "touch" });
-  assert.equal(f.hint(0), undefined);
+  assert.equal(f.body(0).props.hidden, true);
+  assert.equal(f.trigger(0).type, "button");
+  assert.equal(f.trigger(0).props["aria-haspopup"], "dialog");
   f.hover(0);
-  assert.equal(f.hint(0), "点击查看详情");
-  assert.equal(f.trigger(0).props["aria-expanded"], false);
+  assert.equal(f.axis(0).props["data-highlight"], true);
+  f.leave(0);
+  assert.equal(f.axis(0).props["data-highlight"], undefined);
+  f.focusAxis(1);
+  assert.equal(f.trigger(1).props["data-highlight"], true);
   assert.deepEqual(f.expanded(), []);
   assert.deepEqual(f.history, []);
-  f.leave();
-  assert.equal(f.hint(0), undefined);
+  f.click(1, 0);
+  assert.deepEqual(f.expanded(), ["tests"]);
+  assert.equal(f.body(1).props.hidden, false);
+  f.dismiss();
+  assert.deepEqual(f.expanded(), []);
+  f.chooseRadar("tests");
+  assert.deepEqual(f.expanded(), ["tests"]);
+});
 
-  assert.equal(f.trigger(0).type, "button");
-  assert.equal(f.trigger(0).props.type, "button");
-  f.click(0, 0); // A native button dispatches a click with detail 0 on keyboard activation.
-  assert.equal(f.unlocked(), true);
-  assert.deepEqual(f.expanded(), ["implementation"]);
-  assert.equal(f.body(0).props.inert, false);
-  assert.equal(f.trigger(0).props["aria-expanded"], true);
+test("pointer movement cannot replace a selected article, its open source or its keyboard focus", async t => {
+  const f = await mountApplicantReport(t);
+  f.click(0);
+  f.toggleSource(0);
+  const fileLink = {};
+  document.activeElement = fileLink;
   const history = [...f.history];
   f.hover(1);
-  assert.deepEqual(f.expanded(), ["implementation"], "crossing a title does not immediately open it");
-  f.settleHover();
-  assert.deepEqual(f.expanded(), ["tests"]);
-  assert.equal(f.trigger(0).props["aria-expanded"], false);
-  assert.equal(f.body(0).props.inert, true);
-  assert.equal(f.trigger(1).props["aria-expanded"], true);
-  assert.equal(f.body(1).props.inert, false);
-  assert.equal(f.hint(1), undefined);
-  assert.deepEqual(f.history, history, "hover changes the visible requirement without adding a history entry");
-  f.hover(2, { clientY: 130 });
-  f.settleHover();
-  assert.deepEqual(f.expanded(), ["tests"], "a card moving under a stationary pointer does not switch again");
-  f.leave();
-  assert.equal(f.unlocked(), true);
-  assert.deepEqual(f.expanded(), ["tests"]);
-  f.hover(2, { clientY: 130 });
-  f.settleHover();
-  assert.deepEqual(f.expanded(), ["run"]);
-
-  f.click(2, 0);
-  assert.deepEqual(f.expanded(), []);
-  assert.equal(f.unlocked(), false);
-  f.hover(1);
-  assert.deepEqual(f.expanded(), []);
-  assert.equal(f.hint(1), "点击查看详情");
-});
-
-test("mouse movement cannot steal keyboard focus from a file in the expanded detail", async t => {
-  const f = await mountApplicantReport(t);
-  f.click(1, 0);
-  const fileLink = {};
-  const activeBody = { contains: node => node === fileLink };
-  f.hover(0, { activeBody });
-  document.activeElement = fileLink;
-  f.settleHover();
-  assert.deepEqual(f.expanded(), ["tests"]);
   assert.equal(document.activeElement, fileLink);
-  document.activeElement = null;
-  f.hover(0, { clientX: 121 });
-  f.settleHover();
   assert.deepEqual(f.expanded(), ["implementation"]);
-});
-
-test("applicant report locks hover while code is open and resumes after closing or choosing another header", async t => {
-  const f = await mountApplicantReport(t);
-  f.click(0);
-  f.toggleSource(0);
   assert.equal(f.source(0).props["aria-expanded"], true);
   assert.equal(f.source(0).props.children, "收起代码原文");
-  f.hover(1);
-  f.settleHover();
-  assert.deepEqual(f.expanded(), ["implementation"]);
-  assert.equal(f.source(0).props["aria-expanded"], true);
-
-  f.toggleSource(0);
+  assert.deepEqual(f.history, history);
+  f.dismiss();
+  f.click(1);
   assert.equal(f.source(0).props["aria-expanded"], false);
-  f.hover(1, { clientX: 121 });
-  f.settleHover();
   assert.deepEqual(f.expanded(), ["tests"]);
-  f.toggleSource(1);
-  assert.equal(f.source(1).props["aria-expanded"], true);
-  f.hover(0);
-  f.settleHover();
-  assert.deepEqual(f.expanded(), ["tests"]);
-  f.click(0);
-  assert.deepEqual(f.expanded(), ["implementation"]);
-  assert.equal(f.source(1).props["aria-expanded"], false);
-  f.hover(2);
-  f.settleHover();
-  assert.deepEqual(f.expanded(), ["run"]);
 });
 
-test("a material shortcut mounts only the original file reader and preserves hover selection, without inline code", async t => {
+test("a material shortcut mounts only the original file reader and preserves the selected requirement, without inline code", async t => {
   const f = await mountApplicantReport(t);
   f.click(0);
-  f.hover(1);
-  f.settleHover();
+  f.dismiss();
+  f.click(1);
   const anchor = "report-materials/tests/1";
   f.hash("#" + anchor);
   assert.deepEqual(f.readers(anchor), [{ id: "project-v2", initialFileId: "saved-file-tests", initialLineStart: 2, initialLineEnd: 2, inReport: true }]);
@@ -984,18 +919,19 @@ for (const initiallyOpen of [false, true]) {
   });
 }
 
-test("material navigation records the hovered row before leaving a closed older citation", async t => {
+test("material navigation records the selected row before leaving a closed older citation", async t => {
   const f = await mountApplicantReport(t);
   f.click(0);
   f.hash("#citation-saved-alpha");
   f.toggleSource(0);
-  f.hover(1);
-  f.settleHover();
+  f.dismiss();
+  f.click(1);
   assert.deepEqual(f.expanded(), ["tests"]);
   const entries = f.history.length;
   assert.equal(f.openMaterial(1), true);
   assert.equal(f.history.length, entries + 1);
   assert.equal(f.url.hash, "#report-materials/tests/1");
+  assert.equal(f.anchor(), "report-materials/tests/1");
   f.backFromMaterial();
   assert.deepEqual(f.expanded(), ["tests"]);
   assert.equal(f.url.searchParams.get("requirement"), "tests");
@@ -1003,15 +939,16 @@ test("material navigation records the hovered row before leaving a closed older 
   assert.equal(f.source(1).props["aria-expanded"], false);
   f.openMaterial(1);
   f.hash("#report-matching");
+  assert.equal(f.anchor(), "report-matching");
   assert.deepEqual(f.expanded(), ["tests"]);
   assert.equal(f.source(0).props["aria-expanded"], false);
 });
 
-test("material version and comparison anchors retain the hovered requirement and open source", async t => {
+test("material version and comparison anchors retain the selected requirement and open source", async t => {
   const f = await mountApplicantReport(t);
   f.click(0);
-  f.hover(1);
-  f.settleHover();
+  f.dismiss();
+  f.click(1);
   f.toggleSource(1);
   for (const hash of ["#report-material-versions", "#report-comparison"]) {
     f.hash(hash);
@@ -1020,34 +957,19 @@ test("material version and comparison anchors retain the hovered requirement and
   }
 });
 
-test("applicant report opens an exact citation URL and lets an explicit radar selection start hover browsing", async t => {
+test("exact citation and radar both select the right article and reset unrelated source disclosure", async t => {
   const f = await mountApplicantReport(t, "?requirement=run#citation-saved-alpha");
   assert.deepEqual(f.expanded(), ["implementation"]);
   assert.equal(f.source(0).props["aria-expanded"], true);
-  assert.equal(f.unlocked(), false);
   f.hover(1);
-  f.settleHover();
   assert.deepEqual(f.expanded(), ["implementation"]);
-  assert.equal(f.source(0).props["aria-expanded"], true);
-
-  f.chooseRadar("implementation");
-  assert.deepEqual(f.expanded(), ["implementation"]);
-  assert.equal(f.unlocked(), true);
-  assert.equal(f.source(0).props["aria-expanded"], false);
-  f.hover(1, { clientX: 121 });
-  f.settleHover();
+  f.dismiss();
+  f.chooseRadar("tests");
   assert.deepEqual(f.expanded(), ["tests"]);
-  f.toggleSource(1);
-  assert.equal(f.source(1).props["aria-expanded"], true);
-  f.chooseRadar("run");
-  assert.deepEqual(f.expanded(), ["run"]);
-  assert.equal(f.source(1).props["aria-expanded"], false);
-  f.hover(0);
-  f.settleHover();
-  assert.deepEqual(f.expanded(), ["implementation"]);
+  assert.equal(f.source(0).props["aria-expanded"], false);
 });
 
-test("an out-of-filter radar selection is a temporary row, never an all-filter history entry", async t => {
+test("an out-of-filter radar selection only opens the dialog and leaves the list unchanged", async t => {
   const f = await mountApplicantReport(t);
   f.filter("gaps");
   assert.deepEqual(f.visible(), ["tests", "run"]);
@@ -1056,67 +978,41 @@ test("an out-of-filter radar selection is a temporary row, never an all-filter h
   assert.equal(f.url.searchParams.get("filter"), "gaps");
   assert.equal(f.url.searchParams.get("requirement"), "implementation");
   assert.equal(f.factCount(), 2);
-  assert.equal(f.previewLabel(), "回到刚才 2 项");
-  assert.deepEqual(f.visible(), ["implementation", "tests", "run"]);
+  assert.deepEqual(f.visible(), ["tests", "run"]);
   assert.deepEqual(f.expanded(), ["implementation"]);
   f.toggleSource(0);
-  f.hover(1);
-  f.settleHover();
-  assert.deepEqual(f.expanded(), ["implementation"]);
-  f.returnToFilter();
+  f.dismiss();
   assert.deepEqual(f.visible(), ["tests", "run"]);
   assert.deepEqual(f.expanded(), []);
   assert.equal(f.url.searchParams.get("requirement"), "");
   assert.equal(f.url.searchParams.get("filter"), "gaps");
-  assert.equal(f.unlocked(), false);
-  f.chooseRadar("implementation");
-  f.click(0, 0);
-  assert.deepEqual(f.visible(), ["tests", "run"]);
-  assert.equal(f.previewLabel(), undefined);
 });
 
-test("refreshing an excluded axis retains the original filter and Escape restores it", async t => {
+test("refresh and Escape preserve the original filter for excluded and included skills", async t => {
   const f = await mountApplicantReport(t, "?filter=gaps&requirement=implementation");
   assert.equal(f.activeFilter(), "gaps");
   assert.deepEqual(f.expanded(), ["implementation"]);
-  assert.equal(f.previewLabel(), "回到刚才 2 项");
   assert.equal(f.escape(), true);
+  assert.deepEqual(f.expanded(), []);
   assert.deepEqual(f.visible(), ["tests", "run"]);
-  assert.equal(f.previewLabel(), undefined);
   f.chooseRadar("tests");
   assert.deepEqual(f.expanded(), ["tests"]);
+  assert.equal(f.escape(), true);
+  assert.deepEqual(f.expanded(), []);
   assert.deepEqual(f.visible(), ["tests", "run"]);
-  assert.equal(f.previewLabel(), undefined);
-  assert.equal(f.escape(), false);
 });
 
-test("switching to a matching row by hover leaves no stale preview on refresh or extra history", async t => {
-  const f = await mountApplicantReport(t, "?filter=gaps");
-  f.chooseRadar("implementation");
-  const history = [...f.history];
-  f.hover(2);
-  f.settleHover();
-  assert.deepEqual(f.expanded(), ["run"]);
-  assert.deepEqual(f.visible(), ["tests", "run"]);
-  assert.equal(f.url.searchParams.get("filter"), "gaps");
-  assert.equal(f.url.searchParams.get("requirement"), "run");
-  assert.equal(f.previewLabel(), undefined);
-  assert.deepEqual(f.history, history);
-});
-
-test("previewing a result in an empty filter preserves zero matches and respects an explicit filter switch", async t => {
+test("preview in an empty filter preserves zero matches until a filter switch", async t => {
   const f = await mountApplicantReport(t, "?filter=other");
   f.chooseRadar("tests");
-  assert.deepEqual(f.visible(), ["tests"]);
-  assert.equal(f.factCount(), 0);
-  assert.equal(f.previewLabel(), "返回筛选结果");
-  f.returnToFilter();
   assert.deepEqual(f.visible(), []);
-  f.chooseRadar("run");
+  assert.deepEqual(f.expanded(), ["tests"]);
+  assert.equal(f.factCount(), 0);
+  f.dismiss();
+  assert.deepEqual(f.visible(), []);
   f.filter("gaps");
-  assert.equal(f.previewLabel(), undefined);
   assert.deepEqual(f.visible(), ["tests", "run"]);
-  assert.deepEqual(f.expanded(), ["run"]);
+  assert.deepEqual(f.expanded(), []);
   assert.equal(f.activeFilter(), "gaps");
 });
 

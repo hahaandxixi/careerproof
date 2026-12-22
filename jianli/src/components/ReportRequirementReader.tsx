@@ -32,15 +32,65 @@ export const RequirementAccordionContext = createContext<{
   onSourceExpandedChange?: (id: string, expanded: boolean) => void;
 } | null>(null);
 
+type JobComparison = {
+  anchor: string | null;
+  materialCount: number;
+  highlight: string | null;
+  onHighlight: (id: string | null) => void;
+};
+
+function shortStatus(item: ReportItem) {
+  switch (effectiveReportStatus(item)) {
+    case "supported": return "有依据";
+    case "claimed_only": return "简历提及";
+    case "gap": return "待佐证";
+    case "rejected": case "corrected": return "需复核";
+    default: return applicantStatusLabel(item);
+  }
+}
+
+/** Keep every citation mounted. A section link temporarily leaves the dialog,
+ * and Back from a file returns to the exact source link in the same article. */
+function RequirementDialog({ selected, anchor, onDismiss, children }: {
+  anchor: string | null;
+  selected?: ReportItem; onDismiss: () => void; children: ReactNode;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const dialog = ref.current;
+    if (!dialog) return;
+    const inComparison = !anchor || anchor === "report-matching" || dialog.contains(document.getElementById(anchor));
+    if (!selected || !inComparison) {
+      if (dialog.open) dialog.close();
+      return;
+    }
+    if (!dialog.open) {
+      dialog.showModal();
+      dialog.scrollTop = 0;
+    }
+  }, [selected, anchor]);
+  return <dialog ref={ref} className="job-requirement-dialog report-accordion" aria-labelledby="job-detail-heading"
+    onCancel={event => { event.preventDefault(); onDismiss(); }}
+    onClick={event => { if (event.target === event.currentTarget) onDismiss(); }}>
+    <div>
+      <header>
+        <h2 id="job-detail-heading">{selected?.skill || "岗位要求"}</h2>
+        <button type="button" aria-label="关闭要求详情" onClick={onDismiss}>×</button>
+      </header>
+      {children}
+    </div>
+  </dialog>;
+}
+
 /** All saved articles remain mounted, including their source anchors and private drafts.
  * When the report workspace owns the current requirement (selectedRequirementId is
  * defined) this reader mirrors it and never writes a second copy back. Without a
  * parent it keeps the standalone hash navigation used by the reader's own tests. */
 export default function ReportRequirementReader({
-  items, children, overview, footer, selectedRequirementId, onRequirementChange, filter: sharedFilter, onFilterChange,
+  items, children, overview, footer, comparison, selectedRequirementId, onRequirementChange, filter: sharedFilter, onFilterChange,
   hoverBrowseUnlocked = false, onRequirementHover, openSourceRequirementId = null, onSourceExpandedChange, bonusIds,
 }: {
-  items: ReportItem[]; children: ReactNode; overview?: ReactNode; footer?: ReactNode;
+  items: ReportItem[]; children: ReactNode; overview?: ReactNode; footer?: ReactNode; comparison?: JobComparison;
   selectedRequirementId?: string | null;
   onRequirementChange?: (id: string | null) => void;
   filter?: WorkspaceFilter;
@@ -288,6 +338,68 @@ export default function ReportRequirementReader({
         另有 {hiddenCount} 项未显示，显示全部 {items.length} 项要求
       </button>
     </p> : null;
+  if (comparison) {
+    const { highlight, onHighlight, materialCount } = comparison;
+    const counts = new Map<string, number>();
+    for (const item of items) {
+      const label = shortStatus(item);
+      counts.set(label, (counts.get(label) ?? 0) + 1);
+    }
+    const hasChart = items.length >= 3 && items.length <= 12;
+    const current = items.find(item => item.requirementId === selected);
+    return <>
+      <section id="evidence-workspace-title" className="job-comparison" aria-labelledby="report-requirement-heading">
+        <header>
+          <h2 id="report-requirement-heading">岗位要求</h2>
+          <div role="group" aria-label="筛选岗位要求">
+            <button type="button" aria-pressed={filter === "all"} onClick={() => changeFilter("all")}>全部 {items.length}</button>
+            <button type="button" aria-pressed={filter === "gaps"} onClick={() => changeFilter("gaps")}>待完善 {state.gaps.length}</button>
+          </div>
+        </header>
+        <div className="job-comparison-body" data-chart={hasChart}>
+          {hasChart && overview}
+          <div className="job-requirements">
+            <div className="job-counts">
+              <span>{Array.from(counts, ([label, count]) => `${count} 项${label}`).join("　·　")}</span>
+              <details ref={filterDetails} onKeyDown={event => { if (event.key === "Escape") closeFilterMenu(); }}>
+                <summary>{filter === "all" || filter === "gaps" ? "更多筛选" : currentFilter?.label}</summary>
+                {filterButtons}
+              </details>
+            </div>
+            {!visible.length && <p className="report-index-empty">当前没有这类要求。<button type="button" className="btn-secondary" onClick={() => changeFilter("all")}>查看全部要求</button></p>}
+            <ul>{entries.filter(({ item }) => visible.includes(item)).map(({ item }) => {
+              const id = item.requirementId;
+              const skill = item.skill || labels.get(id)?.chart;
+              return <li key={id}>
+                <button type="button" className="job-requirement" data-highlight={highlight === id || undefined}
+                  aria-haspopup="dialog" onClick={() => onRequirementChange?.(id)}
+                  onPointerEnter={() => onHighlight(id)} onPointerLeave={() => onHighlight(null)}
+                  onFocus={() => onHighlight(id)} onBlur={() => onHighlight(null)}>
+                  <strong>{skill}{bonusIds?.has(id) && <small>加分项</small>}</strong>
+                  <span>{skill !== item.requirementTitle && item.requirementTitle}</span>
+                  <span data-verdict={effectiveReportStatus(item)}>{shortStatus(item)}</span>
+                  <span aria-hidden="true">›</span>
+                </button>
+              </li>;
+            })}</ul>
+          </div>
+          {!hasChart && overview}
+        </div>
+      </section>
+      <div className="job-comparison-note">
+        <span>依据本次材料生成 · 材料不足不代表你不会</span>
+        <a href="#report-material-versions">查看 {materialCount} 份材料 ↗</a>
+      </div>
+      <RequirementDialog anchor={comparison.anchor} selected={current} onDismiss={() => onRequirementChange?.(null)}>
+        {items.map(({ requirementId: id }, index) => <div key={id} hidden={id !== selected}>
+          <RequirementAccordionContext.Provider value={{ active: selected === id, sourceExpanded: openSourceRequirementId === id, onSourceExpandedChange }}>
+            {articles[index]}
+          </RequirementAccordionContext.Provider>
+        </div>)}
+      </RequirementDialog>
+      {footer}
+    </>;
+  }
   if (overview) return <section id="evidence-workspace-title" aria-labelledby="report-requirement-heading" className="report-reading-desk min-w-0 scroll-mt-24"
     onKeyDown={event => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
