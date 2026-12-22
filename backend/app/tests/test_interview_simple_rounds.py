@@ -30,6 +30,7 @@ from app.tests.test_recruitment_v3 import _hr_member
 from app.tests.test_team_consent import (
     TEAM_CONSENT,
     _claim,
+    _job_counts,
     _recruitment_items,
     _team_submit,
     _use_scope,
@@ -294,6 +295,8 @@ async def test_invited_without_confirm_start_gate_and_two_round_preservation(
         )
         assert archived.status_code == 200, archived.text
         await _check_stage(hr, aid, "archived")
+        assert await _job_counts(hr, job["id"]) == (1, 1, 0)
+        assert (await _stats(hr))["pendingSchedule"] == 0
         args = {"version": archived.json()["data"]["version"]}
         download = f"{API}/applications/{aid}/archive/export"
         assert (await reviewer.post(download, json=args)).status_code in (403, 404)
@@ -319,6 +322,8 @@ async def test_invited_without_confirm_start_gate_and_two_round_preservation(
             assert progress["rounds"] == [] and "finalResult" not in progress
             assert not progress["replyText"] and not progress["replyKind"]
             assert await _requests(colleague) == []
+            assert await _job_counts(colleague, job["id"]) == (1, 0, 0)
+            assert (await _stats(colleague))["pendingSchedule"] == 0
             await _check_stage(colleague, aid, "archived")
             filtered = await colleague.get(
                 f"{API}/recruitment", params={"application_id": aid, "page": 1}
@@ -366,6 +371,9 @@ async def test_invited_without_confirm_start_gate_and_two_round_preservation(
             released = await _requests(successor)
             assert [r["roundNumber"] for r in released] == [2]
             assert not released[0]["ratings"] and not released[0]["scores"]
+            assert released[0]["historyClaim"] is True
+            stats = await _stats(successor)
+            assert stats["pendingSchedule"] == stats["queued"] == 0
             stale = await _act(successor, request_id, pending["version"], "claim")
             assert stale.status_code == 409
             await _act_ok(successor, released[0]["id"], pending["version"], "claim")

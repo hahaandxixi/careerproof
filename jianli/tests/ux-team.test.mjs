@@ -16,7 +16,7 @@ test("HR team panel exposes three hash-addressable views with in-page links", ()
   assert.match(source, /aria-label="成员邀请"/);
   assert.match(source, /href="#invite"[^>]*>新建邀请/);
   assert.match(source, /href="#codes"[^>]*>已有邀请/);
-  assert.match(source, /停用成员/);
+  assert.match(source, /name="member-management"/);
   assert.match(source, /重新生成加入码？旧码将立即失效/);
   assert.match(source, /停用加入码/);
   assert.match(source, /\/hr-team#invite">去邀请成员/);
@@ -55,7 +55,7 @@ function renderTeam(view, codes, { confirm, deactivate, buttons = [], busy = fal
       return React.useState(initial);
     } },
     "react/jsx-runtime": { ...runtime, jsx(type, props, ...rest) {
-      if (type === "button" && props.children === "停用成员") buttons.push(props);
+      if (type === "button" && typeof props.children === "string" && props.children.startsWith("停用 ")) buttons.push(props);
       return runtime.jsx(type, props, ...rest);
     } },
     "@/lib/api/client": { errorMessage: reason => String(reason) },
@@ -112,11 +112,13 @@ test("成员管理默认收起停用入口，按角色说明交接，确认后�
   });
   const panels = html.match(/<details\b[^>]*>.*?<\/details>/gs);
   assert.equal(panels.length, 3);
-  assert.doesNotMatch(html.replaceAll(/<details\b[^>]*>.*?<\/details>/gs, ""), /停用成员/);
+  assert.doesNotMatch(html.replaceAll(/<details\b[^>]*>.*?<\/details>/gs, ""), /停用 (?:HR|丁)/);
   for (const panel of panels) {
     assert.doesNotMatch(panel, /<details[^>]*\bopen\b|管理员甲/);
-    assert.match(panel, /<summary[^>]*>.*管理.*<\/summary>.*立即失去访问权限.*评分草稿.*停用成员/s);
+    assert.match(panel, /<details[^>]*name="member-management"/);
+    assert.match(panel, /<summary[^>]*>.*管理.*<\/summary>.*立即失去访问权限.*评分草稿.*停用 /s);
   }
+  assert.deepEqual(buttons.map(button => button.children), ["停用 HR 乙", "停用 HR 丙", "停用 丁"]);
   assert.match(panels[0], /HR 乙.*岗位、约面与反馈.*请安排其他 HR 认领/s);
   assert.match(panels[2], /研发部.*核验与评分.*交回部门待办/s);
   buttons[0].onClick();

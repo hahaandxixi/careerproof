@@ -25,6 +25,27 @@ export function comparableRadarAxes(a: ApplicationView, b: ApplicationView): boo
   });
 }
 
+/** Full dimensions are available for the page and the reauthorized shortlist.
+ * Off-page names remain selectable until their fixed reports can be checked. */
+export function comparisonCandidateIds(
+  applications: ApplicationView[],
+  people: Pick<ApplicationView, "id" | "status">[] | undefined,
+  hasOtherPages: boolean,
+): Set<string> {
+  const known = new Map(applications.map(item => [item.id, item]));
+  const eligible = [...known.values()].filter(item => item.status !== "withdrawn" &&
+    item.fixedRequirementBasisComplete && item.comparisonBasis && item.dimensions.length);
+  const unknown = people?.filter(item => item.status !== "withdrawn" && !known.has(item.id));
+  if (unknown?.length || (!people && hasOtherPages)) {
+    const choices = new Set(eligible.map(item => item.id));
+    unknown?.forEach(item => choices.add(item.id));
+    return choices.size > 1 || !people ? choices : new Set();
+  }
+  return new Set(eligible.filter(a => eligible.some(b =>
+    a.candidateId !== b.candidateId && comparableRadarAxes(a, b)
+  )).map(item => item.id));
+}
+
 export function mixedComparisonBasis(items: ApplicationView[]): boolean {
   return items.length > 1 && (
     items.some(item=>item.fixedRequirementBasisComplete!==true) ||

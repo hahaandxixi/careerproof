@@ -2,12 +2,13 @@
 
 from datetime import UTC, timedelta
 
-from sqlalchemy import and_, or_, select, update
+from sqlalchemy import Text, and_, cast, or_, select, update
 
 from app.models.enums import MembershipRole, UserRole
 from app.models.identity import EnterpriseMembership
 from app.models.recruitment import Application, HiringRound, Job
 from app.services.workspace import current_workspace
+from app.tools.fixture_provenance import fixture_job_ids
 
 # Only the form that explicitly names HR may grant access before handoff.
 TEAM_CONSENT = "application-team-v3"
@@ -47,13 +48,24 @@ def full_report_clause():
     return Application.report_snapshot["partialShare"].as_boolean().is_not(True)
 
 
-def hr_roster_scope(enterprise_id, user_id):
-    """Team consent grants progress visibility. Legacy handoffs keep their original scope."""
-    return or_(
-        Application.consent_version == TEAM_CONSENT,
-        and_(
-            Application.hr_enterprise_id == enterprise_id,
-            or_(Application.assigned_hr_id.is_(None), Application.assigned_hr_id == user_id),
+def hr_roster_scope(user_id):
+    """Apply the same progress rules to the roster and counts within HR-managed jobs."""
+    return and_(
+        Job.id.not_in(fixture_job_ids()),
+        Application.status != "withdrawn",
+        Application.consent_at.is_not(None),
+        full_report_clause(),
+        Application.report_snapshot.is_not(None),
+        # Imported empty snapshots may be stored as JSON null or an empty object.
+        cast(Application.report_snapshot, Text).notin_(
+            ("", "{}", "null", "[]", '""', "false", "0")
+        ),
+        or_(
+            Application.consent_version == TEAM_CONSENT,
+            and_(
+                Application.hr_enterprise_id == Job.enterprise_id,
+                or_(Application.assigned_hr_id.is_(None), Application.assigned_hr_id == user_id),
+            ),
         ),
     )
 

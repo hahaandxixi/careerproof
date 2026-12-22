@@ -332,5 +332,6 @@ async def test_enterprise_filters_use_same_snapshot_item_before_count_and_page(
         assert target["applicationCount"] == 27 and target["pendingApplicationCount"] == 26
         public = (await student.get("/api/v1/jobs")).json()["data"]
         assert all(row["applicationCount"] is None for row in public["items"])
+        assert all(row["teamApplicationCount"] is None for row in public["items"])
     finally:
         await close(hr, student, outsider)

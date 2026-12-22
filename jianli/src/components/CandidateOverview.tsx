@@ -51,11 +51,12 @@ export function SingleReadingSwitch({ technical = false, busy, onScreen, onVerif
   </fieldset>;
 }
 
-function EvidenceRoster({ title, label, candidates, compareIds, busy, closeRef, onClose, onToggleCandidate, onOpenCandidate }: {
+function EvidenceRoster({ title, label, candidates, compareIds, choices, busy, closeRef, onClose, onToggleCandidate, onOpenCandidate }: {
   title: string;
   label: string;
   candidates: EvidenceCandidate[];
   compareIds: string[];
+  choices: ReadonlySet<string>;
   busy: boolean;
   closeRef: Ref<HTMLButtonElement>;
   onClose(): void;
@@ -82,9 +83,9 @@ function EvidenceRoster({ title, label, candidates, compareIds, busy, closeRef, 
           disabled={busy} title="打开固定报告" onClick={() => onOpenCandidate(candidate)}>
           <IdentityName name={candidate.candidateName} identityId={candidate.candidateId} />
         </button><span>{APPLICATION_STATUS_LABELS[candidate.status]}</span></div>
-        <label><input type="checkbox" checked={checked} data-overview-choice={candidate.id}
+        {choices.has(candidate.id) && <label><input type="checkbox" checked={checked} data-overview-choice={candidate.id}
           aria-label={`加入对照：${identityLabel(candidate.candidateName, candidate.candidateId)}`}
-          disabled={busy || (!checked && compareIds.length >= 4)} onChange={() => onToggleCandidate(candidate.id)} />加入对照</label>
+          disabled={busy || (!checked && compareIds.length >= 4)} onChange={() => onToggleCandidate(candidate.id)} />加入对照</label>}
       </li>;
     })}</ul>
   </section>;
@@ -92,7 +93,7 @@ function EvidenceRoster({ title, label, candidates, compareIds, busy, closeRef, 
 
 export default function CandidateOverview({ evidence, drawer, busy, filterActive, filters, shortlist, empty, headingRef,
   application, countsFailed, awaitingCounts, pageCandidates, pagination, opened, screening, onScreeningChange,
-  closeRef, compareIds, onOpenBucket, onClose, onToggleCandidate, onOpenCandidate,
+  closeRef, compareIds, choices, onOpenBucket, onClose, onToggleCandidate, onOpenCandidate,
 }: {
   evidence?: ApplicationEvidenceCounts;
   application?: ApplicationView;
@@ -112,6 +113,7 @@ export default function CandidateOverview({ evidence, drawer, busy, filterActive
   headingRef: Ref<HTMLHeadingElement>;
   closeRef: Ref<HTMLButtonElement>;
   compareIds: string[];
+  choices: ReadonlySet<string>;
   onOpenBucket(selection: EvidenceDrawer): void;
   onClose(): void;
   onToggleCandidate(id: string): void;
@@ -172,7 +174,7 @@ export default function CandidateOverview({ evidence, drawer, busy, filterActive
   function roster(title: string, label: string, requirementId: string) {
     if (!open || !selectedIds) return null;
     return <EvidenceRoster title={title} label={label}
-      candidates={selectedIds.flatMap(id => people.get(id) ?? [])} compareIds={compareIds} busy={busy}
+      candidates={selectedIds.flatMap(id => people.get(id) ?? [])} compareIds={compareIds} choices={choices} busy={busy}
       closeRef={closeRef} onClose={onClose} onToggleCandidate={onToggleCandidate}
       onOpenCandidate={candidate => onOpenCandidate(candidate, requirementId)} />;
   }
@@ -219,9 +221,9 @@ export default function CandidateOverview({ evidence, drawer, busy, filterActive
         {reply && <details className={styles.reply}>
           <summary>最近回复<span>{reply}</span></summary><p>{reply}</p>
         </details>}
-        <label className={styles.choice}><input type="checkbox" checked={checked} data-overview-choice={single.id}
+        {choices.has(single.id) && <label className={styles.choice}><input type="checkbox" checked={checked} data-overview-choice={single.id}
           aria-label={`加入对照：${identityLabel(single.candidateName, single.candidateId)}`}
-          disabled={busy || (!checked && compareIds.length >= 4)} onChange={() => onToggleCandidate(single.id)} />加入对照</label>
+          disabled={busy || (!checked && compareIds.length >= 4)} onChange={() => onToggleCandidate(single.id)} />加入对照</label>}
       </aside>
       <div className={styles.reading}>
         <div className={styles.readingHead}>

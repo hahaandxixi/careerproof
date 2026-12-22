@@ -1,6 +1,6 @@
 import type { GrowthPlan, MatchReport, ReportItem } from "./api/domain";
-import { applicantGuidance } from "./applicant-guidance";
-import { ACTION_SOURCE_LABELS, distinctActionText } from "./evidence-workspace";
+import { applicantGuidance, missingMaterialGuidance, specificAdvice } from "./applicant-guidance";
+import { ACTION_SOURCE_LABELS, distinctActionText, effectiveReportStatus } from "./evidence-workspace";
 import { applicantRequirementLabel, requirementConclusion, savedRequirementGuidance } from "./report-workspace";
 import { displayJobTitle } from "./demo-display-identity.js";
 
@@ -29,10 +29,13 @@ export function followUpGuidance(report: MatchReport, item: ReportItem, applican
     if (displayed.has(normalize(text.gap))) text.gap = "";
   }
   if (!applicant) return { gap, savedGap, action, plan, text };
-  const summary = applicantGuidance(gap);
   const adviceText = text && {
     ...text, gap: applicantGuidance(text.gap), advice: applicantGuidance(text.advice),
   };
+  let summary = applicantGuidance(gap);
+  if (savedGap && effectiveReportStatus(item) === "gap" && !item.evidenceList.length && !item.evidence) {
+    summary = missingMaterialGuidance(summary, item.requirementTitle, !!plan || specificAdvice(adviceText?.advice));
+  }
   if (adviceText?.gap === summary) adviceText.gap = "";
   return { gap: summary, savedGap: savedGap ? summary : "", action, plan, text: adviceText };
 }

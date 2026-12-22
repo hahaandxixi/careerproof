@@ -72,6 +72,7 @@ export type MeetingRequest = Pick<RequestForm, "version" | "roundNumber" | "form
   // Only returned to authorized enterprise members.
   candidateName?: string;
   teamReview?: boolean;
+  historyClaim?: boolean;
   interviewerId?: string;
   interviewerName?: string;
   assigneeHrId?: string | null;
@@ -90,6 +91,7 @@ export type MeetingRequest = Pick<RequestForm, "version" | "roundNumber" | "form
 export type Stats = {
   total: number;
   queued: number;
+  pendingSchedule: number;
   overdue: number;
   medianClaimMinutes: number | null;
   medianInviteMinutes: number | null;

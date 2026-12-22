@@ -54,7 +54,7 @@ export function workspaceStatusLabel(item: ReportItem): string {
 export function applicantRequirementLabel(item: ReportItem, compact = true): string {
   switch (effectiveReportStatus(item)) {
     case "partial": return "部分支持";
-    case "gap": return compact ? "待佐证" : "证据不足";
+    case "gap": return "证据不足";
     case "unsupported": return "暂未自动识别";
     case "supported": return compact ? "有依据" : workspaceStatusLabel(item);
     case "claimed_only": return compact ? "简历提及" : workspaceStatusLabel(item);

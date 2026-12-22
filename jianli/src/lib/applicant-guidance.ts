@@ -3,11 +3,27 @@ const fileId = /[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}([\\/])?/gi;
 const inventoryNote = "文件存在不代表运行成功；记录真实性、业务覆盖和本人贡献仍未确认。";
 
 const normalizeAdvice = (value?: string | null) => value?.replace(/\s+/g, "").replace(/[。！.!]+$/, "") ?? "";
+const missingMaterial = "补充与要求直接相关的材料";
 const genericAdvice = new Set([
+  missingMaterial,
   "请补充能说明这项要求的项目代码或测试记录",
   "核对现有材料，补上缺少的实现或运行记录",
   "核对候选与要求的对应关系，补充直接相关的材料或经校验的AI引用解释",
 ]);
+
+/** Only illustrate an explicit operation, its object and the condition to handle. */
+export function missingMaterialGuidance(gap: string, title: string, hasAdvice: boolean) {
+  if (normalizeAdvice(gap) !== missingMaterial) return gap;
+  const missing = "现有材料中还没找到这项要求的依据。";
+  if (hasAdvice || /禁止|不|无需|避免|禁用|关闭|取消/.test(title)) return missing;
+  const task = /(缓存|查询|读取|加载)\s*([\p{Script=Han}\w]{1,16}?)\s*[，,、]?\s*(?:并且?|以及|和)?(?:处理|验证|应对)\s*\1(失效|过期|超时|失败)/u.exec(title);
+  if (!task) return missing;
+  const [, operation, subject, condition] = task;
+  if (operation === "缓存" && (condition === "失效" || condition === "过期")) {
+    return `建议补一段缓存${condition}后重新读取${subject}的代码，并附上测试结果。`;
+  }
+  return `建议补一段${operation}${subject}${condition}时的处理代码，并附上测试结果。`;
+}
 
 export function specificAdvice(value?: string | null, ...shown: (string | null | undefined)[]) {
   const text = normalizeAdvice(value);

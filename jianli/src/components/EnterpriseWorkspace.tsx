@@ -102,10 +102,7 @@ export function EnterpriseWorkspace({ user }: { user: CurrentUser }) {
     <button type="button" className="btn-secondary ml-3" onClick={() => setRetry(i => i + 1)}>重试</button>
   </div>;
   if (!list) return <p role="status">正在读取企业身份…</p>;
-  if (current?.role === "reviewer") return <div className={styles.reviewer}>
-    <p className={styles.meta}>{current.name} · {current.departmentName || "用人部门"}</p>
-    <ReviewQueue userId={user.id} workspace={current} />
-  </div>;
+  if (current?.role === "reviewer") return <ReviewQueue userId={user.id} workspace={current} />;
 
   return <div className={styles.wrap}>
     <header>

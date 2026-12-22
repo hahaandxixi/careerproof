@@ -31,7 +31,7 @@ const SkillRadar = dynamic(() => import("./SkillRadar"), {
   ssr: false,
   loading: () => <div className="h-56 w-56 animate-pulse rounded-full bg-slate-100" role="status" aria-label="正在加载雷达图" />,
 });
-import { comparableApplicationGroup, comparableRadarAxes } from "@/lib/application-comparison";
+import { comparableApplicationGroup, comparableRadarAxes, comparisonCandidateIds } from "@/lib/application-comparison";
 import { createApplicationBoardSession, initialApplicationBoardState, type ApplicationReplyResult } from "@/lib/application-board-session";
 import { createRefreshGate } from "@/lib/refresh-gate";
 import { boardAccess, recruitmentAccessPage, watchRecruitmentAccess } from "@/lib/recruitment-api";
@@ -150,9 +150,9 @@ function renderAnchorFilterNotice({ busy, onClearFilters, onOpenTarget, onDismis
   return <div role="status" className="panel space-y-2 text-amber-800"><p>通知指向的投递在当前筛选结果之外，未自动滚动。可以清除筛选后定位，或直接打开该投递报告。</p><div className="flex flex-wrap gap-x-4 gap-y-1"><button type="button" className="btn-secondary" onClick={onClearFilters}>清除筛选并定位</button><button type="button" className="btn-secondary" disabled={busy} onClick={onOpenTarget}>直接打开该投递报告</button><button type="button" className="btn-quiet" onClick={onDismiss}>关闭</button></div></div>;
 }
 
-function renderCandidateFilterRail({ busy, onSubmit, filterControls, headingRef, matrixItems, excludedBasisItems, selectedId, compareIds, onOpenCandidate, onOpenExcluded, onToggleCompare }: {
+function renderCandidateFilterRail({ busy, onSubmit, filterControls, headingRef, matrixItems, excludedBasisItems, selectedId, compareIds, choices, onOpenCandidate, onOpenExcluded, onToggleCompare }: {
   busy: boolean; onSubmit: () => void; filterControls: ReactNode; headingRef: (heading: HTMLHeadingElement | null) => void;
-  matrixItems: ApplicationView[]; excludedBasisItems: ApplicationView[]; selectedId?: string; compareIds: string[];
+  matrixItems: ApplicationView[]; excludedBasisItems: ApplicationView[]; selectedId?: string; compareIds: string[]; choices: ReadonlySet<string>;
   onOpenCandidate: (id: string) => void; onOpenExcluded: (app: ApplicationView) => void; onToggleCompare: (id: string) => void;
 }) {
   return <form className="enterprise-candidate-filters board-filter-rail flex flex-col gap-4" aria-label="筛选投递" onSubmit={event=>{event.preventDefault();onSubmit();}}>
@@ -160,7 +160,7 @@ function renderCandidateFilterRail({ busy, onSubmit, filterControls, headingRef,
       {filterControls}
       <section className="enterprise-candidate-groups" aria-label="候选人分组与选择">
         <h3 ref={headingRef} tabIndex={-1} className="scroll-mt-24">候选人选择</h3>
-        <ul>{matrixItems.map(i=><li key={i.id} data-candidate-id={i.id}><button type="button" className="candidate-select" aria-pressed={selectedId===i.id} disabled={busy} onClick={()=>onOpenCandidate(i.id)}><span className="candidate-roster-name"><IdentityName name={i.candidateName} identityId={i.candidateId}/></span></button><div className="candidate-roster-meta"><span className="candidate-roster-status">{STATUS[i.status]??i.status}</span><label><input type="checkbox" aria-label={`加入对照：${identityLabel(i.candidateName,i.candidateId)}`} checked={compareIds.includes(i.id)} disabled={busy||(!compareIds.includes(i.id)&&compareIds.length>=4)} onChange={()=>onToggleCompare(i.id)}/>加入对照</label></div></li>)}{excludedBasisItems.map(app=><li key={app.id} className="is-isolated"><button type="button" className="candidate-select" disabled={busy} aria-label={`${identityLabel(app.candidateName,app.candidateId)} · 打开这份固定报告`} onClick={()=>onOpenExcluded(app)}><IdentityName name={app.candidateName} identityId={app.candidateId}/></button><small>{hasUnconfirmedBasis(app)?"依据未确认":"不同依据"} · 逐份核对</small></li>)}</ul>
+        <ul>{matrixItems.map(i=><li key={i.id} data-candidate-id={i.id}><button type="button" className="candidate-select" aria-pressed={selectedId===i.id} disabled={busy} onClick={()=>onOpenCandidate(i.id)}><span className="candidate-roster-name"><IdentityName name={i.candidateName} identityId={i.candidateId}/></span></button><div className="candidate-roster-meta"><span className="candidate-roster-status">{STATUS[i.status]??i.status}</span>{choices.has(i.id)&&<label><input type="checkbox" aria-label={`加入对照：${identityLabel(i.candidateName,i.candidateId)}`} checked={compareIds.includes(i.id)} disabled={busy||(!compareIds.includes(i.id)&&compareIds.length>=4)} onChange={()=>onToggleCompare(i.id)}/>加入对照</label>}</div></li>)}{excludedBasisItems.map(app=><li key={app.id} className="is-isolated"><button type="button" className="candidate-select" disabled={busy} aria-label={`${identityLabel(app.candidateName,app.candidateId)} · 打开这份固定报告`} onClick={()=>onOpenExcluded(app)}><IdentityName name={app.candidateName} identityId={app.candidateId}/></button><small>{hasUnconfirmedBasis(app)?"依据未确认":"不同依据"} · 逐份核对</small></li>)}</ul>
       </section>
     </form>;
 }
@@ -208,9 +208,9 @@ function renderBoardHeading({ activeView, filterActive, listPage, ownerId, jobTi
     {((!error&&!replyNeedsRead&&!readRetrying)||(readRetrying&&retryFromToolbar))&&<ReadRetryButton busy={busy} quiet label="刷新授权投递" onRetry={onRetry}/>}</div>;
 }
 
-function renderBoardViewSwitch({ viewTrack, overviewButton, activeView, mode, busy, canRadar, onOverview, onRadar, onCompare, showReturn, onReturnFromReport, pairComparable, pairHint, shortlist, viewHint }: {
+function renderBoardViewSwitch({ viewTrack, overviewButton, activeView, mode, busy, canRadar, showComparison, onOverview, onRadar, onCompare, showReturn, onReturnFromReport, pairComparable, pairHint, shortlist, viewHint }: {
   viewTrack: { current: HTMLElement | null }; overviewButton: { current: HTMLButtonElement | null };
-  activeView: "list"|"report"; mode: "matrix"|"radar"|"compare"; busy: boolean; canRadar: boolean;
+  activeView: "list"|"report"; mode: "matrix"|"radar"|"compare"; busy: boolean; canRadar: boolean; showComparison: boolean;
   onOverview: () => void; onRadar: () => void; onCompare: () => void;
   showReturn: boolean; onReturnFromReport: () => void; pairComparable: boolean; pairHint: string;
   shortlist: ReactNode; viewHint: string;
@@ -222,7 +222,7 @@ function renderBoardViewSwitch({ viewTrack, overviewButton, activeView, mode, bu
         <span className="enterprise-view-indicator" aria-hidden="true" />
         <button ref={overviewButton} type="button" aria-pressed={activeView==="list"&&mode==="matrix"} onClick={onOverview}>候选人总览</button>
         <button type="button" aria-pressed={activeView==="list"&&mode==="radar"} disabled={busy||!canRadar} onClick={onRadar}>单人核对</button>
-        <button type="button" aria-pressed={activeView==="list"&&mode==="compare"} disabled={!pairComparable} title={!pairComparable&&pairHint?pairHint:undefined} onClick={onCompare}>双人对照</button>
+        {showComparison&&<button type="button" aria-pressed={activeView==="list"&&mode==="compare"} disabled={!pairComparable} title={!pairComparable&&pairHint?pairHint:undefined} onClick={onCompare}>双人对照</button>}
       </nav>
       {showReturn&&<button type="button" className="btn-ghost" onClick={onReturnFromReport}>返回核对视图</button>}
     </div>
@@ -789,6 +789,11 @@ function Workspace({jobId,ownerId,reviewId,onUnverified}:{jobId:string;ownerId:s
   const splitBasis=matrixSource.length>1&&basisGroup.comparable.length!==matrixSource.length;
   const matrixItems=splitBasis ? basisGroup.comparable : matrixSource;
   const excludedBasisItems=splitBasis ? basisGroup.excluded : [];
+  const hasOtherPages = !!state.pagination && state.pagination.total > state.pagination.pageItemCount;
+  const choices = useMemo(() => comparisonCandidateIds(
+    [...items, ...comparison].filter(item => item.jobId === jobId), evidenceCounts?.people, hasOtherPages
+  ), [items, comparison, jobId, evidenceCounts, hasOtherPages]);
+  const showComparison = choices.size > 0;
   const pairIds=manualPair??comparison.slice(0,2).map(candidate=>candidate.id);
   const pairNeedsSelection=pairIds.includes("");
   const pair=pairIds.map(id=>comparison.find(c=>c.id===id)).filter((c):c is ApplicationView=>!!c);
@@ -800,7 +805,7 @@ function Workspace({jobId,ownerId,reviewId,onUnverified}:{jobId:string;ownerId:s
     }
   }, [workbenchMode, openedDimensions, radarSelectionId]);
   function enterPersonalRadar(){const candidate=selected??matrixItems[0]??comparison[0]??items[0];if(!candidate)return;setWorkbenchMode("radar");if(!candidate.report){void open(candidate.id,radarSelectionId||candidate.dimensions[0]?.requirementId||"",true);}else if(!radarSelectionId){setRadarSelectionId(candidate.dimensions[0]?.requirementId||"");}}
-  const pairComparable=pair.length===2 && comparableRadarAxes(pair[0],pair[1]);
+  const pairComparable=pair.length===2 && pair[0].candidateId!==pair[1].candidateId && comparableRadarAxes(pair[0],pair[1]);
   const pairKey = JSON.stringify(pair.map(candidate => [candidate.id, candidate.reportId]));
   const pairReturnValid = pairComparable && pairKey === returningPair?.pairKey && pair.every(frozenReport);
   const reading: PairReadingMode = pairReturnValid ? returningPair : pairReading?.key === pairKey ? pairReading.reading : {
@@ -866,7 +871,7 @@ function Workspace({jobId,ownerId,reviewId,onUnverified}:{jobId:string;ownerId:s
     observer.observe(track);
     track.querySelectorAll("button").forEach(button => observer.observe(button));
     return () => observer.disconnect();
-  }, [activeView, mode]);
+  }, [activeView, mode, showComparison]);
   useEffect(() => {
     const listed = visible.map(item => item.id);
     if (activeView !== "list" || mode !== "matrix") {
@@ -967,7 +972,7 @@ function Workspace({jobId,ownerId,reviewId,onUnverified}:{jobId:string;ownerId:s
   }
 
   const pairHint = pairComparisonHint(comparison, pairNeedsSelection, pair);
-  const viewHint = !pairComparable && comparison.length > 0 ? pairHint : "";
+  const viewHint = showComparison && !pairComparable && comparison.length > 0 ? pairHint : "";
   const reportSummary=useRef<HTMLElement>(null);
   const overviewButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -1085,7 +1090,7 @@ function Workspace({jobId,ownerId,reviewId,onUnverified}:{jobId:string;ownerId:s
                          onReset: clearFilters, onStatusChange: changeStatus, onRequirementChange: changeRequirement,
                          onVerdictChange: changeVerdict,
                        });
-  const shortlist=activeView!=="report"&&!!comparison.length&&renderBoardShortlist({
+  const shortlist=showComparison&&activeView!=="report"&&!!comparison.length&&renderBoardShortlist({
             comparison, busy, mode,
             compact: mode==="compare"&&pairComparable&&reading.view==="verification", pairComparable,
             pairIds, pairNeedsSelection, onChooseMore: chooseMoreCandidates, onClear: clearComparison,
@@ -1175,7 +1180,7 @@ function Workspace({jobId,ownerId,reviewId,onUnverified}:{jobId:string;ownerId:s
   return <div ref={workspace} style={heldHeight?{minHeight:heldHeight}:undefined} className="review-workspace enterprise-recording-layout enterprise-review-page"><header className="enterprise-compact-head">
     {heading}
     {renderBoardViewSwitch({
-      viewTrack, overviewButton, activeView, mode, busy,
+      viewTrack, overviewButton, activeView, mode, busy, showComparison,
       canRadar: !!(selected||matrixItems[0]||items[0]),
       onOverview: ()=>{returnToEvidence.current=mode==="compare"&&!!evidenceDrawer;setWorkbenchMode("matrix");setView("list");},
       onRadar: ()=>{setEvidenceDrawer(null);enterPersonalRadar();setView("list");},
@@ -1195,13 +1200,13 @@ function Workspace({jobId,ownerId,reviewId,onUnverified}:{jobId:string;ownerId:s
     {showFilterRail&&renderCandidateFilterRail({
                        busy,
                        onSubmit: ()=>applyFilters(), filterControls, headingRef: attachCandidateHeading, matrixItems,
-                       excludedBasisItems, selectedId: selected?.id, compareIds, onOpenCandidate: openCandidateRow,
+                       excludedBasisItems, selectedId: selected?.id, compareIds, choices, onOpenCandidate: openCandidateRow,
                        onOpenExcluded: openExcludedCandidate, onToggleCompare: toggleCompare,
                      })}
     <div className="board-main min-w-0 space-y-4">
     {feedback}
     {activeView==="list"&&mode==="matrix"&&<CandidateOverview
-      evidence={evidenceCounts} drawer={evidenceDrawer} busy={busy} filterActive={filterActive} compareIds={compareIds}
+      evidence={evidenceCounts} drawer={evidenceDrawer} busy={busy} filterActive={filterActive} compareIds={compareIds} choices={choices}
       filters={<form className="enterprise-overview-filters" aria-label="筛选投递" onSubmit={event=>{event.preventDefault();applyFilters();}}>{filterControls}</form>}
       shortlist={shortlist} empty={empty} application={loneApplication} opened={selected}
       screening={screening} onScreeningChange={setScreening}

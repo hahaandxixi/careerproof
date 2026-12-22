@@ -23,6 +23,7 @@ export interface JobSummary {
   category: string; city: string; employmentType: string; requirementCount: number; createdAt: string;
   // Curated experience sample rather than a real vacancy; the flag comes from the server.
   isDemo?: boolean; discoveryVisible?: boolean;
+  teamApplicationCount?: number | null;
   applicationCount?: number | null; pendingApplicationCount?: number | null;
   careerDirection?: string | null; technicalTags?: string[];
 }

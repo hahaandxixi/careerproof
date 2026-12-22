@@ -496,19 +496,11 @@
   border-radius: 10px;
 }
 
+.workspace[hidden] {
+  display: none;
+}
+
 .history {
-  margin-top: 12px;
-  border-block-start: 1px solid var(--workbench-line);
-}
-
-.history summary {
-  padding-block: 12px;
-  color: var(--workbench-ink);
-  cursor: pointer;
-  font-weight: 650;
-}
-
-.history ul {
   margin: 0;
   padding: 0;
   list-style: none;
@@ -521,9 +513,10 @@
   justify-content: space-between;
   gap: 8px 16px;
   padding: 12px;
-  border-block-start: 1px solid var(--workbench-line);
   scroll-margin-top: 6rem;
 }
+
+.history li + li { border-block-start: 1px solid var(--workbench-line); }
 
 .history li[aria-current] {
   background: var(--bg-paper);

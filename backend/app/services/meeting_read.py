@@ -10,7 +10,7 @@ from app.core.exceptions import AppError
 from app.models.enums import MembershipRole, UserRole
 from app.models.identity import EnterpriseMembership as Member
 from app.models.identity import StudentProfile, User
-from app.models.recruitment import Application, HiringRound, Job
+from app.models.recruitment import Application, ApplicationEvent, HiringRound, Job
 from app.models.scheduling import SchedulingRequest as Meeting
 from app.models.scheduling import SchedulingRequestEvent as Event
 from app.services.application_scope import (
@@ -21,6 +21,7 @@ from app.services.application_scope import (
     masked_candidate,
 )
 from app.services.interview_assessments import rating_view
+from app.services.recruitment_result import FINAL_RESULT_EVENT
 from app.services.workspace import require_workspace
 from app.tools.fixture_provenance import fixture_job_ids
 
@@ -196,7 +197,9 @@ async def list_requests(session, user, application_id=None, *, request_id=None):
                 public["teamReview"] = True
             if unclaimed:
                 name = masked_candidate(name) if team_queue else "待认领候选人"
-                # Reclaimed appointments keep their true state and times in storage.
+                # Preserve masked handoffs without treating finished rounds as scheduling work.
+                if req.status == "completed":
+                    public["historyClaim"] = True
                 public.update(
                     status="queued",
                     applicationId=str(app.id) if team_queue else "",
@@ -241,6 +244,14 @@ async def request_stats(session, user):
     if role != MembershipRole.HR:
         raise AppError("请切换到 HR 身份", status_code=403, code=4033)
     conditions = await _scope(session, user)
+    active = and_(
+        Application.hr_archived_at.is_(None),
+        Meeting.status.in_(OPEN),
+        ~select(ApplicationEvent.id).where(
+            ApplicationEvent.application_id == Application.id,
+            ApplicationEvent.event_type == FINAL_RESULT_EVENT,
+        ).exists(),
+    )
     rows = (
         await session.execute(
             _base(
@@ -252,6 +263,7 @@ async def request_stats(session, user):
                 Meeting.invited_at,
                 Meeting.confirmed_at,
                 Meeting.assignee_hr_id,
+                active.label("active"),
             ).where(*conditions)
         )
     ).all()
@@ -274,10 +286,16 @@ async def request_stats(session, user):
         return round(median(times), 1) if times else None
 
     confirmed = [r for r in rows if r.status in ("confirmed", "completed")]
+    # _scope only admits the latest unclaimed round or the current HR's own work.
+    queued = sum(r.active and r.assignee_hr_id is None for r in rows)
     return {
         "total": len(rows),
-        "queued": sum(r.assignee_hr_id is None for r in rows),
-        "overdue": sum(_overdue(r, now) for r in rows),
+        "queued": queued,
+        "pendingSchedule": queued + sum(
+            r.active and r.assignee_hr_id == user.id and r.status in ("claimed", "reschedule")
+            for r in rows
+        ),
+        "overdue": sum(r.active and _overdue(r, now) for r in rows),
         "medianClaimMinutes": elapsed("claimed_at"),
         "medianInviteMinutes": elapsed("invited_at"),
         "confirmed": len(confirmed),

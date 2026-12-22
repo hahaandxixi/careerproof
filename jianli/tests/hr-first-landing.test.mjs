@@ -327,7 +327,8 @@ test("a single verified reviewer opens the scoped ReviewQueue stub without navig
     const html = await home.settle();
     assert.deepEqual(calls, ["memberships"]);
     assert.deepEqual(home.navigations, []);
-    assert.match(html, /云栈科技 · 研发部/);
+    // ReviewQueue owns the scope line; the landing page must not duplicate it.
+    assert.doesNotMatch(html, /云栈科技 · 研发部/);
     assert.doesNotMatch(html, /投递核验/);
     assert.equal(html.match(/data-review-queue-stub="true"/g)?.length, 1);
     assert.match(html, /data-review-queue-stub="true"/);

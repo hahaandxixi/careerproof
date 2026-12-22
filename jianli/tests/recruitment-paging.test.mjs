@@ -67,12 +67,13 @@ test("paged API sends page, page_size and global q/job_id to both scopes", async
     }
     return {
       items: [{ ...pageEntry, name: "演示学生", jobTitle: "研发" }],
-      total: 60, page: 2, page_size: 25,
+      total: 60, visibleMaterialCount: 12, page: 2, page_size: 25,
       jobs: [{ id: "j1", title: "研发" }],
     };
   };
   const page = await api.readRecruitmentPage("hr", { page: 2, q: " 张 ", jobId: "j1" });
   assert.equal(page.total, 60);
+  assert.equal(page.visibleMaterialCount, 12);
   assert.equal(page.page, 2);
   assert.equal(page.pageSize, 25);
   assert.equal(page.entries.length, 1);
@@ -119,6 +120,8 @@ test("paged API sends page, page_size and global q/job_id to both scopes", async
   assert.equal(requests.length, before, "non-HR members never read the roster");
   role = "hr";
   await assert.rejects(api.readRecruitmentPage("hr", { page: 2 }), /分页信息已变化/);
+  responder = () => ({ items: [], total: 0, visibleMaterialCount: 1, page: 1, page_size: 25 });
+  await assert.rejects(api.readRecruitmentPage("hr", { page: 1 }), /可查看的材料数已变化/);
   responder = () => ({ items: [], total: 0, page: 1, page_size: 25, jobs: "bad" });
   await assert.rejects(api.readRecruitmentPage("hr", { page: 1 }), /岗位列表/);
   responder = () => ({ versions: { a1: "1" }, total: 1, page: 1, page_size: 25 });
@@ -227,7 +230,7 @@ const componentCode = transform(`${source}\nexport { MemberDesk };`, {
 }).code;
 
 function createHarness(apiHandlers = {}) {
-  const calls = { read: [], access: [], update: [] };
+  const calls = { read: [], access: [], update: [], stats: 0 };
   const watchers = [];
   const refreshGate = { createRefreshGate(run) { return { trigger() { run(); return true; }, reset() {} }; } };
   const ApiError = class ApiError extends Error {
@@ -268,6 +271,10 @@ function createHarness(apiHandlers = {}) {
     "@/lib/recruitment": desk,
     "@/lib/interview-rounds": interviewRounds,
     "@/lib/recruitment-api": apiMock,
+    "@/lib/scheduling": { requestStats: () => {
+      calls.stats++;
+      return apiHandlers.stats ? apiHandlers.stats() : Promise.resolve({ pendingSchedule: 0 });
+    } },
     "@/lib/workspace": { readWorkspace: () => apiHandlers.workspace ?? null, saveWorkspace() {} },
     "./AccessGate": { ErrorNotice },
     "./AuthProvider": { useAuth: () => ({ user: { id: "hr-1" } }) },
@@ -894,19 +901,106 @@ const teamOnly = makeEntry(2, {
 test("从岗位进入团队进度按岗位查名单和权限，不读取材料", async t => {
   const env = environment();
   env.windowMock.location.search = "?jobId=job-1";
-  const page = pageResult([teamOnly], { total: 1 });
+  const page = { ...pageResult([teamOnly], { total: 1 }), visibleMaterialCount: 0 };
   const h = createHarness({ read: async () => page, access: async () => accessFor(page) });
   t.after(() => { h.unmount(); env.restore(); });
   const tree = await h.settle();
   assert.deepEqual(h.calls.read[0].query, { page: 1, q: "", jobId: "job-1" });
   assert.deepEqual(h.calls.access[0].query, h.calls.read[0].query);
-  assert.match(text(tree), /团队投递 1 份/);
+  assert.match(text(tree), /团队投递 1 份 · 我可查看的材料 0 份/);
   assert.match(text(tree), /仅查看进度/);
   assert.equal(h.calls.update.length, 0);
 });
 
 const completed = makeEntry(5, { archived: true, stage: "archived", teamReview: true,
   rounds: [{ roundNumber: 1, status: "submitted" }] });
+
+test("候选人页按授权约面总数显示入口，跨页不漏计，访问轮询不重复读统计", async t => {
+  const env = environment();
+  const page = { ...pageResult([completed], { total: 26 }), visibleMaterialCount: 8 };
+  let pendingSchedule = 3;
+  const h = createHarness({
+    workspace: { id: "org", role: "hr" },
+    read: async () => page, access: async () => accessFor(page),
+    stats: async () => ({ total: 40, queued: 1, pendingSchedule }),
+  });
+  t.after(() => { h.unmount(); env.restore(); });
+  let tree = await h.settle();
+  assert.match(text(tree), /团队投递 26 份 · 我可查看的材料 8 份/);
+  assert.ok(flat(tree).some(n => n.props?.href === "/recruitment?queue=all#schedule" && text(n) === "处理约面（3）"));
+  h.watchers.at(-1).accept(accessFor(page));
+  tree = await h.settle();
+  assert.equal(h.calls.stats, 1);
+  pendingSchedule = 0;
+  button(tree, "刷新名单").props.onClick();
+  tree = await h.settle();
+  assert.equal(h.calls.stats, 2);
+  assert.doesNotMatch(text(tree), /处理约面（|当前没有待处理事项/);
+  assert.match(text(tree), /当前没有待处理的约面/);
+});
+
+test("零约面、待核对、读取失败分别显示，过期响应不得覆盖当前名单", async t => {
+  const env = environment();
+  const page = pageResult([completed, teamOnly], { total: 2 });
+  const slow = deferred();
+  let response = slow.promise;
+  const h = createHarness({
+    workspace: { id: "org", role: "hr" },
+    read: async () => page, access: async () => accessFor(page),
+    stats: async () => typeof response === "function" ? response() : response,
+  });
+  t.after(() => { h.unmount(); env.restore(); });
+  let tree = await h.settle();
+  assert.doesNotMatch(text(tree), /处理约面（|当前没有待处理|约面待办未能加载/);
+  response = { pendingSchedule: 0, total: 1 };
+  button(tree, "刷新名单").props.onClick();
+  tree = await h.settle();
+  slow.resolve({ pendingSchedule: 7 });
+  tree = await h.settle();
+  assert.match(text(tree), /当前没有待处理事项/);
+  assert.doesNotMatch(text(tree), /处理约面（/);
+  for (const result of [{ total: 1 }, { pendingSchedule: -1 }, () => { throw new Error("offline"); }]) {
+    response = result;
+    button(tree, "刷新名单").props.onClick();
+    tree = await h.settle();
+    assert.match(text(tree), /约面待办未能加载，请刷新名单/);
+    assert.doesNotMatch(text(tree), /处理约面（|当前没有待处理/);
+  }
+  assert.equal(h.calls.update.length, 0);
+});
+
+test("已评分交接从名单直达对应约面历史，无活跃待办入口", async t => {
+  const env = environment();
+  const row = { ...teamOnly, assignedHrName: "待认领", awaitingHrClaim: true };
+  const page = pageResult([row, { ...row, applicationId: "a3", archived: false, stage: "feedback" }], { total: 2 });
+  const h = createHarness({
+    workspace: { id: "org", role: "hr" },
+    read: async () => page, access: async () => accessFor(page),
+  });
+  t.after(() => { h.unmount(); env.restore(); });
+  const tree = await h.settle();
+  assert.deepEqual(flat(tree).filter(n => n.type === "a" && text(n) === "查看约面历史").map(n => n.props.href),
+    ["/recruitment?applicationId=a2#schedule", "/recruitment?applicationId=a3#schedule"]);
+  assert.doesNotMatch(text(tree), /处理约面（|去约面待办认领|我负责/);
+});
+
+test("约面页、单人详情与无 HR 权限时不重复读取候选人页约面统计", async t => {
+  const env = environment();
+  t.after(env.restore);
+  const page = pageResult([completed], { total: 1 });
+  for (const [role, search, hash] of [["hr", "", "#schedule"], ["hr", "?applicationId=a5", "#preview"], ["reviewer", "", "#preview"]]) {
+    Object.assign(env.windowMock.location, { search, hash });
+    const h = createHarness({
+      workspace: { id: "org", role },
+      read: async () => page, access: async () => accessFor(page),
+    });
+    const tree = await h.settle();
+    assert.doesNotMatch(text(tree), /处理约面（|当前没有待处理事项/);
+    assert.equal(h.calls.stats, 0);
+    h.unmount();
+  }
+});
+
 for (const step of ["score", "results", "feedback"]) {
   test(`${step} 只列本人待办，主列表不展开归档和同事投递，历史只含本人记录`, async t => {
     const env = environment();
@@ -919,7 +1013,8 @@ for (const step of ["score", "results", "feedback"]) {
     assert.doesNotMatch(text(tree), /何\*\*|候选人5|请选择一位|2 份投递/);
     assert.equal(panelsNode(tree, h.Panels), undefined);
     assert.equal(flat(tree).some(n => n.props?.entries), false);
-    flat(tree).find(n => n.type === "button" && text(n) === "查看历史 1 份").props.onClick();
+    const heading = flat(tree).find(n => n.type === "header");
+    button(heading, "查看历史 1 份").props.onClick();
     tree = await h.settle();
     if (step === "score") {
       assert.ok(flat(tree).some(n => n.props?.href === "/recruitment?applicationId=a5#results"));
@@ -1018,6 +1113,7 @@ test("待认领保留进度和约面队列，认领后才可访问详情", async
   const harness = () => createHarness({
     workspace: { id: "org", role: "hr" },
     read: async () => page, access: async () => accessFor(page),
+    stats: async () => ({ pendingSchedule: page.entries[0].stage === "arrange" ? 1 : 0 }),
   });
   let h = harness();
   t.after(() => { h.unmount(); env.restore(); });
@@ -1028,7 +1124,8 @@ test("待认领保留进度和约面队列，认领后才可访问详情", async
   page = pageResult([{ ...row, version: 2 }], { total: 1 });
   h.watchers.at(-1).accept(accessFor(page));
   tree = await h.settle();
-  assert.match(text(tree), /去约面待办认领.*何\*\*.*待认领/);
+  assert.match(text(tree), /处理约面（1）.*何\*\*.*待认领/);
+  assert.doesNotMatch(text(tree), /去约面待办认领/);
   assert.equal(rosterButton(tree, "何**"), undefined);
   h.unmount();
   env.windowMock.location.search = "?applicationId=a2";
