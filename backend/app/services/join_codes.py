@@ -21,6 +21,7 @@ from app.services.application_scope import iso_utc
 from app.services.enterprises import EnterpriseService
 from app.services.identity_keys import bind_key
 from app.services.login_limit import LoginLimiter
+from app.services.staffing import has_hr, require_hr
 from app.services.workspace import current_workspace, lock_enterprise, require_workspace
 
 _ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
@@ -34,7 +35,7 @@ def _conflict(message):
     return AppError(message, code=4098, status_code=409)
 
 
-def _view(code, department_name):
+def _view(code, department_name, *, hr_ready=True):
     expiry = code.expires_at
     if not expiry.tzinfo:
         expiry = expiry.replace(tzinfo=UTC)
@@ -45,6 +46,8 @@ def _view(code, department_name):
         status = "expired"
     elif code.used_count >= code.max_uses:
         status = "full"
+    elif code.department_id and not hr_ready:
+        status = "paused"
     return {
         "id": code.id, "role": "reviewer" if code.department_id else "hr",
         "departmentId": code.department_id, "departmentName": department_name,
@@ -84,7 +87,8 @@ class JoinCodeService:
     async def list_codes(self, user):
         eid = await self._owner(user, lock=False)
         rows = await self.db.execute(self._codes(eid).order_by(Code.created_at.desc(), Code.id))
-        return [_view(*row) for row in rows]
+        hr_ready = await has_hr(self.db, eid)
+        return [_view(*row, hr_ready=hr_ready) for row in rows]
 
     async def issue(self, user, *, role, department_name, max_uses, valid_hours):
         eid = await self._owner(user)
@@ -93,6 +97,7 @@ class JoinCodeService:
             raise AppError("仅用人部门需要填写部门名称", code=4224, status_code=422)
         did = None
         if name:
+            await require_hr(self.db, eid)
             department = await self.db.scalar(select(Department).where(
                 Department.enterprise_id == eid, Department.name == name,
             ))
@@ -185,6 +190,8 @@ class JoinCodeService:
                 *account, Member.is_active.is_(False), Member.updated_at >= code.created_at,
             )):
                 raise _conflict("原身份已停用，请向管理员索取新的加入码")
+        if did:
+            await require_hr(self.db, eid)
         return code, role, department, bool(members)
 
     async def preview(self, raw_code: str, user: User, *, rejoining: bool = False):

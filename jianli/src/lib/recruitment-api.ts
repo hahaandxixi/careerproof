@@ -1,6 +1,6 @@
 import { api, ApiError, bindApiSession, request, type ApplicationView } from "./api/client";
 import {
-  canExportScores, displayEntry, finalResultOptions, recruitmentPageSize,
+  canClaimFeedback, canExportScores, displayEntry, finalResultOptions, readyToArchive, recruitmentPageSize,
   type FinalResultKind, type HrLevel, type RecruitmentAccessPageInfo, type RecruitmentEntry,
   type RecruitmentJobOption, type RecruitmentPageInfo, type RecruitmentPageQuery,
 } from "./recruitment";
@@ -10,7 +10,8 @@ export type RecruitmentAction =
   | { kind: "schedule"; roundNumber: number; startsAt: string; location: string }
   | { kind: "score"; roundNumber: number; levels: (HrLevel | null)[]; ratingNote: string; submit: boolean }
   | { kind: "reply"; replyKind: string; text: string }
-  | { kind: "result"; resultKind: FinalResultKind; confirmed: true }
+  | { kind: "claim-feedback" }
+  | { kind: "result"; resultKind: FinalResultKind; message?: string; confirmed: true }
   | { kind: "export" }
   | { kind: "archive" };
 
@@ -244,7 +245,22 @@ export async function updateRecruitment(
   const session = bindApiSession(userId, "enterprise");
   const id = encodeURIComponent(entry.applicationId);
   const mismatch = () => new ApiError("投递或授权已变更，请重新读取名单。", 403);
-  if (entry.managedByAnotherHr) throw mismatch();
+  const headers = { "Content-Type": "application/json" };
+  const version = entry.version;
+  if (action.kind === "claim-feedback") {
+    if (!canClaimFeedback(entry)) throw mismatch();
+    const updated = await request<RecruitmentEntry>(`/applications/${id}/claim-feedback`, {
+      method: "POST", headers, body: JSON.stringify({ version }),
+    }, true, "json", session);
+    session.assertCurrent();
+    if (updated.applicationId !== entry.applicationId || updated.jobId !== entry.jobId ||
+        updated.version !== version + 1 || !updated.candidateId || !updated.teamReview ||
+        updated.managedByAnotherHr || updated.awaitingHrClaim || updated.archived || updated.stage !== "feedback") {
+      throw new RecruitmentRefreshError("暂时无法确认认领结果，请刷新名单核对负责人。");
+    }
+    return { entry: displayEntry(updated) };
+  }
+  if (entry.managedByAnotherHr || entry.awaitingHrClaim) throw mismatch();
   if ((entry.finalResult || entry.archived) &&
       (action.kind === "schedule" || action.kind === "score" || action.kind === "reply" || action.kind === "result")) {
     throw new ApiError("招聘流程已结束，请刷新名单核对。", 409);
@@ -259,6 +275,9 @@ export async function updateRecruitment(
     return { entry, file: file.blob };
   }
   if (action.kind === "view" || action.kind === "reply") {
+    if (action.kind === "reply" && entry.teamReview && action.replyKind !== "continue") {
+      throw new ApiError("请在结果与反馈中发送正式结果。", 409);
+    }
     await session.confirmLiveSession();
     const application = action.kind === "view"
       ? await api.openApplication(id)
@@ -292,19 +311,24 @@ export async function updateRecruitment(
       throw new RecruitmentRefreshError(message);
     }
   }
-  const headers = { "Content-Type": "application/json" };
-  const version = entry.version;
+  if (action.kind === "archive" && entry.teamReview && !readyToArchive(entry)) {
+    throw new ApiError("请先发送招聘结果，再核对归档。", 409);
+  }
   if (action.kind === "result") {
     if (action.confirmed !== true || !finalResultOptions(entry).includes(action.resultKind)) {
       throw new ApiError("请重新核对面试记录并确认招聘结果。", 409);
     }
+    const message = action.message?.trim() ?? "";
+    if ([...message].length > 500) throw new ApiError("留言不能超过 500 字。", 422);
     const updated = await request<RecruitmentEntry>(`/applications/${id}/result`, {
-      method: "POST", headers, body: JSON.stringify({ version, kind: action.resultKind, confirmed: true }),
+      method: "POST", headers, body: JSON.stringify({ version, kind: action.resultKind, confirmed: true, message: message || undefined }),
     }, true, "json", session);
     session.assertCurrent();
     if (updated.applicationId !== entry.applicationId || updated.jobId !== entry.jobId ||
         updated.candidateId !== entry.candidateId || updated.version !== version + 1 ||
-        updated.finalResult?.kind !== action.resultKind || !Number.isFinite(Date.parse(updated.finalResult.at))) {
+        updated.managedByAnotherHr || updated.awaitingHrClaim ||
+        updated.finalResult?.kind !== action.resultKind || !Number.isFinite(Date.parse(updated.finalResult.at)) ||
+        (updated.finalResult.message ?? "") !== message) {
       throw new RecruitmentRefreshError("暂时无法核对最终结果，请刷新名单确认后再继续。");
     }
     return { entry: displayEntry(updated) };

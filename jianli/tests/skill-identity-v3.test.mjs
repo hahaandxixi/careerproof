@@ -34,7 +34,8 @@ test("shared name never transfers evidence between jobs or drops independent req
   assert.deepEqual(js.b.map(row => row.item.verdict), ["claimed_only"]);
   assert.deepEqual(js.a.map(row => row.item.skill), ["JS", "JavaScript"]);
   assert.equal(js.skill.jobMeasure.jobs, 2);
-  assert.equal(js.skill.jobMeasure.ratio, 1 / 3);
+  assert.equal(js.skill.jobMeasure.supported, 1);
+  assert.equal(js.skill.jobMeasure.total, 3);
   assert.deepEqual(result.onlyA.map(row => row.skill.name), ["SQL"]);
   assert.deepEqual(result.onlyB.map(row => row.skill.name), ["MySQL"]);
   assert.equal(view.unclassified.length, 1);

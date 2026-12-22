@@ -123,6 +123,7 @@ export function skillEvidenceReturnHref(params: Pick<URLSearchParams, "get">) {
   const pages = Number(params.get("pages"));
   const query = new URLSearchParams({ report, requirement, skill });
   if (params.get("action") === "overview") query.set("action", "overview");
+  if (params.get("action") === "table") query.set("action", "table");
   if (filter && ["supported", "claimed_only", "gap"].includes(filter)) query.set("filter", filter);
   if (Number.isInteger(pages) && pages > 1) query.set("pages", String(Math.min(pages, 25)));
   const source = params.get("source");

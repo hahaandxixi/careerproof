@@ -23,6 +23,7 @@ export function ManagedJobCard({ job, changing, onStatusChange, managementQuery,
   const display = experienceJobCopy(job);
   const published = job.status === "published";
   const draft = job.status === "draft";
+  const paused = published && job.staffingStatus !== undefined && job.staffingStatus !== "ready";
   const editHref = `/jobs/${job.id}/edit${managementQuery ? `?manage=${encodeURIComponent(managementQuery)}` : ""}`;
   const teamOnly = (job.teamApplicationCount ?? 0) > 0 && job.applicationCount === 0;
   const applicationsLink = {
@@ -33,10 +34,16 @@ export function ManagedJobCard({ job, changing, onStatusChange, managementQuery,
   return <article className="workspace-row managed-job-card grid items-start gap-3 lg:grid-cols-[minmax(0,1fr)_auto]">
     <div className="min-w-0 space-y-2">
     <div className="flex items-start justify-between gap-3"><div className="min-w-0"><Link className="break-words text-lg font-semibold hover:text-brand-primary" href={`/jobs/${job.id}${managementQuery === undefined ? "" : `?manage=${encodeURIComponent(managementQuery)}`}`}>{displayJobTitle(job.title, job.id)}</Link>{jobScenario(job.title, job.id) && <span className="status-chip job-scenario">项目场景 · {jobScenario(job.title, job.id)}</span>}<p className="mt-1 text-sm text-slate-600">{displayJobCompany(display.companyName, job.id)} · {job.city || "城市未填写"} · {EMPLOYMENT_LABELS[job.employmentType] ?? job.employmentType}</p></div><span className="status-chip">{({ draft: "草稿", published: "已发布", closed: "已关闭" } as Record<string, string>)[job.status] ?? job.status}</span></div>
+    {paused && <p className="text-sm text-amber-800">
+      {job.staffingStatus === "pending_assignment" ? "待分工，暂不接收新投递。" : job.staffingStatus === "missing_hr"
+        ? "暂停接收新投递，请管理员邀请 HR。" : "暂停接收新投递，请管理员邀请本部门核验人。"}
+      <Link className="action-link ml-2" href="/jobs/mine#assignments">岗位分工</Link>
+    </p>}
     <p className="line-clamp-3 text-sm leading-6 text-slate-600">{(alias?.description ?? display.description) || "暂无描述"}</p>
     <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-slate-600">
       <span>{CATEGORY_LABELS[job.category] ?? job.category} · {job.requirementCount} 项要求</span>
       {canViewApplications && job.teamApplicationCount != null && <span>团队投递 {job.teamApplicationCount} 份</span>}
+      {canViewApplications && !!job.teamInProgressCount && <span>在办 {job.teamInProgressCount} 份</span>}
       {canViewApplications && job.applicationCount != null && <span>我可查看的材料 {job.applicationCount} 份</span>}
       {canViewApplications && !!job.pendingApplicationCount && <span>待回复 {job.pendingApplicationCount} 份</span>}
     </div>
@@ -50,7 +57,8 @@ export function ManagedJobCard({ job, changing, onStatusChange, managementQuery,
         </button>}
       {(published || canViewApplications) && <OverflowMenu className="row-action-more" name="managed-job-actions" popoverClassName="row-action-popover" label={`更多操作：${displayJobTitle(job.title, job.id)}`}>
           {published ? <button type="button" className="btn-ghost btn-ghost-danger" disabled={!!changing} onClick={() => {
-            if (window.confirm("关闭此岗位？关闭后将停止接收新投递，已有投递和固定报告仍会保留。")) onStatusChange(job);
+            const pending = job.teamInProgressCount == null ? "请核对在办投递。" : `团队在办 ${job.teamInProgressCount} 份。`;
+            if (window.confirm(`确认关闭【${displayJobTitle(job.title, job.id)}】？\n${pending}关闭后不再接收新投递，已有投递和固定报告保留，仍可继续跟进。`)) onStatusChange(job);
           }}>{changing === job.id ? "更新中…" : "关闭岗位"}</button>
           : draft ? <Link className="btn-ghost" {...applicationsLink}>{applicationsLabel}</Link>
             : <Link className="btn-ghost" href={editHref}>编辑岗位</Link>}

@@ -69,6 +69,20 @@ async def test_explicit_target_change_real_reports_and_original_application(matc
         assert attached.status_code == 200, attached.text
         assert attached.json()["data"]["targetJobId"] == target_job["id"]
         assert (await student.get(url)).json()["data"]["targetJobId"] == target_job["id"]
+        # A second tab has saved another target and/or project. An older
+        # confirmation must never start or attach an analysis of that new scope.
+        stale = {
+            "resumeVersionId": resume["versionId"],
+            "projectVersionIds": [version["versionId"]],
+            "targetJobId": original_job["id"],
+        }
+        for payload in (
+            {"externalAiConsent": True},
+            {"externalAiConsent": True, "expectedSelection": stale},
+        ):
+            blocked = await student.post(url + "/analyze", json=payload)
+            assert blocked.status_code == 409 and "重新确认" in blocked.json()["message"]
+            assert (await student.get(url)).json()["data"]["analysisTaskId"] is None
         accepted = await student.post(url + "/analyze", json={"externalAiConsent": False})
         assert accepted.status_code == 202, accepted.text
         result = (await student.get(url)).json()["data"]

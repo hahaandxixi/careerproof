@@ -11,6 +11,7 @@ from app.models.enums import MembershipRole, UserRole
 from app.models.identity import Enterprise, EnterpriseDepartment, User
 from app.models.identity import EnterpriseMembership as Member
 from app.services.meeting_team import release_member_work
+from app.services.staffing import active_members
 from app.services.workspace import lock_enterprise, require_workspace
 
 
@@ -41,7 +42,10 @@ class HrTeamService:
                 (EnterpriseDepartment.id == Member.department_id)
                 & (EnterpriseDepartment.enterprise_id == eid),
             )
-            .where(Member.enterprise_id == eid, Member.is_active.is_(True))
+            .where(
+                Member.enterprise_id == eid, Member.is_active.is_(True),
+                User.role == UserRole.ENTERPRISE, User.is_active.is_(True),
+            )
             .order_by(Member.created_at, Member.id)
         )
         members = [
@@ -57,7 +61,7 @@ class HrTeamService:
         result["owned"].append(dict(org, members=members, pending=[]))
         return result
 
-    async def deactivate(self, eid: UUID, membership_id: UUID):
+    async def deactivate(self, eid: UUID, membership_id: UUID, *, confirm_last_member=False):
         if await require_workspace(self.db, self.user) != (eid, MembershipRole.OWNER):
             raise _missing()
         await lock_enterprise(self.db, eid)
@@ -77,13 +81,31 @@ class HrTeamService:
             ))
             if not another or member.user_id == self.user.id:
                 raise AppError("不能停用自己或最后一名管理员", code=4098, status_code=409)
+        last = False
+        if member.role in (MembershipRole.HR, MembershipRole.REVIEWER):
+            peers = active_members(eid, member.role, member.department_id)
+            last = not await self.db.scalar(peers.where(Member.id != member.id).limit(1))
+            if last and not confirm_last_member:
+                scope = (
+                    "企业最后一名 HR" if member.role == MembershipRole.HR
+                    else "该部门最后一名核验人"
+                )
+                affected = "全企业" if member.role == MembershipRole.HR else "该部门"
+                raise AppError(
+                    f"这是{scope}，请先邀请替补。紧急停用将立即收回权限，"
+                    f"{affected}的岗位暂停接收新投递，已有投递保留。补齐人员后已发布岗位自动恢复。",
+                    code=4097, status_code=409,
+                )
         member.is_active = False
         await self.db.flush()
         await release_member_work(self.db, member, self.user)
         self.db.add(AuditLog(
             actor_id=self.user.id, action="hr_team.deactivate",
             resource_type=member.__tablename__, resource_id=str(member.id),
-            details={"enterpriseId": str(eid), "userId": str(member.user_id)},
+            details={
+                "enterpriseId": str(eid), "userId": str(member.user_id),
+                "lastMemberConfirmed": last,
+            },
         ))
         await self.db.commit()
         return await self.read()

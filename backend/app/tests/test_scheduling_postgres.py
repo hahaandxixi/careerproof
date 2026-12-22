@@ -17,6 +17,8 @@ from app.models.recruitment import Application, ApplicationEvent, HiringRound, J
 from app.models.scheduling import SchedulingRequest, SchedulingRequestEvent
 from app.tests import test_real_matching as pg_fixtures
 from app.tests.test_applications_api import close, setup
+from app.tests.test_interview_receipts import live_invitation
+from app.tests.test_interview_requests import _requests, _set_slot_start
 from app.tests.test_jobs_api import register, seed_member
 from app.tests.test_recruitment_postgres import _race
 from app.tests.test_recruitment_v3 import _hr_member, _slot, _submit
@@ -76,10 +78,42 @@ async def _action(client, request_id, **payload):
     )
 
 
+@pytest.mark.parametrize("first", ["confirm", "decline", "score", "no_show"])
+async def test_receipt_and_score_races_are_serialized(jobs_db, tmp_path, monkeypatch, first):
+    async with live_invitation(jobs_db, tmp_path, monkeypatch) as case:
+        if first in ("score", "no_show"):
+            await _set_slot_start(case.factory, case.aid, datetime.now(UTC) - timedelta(minutes=3))
+        competing = {
+            "confirm": "decline", "decline": "confirm", "score": "no_show", "no_show": "score"
+        }
+
+        async def respond(action):
+            actor = {"score": case.tech, "no_show": case.hr}.get(action, case.student)
+            extra = {"scores": [86], "submit": True} if action == "score" else {}
+            return await _action(actor, case.rid, version=case.version, action=action, **extra)
+
+        winner, conflict = await _race(
+            monkeypatch, case.factory, lambda: respond(first),
+            lambda: respond(competing[first]), table="enterprises",
+        )
+        assert winner.status_code == 200, winner.text
+        assert conflict.status_code == 409, conflict.text
+        record, = await _requests(case.hr)
+        assert record["version"] == case.version + 1
+        if first == "score":
+            assert record["ratings"]["technical"]["scores"] == [86]
+            assert record["ratings"]["technical"]["status"] == "submitted"
+        elif first == "confirm":
+            assert record["status"] == "confirmed" and record["confirmedAt"]
+        else:
+            assert record["status"] == "cancelled" and record["cancellationReason"] == first
+            assert not record["ratings"]
+
+
 @pytest.mark.parametrize("legacy", [False, True])
 async def test_concurrent_claim_two_hr_single_winner(jobs_db, tmp_path, monkeypatch, legacy):
     reviewer, student, outsider, job, report_id, _, _, factory = await setup(
-        jobs_db, tmp_path, monkeypatch
+        jobs_db, tmp_path, monkeypatch, with_hr=False
     )
     hr_one = await _hr_member(jobs_db[0], factory, job, "claim-one@example.com")
     hr_two = await _hr_member(jobs_db[0], factory, job, "claim-two@example.com")
@@ -143,7 +177,7 @@ async def test_concurrent_duplicate_request_creation_keeps_one_request(
     jobs_db, tmp_path, monkeypatch
 ):
     reviewer, student, outsider, job, report_id, _, _, factory = await setup(
-        jobs_db, tmp_path, monkeypatch
+        jobs_db, tmp_path, monkeypatch, with_hr=False
     )
     hr = await _hr_member(jobs_db[0], factory, job, "duplicate-create@example.com")
     try:
@@ -191,7 +225,7 @@ async def test_same_request_double_invite_conflicts_on_version(
     jobs_db, tmp_path, monkeypatch
 ):
     reviewer, student, outsider, job, report_id, _, _, factory = await setup(
-        jobs_db, tmp_path, monkeypatch
+        jobs_db, tmp_path, monkeypatch, with_hr=False
     )
     hr = await _hr_member(jobs_db[0], factory, job, "version-invite@example.com")
     try:
@@ -250,7 +284,7 @@ async def test_withdrawal_race_never_leaves_active_invitation(
     jobs_db, tmp_path, monkeypatch, first_action
 ):
     reviewer, student, outsider, job, report_id, _, _, factory = await setup(
-        jobs_db, tmp_path, monkeypatch
+        jobs_db, tmp_path, monkeypatch, with_hr=False
     )
     hr = await _hr_member(
         jobs_db[0], factory, job, f"withdraw-{first_action}@example.com"
@@ -320,7 +354,7 @@ async def test_simultaneous_invites_same_room_different_applications_respect_dur
     jobs_db, tmp_path, monkeypatch
 ):
     reviewer_one, student_one, reviewer_two, job_one, report_id, _, _, factory = await setup(
-        jobs_db, tmp_path, monkeypatch
+        jobs_db, tmp_path, monkeypatch, with_hr=False
     )
     hr_one = await _hr_member(jobs_db[0], factory, job_one, "room-hr-one@example.com")
     hr_two = await _hr_member(jobs_db[0], factory, job_one, "room-hr-two@example.com")

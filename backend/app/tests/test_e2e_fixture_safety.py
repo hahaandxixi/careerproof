@@ -163,6 +163,7 @@ def test_base_url_guard_rejects_business_ports_and_malformed_targets():
     for bad in (
         "http://127.0.0.1:8000/api/v1",  # the business backend port
         "http://127.0.0.1:3000/api/v1",
+        "http://127.0.0.1:3001/api/v1",
         "http://10.0.0.5:8001/api/v1",
         "http://localhost.evil.com:8001/api/v1",
         "https://127.0.0.1:8001/api/v1",
@@ -193,7 +194,7 @@ def _manifest(tmp_path, **overrides):
         "runId": RUN_ID,
         "createdAt": datetime.now(UTC).isoformat(),
         "backendPort": 8001,
-        "frontendPort": 3001,
+        "frontendPort": 3101,
         "databaseName": "cp_e2e_e2e-card01",
         "storageDir": str(Path(tmp_path) / "storage"),
         "distDir": ".next-e2e",
@@ -250,6 +251,7 @@ def test_startup_manifest_verification_binds_pid_database_storage_and_mock(tmp_p
         ("aiExternalEnabled", "true"),
         ("aiProvider", "deepseek"),
         ("backendPort", 8000),
+        ("frontendPort", 3001),
         ("syntheticVerification", False),
         ("syntheticVerification", "true"),
         ("syntheticVerification", 1),

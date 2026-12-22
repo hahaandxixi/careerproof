@@ -40,6 +40,10 @@ test("application status applies immediately with query and pagination reset; se
  const h=mount("ApplicationList",{
   "@/lib/api/client":{api:{myApplications:async(page,size,_,filters)=>{calls.push({page,...filters});return{items:[],total:0,page,pageSize:size};},withdrawApplication:()=>assert.fail("no mutation")},errorMessage:String},
   "@/lib/notification-session":{applicationAnchorId:()=>null},
+  "./CandidateMeeting":{__esModule:true,default:()=>null,useCandidateProgress:items=>{
+   assert.deepEqual(items,[]);
+   return {progressFor:()=>undefined,setOpened:()=>assert.fail("no meeting in an empty list")};
+  }},
   "@/lib/application-list-session":{createApplicationListSession},"@/lib/refresh-gate":{createRefreshGate},
   "@/lib/application-display":{applicationNextAction:String,applicationReplyText:String,applicationStatusText:String},
   "next/navigation":{useSearchParams:()=>location.searchParams},

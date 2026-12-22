@@ -113,7 +113,7 @@ async def _params(client, path, **params):
 
 async def _exercise_roster(jobs_db, tmp_path, monkeypatch):
     owner, student, outsider, job, rid, _resume, _raw, factory = await setup(
-        jobs_db, tmp_path, monkeypatch
+        jobs_db, tmp_path, monkeypatch, with_hr=False
     )
     hr = await _hr_member(jobs_db[0], factory, job["enterpriseId"], "hr-roster@example.com")
     try:

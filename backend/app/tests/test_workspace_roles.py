@@ -347,6 +347,7 @@ async def test_assignment_scope_reassignment_and_last_owner_guard(jobs_db):
         deactivated = await owner.post(
             f"/api/v1/enterprises/{org['id']}/hr-members/"
             f"{memberships[reviewer_user['id']]}/deactivate",
+            params={"confirmLastMember": True},
             headers=owner_headers,
         )
         assert deactivated.status_code == 200, deactivated.text

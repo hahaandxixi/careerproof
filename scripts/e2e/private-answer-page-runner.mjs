@@ -1,6 +1,6 @@
 // PRODUCT-01 private answer draft page acceptance runner (task card
 // 20261006-PRODUCT-01-page-acceptance, matrix 20261005-PRODUCT-01-codex).
-// Drives the REAL production pages at http://127.0.0.1:3001 through a real
+// Drives the REAL production pages at http://127.0.0.1:3101 through a real
 // headless Chrome over raw CDP with an independent profile. All draft actions
 // (read, type, select reference, save, refresh) go through the UI only; the
 // Node-side authenticated API calls are preflight/target selection and
@@ -26,7 +26,7 @@ import { parseCredentialDocument, prepareEvidenceRecord, redactSecrets } from ".
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const CHROME = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
-const FRONTEND = "http://127.0.0.1:3001";
+const FRONTEND = "http://127.0.0.1:3101";
 const BACKEND = "http://127.0.0.1:8001";
 const API = `${BACKEND}/api/v1`;
 const BACKEND_DIR = path.join(ROOT, "backend");
@@ -165,10 +165,10 @@ async function preflight() {
   record({ name: "backend-health", status: beHealth.status === 200 ? "pass" : "blocked", detail: `GET /api/v1/health -> ${beHealth.status} ${redactSecrets(beHealth.body, SCRUB)}` });
   if (feHealth !== 200 || beHealth.status !== 200) throw new Error("preflight: services not healthy");
 
-  const owners = await portOwners([3001, 8001]);
+  const owners = await portOwners([3101, 8001]);
   record({ name: "port-owners", status: "info", detail: JSON.stringify(owners) });
   const manifestPids = new Set([manifest.backend?.id, ...((manifest.processes ?? []).map(p => p.id))].filter(Boolean));
-  const live = [owners[3001], owners[8001]].filter(Boolean);
+  const live = [owners[3101], owners[8001]].filter(Boolean);
   const matches = live.filter(pid => manifestPids.has(pid)).length;
   record({
     name: "process-identity",

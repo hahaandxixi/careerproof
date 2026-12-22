@@ -56,7 +56,7 @@ async def test_invited_without_confirm_start_gate_and_two_round_preservation(
     jobs_db, tmp_path, monkeypatch
 ):
     reviewer, student, outsider, job, rid, _resume, _raw, factory = await setup(
-        jobs_db, tmp_path, monkeypatch, claimed=False
+        jobs_db, tmp_path, monkeypatch, claimed=False, with_hr=False
     )
     hr = None
     try:
@@ -286,9 +286,18 @@ async def test_invited_without_confirm_start_gate_and_two_round_preservation(
         assert all("scores" not in row for row in student_app["appointments"])
         assert (await _stats(hr))["confirmed"] == 2
 
-        result = await hr.post(result_url, json={
-            "version": submitted2["version"], "kind": "passed", "confirmed": True,
-        })
+        decision = {"version": submitted2["version"], "kind": "passed", "confirmed": True}
+        assert (await hr.post(result_url, json=decision)).status_code == 409
+        handed = await reviewer.post(f"{API}/applications/{aid}/review-decision", json=decision)
+        assert handed.status_code == 200, handed.text
+        decision["version"] = handed.json()["data"]["workflowVersion"]
+        assert (await hr.post(result_url, json={
+            **decision, "kind": "declined",
+        })).status_code == 409
+        feedback = (await _recruitment_items(hr))[0]
+        assert feedback["reviewDecision"] == "passed" and not feedback["finalResult"]
+        assert "reviewDecision" not in (await student.get(f"{API}/applications/{aid}")).text
+        result = await hr.post(result_url, json={**decision, "message": "感谢参加两轮面试。"})
         assert result.status_code == 200, result.text
         archived = await hr.post(
             f"{API}/applications/{aid}/archive", json={"version": result.json()["data"]["version"]}

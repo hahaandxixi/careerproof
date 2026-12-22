@@ -50,7 +50,7 @@ test("单角色企业身份按角色开放对应入口，多角色与失效选�
     [{ role: "owner" }, { role: "hr" }, { role: "reviewer" }],
   ]) assert.equal(enterpriseAccess(memberships), "member");
   const hr = enterpriseAccess([{ role: "hr" }]);
-  const stages = ["/recruitment", "/recruitment#schedule", "/recruitment#score", "/recruitment#results", "/recruitment#archive"];
+  const stages = ["/recruitment", "/recruitment?queue=all#schedule", "/recruitment#score", "/recruitment#results", "/recruitment#archive"];
   assert.deepEqual(hrefs("enterprise", hr).filter(href => href.startsWith("/recruitment")), stages);
   for (const url of stages) assert.equal(current(url), url);
   assert.deepEqual(hrefs("enterprise", hr), [...stages, "/jobs/mine", "/jobs/mine#assignments", "/notifications"]);
@@ -93,15 +93,15 @@ test("用人部门的候选详情与待评分统一高亮核验工作区，岗�
 
 const source = readFileSync(new URL("../src/components/SiteSidebar.tsx", import.meta.url), "utf8");
 const { code } = transform(source, { transforms: ["typescript", "jsx", "imports"], jsxRuntime: "automatic", production: true });
-function shell({ role, status = "authenticated", desktop = true, previous = false, error = "" }) {
+function shell({ role, status = "authenticated", desktop = true, previous = false, error = "", hash = "#score", search = "" }) {
   const user = role && { role, id: "current" };
   const state = [false, { access: "hr", subject: previous ? { role, id: "previous" } : user }];
   const modules = {
     react: { ...React, useState: initial => [state.length ? state.shift() : initial, () => {}],
-      useSyncExternalStore: subscribe => subscribe.name === "subscribeToViewport" ? desktop : "#score" },
+      useSyncExternalStore: subscribe => subscribe.name === "subscribeToViewport" ? desktop : hash },
     "react/jsx-runtime": require("react/jsx-runtime"),
     "next/link": { __esModule: true, default: ({href,children,...rest}) => React.createElement("a", {href,...rest,"data-spa":"1"}, children) },
-    "next/navigation": { usePathname: () => "/recruitment", useSearchParams: () => new URLSearchParams() },
+    "next/navigation": { usePathname: () => "/recruitment", useSearchParams: () => new URLSearchParams(search) },
     "@/lib/api/client": { api: { listEnterprises: async () => [] }, errorMessage: String },
     "@/lib/workspace": { readWorkspace, saveWorkspace },
     "@/lib/site-navigation": navigation,
@@ -115,13 +115,29 @@ function shell({ role, status = "authenticated", desktop = true, previous = fals
   return renderToStaticMarkup(React.createElement(compiled.exports.default, null, "页面内容"));
 }
 
+test("HR 侧栏从结果、归档和单人详情进入完整约面队列，详情与通知保留高亮", () => {
+  for (const [search, hash, active] of [
+    ["", "#results", false], ["?applicationId=previous", "#archive", false],
+    ["?applicationId=previous", "#schedule", true], ["?requestId=current", "", true],
+    ["", "#schedule", true], ["?queue=all", "#schedule", true],
+  ]) {
+    const html = shell({ role: "enterprise", search, hash });
+    const link = html.match(/<a [^>]*title="面试预约"[^>]*>/)?.[0];
+    assert.ok(link);
+    assert.match(link, /href="\/recruitment\?queue=all#schedule"/);
+    assert.doesNotMatch(link, /applicationId|requestId|data-spa/);
+    assert.equal(link.includes('aria-current="page"'), active);
+    assert.equal(html.match(/aria-current="page"/g)?.length, 1);
+  }
+});
+
 test("侧栏和窄屏账户菜单不沿用其他账户的 HR 身份，公共页保持原布局", () => {
   const html = shell({ role: "enterprise" });
   assert.match(html, /href="\/recruitment#score"[^>]*aria-current="page"/);
   assert.equal(html.match(/aria-current="page"/g)?.length, 1);
   // Returning from a fragment must also notify the desk when the hash becomes empty.
   assert.doesNotMatch(html, /href="\/recruitment"[^>]*data-spa/);
-  assert.equal(navigation.currentSiteHref("/recruitment", new URLSearchParams("requestId=r"), ""), "/recruitment#schedule");
+  assert.equal(navigation.currentSiteHref("/recruitment", new URLSearchParams("requestId=r"), ""), "/recruitment?queue=all#schedule");
   assert.match(html, /aria-controls="site-navigation"/);
   assert.match(html, /aria-label="招聘管理" aria-expanded="true" aria-controls="[^"]+"/);
   assert.match(html, /aria-label="岗位管理" aria-expanded="false"/);

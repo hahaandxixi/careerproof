@@ -37,9 +37,11 @@ const validationHint = (status: string) => status === "change_attribution_confli
   ? "对比只能确认变化同时发生，不能证明补证导致推荐档位变化。"
   : status === "change_fact_conflict"
     ? "这段 AI 说明与已保存的材料或岗位变化冲突，请以下方逐项变化为准。"
-    : status === "saved_plan_needs_recheck"
-      ? "请核对下方规则候选、逐项变化和可定位引用；历史 AI 建议不会自动恢复。"
-      : "这是有限的表述检查；请核对已展示的操作与尚未核验的运行、覆盖范围。";
+    : status === "task_plan_evidence_gap_conflict"
+      ? "可在下方查看岗位要求，确认文件里能找到对应实现，再对照运行记录。"
+      : status === "saved_plan_needs_recheck"
+        ? "请核对下方规则候选、逐项变化和可定位引用；历史 AI 建议不会自动恢复。"
+        : "这是有限的表述检查；请核对已展示的操作与尚未核验的运行、覆盖范围。";
 const EMPTY_PROJECT_IDS: string[] = [];
 const UNAVAILABLE_SELECTION = "链接中的部分材料版本不可用或不属于当前账号，请重新选择并核对版本。";
 

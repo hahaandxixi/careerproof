@@ -100,6 +100,44 @@ async def test_reviewed_prior_day_unknown_is_audited_without_creating_usage(budg
         await session.rollback()
 
 
+@pytest.mark.parametrize(
+    "kind,snapshot,eligible",
+    [
+        ("career_plan", {"resultId": "plan"}, "historical_usage_unknown"),
+        ("career_plan", {}, None),
+        ("application_verification", {"aiStatus": "validated"}, None),
+        ("application_verification", {
+            "aiStatus": "validated", "syntheticFixture": True, "usageResponseCount": 0,
+        }, "proven_not_sent"),
+        ("application_verification", {
+            "aiStatus": "validated", "syntheticFixture": True, "usageResponseCount": 1,
+        }, None),
+    ],
+)
+async def test_legacy_review_requires_closed_evidence(budget_data, kind, snapshot, eligible):  # noqa: F811
+    factory, *_ = budget_data
+    actor = await admin_id(factory)
+    service = SharedBudgetService(clock=lambda: NOW, policy=POLICY)
+    async with factory() as session:
+        for row in await session.scalars(select(AnalysisTask)):
+            row.task_type, row.status = kind, TaskStatus.COMPLETED
+            row.input_snapshot = {"externalAiConsent": True, **snapshot}
+            row.attempt, row.progress = 0, 100
+            row.started_at = row.heartbeat_at = row.run_token = None
+            row.created_at = row.completed_at = row.updated_at = NOW - timedelta(days=1)
+            if snapshot.get("syntheticFixture"):
+                row.completed_at -= timedelta(microseconds=517)
+        await session.commit()
+    async with factory() as session:
+        if eligible:
+            review = await service.legacy_cutover_inventory(session, actor_id=actor)
+            assert review["entries"]
+            assert all(e["status"] == eligible for e in review["entries"])
+        else:
+            with pytest.raises(BudgetAdmissionError, match="legacy_external_run_requires"):
+                await service.legacy_cutover_inventory(session, actor_id=actor)
+
+
 @pytest.mark.parametrize("activity_seconds,eligible", [(-1, True), (0, False)])
 async def test_cutover_uses_shanghai_midnight_for_last_heartbeat(
     budget_data, activity_seconds, eligible,  # noqa: F811

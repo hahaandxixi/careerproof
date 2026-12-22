@@ -29,9 +29,8 @@ function component(name) {
   }, mod, mod.exports);
   return mod.exports;
 }
-modules["./SkillPanoramaMap.module.css"] = modules["./SkillPanorama.module.css"];
-modules["./SkillPanoramaMap"] = component("SkillPanoramaMap");
-modules["./SkillOverviewRadar"] = component("SkillOverviewRadar");
+modules["./SkillPanoramaTable"] = component("SkillPanoramaTable");
+modules["./SkillRecordScope"] = component("SkillRecordScope");
 const { SkillPanoramaView } = component("SkillPanorama");
 const render = (state, selected = "sql", filter = "all") =>
   renderToStaticMarkup(React.createElement(SkillPanoramaView, { state, selected, filter }));
@@ -46,19 +45,46 @@ function snapshot(html) {
     progress: html.match(/role="status"[^>]*><details class="loadDetails"><summary>([^<]+)<\/summary>/)?.[1],
     progressDetail: html.match(/class="loadDetails"><summary>[^<]+<\/summary><p>([^<]+)<\/p>/)?.[1],
     scope: html.match(/<summary\b[^>]*>([^<]*统计范围[^<]*)<\/summary>/)?.[1],
-    sql: html.match(/>SQL<\/text><text[^>]+>([^<]+)/)?.[1],
+    sql: html.match(/class="skillName">SQL<\/span>.*?class="statusCounts"[^>]*aria-label="([^"]+)"/)?.[1],
     card: html.match(/class="skillName">SQL<\/span>.*?class="skillFooter">(.*?)<\/span><\/span>/)?.[1]?.replace(/<[^>]+>/g, ""),
   };
 }
 
-test("radar scope allows a 100-letter skill name to wrap without truncating it", () => {
+test("record scope allows a 100-letter skill name to wrap without truncating it", () => {
   const name = "W".repeat(100);
   const html = render(complete([report("a", "one", [
     item(name, "supported"), item("SQL", "gap"), item("Git", "gap"),
   ])]), name.toLowerCase());
   const summary = html.match(/<summary\b[^>]*>统计范围[^<]*<\/summary>/)?.[0];
   assert.ok(summary?.includes(name));
-  assert.match(summary, /style="[^"]*overflow-wrap:anywhere/);
+  const css = readFileSync(new URL("../src/components/SkillPanorama.module.css", import.meta.url), "utf8");
+  assert.match(css, /\.recordScope summary\s*\{[^}]*overflow-wrap:\s*anywhere/);
+});
+
+test("only the current-job table reports support percentages, regardless of report or skill count", () => {
+  const skills = ["SQL", "Git", "Python", "TypeScript", "React", "FastAPI", "Redis", "Go", "Java", "MySQL", "Docker", "接口测试"];
+  const rows = skills.map((skill, index) => ({
+    ...item(skill, index === 0 ? "gap" : "supported"), finalScore: index === 0 ? 0 : 0.8,
+  }));
+  for (const count of [1, 2, 3, 12]) {
+    const first = report("a", "one", rows.slice(0, count));
+    const second = report("b", "two", [{ ...item("SQL", "supported"), finalScore: 1 }]);
+    for (const reports of [[first], [first, second]]) {
+      const html = render(complete(reports));
+      const [table, details] = html.split('<details class="statistics"');
+      assert.match(table, /skill-table-sql/);
+      assert.match(table, reports.length === 1 ? />0%<\/span>/ : />50%<\/span>/);
+      const statistics = details.split("<dialog")[0];
+      // Encoded skill IDs contain percent signs even when the visible text has no percentage.
+      assert.doesNotMatch(statistics, /<svg|[0-9]%(?![0-9a-f]{2})|占比|技能记录概览|currentBar|上一组|下一组/i);
+      assert.equal(statistics.match(/id="skill-evidence-/g)?.length, count);
+      assert.match(statistics, /材料待补充 1\/[12] 条/);
+      if (count > 10) {
+        assert.match(statistics, /查看依据：TypeScript/);
+        assert.match(statistics, /查看依据：接口测试/);
+      }
+    }
+  }
 });
 
 test("S35–S37: 12/13 reports, pending or failed last detail, then the same two jobs with one more SQL record", async t => {
@@ -104,17 +130,17 @@ test("S35–S37: 12/13 reports, pending or failed last detail, then the same two
   assert.deepEqual(last, retried);
   t.diagnostic(JSON.stringify({ first, selected, busy, failed, last }));
   for (const view of [first, selected, busy, failed]) {
-    assert.equal(view.sql, "100% · 2/2");
+    assert.match(view.sql, /材料里有依据 2\/7 条.*简历提过，项目佐证不足 2\/7 条.*材料待补充 3\/7 条/);
     assert.match(view.progress, /^已统计 12 \/ 13 份报告/);
     assert.match(view.progressDetail, /1 份未计入/);
     assert.match(view.card, /7 项要求.*2 个岗位/);
   }
   assert.match(busy.progress, /正在读取/);
   assert.equal(selected.progress, "已统计 12 / 13 份报告");
-  assert.match(selected.progressDetail, /要求数量和占比可能会变/);
-  assert.match(selected.scope, /SQL.*2 个岗位.*2 项要求中，有 2 项能从项目材料里看出来.*旧报告另有 5 条/);
-  assert.equal(last.sql, "100% · 2/2");
-  assert.match(last.scope, /SQL.*2 个岗位.*2 项要求中，有 2 项能从项目材料里看出来.*旧报告另有 6 条/);
+  assert.match(selected.progressDetail, /加载更多后，统计会随之更新/);
+  assert.match(selected.scope, /SQL.*2 个岗位.*2 项要求.*项目里有依据 2 项.*旧报告另有 5 条/);
+  assert.match(last.sql, /材料里有依据 2\/8 条.*材料待补充 4\/8 条/);
+  assert.match(last.scope, /SQL.*2 个岗位.*2 项要求.*项目里有依据 2 项.*旧报告另有 6 条/);
   assert.match(last.card, /8 项要求.*2 个岗位/);
   assert.equal(last.progress, "已统计 13 / 13 份报告");
   assert.doesNotMatch(last.progressDetail, /未计入|正在读取/);
@@ -128,38 +154,37 @@ test("grouped skills count repeated jobs once, retain distinct same-title jobs a
   ]);
   const html = render(state, "sql", "supported");
   const view = snapshot(html);
-  assert.match(view.scope, /SQL.*2 个岗位.*2 项要求中，有 1 项能从项目材料里看出来.*旧报告另有 1 条/);
-  assert.match(view.scope, /另有 1 项还没识别或核对/);
+  assert.match(view.scope, /SQL.*2 个岗位.*2 项要求.*项目里有依据 1 项.*旧报告另有 1 条/);
+  assert.match(view.scope, /未识别或未核对 1 条/);
   assert.match(view.card, /4 项要求.*2 个岗位/);
   assert.equal(view.progress, "已统计 3 / 3 份报告");
   assert.match(html, /暂未自动识别 1\/4 条/);
   assert.doesNotMatch(html.split('<details class="statistics"')[1], /<svg/);
 });
 
-test("unassessed-only skills have no zero ratio, mixed records exclude unassessed items from the ratio", () => {
+test("unassessed records remain distinct from zero and do not create a secondary score", () => {
   const unknown = [item("SQL", "unsupported"), item("SQL", "not_evaluated", "index")];
   const only = render(complete([report("a", "one", unknown)]), null);
   assert.match(only, /暂无已核对技能/);
-  assert.doesNotMatch(only, /0%|0\/2|查看依据：SQL/);
+  assert.match(only, /skill-table-sql.*?data-empty="true".*?未记录.*?待核对/);
+  assert.doesNotMatch(only.split("</thead>")[1], /0%|0\/2|查看依据：SQL/);
   const mixed = report("a", "one", [
     ...unknown, item("SQL", "supported", "query"), item("Python", "gap"), item("Git", "gap"),
   ]);
   const single = render(complete([mixed]));
   assert.doesNotMatch(single.split('<details class="statistics"')[1], /<svg|技能记录概览/);
-  assert.match(single, /当前报告：项目里有依据 1\/1 条/);
-  assert.match(snapshot(single).scope, /另有 2 项还没识别或核对/);
+  assert.match(snapshot(single).scope, /项目里有依据 1 项.*未识别或未核对 2 条/);
   const html = render(complete([mixed, report("b", "two", [item("Git", "gap")])]));
-  assert.match(html, /暂无充分依据/);
-  assert.doesNotMatch(html, />0%/);
-  assert.match(html, /SQL，项目里有依据 1\/1 条，另有 2 项还没识别或核对/);
-  assert.equal(snapshot(html).sql, "100% · 1/1 · 另有未计入");
-  assert.match(snapshot(html).scope, /1 项要求中，有 1 项能从项目材料里看出来.*另有 2 项还没识别或核对/);
+  assert.match(html, /材料待补充 2\/2 条/);
+  assert.doesNotMatch(html.split("</thead>")[1], />0%/);
+  assert.equal(snapshot(html).scope, snapshot(single).scope);
+  assert.match(snapshot(html).sql, /材料里有依据 1\/3 条.*暂未自动识别 1\/3 条.*暂无判断 1\/3 条/);
 });
 
 test("项目经验区分简历提及、项目材料和真实经历，空结果不提示补写", () => {
   const state = complete([report("a", "one", [item("SQL", "claimed_only"), item("Git", "gap")])]);
   const filtered = render(state, "sql", "claimed_only");
-  assert.match(snapshot(filtered).scope, /SQL.*1 个岗位.*1 项要求还需要对照项目材料看看/);
+  assert.match(snapshot(filtered).scope, /SQL.*1 个岗位.*1 项要求.*项目里有依据 0 项/);
   assert.match(filtered, /简历里提到了这些技能/);
   assert.match(filtered, /不给你的能力打分/);
   assert.doesNotMatch(filtered, /缺项目佐证|缺项目经验|0 条项目里有依据|还没找到对应的例子/);

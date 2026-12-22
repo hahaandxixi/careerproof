@@ -759,6 +759,19 @@ for (const change of ["revoked","new-snapshot","already-replied","read-failed"])
  });
 }
 
+test("新版团队授权材料只保留继续沟通，HR 有单独的本次投递正式反馈入口",async()=>{
+ for (const canTransfer of [false,true]) {
+  const h=fixture(2,row=>({...row,canTransfer,consentVersion:"application-team-v3"}));
+  let tree=await h.settle();
+  h.button(tree,"候选人a").props.onClick();
+  tree=await h.settle();
+  assert.match(text(tree), /继续沟通 · 求职者可见/);
+  assert.equal(h.nodes(tree).some(node=>node.type==="option"&&node.props.value==="declined"), false);
+  assert.equal(h.nodes(tree).some(node=>node.props?.href==="/recruitment?applicationId=a#results"), !canTransfer);
+  assert.equal(h.counts.reply,0);
+ }
+});
+
 test("a draft involved in an unconfirmed send is not restored as a new unsent draft",async()=>{
  const h=fixture();let tree=await h.settle();
  h.button(tree,"候选人a").props.onClick();tree=await h.settle();

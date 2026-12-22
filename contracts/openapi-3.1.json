@@ -92,6 +92,29 @@
             "title": "Id",
             "type": "string"
           },
+          "matchExternalAiConsent": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matchexternalaiconsent"
+          },
+          "matchJobId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matchjobid"
+          },
           "matchPreview": {
             "anyOf": [
               {
@@ -3261,6 +3284,13 @@
             "title": "Kind",
             "type": "string"
           },
+          "message": {
+            "default": "",
+            "maxLength": 500,
+            "pattern": "^[^\\x00]*$",
+            "title": "Message",
+            "type": "string"
+          },
           "version": {
             "minimum": 1.0,
             "title": "Version",
@@ -3278,6 +3308,16 @@
       "GrowthAnalyze": {
         "additionalProperties": false,
         "properties": {
+          "expectedSelection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GrowthMaterials"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "externalAiConsent": {
             "default": false,
             "title": "Externalaiconsent",
@@ -4585,6 +4625,16 @@
             "title": "Requirementcount",
             "type": "integer"
           },
+          "staffingStatus": {
+            "enum": [
+              "ready",
+              "pending_assignment",
+              "missing_hr",
+              "missing_reviewer"
+            ],
+            "title": "Staffingstatus",
+            "type": "string"
+          },
           "status": {
             "title": "Status",
             "type": "string"
@@ -4599,6 +4649,17 @@
               }
             ],
             "title": "Teamapplicationcount"
+          },
+          "teamInProgressCount": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Teaminprogresscount"
           },
           "technicalTags": {
             "items": {
@@ -4618,6 +4679,7 @@
           "companyName",
           "description",
           "status",
+          "staffingStatus",
           "category",
           "city",
           "employmentType",
@@ -4826,6 +4888,16 @@
             "title": "Requirements",
             "type": "array"
           },
+          "staffingStatus": {
+            "enum": [
+              "ready",
+              "pending_assignment",
+              "missing_hr",
+              "missing_reviewer"
+            ],
+            "title": "Staffingstatus",
+            "type": "string"
+          },
           "status": {
             "title": "Status",
             "type": "string"
@@ -4843,6 +4915,7 @@
           "companyName",
           "description",
           "status",
+          "staffingStatus",
           "category",
           "city",
           "employmentType",
@@ -4962,7 +5035,8 @@
               "active",
               "expired",
               "revoked",
-              "full"
+              "full",
+              "paused"
             ],
             "title": "Status",
             "type": "string"
@@ -5046,7 +5120,8 @@
               "active",
               "expired",
               "revoked",
-              "full"
+              "full",
+              "paused"
             ],
             "title": "Status",
             "type": "string"
@@ -8151,7 +8226,9 @@
               "invite",
               "confirm",
               "reschedule",
+              "decline",
               "cancel",
+              "no_show",
               "score"
             ],
             "title": "Action",
@@ -8571,6 +8648,37 @@
           "status"
         ],
         "title": "ResumeUploadData",
+        "type": "object"
+      },
+      "ReviewDecisionEdit": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmed": {
+            "const": true,
+            "title": "Confirmed",
+            "type": "boolean"
+          },
+          "kind": {
+            "enum": [
+              "passed",
+              "declined",
+              "closed_without_interview"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "version": {
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "kind",
+          "confirmed"
+        ],
+        "title": "ReviewDecisionEdit",
         "type": "object"
       },
       "ScheduleEdit": {
@@ -10073,6 +10181,64 @@
         ]
       }
     },
+    "/api/v1/applications/{application_id}/claim-feedback": {
+      "post": {
+        "operationId": "claim_feedback_api_v1_applications__application_id__claim_feedback_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "application_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Application Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkflowEdit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_dict_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Claim Feedback",
+        "tags": [
+          "applications"
+        ]
+      }
+    },
     "/api/v1/applications/{application_id}/handoff": {
       "put": {
         "operationId": "handoff_api_v1_applications__application_id__handoff_put",
@@ -10346,6 +10512,64 @@
           }
         ],
         "summary": "Download",
+        "tags": [
+          "applications"
+        ]
+      }
+    },
+    "/api/v1/applications/{application_id}/review-decision": {
+      "post": {
+        "operationId": "review_decision_api_v1_applications__application_id__review_decision_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "application_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Application Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewDecisionEdit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_dict_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Review Decision",
         "tags": [
           "applications"
         ]
@@ -11605,6 +11829,16 @@
               "format": "uuid",
               "title": "Membership Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "confirmLastMember",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Confirmlastmember",
+              "type": "boolean"
             }
           }
         ],

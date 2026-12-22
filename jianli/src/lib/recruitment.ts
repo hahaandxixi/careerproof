@@ -73,7 +73,8 @@ export interface RecruitmentEntry {
   assignedHrName?: string;
   awaitingHrClaim?: boolean;
   awaitingInterviewStart?: boolean;
-  finalResult?: { kind: FinalResultKind; at: string } | null;
+  reviewDecision?: FinalResultKind | null;
+  finalResult?: { kind: FinalResultKind; at: string; message?: string } | null;
   rounds: InterviewRound[];
   replyKind: string | null;
   replyText: string | null;
@@ -299,12 +300,28 @@ function inspectRounds(rounds: InterviewRound[]) {
 }
 
 export function finalResultOptions(entry: RecruitmentEntry): FinalResultKind[] {
-  if (entry.archived || entry.finalResult || entry.awaitingInterviewStart) return [];
+  if (entry.archived || entry.finalResult || entry.awaitingInterviewStart ||
+      entry.managedByAnotherHr || entry.awaitingHrClaim) return [];
+  if (entry.teamReview && entry.stage && entry.stage !== "feedback") return [];
   switch (inspectRounds(entry.rounds)) {
-    case "uninterviewed": return ["closed_without_interview"];
-    case "interviewed": return ["passed", "declined"];
+    case "uninterviewed":
+      // An invitation cancelled before scheduling has a feedback stage but no round.
+      return !entry.teamReview || entry.reviewDecision === "closed_without_interview" ||
+        (!entry.reviewDecision && (entry.rounds.at(-1)?.status === "cancelled" ||
+          (!entry.rounds.length && entry.stage === "feedback"))) ? ["closed_without_interview"] : [];
+    case "interviewed": {
+      if (!entry.teamReview) return ["passed", "declined"];
+      const decision = entry.reviewDecision;
+      const last = entry.rounds.findLast(round => round.status === "submitted");
+      return validTeamRatings(last) && (decision === "passed" || decision === "declined") ? [decision] : [];
+    }
     default: return [];
   }
+}
+
+export function canClaimFeedback(entry: RecruitmentEntry) {
+  return entry.managedByAnotherHr === true && entry.awaitingHrClaim === true &&
+    entry.stage === "feedback" && !entry.archived && !entry.finalResult;
 }
 
 export function canExportScores(entry: RecruitmentEntry): boolean {
@@ -316,6 +333,7 @@ export function archiveStep(
   entry: RecruitmentEntry,
 ): "archived" | "invalid" | "score" | "schedule" | "feedback" | "ready" {
   if (entry.archived) return "archived";
+  if (entry.managedByAnotherHr || entry.awaitingHrClaim) return "invalid";
   const state = inspectRounds(entry.rounds);
   if (state === "invalid") return "invalid";
   if (entry.finalResult) {
@@ -325,7 +343,10 @@ export function archiveStep(
     return "invalid";
   }
   if (state === "unfinished") return "score";
-  if (state === "uninterviewed") return "schedule";
+  if (state === "uninterviewed") {
+    return entry.teamReview && finalResultOptions(entry).length ? "feedback" : "schedule";
+  }
+  if (entry.teamReview) return "feedback";
   return entry.replyKind ? "ready" : "feedback";
 }
 

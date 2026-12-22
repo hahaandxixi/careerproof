@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
 _EVENT = re.compile(r"(?:event|activity|campaign|活动)(?:_?(?:id|no|key|编号))?|eid")
 _PERSON = re.compile(
-    r"(?:user|participant|member|student|account|attendee|用户|学员)(?:_?(?:id|no|key|编号))?|uid"
+    r"(?:user|participant|member|student|account|attendee|用户|学员)(?:_?(?:id|no|key|code|编号))?|uid"
 )
 _SIGNUP = re.compile(r"(?:^|_)(?:registrations?|sign_?ups?|enroll?ments?|entries|报名)(?:_|$)")
 _ACTION = re.compile(r"(?:^|_)(?:register|sign_?up|enroll?|报名)(?:_|$)")

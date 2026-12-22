@@ -7,7 +7,7 @@ from sqlalchemy import select
 
 from app.core.security import decode_token, token_digest
 from app.models.identity import EnterpriseLoginKey, EnterpriseMembership
-from app.tests.test_jobs_api import admin_organization, sign_in
+from app.tests.test_jobs_api import admin_organization, seed_hr, sign_in
 from app.tests.test_team_codes import API, issue, make_client, redeem, register, scope
 
 
@@ -16,6 +16,7 @@ async def test_each_login_needs_personal_password_and_the_correct_private_key(jo
                 make_client(jobs_db) as fresh, make_client(jobs_db) as candidate):
         await register(admin, "keys-admin@example.com")
         org = await admin_organization(admin)
+        await seed_hr(jobs_db[0], org)
         tech = await issue(admin, org, role="reviewer", departmentName="技术部")
         user = await register(employee, "keys-tech@example.com")
         assert (await employee.get(f"{API}/workspace/jobs")).status_code == 403
@@ -76,7 +77,11 @@ async def test_refresh_honors_one_scope_and_deactivation_revokes_both_tokens(job
             assert wrong.status_code == 403
         group = (await admin.get(f"{API}/enterprises/hr-team")).json()["data"]["owned"][0]
         mid = next(m["membershipId"] for m in group["members"] if m["role"] == "hr")
-        result = await admin.post(f"{API}/enterprises/{org['id']}/hr-members/{mid}/deactivate")
+        endpoint = f"{API}/enterprises/{org['id']}/hr-members/{mid}/deactivate"
+        refused = await admin.post(endpoint)
+        assert refused.status_code == 409 and "最后一名 HR" in refused.json()["message"]
+        assert (await worker.get(f"{API}/users/me")).status_code == 200
+        result = await admin.post(endpoint, params={"confirmLastMember": True})
         assert result.status_code == 200
         assert not (await worker.get(f"{API}/auth/session")).json()["data"]["authenticated"]
         assert (await worker.get(f"{API}/users/me")).status_code == 401
@@ -90,6 +95,7 @@ async def test_one_active_role_and_one_department_across_rotations(jobs_db, othe
                 make_client(jobs_db) as second, make_client(jobs_db) as third):
         await register(admin, "rotate-admin@example.com")
         org = await admin_organization(admin)
+        await seed_hr(jobs_db[0], org)
         tech = await issue(admin, org, role="reviewer", departmentName="技术部", maxUses=4)
         for i, employee in enumerate((first, second, third)):
             await register(employee, f"rotate-{i}@example.com")

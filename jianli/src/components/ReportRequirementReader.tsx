@@ -1,11 +1,11 @@
 "use client";
 
 import { Children, createContext, useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import type { ReportItem } from "@/lib/api/domain";
+import type { MatchReport, ReportItem } from "@/lib/api/domain";
 import { navigateEvidenceFragment } from "@/lib/evidence-anchor";
 import { initialReportRequirement, reportAnchorId, reportEntryRequirement, requirementForReportAnchor } from "@/lib/report-reader";
 import { effectiveReportStatus, evidenceWorkspace, nextReportGap, reportStatusTone } from "@/lib/evidence-workspace";
-import { applicantRequirementLabel, COMPLETE_REQUIREMENT_LIST, filterForRequirement, initialWorkspaceFilter, requirementEntries, workspaceRequirements, workspaceStatusLabel, type WorkspaceFilter } from "@/lib/report-workspace";
+import { applicantAiReview, applicantRequirementLabel, COMPLETE_REQUIREMENT_LIST, filterForRequirement, initialWorkspaceFilter, requirementEntries, workspaceRequirements, workspaceStatusLabel, type WorkspaceFilter } from "@/lib/report-workspace";
 import { reportRequirementLabels } from "@/lib/skill-radar";
 
 type ReaderEntry = { selected: string | null; anchor: string | null; revision: number; filter: WorkspaceFilter };
@@ -29,6 +29,7 @@ export const RequirementAccordionContext = createContext<{
 } | null>(null);
 
 type JobComparison = {
+  report?: MatchReport;
   anchor: string | null;
   advice: ReactNode;
   highlight: string | null;
@@ -370,13 +371,14 @@ export default function ReportRequirementReader({
             <ul>{entries.filter(({ item }) => visible.includes(item)).map(({ item }) => {
               const id = item.requirementId;
               const skill = item.skill || labels.get(id)?.chart;
+              const blocked = comparison.report && applicantAiReview(comparison.report, item) === "blocked";
               return <li key={id}>
                 <button type="button" className="job-requirement" data-highlight={highlight === id || undefined}
                   aria-haspopup="dialog" onClick={() => onRequirementChange?.(id)}
                   onPointerEnter={() => onHighlight(id)} onPointerLeave={() => onHighlight(null)}
                   onFocus={() => onHighlight(id)} onBlur={() => onHighlight(null)}>
                   <strong>{skill}{bonusIds?.has(id) && <small>加分项</small>}</strong>
-                  <span>{skill !== item.requirementTitle && item.requirementTitle}</span>
+                  <span>{skill !== item.requirementTitle && item.requirementTitle}{blocked && <small data-ai-blocked>AI 解释未通过核验</small>}</span>
                   <span data-verdict={effectiveReportStatus(item)}>{applicantRequirementLabel(item)}</span>
                   <span aria-hidden="true">›</span>
                 </button>

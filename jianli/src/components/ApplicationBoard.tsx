@@ -239,16 +239,17 @@ function renderReplyComposer({ selected, replyDraftNotice, busy, handoffBusy, re
   onKindChange: (value: string) => void; onTextChange: (text: string) => void;
   onConfirmChange: (checked: boolean) => void; onRemoveReference: (requirementId: string) => void; onSend: () => void;
 }) {
+  const team = selected.consentVersion === "application-team-v3";
   return <div className="space-y-3 pt-4">
         <p className="rounded-lg bg-slate-50 p-3 text-sm">收件人：<strong><IdentityName name={selected.candidateName} identityId={selected.candidateId}/></strong></p>
-        <p className="text-xs text-slate-500">这是发给求职者的消息。企业只能回复一次，请先与 HR 核对。</p>
+        <p className="text-xs text-slate-500">{team ? "可在这里沟通一次。正式结果与留言由 HR 统一发送。" : "这是发给求职者的消息。企业只能回复一次，请先与 HR 核对。"}</p>
         {replyDraftNotice&&<p role="status" className="text-sm text-slate-700">{replyDraftNotice}</p>}
-        <label className="block text-sm">回应类型<select className="field mt-1" disabled={busy} value={replyKind} onChange={e=>onKindChange(e.target.value)}><option value="continue">继续沟通</option><option value="declined">暂不推进</option></select></label>
+        {!team && <label className="block text-sm">回应类型<select className="field mt-1" disabled={busy} value={replyKind} onChange={e=>onKindChange(e.target.value)}><option value="continue">继续沟通</option><option value="declined">暂不推进</option></select></label>}
         <label className="block text-sm">回复正文<textarea className="field mt-1" maxLength={2000} disabled={busy} value={replyText} onChange={e=>onTextChange(e.target.value)}/></label>
         {replyReferences.length>0&&<div className="rounded-lg bg-slate-50 p-3 text-xs leading-6"><p>将随回复保存的原报告定位（企业人工确认后才发送）：</p><ul className="mt-1 space-y-1">{replyReferences.map(reference=><li key={reference.requirementId} className="flex flex-wrap items-center gap-2"><span>{`第${selected.report!.items.findIndex(item=>item.requirementId===reference.requirementId)+1}项：`}{selected.report!.items.find(item=>item.requirementId===reference.requirementId)?.requirementTitle || "岗位要求"} · {reference.citationIds.length ? reference.citationIds.join("、") : "暂无支持引用"}</span><button type="button" className="btn-quiet btn-compact shrink-0" onClick={()=>onRemoveReference(reference.requirementId)}>移除定位</button></li>)}</ul><p className="text-slate-500">删除正文中的要求名称或引用编号后，对应定位会自动移除。</p></div>}
         <label className="flex gap-2 text-sm"><input type="checkbox" checked={confirmReply} disabled={busy} onChange={e=>onConfirmChange(e.target.checked)}/>我已核对正文，确认发送给该候选人</label>
         <button type="button" className="btn" disabled={busy||handoffBusy||!confirmReply||!replyText.trim()} onClick={() => {
-          if (busy || handoffBusy || !confirmReply || !replyText.trim()) return;
+          if (busy || handoffBusy || !confirmReply || !replyText.trim() || (team && replyKind !== "continue")) return;
           const recipient = identityLabel(selected.candidateName, selected.candidateId);
           const title = displayJobTitle(selected.jobTitle, selected.jobId);
           const kind = replyKind === "declined" ? "暂不推进" : "继续沟通";
@@ -1114,13 +1115,15 @@ function Workspace({jobId,ownerId,reviewId,onUnverified}:{jobId:string;ownerId:s
           onClick={event => void printVerification(event.currentTarget)}>打印核验摘要</button>}
       </div>
       <ApplicationReply application={selected} sent/>
+      {selected.consentVersion === "application-team-v3" && !selected.finalResult && selected.canTransfer === false &&
+        <Link className="action-link" href={`/recruitment?applicationId=${encodeURIComponent(selected.id)}#results`}>前往结果与反馈，发送正式结果和留言 →</Link>}
       {printApplication?.id === selected.id && printApplication.report && createPortal(
         <VerificationPrintSheet application={printApplication} report={printApplication.report} />, document.body,
       )}
       {<details className="rounded-xl border border-slate-200 p-4"><summary className="cursor-pointer text-sm font-medium text-brand-hover">企业核验建议</summary><div className="mt-4"><ApplicationVerification key={`${selected.id}:${selected.report.id}`} applicationId={selected.id} report={selected.report} requirementComparison={selected.requirementComparison} onUnavailable={verificationUnavailable} onUseQuestion={!selected.finalResult&&selected.status!=="replied"&&!busy ? useVerificationQuestion : undefined}/></div></details>}
       {!selected.finalResult&&selected.status!=="replied"&&replyResult?.write!=="confirmed"&&
         <details key={selected.id} className="rounded-xl border border-slate-200 p-4" open={replyDraftNotice ? true : undefined}>
-          <summary className="cursor-pointer text-sm font-medium text-brand-hover">发送站内回复 · 求职者可见</summary>
+          <summary className="cursor-pointer text-sm font-medium text-brand-hover">{selected.consentVersion === "application-team-v3" ? "继续沟通 · 求职者可见" : "发送站内回复 · 求职者可见"}</summary>
           {renderReplyComposer({
             selected, replyDraftNotice, busy, handoffBusy, replyKind, replyText, confirmReply,
             replyReferences, onKindChange: changeReplyKind, onTextChange: changeReplyText,
@@ -1136,7 +1139,7 @@ function Workspace({jobId,ownerId,reviewId,onUnverified}:{jobId:string;ownerId:s
     return <div ref={workspace}>
       {feedback}
       {notice && <p role="status">{notice}</p>}
-      <TechnicalReview key={selected.id} application={selected} report={report} buffer={[ratingEdit, setRatingEdit]}
+      <TechnicalReview key={selected.id} application={selected} report={report} buffer={[ratingEdit, setRatingEdit, ownerId]}
         disabled={busy || printBusy || replyNeedsRead} onRefresh={refreshSelectedAfterRequest}
         legacyHandoff={selected.consentVersion === "application-team-v3" ? undefined :
           <ApplicationHandoff application={selected} disabled={busy || printBusy || replyNeedsRead}

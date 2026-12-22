@@ -37,6 +37,11 @@ MESSAGES = {
     "team_invited": "HR 已发出面试邀请",
     "team_confirmed": "候选人已确认面试",
     "team_reschedule": "面试需要重新安排",
+    "team_time_change": "候选人申请改期，请查看建议时间",
+    "team_decline": "候选人已放弃本轮面试",
+    "team_no_show": "本轮面试已标记为未出席",
+    "team_decision": "请核对招聘结果",
+    "team_feedback": "本轮已取消，请认领反馈",
     "team_completed": "面试评分已提交",
     "team_cancelled": "本轮面试已取消",
     "team_revoked": "投递授权已撤回",
@@ -144,6 +149,8 @@ class NotificationService:
                     # Non-owners can follow the team progress row, never a report URL.
                     queued = item.assigned_hr_id is None and event.event_type.startswith("team_")
                     section = "#schedule" if queued else ""
+                    if event.event_type.startswith(("team_decision:", "team_feedback:")):
+                        section = "#feedback"
                     return event, f"/recruitment?applicationId={item.id}{section}", job
                 if event.event_type == "submitted" and item.assigned_reviewer_id is None:
                     # _recipient_scope limits this to the department's shared queue.
@@ -173,6 +180,15 @@ class NotificationService:
                     "rate": "technical-score", "feedback": "technical-history",
                     "archived": "technical-history",
                 }.get(stage)
+                if stage == "feedback" and (
+                    (item.consent_version == TEAM_CONSENT and not item.review_decision)
+                    or event.event_type.startswith((
+                        "team_cancelled:", "team_decline:", "team_no_show:",
+                    ))
+                ):
+                    # A first cancellation has no score history. After two
+                    # submissions a reviewer still needs to send their decision.
+                    section = "technical-handoff"
                 if section:
                     return event, f"{root}?applicationId={item.id}#{section}", job
             return event, f"{root}#application-{item.id}", job

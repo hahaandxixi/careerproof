@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildSkillPanorama, panoramaStatus, createSkillPanoramaSession, skillRecordMeasure, PANORAMA_PAGE_SIZE } from "../src/lib/skill-panorama.ts";
+import { buildSkillPanorama, panoramaStatus, createSkillPanoramaSession, hasAssessedRecord, skillRecordMeasure, skillMaterialRows, PANORAMA_PAGE_SIZE } from "../src/lib/skill-panorama.ts";
 
 const item = (requirementId, skill, verdict = "supported") => ({ requirementId, skill, verdict, requirementTitle: `Original ${requirementId}`, skillPath: ["not a grouping source"] });
 const report = (id, items = [], overrides = {}) => ({ id, candidateId: "owner", jobId: `job-${id}`, jobTitle: `Job ${id}`, createdAt: "2026-11-01T10:00:00Z", materials: [{ kind: "project", id: "fixed-version", title: "Project", versionNumber: 1, contentHash: "hash-1" }], items, ...overrides });
@@ -12,6 +12,56 @@ function harness(overrides = {}) {
   const session = createSkillPanoramaSession("owner", api, value => { state = value; }); session.activate();
   return { session, calls, get state() { return state; } };
 }
+
+const scored = (id, score, verdict = "supported", extra = {}) => ({
+  ...item(id, "SQL", verdict), finalScore: score, formulaVersion: "evidence-v5", weight: 1, ...extra,
+});
+
+test("latest support is the mean of job means, with distinct equal-title jobs and no duplicate or historical weight", () => {
+  const a = report("a", [scored("a1", 65), scored("a2", 32.5, "partial"), scored("a3", null)],
+    { jobTitle: "后端", isLatestForJob: true });
+  const b = report("b",[scored("b1", 0, "gap")],{ jobTitle: "后端" });
+  const old = report("old",[scored("o1", 65), {...scored("o2",65),skill:"OnlyBefore"}],
+    { jobId: a.jobId, isLatestForJob: false });
+  const summary = skillMaterialRows(buildSkillPanorama([old, a, b, a]));
+  assert.equal(summary.rows.length, 1);
+  const [row] = summary.rows;
+  assert.deepEqual(row.jobs.map(job => [job.jobId, job.score]), [[a.jobId, 75],[b.jobId, 0]]);
+  assert.equal(row.score, 37.5);
+  assert.deepEqual([...row.requirementScores.values()], [100, 50, 0]);
+  assert.equal(row.status, "missing");
+  assert.equal(row.unrecorded, 1);
+  assert.equal(row.pendingJobs, 2);
+  assert.deepEqual(row.pending.map(c => c.item.requirementId), ["a2", "b1"]);
+});
+
+test("valid recorded zeroes stay numeric but absent, invalid, disputed and unassessed values do not become zero", () => {
+  const a = report("a", [scored("a1", 66), scored("a2", -1), scored("a3", NaN), scored("a4", undefined),
+    scored("a5", 65, "unsupported"), scored("a6", 0, "gap", {confirmationStatus:"corrected"})]);
+  const [missing] = skillMaterialRows(buildSkillPanorama([a])).rows;
+  assert.equal(missing.score, null);
+  assert.equal(missing.unrecorded, 4);
+  assert.equal(missing.review, 2);
+  assert.equal(missing.status, "review");
+  assert.equal(missing.pending.length, 0);
+  const b = report("b",[scored("b1", 32.5,"claimed_only")]);
+  const [mixed] = skillMaterialRows(buildSkillPanorama([a,b])).rows;
+  assert.equal(mixed.score, 50);
+  assert.equal(mixed.status, "partial");
+  const [zero] = skillMaterialRows(buildSkillPanorama([report("z",[scored("z1",0,"gap")])])).rows;
+  assert.equal(zero.score, 0);
+});
+
+test("material status follows the saved verdict, scaling follows the entire original report", () => {
+  const mixedScale = report("m", [scored("m1", 32.5), { ...scored("m2", 70), skill:"Python", formulaVersion:"legacy" }]);
+  const englishAlias = report("a", [scored("a1", 32.5, "verified")]);
+  const summary = skillMaterialRows(buildSkillPanorama([mixedScale, englishAlias]));
+  assert.equal(summary.rawReports, 1);
+  const sql = summary.rows.find(row => row.skill.name === "SQL");
+  assert.equal(sql.score, 41.25);
+  assert.equal(sql.status, "supported");
+  assert.equal(summary.priority, undefined);
+});
 
 test("explicit skill names group only by case and whitespace; no fuzzy alias or skillPath merging", () => {
   const result = buildSkillPanorama([report("a", [item("1", " Python "), item("2", "python"), item("3", "Python  3"), item("4", "Py"), item("5", "", "partial")])]);
@@ -155,15 +205,16 @@ test("a duplicate offset page advances and a failed page retries before reaching
  assert.equal(h.state.hasMore,false);
 });
 
-test("radar uses unique full loaded records and keeps unknown and review separate", () => {
+test("detail counts use unique loaded records and keep unknown and review separate", () => {
  const a=report("a",[{...item("1","Python","supported"),confirmationStatus:"rejected"},item("2","Python","unsupported")]);
  const b=report("b",[item("1","python","gap")]);
  const skill=buildSkillPanorama([a,b,a]).skills[0];
- assert.deepEqual(skillRecordMeasure(skill),{supported:1,total:3,review:1,unassessed:1,ratio:1/3});
+ assert.deepEqual(skillRecordMeasure(skill),{supported:1,total:3,review:1,unassessed:1});
  const unknown=buildSkillPanorama([report("c",[item("3","SQL","unknown")])]).skills[0];
- assert.equal(skillRecordMeasure(unknown).ratio,null);
+ assert.equal(hasAssessedRecord(unknown),false);
  const gap=buildSkillPanorama([report("d",[item("4","SQL","gap")])]).skills[0];
- assert.equal(skillRecordMeasure(gap).ratio,0);
+ assert.equal(hasAssessedRecord(gap),true);
+ assert.equal(skillRecordMeasure(gap).supported,0);
 });
 
 

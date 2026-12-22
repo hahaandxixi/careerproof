@@ -17,7 +17,7 @@ class HandoffEdit(WorkflowEdit):
     transferred: StrictBool
 
 
-class FinalResultEdit(WorkflowEdit):
+class ReviewDecisionEdit(WorkflowEdit):
     kind: Literal["passed", "declined", "closed_without_interview"]
     confirmed: Literal[True]
 
@@ -25,8 +25,12 @@ class FinalResultEdit(WorkflowEdit):
     @classmethod
     def require_confirmation(cls, value):
         if value is not True:
-            raise ValueError("请明确确认本次招聘结果")
+            raise ValueError("请明确确认本次选择")
         return value
+
+
+class FinalResultEdit(ReviewDecisionEdit):
+    message: str = Field(default="", max_length=500, strict=True, pattern=r"^[^\x00]*$")
 
 
 class ScheduleEdit(WorkflowEdit):

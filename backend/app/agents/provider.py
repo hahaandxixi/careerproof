@@ -787,8 +787,8 @@ class OpenAICompatibleProvider:
                 pass
         return min(8.0, float(2 ** (attempt - 1)))
 
-    def _estimate_input_tokens(self, messages: list) -> int:
-        return conservative_input_token_estimate(messages)
+    def _input_bound(self, request: dict) -> tuple[int, str]:
+        return estimate_wire_input_bytes(request), "utf8-wire-bytes-plus-safety-margin"
 
     def estimate_evidence_input(self, contexts: list[RequirementEvidenceContext]) -> int:
         """Return the canonical wire-byte bound for the final analysis request."""
@@ -823,12 +823,12 @@ class OpenAICompatibleProvider:
         if isinstance(messages, list):
             messages = sanitize_outgoing_messages(messages)
             request["messages"] = messages
-            estimate = estimate_wire_input_bytes(request)
+            estimate, method = self._input_bound(request)
             self.input_preflights.append({
                 "requestKind": "tool_planning" if request.get("tools") else "structured_output",
                 "estimatedInputBound": estimate,
                 "remainingInputBudget": input_limit,
-                "estimateMethod": "utf8-wire-bytes-plus-safety-margin",
+                "estimateMethod": method,
                 "safetyMarginBytes": 1024,
                 "allowed": estimate <= input_limit,
             })

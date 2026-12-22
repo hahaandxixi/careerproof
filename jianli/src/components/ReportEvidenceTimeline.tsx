@@ -15,6 +15,7 @@ const VERDICT_LABELS: Record<string, string> = {
 
 const GUARD_STATUS_LABELS: Record<string, string> = {
   passed: "引用守卫核验通过",
+  partial_fallback: "部分解释未通过核验，对应要求采用站内判断",
   repaired: "引用守卫已拦截并修正越界表述",
   blocked_fallback: "引用守卫已拦截未采信输出（回退规则）",
   fallback: "规则兜底（未采信模型输出）",

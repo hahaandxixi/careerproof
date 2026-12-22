@@ -30,14 +30,17 @@ function Invoke-ProviderStub {
 }
 $script:provider = 'deepseek'
 $script:providerError = $false
-$normal = Show-LocalAiConfiguration 'Invoke-ProviderStub' $root 3>&1
+$normal = Assert-LocalConfiguration 'Invoke-ProviderStub' $root 3>&1
 if ("$normal" -notmatch 'DeepSeek AI configured') { throw 'Provider check failed.' }
-foreach ($name in @('mock', 'synthetic-do-not-print')) {
+foreach ($name in @('mock', 'synthetic-do-not-print', 'test-runtime')) {
     $script:provider = $name
-    $script:providerError = $name -ne 'mock'
-    $result = Show-LocalAiConfiguration 'Invoke-ProviderStub' $root 3>&1
-    if ("$result" -notmatch 'AI is unavailable' -or "$result" -match 'synthetic-do-not-print') {
-        throw 'Provider failed without a safe warning.'
+    $script:providerError = $name -eq 'synthetic-do-not-print'
+    $failure = ''
+    try { Assert-LocalConfiguration 'Invoke-ProviderStub' $root }
+    catch { $failure = $_.Exception.Message }
+    $expected = if ($name -eq 'test-runtime') { 'Refusing test data' } else { 'DeepSeek is required' }
+    if ($failure -notmatch $expected -or $failure -match 'synthetic-do-not-print') {
+        throw 'Unsafe settings did not abort startup with a safe diagnostic.'
     }
 }
 $path = Join-Path $root 'Start-Local.cmd'
@@ -51,6 +54,22 @@ try {
 $entry = Get-Content -LiteralPath $path -Raw
 if ($entry -notmatch 'set "PSModulePath="' -or $entry -notmatch 'Start-Local.ps1') {
     throw 'Wrapper lost its PowerShell entry.'
+}
+$site = Get-Content -LiteralPath (Join-Path $root 'Start-Local.ps1') -Raw
+$automated = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Start-E2E.ps1') -Raw
+if ($site -notmatch 'uvicorn app\.main:app .*--port 8000' -or
+    $site -notmatch "'-p', '3001'" -or $site -match 'evals\.e2e_verification') {
+    throw 'The normal launcher must always use the product application and ports.'
+}
+if ($automated -notmatch '\$frontendPort = 3101\b' -or $automated -notmatch '\$backendPort = 8001\b' -or
+    $automated -notmatch '\$env:AI_PROVIDER = ''mock''' -or $automated -notmatch '\$env:AI_EXTERNAL_ENABLED = ''false''') {
+    throw 'Automation lost its dedicated ports or no-external-AI settings.'
+}
+foreach ($name in @('student-browser-runner','enterprise-browser-runner','private-answer-page-runner')) {
+    $runner = Get-Content -LiteralPath (Join-Path $PSScriptRoot "e2e\$name.mjs") -Encoding UTF8 -Raw
+    if ($runner -notmatch 'const FRONTEND = "http://127\.0\.0\.1:3101"' -or $runner -match '127\.0\.0\.1:3001\b') {
+        throw "$name must only target the dedicated automation frontend."
+    }
 }
 foreach ($old in @('Start-Demo.cmd','Start-Demo.ps1','Start-V1.cmd')) {
     if (Test-Path -LiteralPath (Join-Path $root $old)) { throw "Obsolete launcher remains: $old" }

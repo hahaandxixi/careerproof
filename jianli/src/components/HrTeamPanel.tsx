@@ -14,7 +14,7 @@ export type Member = {
   departmentName: string | null;
 };
 
-type Props = { enterpriseName: string; members: Member[]; busy: boolean; refresh: () => void; deactivate: (id: string) => void };
+type Props = { enterpriseName: string; members: Member[]; busy: boolean; refresh: () => void; deactivate: (id: string, displayName: string) => void };
 type View = "team" | "invite" | "codes";
 
 function readView(): View {
@@ -29,7 +29,9 @@ const endTime = (value: string) => new Date(value).toLocaleString("zh-CN", {
 
 export default function HrTeamPanel({ enterpriseName, members, busy, refresh, deactivate }: Props) {
   const [kind, setKind] = useState<"reviewer" | "hr">("hr");
-  const role = kind;
+  const hrCount = members.filter(member => member.role === "hr").length;
+  const hasReviewer = members.some(member => member.role === "reviewer" && member.departmentName);
+  const role = hrCount ? kind : "hr";
   const [name, setName] = useState("");
   const [limit, setLimit] = useState("5");
   const [hrLimit, setHrLimit] = useState("1");
@@ -83,7 +85,8 @@ export default function HrTeamPanel({ enterpriseName, members, busy, refresh, de
   const locked = busy || working || !codes;
   const label = role === "hr" ? "HR" : name.trim();
   const activeCodes = codes?.filter(c => c.status === "active");
-  const pastCodes = codes?.filter(c => c.status !== "active");
+  const pausedCodes = codes?.filter(c => c.status === "paused");
+  const pastCodes = codes?.filter(c => c.status !== "active" && c.status !== "paused");
   const replacing = activeCodes?.find(c => c.role === role && c.departmentName === (role === "hr" ? null : label));
 
   async function change(event: FormEvent, existing?: JoinCode) {
@@ -141,6 +144,12 @@ export default function HrTeamPanel({ enterpriseName, members, busy, refresh, de
           </div>
           <button type="button" className="btn-secondary btn-compact" onClick={refresh} disabled={busy}>刷新成员</button>
         </div>
+        {(!hrCount || !hasReviewer) && <p className={styles.notice}>
+          {hrCount ? "请邀请用人部门的核验人，再为岗位分工。" : "请先邀请 HR。HR 加入后，才能邀请用人部门。"}{" "}
+          <a className={styles.linkAction} href="#invite" onClick={() => setKind(hrCount ? "reviewer" : "hr")}>
+            {hrCount ? "邀请核验人" : "邀请 HR"}
+          </a>
+        </p>}
         {members.map(m => {
           if (m.role === "owner") return <div key={m.membershipId} className={styles.line}>
             <strong>{m.displayName}</strong>
@@ -148,6 +157,9 @@ export default function HrTeamPanel({ enterpriseName, members, busy, refresh, de
           </div>;
           const hr = m.role === "hr";
           const role = hr ? "HR" : m.departmentName || "用人部门";
+          const last = hr ? hrCount === 1 : !members.some(other =>
+            other.role === "reviewer" && other.departmentName === m.departmentName && other.membershipId !== m.membershipId
+          );
           const handover = hr
             ? "岗位将解除与该成员的关联。请安排其他 HR 认领待办、跟进面试与反馈。"
             : "进行中的投递将交回部门待办，请安排同部门成员认领并接手面试。";
@@ -159,15 +171,21 @@ export default function HrTeamPanel({ enterpriseName, members, busy, refresh, de
               <span className={styles.manage}>管理</span>
             </summary>
             <div className={styles.warning}>
+              {last && <p>这是{hr ? "最后一名 HR" : "本部门最后一名核验人"}。紧急停用将暂停{hr ? "全部" : "本部门"}岗位的新投递。{" "}
+                <a className={styles.linkAction} href="#invite" onClick={() => {
+                  setKind(m.role === "hr" ? "hr" : "reviewer");
+                  setName(m.departmentName ?? "");
+                }}>先邀请替补</a>
+              </p>}
               <p>{impact}</p>
               <button type="button" className="btn-danger-quiet" disabled={busy || working} onClick={() => {
-                if (window.confirm(`确认停用【${m.displayName}】在【${enterpriseName}】的${role}身份？\n${impact}`)) deactivate(m.membershipId);
+                if (window.confirm(`确认停用【${m.displayName}】在【${enterpriseName}】的${role}身份？\n${impact}`)) deactivate(m.membershipId, m.displayName);
               }}>{`停用 ${m.displayName}`}</button>
             </div>
           </details>;
         })}
       </section>
-      <JobAssignments key={options.map(o => o.id).join("-")} showHeading />
+      <JobAssignments key={[...options.map(o => o.id), ...members.map(m => m.membershipId)].join("-")} showHeading />
     </div>}
     {view === "invite" && <section className={styles.sheet} id="invite" aria-labelledby="invite-title">
       <div className={styles.head}>
@@ -177,12 +195,15 @@ export default function HrTeamPanel({ enterpriseName, members, busy, refresh, de
         </div>
       </div>
       {!codes && !error && <p role="status" className={styles.meta}>正在读取邀请信息…</p>}
+      {!hrCount && <p className={styles.notice}>HR 加入后才能邀请用人部门。{" "}
+        <button type="button" className={styles.textButton} onClick={refresh} disabled={busy}>刷新成员</button>
+      </p>}
       <form className={styles.row} onSubmit={change}>
         <label>分工
           <select className="field" value={role} disabled={working}
             onChange={e => setKind(e.target.value === "hr" ? "hr" : "reviewer")}>
             <option value="hr">HR</option>
-            <option value="reviewer">用人部门</option>
+            <option value="reviewer" disabled={!hrCount}>用人部门</option>
           </select>
         </label>
         {role === "reviewer" && <label className={styles.department}>部门名称
@@ -220,10 +241,15 @@ export default function HrTeamPanel({ enterpriseName, members, busy, refresh, de
         </div>
       </div>
       {!codes && !error && <p role="status" className={styles.meta}>正在读取加入码…</p>}
-      {activeCodes?.length === 0 && <div className={styles.empty}>
+      {activeCodes?.length === 0 && !pausedCodes?.length && <div className={styles.empty}>
         <p>暂无有效的加入码。</p>
         <a className={styles.linkAction} href="/hr-team#invite">去邀请成员</a>
       </div>}
+      {pausedCodes?.map(c => <div key={c.id} className={styles.line}>
+        <strong>{c.departmentName} · 暂停使用</strong>
+        <span className={styles.meta}>HR 加入后可继续使用，有效期至 {endTime(c.expiresAt)}</span>
+        <button type="button" className={styles.danger} disabled={locked} onClick={e => void change(e, c)}>停用加入码</button>
+      </div>)}
       {activeCodes?.map(c => <div key={c.id} className={styles.line}>
         <span><strong>{c.departmentName ?? "HR"}</strong> · {c.usedCount}/{c.maxUses} 人已加入</span>
         <span className={styles.meta}>{endTime(c.expiresAt)} 失效</span>

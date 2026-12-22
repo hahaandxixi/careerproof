@@ -38,7 +38,7 @@ test("HR invite keeps multiple HR allowed with configurable HR maxUses defaultin
   assert.match(source, /HR 加入码默认 1 人可用，可按需调整人数/);
 });
 
-function renderTeam(view, codes, { confirm, deactivate, buttons = [], busy = false } = {}) {
+function renderTeam(view, codes, { confirm, deactivate, buttons = [], busy = false, hasHr = true } = {}) {
   const require = createRequire(import.meta.url);
   const React = require("react");
   const { renderToStaticMarkup } = require("react-dom/server");
@@ -50,9 +50,10 @@ function renderTeam(view, codes, { confirm, deactivate, buttons = [], busy = fal
   const runtime = require("react/jsx-runtime");
   const modules = {
     react: { ...React, useState(initial) {
+      const state = React.useState(initial);
       if (initial === "team") return [view, () => {}];
       if (initial === undefined) return [codes, () => {}];
-      return React.useState(initial);
+      return state;
     } },
     "react/jsx-runtime": { ...runtime, jsx(type, props, ...rest) {
       if (type === "button" && typeof props.children === "string" && props.children.startsWith("停用 ")) buttons.push(props);
@@ -75,7 +76,8 @@ function renderTeam(view, codes, { confirm, deactivate, buttons = [], busy = fal
     { userId: "u4", membershipId: "m4", displayName: "丁", role: "reviewer", departmentName: "研发部" },
   ];
   return renderToStaticMarkup(React.createElement(mod.exports.default, {
-    enterpriseName: "测试企业", members, busy, refresh() {}, deactivate,
+    enterpriseName: "测试企业", members: hasHr ? members : members.filter(m => m.role !== "hr"),
+    busy, refresh() {}, deactivate,
   }));
 }
 
@@ -93,6 +95,21 @@ test("成员邀请保留有效码和历史，历史记录只显示状态，不�
   assert.match(invite, /成员邀请.*新建邀请.*已有邀请 · 1 个有效.*生成加入码/s);
   assert.match(renderTeam("invite", []), /已有邀请 · 0 个有效/);
   assert.doesNotMatch(invite, /历史邀请|测试明文|停用加入码/);
+});
+
+test("没有 HR 时可邀请 HR、暂停部门加入码，仍允许主动停用", () => {
+  const invitation = renderTeam("invite", [], { hasHr: false });
+  assert.match(invitation, /HR 加入后才能邀请用人部门/);
+  assert.match(invitation, /<option value="reviewer" disabled="">用人部门/);
+  assert.doesNotMatch(invitation, /<option value="hr" disabled/);
+  const paused = renderTeam("codes", [{
+    id: "c", role: "reviewer", departmentName: "研发部", status: "paused", expiresAt: "2026-12-22T12:00:00Z",
+  }], { hasHr: false });
+  assert.match(paused, /0 个有效.*研发部.*暂停使用.*停用加入码/s);
+  assert.doesNotMatch(paused, /暂无有效|历史邀请/);
+  const team = renderTeam("team", []);
+  assert.match(team, /最后一名核验人.*先邀请替补/s);
+  assert.doesNotMatch(team, /最后一名 HR/);
 });
 
 test("HR team view renders multiple HR members without the old single-HR warning", () => {

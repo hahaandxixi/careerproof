@@ -51,6 +51,7 @@ const React = require("react");
 const { renderToStaticMarkup } = require("react-dom/server");
 const list = await import(pathToFileURL(path.join(SRC, "components/ApplicationList.tsx")).href);
 const { ApplicationItemCard } = list;
+const { candidateMeetingProgress } = await import(pathToFileURL(path.join(SRC, "components/CandidateMeeting.tsx")).href);
 
 function fixture(overrides = {}) {
   return {
@@ -82,6 +83,53 @@ function buttonText(node) {
   const children = node.props?.children;
   return Array.isArray(children) ? children.join("") : String(children ?? "");
 }
+
+test("求职者投递列表和详情页头使用最新公开回执，改期与取消不误报为查看或仍在邀请", () => {
+  const item = fixture({ workflowVersion: 8, appointments: [
+    { roundNumber: 2, startsAt: "2099-01-01T00:00:00Z", status: "pending" },
+  ] });
+  const common = { applicationId: item.id, version: 8, roundNumber: 2, internalNote: "内部评语",
+    interviewerName: "内部成员", scores: [99], feedback: "内部意见" };
+  for (const [status, cancellationReason, label] of [
+    ["reschedule", undefined, "面试待重新安排"], ["confirmed", undefined, "已确认参加面试"],
+    ["cancelled", "decline", "已放弃本轮面试"], ["cancelled", "no_show", "面试未出席"],
+    ["cancelled", "cancel", "面试已取消"], ["invited", undefined, "已收到面试邀请"],
+  ]) {
+    const progress = candidateMeetingProgress([
+      { ...common, status, cancellationReason }, { ...common, roundNumber: 1, status: "completed" },
+      { ...common, applicationId: "another", roundNumber: 3, status: "invited" },
+      { ...common, roundNumber: 4, status: "claimed" },
+    ], item.id);
+    assert.deepEqual(progress, { applicationId: item.id, version: 8, label });
+    assert.equal(list.publicProgress(item, progress), label);
+    const html = renderCard(item, { meeting: progress });
+    assert.ok(html.includes('class="status-chip application-status">' + label + '</span>'));
+    assert.doesNotMatch(html, /企业已查看|内部评语|内部意见|内部成员/);
+  }
+});
+
+test("撤回和正式结果优先于面试进度，不复用其他投递或旧版本回执", () => {
+  const item = fixture({ workflowVersion: 8 });
+  const meeting = { applicationId: item.id, version: 8, label: "面试待重新安排" };
+  const ended = { ...item, finalResult: { kind: "closed_without_interview", at: "2026-12-22T00:00:00Z" } };
+  assert.equal(list.publicProgress(ended, meeting), "已有招聘结果");
+  assert.equal(list.publicProgress({ ...ended, status: "withdrawn" }, meeting), "已撤回授权");
+  assert.equal(list.publicProgress(item, { ...meeting, applicationId: "other" }), "企业已查看");
+  assert.equal(list.publicProgress(item, { ...meeting, version: 7 }), "企业已查看");
+  assert.equal(candidateMeetingProgress([{ ...meeting, status: "queued", roundNumber: 1 }], item.id), undefined);
+});
+
+test("招聘结果留言和此前企业回复独立显示，不把内部意见写给求职者", () => {
+  const row = fixture({status:"replied",replyKind:"continue", replyText:"此前的正常沟通",
+    reviewDecision:"declined", canRecommend:true,
+    finalResult:{kind:"passed",at:"2026-10-13T12:00:00Z",message:"第一行\n第二行 <script>示例</script>"}});
+  const html = renderCard(row);
+  assert.match(html, /已有招聘结果 · 含留言/);
+  assert.match(html, /招聘结果 · 面试通过.*企业留言.*第一行\n第二行 &lt;script&gt;示例&lt;\/script&gt;.*此前沟通 · 继续沟通.*此前的正常沟通/s);
+  assert.doesNotMatch(html, /declined|canRecommend|<script>|面试未通过/);
+  assert.equal(html.match(/第一行/g).length,1);
+  assert.doesNotMatch(renderCard({...row,finalResult:{...row.finalResult,message:"  "}}), /企业留言/);
+});
 
 test("the report link carries the selected application's filtered workbench origin", () => {
   const reportOrigin = "/applications?q=Python&view=action&page=2#application-app-1";

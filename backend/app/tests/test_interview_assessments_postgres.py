@@ -28,7 +28,7 @@ async def test_simultaneous_scorecards_never_overwrite_each_other(
     matching_db, tmp_path, monkeypatch,  # noqa: F811
 ):
     reviewer, student, outsider, job, rid, _, _, factory = await setup(
-        matching_db, tmp_path, monkeypatch, claimed=False
+        matching_db, tmp_path, monkeypatch, claimed=False, with_hr=False
     )
     hr = None
     try:

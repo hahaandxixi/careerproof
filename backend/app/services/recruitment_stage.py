@@ -39,6 +39,12 @@ def recruitment_stage(now):
         (has_round(pending), "rate"),
         (has_round(HiringRound.status == "submitted"), "feedback"),
         (related(ApplicationEvent, ApplicationEvent.event_type == FINAL_RESULT_EVENT), "feedback"),
+        (Application.review_decision.is_not(None), "feedback"),
+        (related(
+            SchedulingRequest,
+            SchedulingRequest.enterprise_id == Job.enterprise_id,
+            SchedulingRequest.status == "cancelled",
+        ), "feedback"),
         (Application.consent_version.is_distinct_from(TEAM_CONSENT), "arrange"),
         else_="verify",
     )

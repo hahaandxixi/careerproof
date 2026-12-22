@@ -30,7 +30,7 @@ test("HR navigation separates the new queue from legacy recruitment steps and ke
   const hrLinks = list("hr");
   assert.deepEqual(hrLinks.map(item => item.href), [
     "/recruitment",
-    "/recruitment#schedule",
+    "/recruitment?queue=all#schedule",
     "/recruitment#score",
     "/recruitment#results",
     "/recruitment#archive",

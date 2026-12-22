@@ -9,6 +9,7 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 
+from app.agents.provider import redact_external_text
 from app.core.exceptions import AppError
 from app.models.audit import AuditLog
 from app.models.enums import MembershipRole, UserRole
@@ -29,6 +30,7 @@ from app.services.application_scope import (
 from app.services.applications import ApplicationService
 from app.services.interview_assessments import HR_AXES, rating_view
 from app.services.meeting_read import OPEN, active_hr_ids
+from app.services.recruitment_feedback import assign_feedback, claim_feedback, opened_by_reviewer
 from app.services.recruitment_result import (
     FINAL_RESULT_EVENT,
     INTERVIEW_RESULTS,
@@ -70,7 +72,9 @@ def _summary(item, job, candidate, rounds, result_event=None):
         "awaitingInterviewStart": not submitted_rounds_started(
             (row for row in rounds if row.enterprise_id == job.enterprise_id), _now()
         ),
-        "finalResult": final_result_view([result_event]) if result_event else None,
+        "finalResult": final_result_view([result_event], item.result_message)
+        if result_event else None,
+        "reviewDecision": item.review_decision,
         "replyKind": item.reply_kind,
         "replyText": item.reply_text,
         "reviewed": item.status in {"viewed", "downloaded", "replied"},
@@ -152,11 +156,15 @@ class RecruitmentService:
             _require(not foreign_round, "面试记录归属不一致，请联系管理员核对")
         return item, job
 
-    async def _record(self, item, actor, action, *, number=None, notice=None, previous=None):
+    async def _record(
+        self, item, actor, action, *, number=None, notice=None, previous=None, notify_hrs=None,
+    ):
         item.version += 1
         details = {"round": number, "version": item.version, "previousStart": previous}
         if action == FINAL_RESULT_EVENT:
             details = {"kind": notice, "version": item.version}
+        elif action == "team_decision":
+            details = {"kind": item.review_decision, "version": item.version}
         self.session.add(
             AuditLog(
                 actor_id=actor.id,
@@ -177,8 +185,10 @@ class RecruitmentService:
             )
             self.session.add(event)
             await self.session.flush()
-            student = await self.session.get(StudentProfile, item.student_id)
-            recipients = set() if action in {"handoff", "revoked"} else {student.user_id}
+            recipients = set(notify_hrs or [])
+            if action not in {"handoff", "revoked", "team_decision"}:
+                student = await self.session.get(StudentProfile, item.student_id)
+                recipients.add(student.user_id)
             if action == "handoff":
                 members = await self.session.scalars(
                     select(EnterpriseMembership.user_id).where(
@@ -494,6 +504,33 @@ class RecruitmentService:
         await self._record(item, actor, current.status, number=number)
         return await self._finish(item, job)
 
+    async def review_decision(self, application_id, actor, payload):
+        item, job = await self._locked(application_id, actor, payload, MembershipRole.REVIEWER)
+        _require(item.consent_version == TEAM_CONSENT, "该投递请沿用原先的转交流程。")
+        _require(not item.hr_archived_at and not await has_final_result(self.session, item.id),
+                 "本次招聘已结束。")
+        _require(not item.review_decision, "已向 HR 提交意见，请刷新查看。")
+        _require(await opened_by_reviewer(self.session, item), "请先打开授权报告，核对材料。")
+        await self._check_request(item)
+        rounds = (await self._rounds([item.id])).get(item.id, [])
+        _require(
+            payload.kind in result_options(rounds) and submitted_rounds_started(rounds, _now()),
+            "请核对面试进度。面试后需等双方交齐评分，才能提交通过或未通过建议。",
+        )
+        recipients = await assign_feedback(self.session, item, job)
+        item.review_decision = payload.kind
+        await self._record(item, actor, "team_decision", notice="请核对招聘结果",
+                           notify_hrs=recipients)
+        result = await self.applications.view(item, job, viewer=actor)
+        await self.session.commit()
+        return result
+
+    async def claim_feedback(self, application_id, actor, payload):
+        item, job = await claim_feedback(self.session, application_id, actor, payload.version)
+        await self._record(item, actor, "claim_feedback")
+        result = await self._finish(item, job)
+        return {**result, "managedByAnotherHr": False, "awaitingHrClaim": False}
+
     async def confirm_result(self, application_id, actor, payload):
         item, job = await self._locked(application_id, actor, payload, MembershipRole.HR)
         await self._check_request(item)
@@ -522,6 +559,23 @@ class RecruitmentService:
             submitted_rounds_started(rounds, _now()),
             "尚有已评分的面试未到开始时间，暂不能确认招聘结果",
         )
+        if item.consent_version == TEAM_CONSENT:
+            if kind == "closed_without_interview" and not item.review_decision:
+                cancelled = await self.session.scalar(
+                    select(SchedulingRequest.id).where(
+                        SchedulingRequest.application_id == item.id,
+                        SchedulingRequest.enterprise_id == job.enterprise_id,
+                        SchedulingRequest.status == "cancelled",
+                    ).limit(1)
+                )
+                _require(cancelled, "请先等用人部门完成核验并提交意见。")
+            else:
+                _require(item.review_decision, "请等用人部门提交本轮意见。")
+                _require(item.review_decision == kind, "与用人部门意见不一致，请核对后再发送。")
+        message = payload.message.strip()
+        _require(redact_external_text(message) == message,
+                 "留言中有联系方式或个人信息，请删去后再确认。")
+        item.result_message = message or None
         try:
             # A legacy rejection may have no interview to establish ownership.
             item.assigned_hr_id = actor.id
@@ -543,7 +597,10 @@ class RecruitmentService:
         options = result_options(rounds)
         # Preserve the earlier interview + one-time reply route without inferring an outcome.
         _require(
-            event.detail in options if event else item.reply_kind and options == INTERVIEW_RESULTS,
+            event.detail in options if event else (
+                item.consent_version != TEAM_CONSENT and item.reply_kind
+                and options == INTERVIEW_RESULTS
+            ),
             "请先处理未完成的面试，并核对站内回复或最终结果",
         )
         item.hr_archived_at = _now()

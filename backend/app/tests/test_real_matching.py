@@ -946,7 +946,8 @@ async def test_pending_and_running_matches_coalesce_and_use_frozen_inputs(matchi
             assert len(list(await session.scalars(select(MatchReport)))) == 1
 
 
-async def test_failed_match_retry_is_owner_only_atomic_and_not_duplicated(matching_db, monkeypatch):
+@pytest.mark.parametrize("external", [False, True])
+async def test_failed_match_retry_requires_new_external_consent(matching_db, monkeypatch, external):
     app, factory = matching_db
     transport = ASGITransport(app=app)
     async with (
@@ -971,6 +972,7 @@ async def test_failed_match_retry_is_owner_only_atomic_and_not_duplicated(matchi
                 "jobId": job["id"],
                 "resumeVersionId": resume["versionId"],
                 "projectVersionIds": [version["versionId"]],
+                "externalAiConsent": external,
             },
         )
         assert response.status_code == 202, response.text
@@ -978,6 +980,7 @@ async def test_failed_match_retry_is_owner_only_atomic_and_not_duplicated(matchi
         task_url = f"/api/v1/analysis-tasks/{task_id}"
         task = (await student.get(task_url)).json()["data"]
         assert task["status"] == "failed" and task["reportId"] is None
+        assert task["matchJobId"] == job["id"] and task["matchExternalAiConsent"] is external
         assert "internal worker secret" not in task["errorMessage"]
         assert (await stranger.post(f"{task_url}/retry")).status_code == 404
         assert (await owner.post(f"{task_url}/retry")).status_code == 404
@@ -987,6 +990,12 @@ async def test_failed_match_retry_is_owner_only_atomic_and_not_duplicated(matchi
             assert (await session.get(AnalysisTask, UUID(task_id))).attempt == 1
         monkeypatch.setattr(analysis_service, "run_isolated", original_isolated)
         retry = await student.post(f"{task_url}/retry")
+        if external:
+            assert retry.status_code == 409 and "重新选择材料" in retry.json()["message"]
+            async with factory() as session:
+                row = await session.get(AnalysisTask, UUID(task_id))
+                assert row.status == TaskStatus.FAILED and row.attempt == 1
+            return
         assert retry.status_code == 202 and retry.json()["data"]["taskId"] == task_id
         completed = (await student.get(task_url)).json()["data"]
         assert completed["status"] == "completed" and completed["errorMessage"] is None

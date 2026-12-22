@@ -122,7 +122,7 @@ function failedTask(overrides = {}) {
     id: "task-lost", taskType: "job_match", status: "failed", progress: 100,
     currentStep: "处理结束", errorMessage: "浏览器未收到最终结果", totalCostRmb: "0",
     createdAt: "2026-12-06T00:00:00Z", startedAt: null, completedAt: null,
-    reportId: null, steps: [], ...overrides,
+    reportId: null, steps: [], matchExternalAiConsent: false, ...overrides,
   };
 }
 
@@ -134,6 +134,28 @@ test("a failed explanation returns to the saved source, never the query or a gen
     `/reports/${source}`);
   assert.doesNotMatch(text(tree), /重试此任务/);
   assert.deepEqual(view.calls, []);
+});
+
+test("failed or stopped external analysis must go through the job again, with no resend on reload", () => {
+  for (const status of ["failed", "cancelled"]) {
+    for (const consent of [true, undefined, null]) {
+      const view = renderTask({ 0: failedTask({ status, matchExternalAiConsent: consent, matchJobId: "job-2" }) }, {}, "returnJob=different-job");
+      for (let i = 0; i < 2; i++) {
+        const tree = view.render();
+        assert.equal(nodes(tree).find(n => text(n) === "返回岗位重新确认" && n.props.href)?.props.href, "/jobs/job-2#job-match");
+        assert.doesNotMatch(text(tree), /重试此任务/);
+      }
+      assert.deepEqual(view.calls, []);
+    }
+  }
+});
+
+test("a confirming read may reveal an external task, so it cannot auto-retry", async () => {
+  const view = renderTask({ 0: failedTask() }, { getAnalysisTask: async () => failedTask({ matchExternalAiConsent: true, matchJobId: "../bad" }) });
+  nodes(view.render()).find(n => n.type === "button" && text(n) === "重试此任务").props.onClick();
+  await tick();
+  assert.deepEqual(view.calls.map(call => call[0]), ["getAnalysisTask"]);
+  assert.ok(nodes(view.render()).some(n => n.props.href === "/jobs"));
 });
 
 test("retry first re-reads the backend; a completed task opens its saved result without retryTask", async () => {

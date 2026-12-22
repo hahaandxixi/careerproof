@@ -2,10 +2,32 @@ import IdentityName from "./IdentityName";
 import type { MatchReport } from "@/lib/api/domain";
 import { displayJobTitle } from "@/lib/demo-display-identity.js";
 import { reportReadingStatus } from "@/lib/report-display";
+import { applicantAiReview } from "@/lib/report-workspace";
 import { resolveRetrievalMode } from "@/lib/retrieval-mode";
 import Link from "next/link";
 import ReportMaterialVersions from "./ReportMaterialVersions";
 import { ReportStamp } from "./ReportScope";
+
+function savedReviewLabel(report: MatchReport) {
+  if (report.aiProvider?.startsWith("mock")) return "示例记录 · 未调用真实 AI";
+  const states = report.items.map(item => applicantAiReview(report, item));
+  const adopted = states.filter(state => state === "adopted").length;
+  const blocked = states.filter(state => state === "blocked").length;
+  const noSource = states.filter(state => state === "noSource").length;
+  const labels = [];
+  if (adopted) labels.push(`已采信 ${report.aiProvider === "deepseek" ? "DeepSeek" : "AI"} 解释 ${adopted} 项`);
+  if (blocked) labels.push(`${blocked} 项未通过核验`);
+  if (noSource) labels.push(`${noSource} 项缺少片段`);
+  if (report.aiFallbackUsed && !blocked) {
+    const reason = reportReadingStatus(report)?.label;
+    if (reason && reason !== "AI 分析未完成") labels.push(reason);
+    else labels.push("未获得完整的 AI 解释");
+  }
+  if (report.aiProcess?.skippedReason === "no_evidence") return "站内判断 · 没有可供 AI 核对的项目片段";
+  if (report.aiProcess?.skippedReason === "usage_budget") return "站内判断 · AI 用量不足";
+  if (!adopted) labels.push("站内判断");
+  return labels.join(" · ");
+}
 
 /** Identity shared by all report sections; it must stay outside the hidden panels. */
 export default function ReportPaperHeader({ report, backHref = "/reports", backLabel = "我的报告", compact = false, student = false, shared = false }: {
@@ -18,6 +40,7 @@ export default function ReportPaperHeader({ report, backHref = "/reports", backL
       {back}
       <span aria-hidden="true">/</span>
       <span>求职者端</span>
+      <span className="report-saved-method">{savedReviewLabel(report)}</span>
     </div>
     <div className="job-report-title">
       {title}

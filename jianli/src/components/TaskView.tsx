@@ -221,6 +221,7 @@ export default function TaskView({ id }: { id: string }) {
         setRevision(value => value + 1);
         return;
       }
+      if (latest.taskType === "job_match" && latest.matchExternalAiConsent !== false) return;
       const accepted = await api.retryTask(id);
       const next = retryTaskHref(id, accepted.taskId, compareTo, requirementId);
       if (next) router.push(next);
@@ -242,6 +243,7 @@ export default function TaskView({ id }: { id: string }) {
     {outcome.secondary && <Link className="btn-secondary" href={outcome.secondary.href}>{outcome.secondary.label}</Link>}
   </>;
   const completed = task?.status === "completed";
+  const matchJob = safeReturnJob(task?.matchJobId);
   // A live stage bar only while work is in flight (or after a failure); a finished
   // task keeps the single link + progress order the page is checked against.
   const pipelineStages = task && (active || task.status === "failed") ? buildTaskStages(task) : null;
@@ -250,9 +252,11 @@ export default function TaskView({ id }: { id: string }) {
     {error && <ErrorNotice message={error} retry={() => setRevision(value => value + 1)} />}
     {recovery === "rechecking" && !completed && <p role="status">连接中断或超时，正在重新确认后端任务状态…</p>}
     {task.errorMessage && <p role="alert">{task.errorMessage}</p>}
-    {task.status === "failed" && <div className="match-task-actions">
+    {(task.status === "failed" || task.status === "cancelled") && <div className="match-task-actions">
       {task.explanationSourceReportId
         ? <Link className="btn" href={`/reports/${encodeURIComponent(task.explanationSourceReportId)}`}>返回原报告</Link>
+        : task.matchExternalAiConsent !== false
+        ? <Link className="btn" href={matchJob ? `/jobs/${matchJob}#job-match` : "/jobs"}>返回岗位重新确认</Link>
         : <><button type="button" className="btn-secondary" disabled={busy} onClick={() => void retry()}>{busy ? "提交重试…" : "重试此任务"}</button><p>重试会复用原材料版本。</p></>}
     </div>}
     {outcome && (completed || task.reportId) && <div className="match-task-actions">{outcomeLinks}</div>}

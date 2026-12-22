@@ -48,9 +48,10 @@ def test_legacy_applications_get_no_implicit_hr_access():
 
 def test_legacy_marker_and_recruitment_are_on_one_path_from_base():
     scripts = ScriptDirectory.from_config(migration_config())
-    assert scripts.get_heads() == ["0035_resume_version_requests"]
+    assert scripts.get_heads() == ["0036_recruitment_decisions"]
     revisions = [script.revision for script in scripts.walk_revisions()]
-    assert revisions[:12] == [
+    assert revisions[:13] == [
+        "0036_recruitment_decisions",
         "0035_resume_version_requests",
         "0034_report_supplements",
         "0033_interview_assessments",
@@ -164,7 +165,7 @@ def test_upgrade_from_legacy_or_new_installation_preserves_records(database, sta
     assert current() == start
     before = legacy_records(conn)
     command.upgrade(config, "head")
-    assert current() == "0035_resume_version_requests"
+    assert current() == "0036_recruitment_decisions"
     assert sa.inspect(conn).has_table("report_supplements")
     assert conn.exec_driver_sql(
         "SELECT id, version FROM users ORDER BY id"
@@ -210,7 +211,7 @@ def test_upgrade_from_legacy_or_new_installation_preserves_records(database, sta
     )
     assert legacy_records(conn) == before
     command.upgrade(config, "head")
-    assert current() == "0035_resume_version_requests"
+    assert current() == "0036_recruitment_decisions"
     assert legacy_records(conn) == before
 
 
@@ -253,7 +254,7 @@ def test_upgrading_recruitment_to_invitations_preserves_grants_and_blocks_lossy_
     applications = database.exec_driver_sql(query).all()
     command.upgrade(config, "head")
     revision = MigrationContext.configure(database).get_current_revision()
-    assert revision == "0035_resume_version_requests"
+    assert revision == "0036_recruitment_decisions"
     assert database.exec_driver_sql(query).all() == applications
     database.exec_driver_sql(
         "INSERT INTO hr_invitations "
@@ -283,6 +284,19 @@ def test_upgrading_recruitment_to_invitations_preserves_grants_and_blocks_lossy_
     )
     assert database.exec_driver_sql(query).all() == applications
 
+
+
+@pytest.mark.parametrize("column", ["review_decision", "result_message"])
+def test_cannot_lose_feedback(database, column):
+    config = migration_config()
+    command.stamp(config, PREVIOUS)
+    command.upgrade(config, "head")
+    database.exec_driver_sql(f"UPDATE applications SET {column}='passed' WHERE id='current'")
+    with pytest.raises(RuntimeError, match="招聘意见或结果留言"):
+        command.downgrade(config, "0035_resume_version_requests")
+    assert database.exec_driver_sql(
+        f"SELECT {column} FROM applications WHERE id='current'"
+    ).scalar() == "passed"
 
 
 def test_cannot_lose_dual_assessments(database):

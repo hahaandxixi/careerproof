@@ -138,6 +138,7 @@ async def test_dual_owner_needs_selection_and_manages_only_selected_enterprise(j
             boss,
             "POST",
             f"/enterprises/{org_a['id']}/hr-members/{hr_membership}/deactivate",
+            params={"confirmLastMember": True},
             headers=a_owner,
             json={},
         )
@@ -178,7 +179,7 @@ async def test_reviewer_in_a_owner_in_b_stays_in_selected_scope(jobs_db):
             "POST",
             "/enterprises/join-codes",
             headers=scope(org_b),
-            json={"role": "reviewer", "departmentName": "市场部"},
+            json={"role": "hr"},
         )
 
         await sign_in(dual, second["identityKey"])

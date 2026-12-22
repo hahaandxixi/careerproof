@@ -19,7 +19,7 @@ def runtime(tmp_path):
     manifest = {
         "runId": run,
         "backendPort": 8001,
-        "frontendPort": 3001,
+        "frontendPort": 3101,
         "databaseName": f"cp_e2e_{run}",
         "aiProvider": "mock",
         "aiExternalEnabled": "false",
@@ -49,6 +49,7 @@ def runtime(tmp_path):
         ("aiExternalEnabled", "true"),
         ("aiProvider", "deepseek"),
         ("backendPort", 8000),
+        ("frontendPort", 3001),
         ("backendTarget", "app.main:app"),
         ("storageDir", "storage"),
     ],

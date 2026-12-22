@@ -32,7 +32,7 @@ export function createApplicationSubmitSession(
         inFlight = false;
         const { status, code, message } = (error as { status?: number; code?: number; message?: string } | null) ?? {};
         // 4098 also covers active applications and report-version conflicts.
-        if (status === 409 && code === 4098 && message === "岗位已关闭，不能投递") {
+        if (status === 409 && message && (code === 4097 || (code === 4098 && message === "岗位已关闭，不能投递"))) {
           publish({ busy: false, notice: message, done: false, applicationId: "", jobClosed: true });
           return;
         }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { actRequest, listRequests, type MeetingRequest, type RatingCard, type TeamRatings } from "@/lib/scheduling";
 import { interviewName } from "@/lib/interview-rounds";
 import { hrLabels, hrLevels, isHrLevel, scoreLabels, type HrLevel, type HrReview } from "@/lib/recruitment";
@@ -93,10 +93,15 @@ export function HrReviewResult({ review, compact }: { review: HrReview; compact?
   </div>;
 }
 
-export function useMeetings(applicationId: string, version: number | undefined, enabled = true) {
+function accessLost(reason: unknown) {
+  return [401, 403, 404, 410].includes((reason as { status?: number })?.status ?? 0);
+}
+
+export function useMeetings(applicationId: string, version: number | undefined, enabled = true, buffer?: RatingBuffer) {
   const [data, setData] = useState<{ id: string; rows: MeetingRequest[] } | null>(null);
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
+  const setDraft = buffer?.[1], viewer = buffer?.[2];
   const refresh = () => setRevision(value => value + 1);
   useEffect(() => {
     let active = true;
@@ -104,15 +109,26 @@ export function useMeetings(applicationId: string, version: number | undefined, 
     if (!enabled) return;
     listRequests(applicationId).then(rows => {
       if (!active) return;
+      setDraft?.(draft => {
+        if (!draft || draft.applicationId !== applicationId) return draft;
+        const row = rows.find(item => item.id === draft.meetingId && item.applicationId === applicationId);
+        if (!row || !mayRate(row, draft.side, viewer)) return null;
+        const card = ownCard(row, draft.side);
+        if (card.status === "submitted" || draft.source !== ratingSource(row, draft.side, viewer, card)) return null;
+        if (draft.state === "saving") return draft;
+        if (!draft.submit && card.status === "draft" && matchesInput(card, draft)) return null;
+        return draft.state === "checking" ? { ...draft, state: "retry" } : draft;
+      });
       setData({ id: applicationId, rows: rows.filter(row => row.applicationId === applicationId)
         .sort((a, b) => a.roundNumber - b.roundNumber || Date.parse(a.createdAt) - Date.parse(b.createdAt)) });
-    }, () => {
+    }, reason => {
       if (!active) return;
+      if (accessLost(reason)) setDraft?.(draft => draft?.applicationId === applicationId ? null : draft);
       setData(null);
-      setError("面试记录暂时无法读取，请刷新或核对授权。");
+      setError(accessLost(reason) ? "当前账号已无法查看本轮面试，请核对授权。" : "面试记录暂时无法读取，请重新读取后核对。");
     });
     return () => { active = false; };
-  }, [applicationId, version, revision, enabled]);
+  }, [applicationId, version, revision, enabled, setDraft, viewer]);
   const rows = !enabled ? [] : data?.id === applicationId ? data.rows : null;
   const current = rows?.find(row => !["revoked", "cancelled", "completed"].includes(row.status));
   const completed = rows?.filter(row => row.status === "completed") ?? [];
@@ -160,10 +176,41 @@ export function RatingResults({ ratings, compact = false, previous }: {
   </div>;
 }
 
-// Keep one unsaved form in the authorized page, never in web storage. Its
-// matching request and own server card must be unchanged after a peer update.
-export type RatingEdit = { applicationId: string; source: string; values: string[]; note: string };
-export type RatingBuffer = [RatingEdit | null, (value: RatingEdit | null) => void];
+// One page-local edit survives a roster refresh. The shared workflow version
+// can advance independently of this person's card.
+export type RatingEdit = {
+  applicationId: string; meetingId: string; side: Side; source: string; base: string; version: number;
+  values: string[]; note: string; submit?: boolean; state?: "saving" | "checking" | "retry";
+};
+export type RatingBuffer = [RatingEdit | null, Dispatch<SetStateAction<RatingEdit | null>>, viewer?: string];
+
+function mayRate(row: MeetingRequest, side: Side, viewer?: string) {
+  const owner = side === "hr" ? row.assigneeHrId : row.interviewerId;
+  return (!viewer || owner === viewer) && (!row.status || row.status === "invited" || row.status === "confirmed")
+    && !!(row.ratings?.[side] || (side === "technical" && row.scores));
+}
+
+function ownCard(row: MeetingRequest, side: Side): RatingCard {
+  // Only a pre-upgrade technical draft has scores but no two-party cards.
+  return row.ratings?.[side] ?? {
+    status: "draft", scores: row.scores!, note: "", axes: scoreLabels.map(label => ({ label, base: null })),
+  };
+}
+
+function ratingSource(row: MeetingRequest, side: Side, viewer: string | undefined, card: RatingCard) {
+  return JSON.stringify([row.applicationId, row.jobId, row.id, row.roundNumber, row.startsAt, side, viewer,
+    row.interviewerId, row.assigneeHrId, card.axes.map(axis => [axis.requirementId, axis.label])]);
+}
+
+function cardSnapshot(card: RatingCard) {
+  return JSON.stringify([card.status, card.scores, card.levels, card.note]);
+}
+
+function matchesInput(card: RatingCard, draft: RatingEdit) {
+  const values = draft.side === "hr" ? card.levels : card.scores;
+  return card.note === draft.note.trim() && values?.length === draft.values.length
+    && values.every((value, index) => String(value ?? "") === draft.values[index]);
+}
 
 type EditorProps = {
   buffer: RatingBuffer;
@@ -171,20 +218,20 @@ type EditorProps = {
   side: Side;
   busy?: boolean;
   onSaved: () => void;
+  onRecheck: (lostAccess: boolean) => void;
   onEvidence?: (id: string) => void;
 };
 
-export default function InterviewRatings({ meeting, side, busy, onSaved, onEvidence, buffer }: EditorProps) {
-  // Only a pre-upgrade technical draft has scores but no two-party cards.
+export default function InterviewRatings({ meeting, side, busy, onSaved, onEvidence, onRecheck, buffer }: EditorProps) {
   const historical = !meeting.ratings;
-  const card: RatingCard = meeting.ratings?.[side] ?? {
-    status: "draft", scores: meeting.scores!, note: "", axes: scoreLabels.map(label => ({ label, base: null })),
-  };
+  const card = ownCard(meeting, side);
   const peer = side === "hr" ? "technical" : "hr";
-  const [draft, setDraft] = buffer;
-  const source = JSON.stringify([meeting.id, side, meeting.startsAt, meeting.interviewerId, meeting.assigneeHrId,
-    card.status, card.scores, card.levels, card.note]);
-  const edit = draft?.applicationId === meeting.applicationId && draft.source === source ? draft : null;
+  const [draft, setDraft, viewer] = buffer;
+  const source = ratingSource(meeting, side, viewer, card);
+  const base = cardSnapshot(card);
+  const [denied, setDenied] = useState(false);
+  const allowed = !denied && mayRate(meeting, side, viewer);
+  const edit = allowed && card.status !== "submitted" && draft?.source === source ? draft : null;
   const hr = side === "hr";
   const values = edit?.values ?? card.axes.map((_, i) =>
     hr ? card.levels?.[i] ?? "" : String(card.scores?.[i] ?? ""));
@@ -193,46 +240,63 @@ export default function InterviewRatings({ meeting, side, busy, onSaved, onEvide
   const missing = (levels ?? scores).filter(value => value === null).length;
   const invalid = scores.findIndex(score => score !== null && (!Number.isInteger(score) || score < 0 || score > 100));
   const note = edit?.note ?? card.note;
-  const [confirming, setConfirming] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const saved = card.status === "draft" && !edit;
-  const [error, setError] = useState("");
+  const [confirmVersion, setConfirmVersion] = useState<number | null>(null);
+  const confirming = confirmVersion !== null && confirmVersion === meeting.version;
+  const writing = useRef(false);
+  const saving = edit?.state === "saving";
+  const checking = edit?.state === "checking";
+  const conflict = edit && !saving && !checking && edit.base !== base;
+  const retry = edit && !saving && !checking && (edit.state === "retry" || edit.version !== meeting.version);
+  const saved = card.status === "draft" && (!edit || (edit.submit && matchesInput(card, edit)));
   const started = useStarted(meeting.startsAt);
+  const dirty = !!edit && !saved;
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = true; };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+  if (!allowed) return <p role="alert">本轮已结束或负责人已变更，请返回任务列表核对。</p>;
   if (card.status === "submitted") return <div className={styles.editor}>
     <strong>{titles[side]}已提交{interviewName(meeting.roundNumber)}评分</strong>
     {meeting.ratings![peer].status !== "submitted" && <p>等待{titles[peer]}评分</p>}
     <RatingResults ratings={meeting.ratings!} />
   </div>;
   if (!started) return <p className={styles.muted}>面试后可填写{titles[side]}评分。</p>;
-  const locked = busy || saving;
+  const locked = !!(busy || saving || checking || conflict);
   const canSubmit = (hr ? values.length === hrLabels.length : values.length > 0) && !missing && invalid < 0;
   function change(next: { values: string[]; note: string }) {
-    setConfirming(false);
-    setError("");
-    setDraft({ applicationId: meeting.applicationId, source, ...next });
+    setConfirmVersion(null);
+    setDraft({ applicationId: meeting.applicationId, meetingId: meeting.id, side, source, base, version: meeting.version, ...next });
   }
   async function save(submit: boolean) {
-    if (locked || invalid >= 0 || (submit && !canSubmit)) return;
-    if (submit && !confirming) { setConfirming(true); setError(""); return; }
-    setSaving(true);
-    setError("");
+    if (writing.current || locked || invalid >= 0 || (submit && !canSubmit)) return;
+    if (submit && !confirming) { setConfirmVersion(meeting.version); return; }
+    writing.current = true;
+    setConfirmVersion(null);
+    const attempt: RatingEdit = { applicationId: meeting.applicationId, meetingId: meeting.id, source, side, base,
+      version: meeting.version, values, note, submit, state: "saving" };
+    setDraft(attempt);
+    function recheck(lostAccess: boolean) {
+      if (lostAccess) setDenied(true);
+      setDraft(prev => prev !== attempt ? prev : lostAccess ? null : { ...attempt, state: "checking" });
+      onRecheck(lostAccess);
+    }
     try {
       const updated = await actRequest(meeting.id, {
         action: "score", version: meeting.version, ...(levels ? { levels } : { scores }),
         ratingNote: note.trim(), submit,
       });
-      if (!updated || !historical && !updated.ratings || updated.applicationId !== meeting.applicationId) {
-        setError("请刷新核对本轮评分和权限。");
-        onSaved();
-        return;
-      }
-      setDraft(null);
-      setConfirming(false);
+      if (!updated || updated.id !== meeting.id || updated.applicationId !== meeting.applicationId) return recheck(true);
+      const result = ownCard(updated, side);
+      if (updated.version <= meeting.version || ratingSource(updated, side, viewer, result) !== source ||
+          !matchesInput(result, attempt) || (historical ? !updated.scores :
+            result.status !== (submit ? "submitted" : "draft"))) return recheck(false);
+      setDraft(prev => prev === attempt ? { ...attempt, state: "checking" } : prev);
       onSaved();
     } catch (reason) {
-      setConfirming(false);
-      setError(reason instanceof Error ? reason.message : "评分未保存，请刷新后核对。");
-    } finally { setSaving(false); }
+      recheck(accessLost(reason));
+    } finally { writing.current = false; }
   }
   const progress = <span aria-live="polite" className={styles.count}>{invalid >= 0 ? "请检查分数" :
     missing ? `${hr ? "待选" : "待填"} ${missing} 项` : hr ? "已选齐" : "已填齐"}</span>;
@@ -242,7 +306,8 @@ export default function InterviewRatings({ meeting, side, busy, onSaved, onEvide
         <h3>{side === "hr" ? "HR 评分" : "技术部评分"} · {interviewName(meeting.roundNumber)}</h3>
         {side === "hr" && progress}
       </div>
-      {saved ? <span role="status">草稿已保存</span> : edit && <span role="status">尚未保存</span>}
+      {edit && <span role="status">{saving ? (edit.submit ? "正在提交…" : "正在保存…") :
+        checking ? "正在核对…" : saved ? "尚未提交" : "尚未保存"}</span>}
     </div>
     {historical && <p className={styles.muted}>本轮沿用已保存的四项评分草稿。</p>}
     {levels ? <HrRatingFields group={"hr-" + meeting.id} labels={card.axes.map(axis => axis.label)}
@@ -265,12 +330,28 @@ export default function InterviewRatings({ meeting, side, busy, onSaved, onEvide
     {!hr && !historical && <RatingComment side={side} note={note} disabled={locked}
       onChange={next => change({ values, note: next })} />}
     {invalid >= 0 && <p role="alert" className={styles.error}>「{card.axes[invalid].label}」请填 0 到 100 的整数。</p>}
-    {error && <p role="alert" className={styles.error}>{error}</p>}
+    {checking && <p role="status">保存结果待核对，已保留本页输入。<button type="button" className="action-link"
+      onClick={() => onRecheck(false)}>重新读取</button></p>}
+    {conflict && <div className={styles.conflict} role="alert">
+      <strong>本人草稿已在其他页面修改。请选择要保留的内容。</strong>
+      <p>最新草稿 · {card.axes.map((axis, i) => axis.label + " " + (card.levels?.[i] ?? card.scores?.[i] ?? "待填")).join("，")}</p>
+      {card.note && <p>{card.note}</p>}
+      <div className={styles.actions}>
+        <button className="btn-secondary" type="button" disabled={busy} onClick={() => setDraft(null)}>采用最新草稿</button>
+        <button className="btn-secondary" type="button" disabled={busy} onClick={() => change({ values, note })}>保留本页输入</button>
+      </div>
+    </div>}
+    {retry && !conflict && !confirming && <p role="alert" className={styles.error}>
+      {edit.submit ? "评分未提交，已重新读取本轮。请核对后再次提交。" :
+        <>{edit.state === "retry" ? "评分未保存，已重新读取本轮。" : "本轮有更新。"}本页输入已保留，请核对后再保存或提交。</>}
+    </p>}
     {confirming && <p role="status">提交后不能修改。另一方可以查看，求职者看不到评分和评语。</p>}
     <div className={styles.actions}>
       {side === "technical" && progress}
-      {confirming ? <button type="button" className="btn-secondary" disabled={locked} onClick={() => setConfirming(false)}>再检查</button>
-        : <button type="button" className="btn-secondary" disabled={locked || invalid >= 0} onClick={() => void save(false)}>保存草稿</button>}
+      {saved && <span role="status" className={styles.saved}>草稿已保存</span>}
+      {confirming ? <button type="button" className="btn-secondary" disabled={locked} onClick={() => setConfirmVersion(null)}>再检查</button>
+        : <button type="button" className="btn-secondary" disabled={locked || invalid >= 0 || (saved && !historical)}
+            onClick={() => void save(false)}>{retry && !conflict && !saved ? "重新保存草稿" : "保存草稿"}</button>}
       <button type="button" className="btn" disabled={locked || !canSubmit} onClick={() => void save(true)}>
         {confirming ? "确认提交评分" : "提交评分"}
       </button>

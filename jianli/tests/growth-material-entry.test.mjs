@@ -16,7 +16,7 @@ const JOB = "11111111-1111-1111-1111-111111111111";
 
 // Render the actual GrowthContent JSX with saved states. Effects are deliberately
 // not mounted: these cases verify available navigation, never call an API.
-function renderTask(status, extra = {}) {
+function renderTask(status, extra = {}, handlers) {
   const task = {
     id: "owned-task", jobId: JOB, jobTitle: "合成岗位", requirementId: "requirement",
     requirementTitle: "Redis", status,
@@ -47,13 +47,88 @@ function renderTask(status, extra = {}) {
     "@/lib/growth-next-action": { growthNextAction },
     "./EvidenceLink": { __esModule: true, default: ({ targetId, children, className }) => jsx("a", { href: `#${targetId}`, children, className }) },
   };
+  if (handlers) {
+    Object.assign(modules.react, handlers.react);
+    modules["@/lib/api/client"].api = handlers.api;
+  }
   const source = readFileSync(new URL("../src/components/GrowthWorkspace.tsx", import.meta.url), "utf8");
   const code = transform(source, { transforms: ["typescript", "jsx", "imports"], jsxRuntime: "automatic", production: true }).code;
   const mod = { exports: {} };
   new Function("require", "module", "exports", code)(id => { assert.ok(id in modules, id); return modules[id]; }, mod, mod.exports);
   const parent = mod.exports.default({ id: task.id });
+  if (handlers) return { task, render: () => parent.type(parent.props) };
   return renderToStaticMarkup(parent.type(parent.props));
 }
+
+test("growth consent is cleared on selection changes and consumed before a failed submission", async t => {
+  const oldDocument = globalThis.document;
+  globalThis.document = { addEventListener() {}, removeEventListener() {} };
+  let clean;
+  t.after(() => {
+    clean?.();
+    if (oldDocument === undefined) delete globalThis.document; else globalThis.document = oldDocument;
+  });
+  const resume = randomUUID(), project = randomUUID(), target = randomUUID(), another = randomUUID();
+  const state = [], refs = [], effects = [], requests = [];
+  let stateIndex, refIndex;
+  const view = renderTask("materials_selected", {
+    targetJobId: target, targetJobTitle: "已保存岗位",
+    materials: [
+      { kind: "resume", id: resume, title: "简历", versionNumber: 1 },
+      { kind: "project", id: project, title: "项目", versionNumber: 2 },
+    ],
+  }, {
+    react: {
+      useState(initial) {
+        const index = stateIndex++;
+        if (!(index in state)) state[index] = initial;
+        return [state[index], next => { state[index] = typeof next === "function" ? next(state[index]) : next; }];
+      },
+      useRef(initial) { return refs[refIndex++] ??= { current: initial }; },
+      useEffect(effect) { effects.push(effect); },
+    },
+    api: {
+      growthTask: async () => view.task, listProjects: async () => [], listResumes: async () => [],
+      listJobs: async () => ({ items: [{ id: another, title: "另一个岗位" }], total: 1, pageSize: 10 }),
+      async analyzeGrowth(id, selection) { requests.push([id, selection]); throw Error("synthetic failure"); },
+    },
+  });
+  function render() { stateIndex = refIndex = 0; effects.length = 0; return view.render(); }
+  function find(node, matches) {
+    if (Array.isArray(node)) return node.map(n => find(n, matches)).find(Boolean);
+    if (!node?.props) return;
+    return matches(node.props, node.type) ? node.props : find(node.props.children, matches);
+  }
+  const checkbox = () => find(render(), p => p.type === "checkbox");
+  const choose = () => checkbox().onChange({ target: { checked: true } });
+  const pickers = () => find(render(), p => !!p.onProjectsChange);
+  render();
+  clean = effects[0]();
+  await new Promise(setImmediate);
+  assert.equal(checkbox().checked, false);
+  choose();
+  assert.equal(checkbox().checked, true);
+  pickers().onResumeChange(randomUUID());
+  pickers().onResumeChange(resume);
+  assert.equal(checkbox().checked, false);
+  choose();
+  pickers().onProjectsChange([]);
+  assert.equal(checkbox().disabled, true);
+  pickers().onProjectsChange([project]);
+  assert.equal(checkbox().checked, false);
+  choose();
+  find(render(), p => !!p.onToggle).onToggle({ target: { open: true } });
+  await new Promise(setImmediate);
+  find(render(), p => p.name === "growth-target-job").onChange();
+  find(render(), p => p.children === "清除本次改选，恢复已保存目标岗位").onClick();
+  assert.equal(checkbox().checked, false);
+  choose();
+  find(render(), p => p.children === "确认发送并生成新报告").onClick();
+  assert.equal(checkbox().checked, false);
+  await new Promise(setImmediate);
+  assert.deepEqual(requests, [["owned-task", { targetJobId: target, resumeVersionId: resume, projectVersionIds: [project] }]]);
+  assert.match(renderToStaticMarkup(render()), /synthetic failure/);
+});
 
 test("finished task does not send students to an upload they cannot save", () => {
   const html = renderTask("compared");

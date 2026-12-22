@@ -34,10 +34,11 @@ from app.tests.test_real_matching import (
 jobs_db = shared_jobs.jobs_db
 
 
-async def setup(jobs_db, tmp_path, monkeypatch, *, claimed=True):
+async def setup(jobs_db, tmp_path, monkeypatch, *, claimed=True, with_hr=True):
     """By default, start reading tests with a real claim after each submission.
 
     Tests of the unclaimed queue pass claimed=False and exercise both states.
+    Use with_hr=False when a test provides its own HR or verifies a staffing gap.
     """
     app, factory = jobs_db
     monkeypatch.setattr(settings, "storage_base_dir", tmp_path)
@@ -50,13 +51,16 @@ async def setup(jobs_db, tmp_path, monkeypatch, *, claimed=True):
     org = await organization(enterprise)
     job = (await enterprise.post("/api/v1/jobs", json=job_payload(org))).json()["data"]
     reviewer_id = await shared_jobs.add_role(enterprise, org, "reviewer")
+    if with_hr:
+        await shared_jobs.seed_hr(app, org)
     raw = "合成学生简历：Python".encode()
     (tmp_path / "resume.txt").write_bytes(raw)
     async with factory() as session:
-        # The shared applicant fixture has an assigned reviewer but no active HR.
+        # The original publisher has moved to the reviewer role.
         publisher = await session.scalar(select(EnterpriseMembership).where(
             EnterpriseMembership.enterprise_id == UUID(org["id"]),
             EnterpriseMembership.role == MembershipRole.HR,
+            EnterpriseMembership.user_id == UUID(reviewer_id),
         ))
         await session.delete(publisher)
         (await session.get(Job, UUID(job["id"]))).reviewer_id = UUID(reviewer_id)
@@ -530,6 +534,7 @@ async def test_updated_resume_and_same_named_sources_keep_reply_with_original_ap
     ):
         await register(hr, "frozen-source-hr@example.com")
         job = await create_job(hr)
+        await shared_jobs.seed_hr(app, {"id": job["enterpriseId"]})
         reviewer = await shared_jobs.add_role(hr, {"id": job["enterpriseId"]}, "reviewer")
         async with factory() as session:
             (await session.get(Job, UUID(job["id"]))).reviewer_id = UUID(reviewer)

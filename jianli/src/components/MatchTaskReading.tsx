@@ -82,6 +82,7 @@ export default function MatchTaskReading({ task }: { task: MatchTask }) {
   const title = failedExplanation ? "AI 解读未完成" : finished ? "匹配报告已生成" : task.status === "failed" ? "匹配分析未完成" : task.status === "cancelled" ? "匹配分析已取消" : "正在分析岗位匹配";
   let message: string;
   if (failedExplanation) message = "可返回原报告查看结果，或重新确认发送范围后再试。";
+  else if (stopped && task.matchExternalAiConsent !== false) message = "本次匹配已停止。请返回岗位核对材料，如需 AI 核对请重新勾选同意。";
   else if (stopped) message = task.status === "failed" ? "分析已中断，可以用相同版本重试。" : "本次任务已取消。";
   else if (finding) message = finding.text.match(/^[^。！？\n]+[。！？]?/u)?.[0] || finding.text;
   else if (finished && !saved) message = loadError ? "本次报告暂时无法读取。" : "正在读取已保存报告中的核对结果。";

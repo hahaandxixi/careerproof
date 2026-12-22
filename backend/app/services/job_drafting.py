@@ -7,6 +7,7 @@ import hashlib
 from datetime import UTC, datetime
 
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.contracts import overclaim_flags
@@ -18,6 +19,7 @@ from app.core.exceptions import AppError
 from app.models.analysis import AiUsageLog, AnalysisTask
 from app.models.enums import TaskStatus, UserRole
 from app.models.identity import User
+from app.repositories.jobs import JobRepository
 from app.schemas.jobs import JobDraftRequest, JobDraftRequirement, JobDraftResult
 from app.services.budget.usage import _daily_ai_budget, record_interrupted_usage
 
@@ -99,6 +101,10 @@ async def draft_job_requirements(
 ) -> JobDraftResult:
     if user.role not in {UserRole.ENTERPRISE, UserRole.ADMIN}:
         raise AppError("只有企业用户可以拆解岗位要求", code=4033, status_code=403)
+    if user.role == UserRole.ENTERPRISE and not await session.scalar(
+        select(JobRepository.managed_enterprise_ids(user.id).exists())
+    ):
+        raise AppError("请使用有效的 HR 身份提取岗位要求", code=4033, status_code=403)
     if not request.external_ai_consent:
         raise AppError("请先确认允许将岗位原文发送给模型", code=4224, status_code=422)
     allowed, _reason, _stats = await _daily_ai_budget(session, user.id)

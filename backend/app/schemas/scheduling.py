@@ -76,7 +76,9 @@ class RequestAction(APIModel):
         "invite",
         "confirm",
         "reschedule",
+        "decline",
         "cancel",
+        "no_show",
         "score",
     ]
     hr_id: UUID | None = None

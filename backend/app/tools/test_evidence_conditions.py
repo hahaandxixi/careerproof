@@ -12,9 +12,15 @@ from app.tools.code_analyzer import (
     _python_function_nodes,
 )
 from app.tools.condition_evidence import anchor
+from app.tools.pytest_requests import (
+    capacity_response,
+    comparison_pairs,
+    request_helpers,
+    resolve_request,
+)
 
 _DOMAINS = {
-    "报名": r"sign[-_]?up|registrations?|register|enrol(?:l(?:ment)?)?s?|entries|报名",
+    "报名": r"sign[-_]?ups?|registrations?|register|enrol(?:l(?:ment)?)?s?|entries|报名",
     "预约": r"bookings?|reservations?|reserve|预约",
     "订单": r"orders?|checkout|订单",
     "支付": r"payments?|pay|支付",
@@ -40,27 +46,14 @@ def _route(call):
     return None
 
 
-def _assertion(expr, assigned):
-    """Accept only a concrete expected HTTP status checked on the actual response."""
-    if not (
-        isinstance(expr, ast.Compare) and len(expr.ops) == 1 and isinstance(expr.ops[0], ast.Eq)
-    ):
-        return None
-    left, right = expr.left, expr.comparators[0]
-    if isinstance(left, ast.Constant):
-        left, right = right, left
-    if not (
-        isinstance(left, ast.Attribute)
-        and left.attr == "status_code"
-        and isinstance(right, ast.Constant)
-        and isinstance(right.value, int)
-    ):
-        return None
-    call = left.value
+def _response(call, assigned, helpers):
     if isinstance(call, ast.Name):
         call = assigned.get(call.id)
     if isinstance(call, ast.Await):
         call = call.value
+    if isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id in assigned:
+        return None
+    call, helper = resolve_request(call, helpers)
     if route := _route(call):
         receiver = call.func.value
         if isinstance(receiver, ast.Name):
@@ -71,8 +64,31 @@ def _assertion(expr, assigned):
                 return None
         elif not _client_factory(receiver):
             return None
-        return route, call, right.value
+        return route, call, helper
     return None
+
+
+def _http_checks(expr, assigned, helpers):
+    """Bind each expected status or error detail to its own response."""
+    for observed, expected in comparison_pairs(expr):
+        if (
+            isinstance(observed, ast.Attribute) and observed.attr == "status_code"
+            and type(expected) is int
+        ):
+            call = observed.value
+        else:
+            call = capacity_response(observed, expected)
+            expected = None
+        if call and (result := _response(call, assigned, helpers)):
+            yield *result, expected
+
+
+def _assertion(expr, assigned):
+    return next((
+        (route, call, status)
+        for route, call, _, status in _http_checks(expr, assigned, {})
+        if status is not None
+    ), None)
 
 
 def _client_factory(call):
@@ -115,9 +131,12 @@ def _asserted(stmt):
     return None
 
 
-def _checks(function):
+def _checks(function, helpers=None, references=None):
     # Pair a repeated operation with its own earlier success, never another test's.
     assigned, successful = {}, {}
+    parameters = {p.arg for p in function.args.args + function.args.kwonlyargs}
+    helpers = {k: v for k, v in (helpers or {}).items() if k not in parameters}
+    attempted = defaultdict(dict)
     for stmt in _statements(function.body, assigned):
         if isinstance(stmt, ast.Return | ast.Raise):
             break
@@ -128,39 +147,60 @@ def _checks(function):
                 elif isinstance(target, ast.Subscript | ast.Attribute):
                     successful.clear()  # Payload mutation, cannot assume the same input.
             continue
-        if not (check := _assertion(_asserted(stmt), assigned)):
-            continue
-        route, call, status = check
-        facts = {str(status)}
-        payload = (*call.args[1:], *call.keywords)
-        inputs = tuple(
-            assigned.get(n.id) for arg in payload for n in ast.walk(arg) if isinstance(n, ast.Name)
-        )
-        key = route, tuple(map(ast.dump, payload)), inputs
-        client = call.func.value
-        setup = assigned.get(client.id) if isinstance(client, ast.Name) else None
-        if 200 <= status < 300:
-            successful[key] = (call, setup)
-            facts.add("正常")
-        if 400 <= status < 600:
-            facts.add("异常")
-        if status in (400, 422) and key not in successful:
-            facts.add("无效输入")
-        if status in (400, 409) and key in successful:
-            earlier, original = successful[key]
-            if earlier.lineno < call.lineno:
-                facts.add("重复")
-                # A new wrapper on the same application is not a restart.
-                if (
-                    isinstance(setup, ast.Call)
-                    and setup.args
-                    and isinstance(setup.args[0], ast.Call)
-                    and isinstance(original, ast.Call)
-                    and earlier.lineno < setup.lineno < call.lineno
-                    and ast.dump(original) == ast.dump(setup)
+        if isinstance(stmt, ast.Expr) and (made := _response(stmt.value, assigned, helpers)):
+            route, call, _ = made
+            attempted[route, ast.dump(call.func.value)][ast.dump(call)] = call.lineno
+        for route, call, helper, status in _http_checks(_asserted(stmt), assigned, helpers):
+            client = call.func.value
+            previous = attempted[route, ast.dump(client)]
+            if status is None:
+                # A literal "full" alone is not a capacity test. Require a distinct
+                # earlier submission to this operation within this same test.
+                if route[0] not in {"post", "put"} or not any(
+                    key != ast.dump(call) and line < call.lineno for key, line in previous.items()
                 ):
-                    facts.add("重建")
-        yield route, facts, stmt.lineno
+                    continue
+                facts = {"满员"}
+            else:
+                facts = {str(status)}
+                payload = (*call.args[1:], *call.keywords)
+                inputs = tuple(
+                    assigned.get(n.id) for arg in payload for n in ast.walk(arg)
+                    if isinstance(n, ast.Name)
+                )
+                key = route, tuple(map(ast.dump, payload)), inputs
+                setup = assigned.get(client.id) if isinstance(client, ast.Name) else None
+                if 200 <= status < 300:
+                    successful[key] = (call, setup)
+                    previous[ast.dump(call)] = call.lineno
+                    facts.add("正常")
+                if 400 <= status < 600:
+                    facts.add("异常")
+                if status in (400, 422) and key not in successful:
+                    facts.add("无效输入")
+                if status in (400, 409) and key in successful:
+                    earlier, original = successful[key]
+                    same_client = (
+                        ast.dump(earlier.func.value) == ast.dump(client) and original is setup
+                    )
+                    same_factory = (
+                        isinstance(setup, ast.Call) and isinstance(original, ast.Call)
+                        and ast.dump(original) == ast.dump(setup)
+                    )
+                    if earlier.lineno < call.lineno and (same_client or same_factory):
+                        facts.add("重复")
+                        # A new wrapper on the same application is not a restart.
+                        if (
+                            isinstance(setup, ast.Call)
+                            and setup.args
+                            and isinstance(setup.args[0], ast.Call)
+                            and same_factory
+                            and earlier.lineno < setup.lineno < call.lineno
+                        ):
+                            facts.add("重建")
+            if references is not None and helper:
+                references[stmt.lineno] = helper
+            yield route, facts, stmt.lineno
 
 
 def _required(title):
@@ -168,6 +208,7 @@ def _required(title):
     for label, pattern in (
         ("正常", "正常|成功路径"),
         ("重复", "重复(?!执行)|防重|再次"),
+        ("满员", "满员|满额|名额已满|容量已满"),
         ("无效输入", "无效|非法|不合法|参数错误"),
         ("异常", "异常|错误响应"),
         ("重建", "重建|重启|重新打开"),
@@ -1067,20 +1108,23 @@ def assess_tests(
                 and any(_has_python_behavior(stmt) for stmt in node.body)
             ):
                 routes.update(r for d in node.decorator_list if (r := _route(d)))
+        helpers = request_helpers(tree)
         for fn in _python_function_nodes(file.content):
             if not fn.name.startswith("test_"):
                 continue
-            for route, facts, line in _checks(fn):
+            references = {}
+            for route, facts, line in _checks(fn, helpers, references):
                 if domains and not any(
                     re.search(rf"(?:^|[/_-])(?:{p})(?:$|[/_-])", route[1], re.I) for p in domains
                 ):
                     continue
-                groups[route].append((file, fn.name, line, facts))
+                groups[route].append((file, fn.name, line, facts, references.get(line)))
 
     best = []
     for route, checks in groups.items():
         covered, sources, logs = set(), {}, {}
-        for file, name, line, facts in checks:
+        wrappers = {}
+        for file, name, line, facts, helper in checks:
             record = records.get((file.path.replace("\\", "/"), name))
             if receipt and not record and not need_test:
                 continue
@@ -1089,16 +1133,20 @@ def assess_tests(
             if record:
                 logs[(file.path, name)] = record
             sources[(file.path, name)] = (file, line)
+            if helper:
+                wrappers[file.path, helper.name] = (file, helper.lineno)
             covered.update(facts)
         if not sources:
             continue
         missing = sorted(required - covered)
-        if route not in routes:
+        if not any(_same_route(route, r) for r in routes):
             missing.append("对应接口实现")
         if receipt and len(logs) < len(sources):
             missing.append("对应用例的通过记录")
         strength = "medium" if missing else "high"
-        reason = "已找到接口请求与状态码断言。"
+        reason = (
+            "已找到接口请求与响应断言。" if "满员" in covered else "已找到接口请求与状态码断言。"
+        )
         if logs:
             reason += "材料中有对应的测试通过记录。"
         if missing:
@@ -1110,6 +1158,11 @@ def assess_tests(
             for kind, matches in [("pytest_test", sources), ("pytest_output", logs)]
             for file, line in list(matches.values())[:6]
         ]
+        for file, line in list(wrappers.values())[:1]:
+            evidence.append(anchor(
+                file, "pytest", "retrieved_context", line, line, "low",
+                "断言调用的请求函数，仅用于核对请求参数和路径。",
+            ))
         if not missing:
             return evidence
         if not best:

@@ -13,11 +13,12 @@ from uuid import UUID
 
 import httpx
 from PIL import Image, ImageOps, UnidentifiedImageError
+from pydantic import ValidationError
 from sqlalchemy import select
 
 from app.agents.contracts import overclaim_flags
 from app.agents.evidence_workflow import _model_semaphore
-from app.agents.provider import _redact_external_value
+from app.agents.provider import ProviderInputBudgetError, _redact_external_value
 from app.agents.vision_provider import VISION_PROMPT_VERSION, get_vision_provider
 from app.core.config import settings
 from app.core.exceptions import AppError
@@ -156,12 +157,16 @@ async def latest_visual(session, version_id, user):
     return await source_checked_view(task, row) if task else None
 
 
+class VisualClaimError(ValueError):
+    """The response attempts to infer authorship, execution or ability."""
+
+
 def validate_observations(raw):
     parsed = VisualResponse.model_validate(raw)
     for item in parsed.observations:
         # Reject capability/verification assertions; a cautious caveat is not evidence.
         if overclaim_flags(item.description) or overclaim_flags(item.needs_verification):
-            raise ValueError("Vision description or verification note overclaims proof")
+            raise VisualClaimError("Vision description or verification note overclaims proof")
     # Visible text is explicitly untrusted transcription, not a factual claim.
     # Private credentials must not be echoed in any model-generated text field.
     safe = redact_credential_values(_redact_external_value(parsed.model_dump()))
@@ -479,8 +484,16 @@ async def observe_image(session, version_id, request, user):
             failure_kind = "provider_timeout"
         except httpx.NetworkError:
             failure_kind = "provider_network"
+        except ProviderInputBudgetError:
+            failure_kind = "input_budget_exceeded"
+        except VisualClaimError:
+            failure_kind = "unverified_claim"
+        except ValidationError as exc:
+            # Persist categories only. Never expose rejected text or image data.
+            fields = {part for err in exc.errors(include_input=False) for part in err["loc"]}
+            failure_kind = "invalid_region" if "region" in fields else "invalid_fields"
         except (ValueError, KeyError, TypeError):
-            failure_kind = "configuration_or_invalid_output"
+            failure_kind = "invalid_response" if provider else "provider_configuration"
         except Exception:
             # Preserve OCR/source; never substitute fabricated vision descriptions.
             failure_kind = "vision_unavailable"

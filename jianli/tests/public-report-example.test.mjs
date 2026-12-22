@@ -3,9 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire, registerHooks } from "node:module";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 
-const here = path.dirname(new URL(import.meta.url).pathname);
 registerHooks({
   resolve(specifier, context, nextResolve) {
     if ((specifier.startsWith("./") || specifier.startsWith("../")) && !path.extname(specifier)) {

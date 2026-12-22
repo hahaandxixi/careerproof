@@ -11,6 +11,7 @@ from app.schemas.common import APIModel
 JobCategory = Literal["software", "data_analysis", "operations", "design", "other"]
 EmploymentType = Literal["internship", "campus", "full_time"]
 JobStatus = Literal["draft", "published", "closed"]
+StaffingStatus = Literal["ready", "pending_assignment", "missing_hr", "missing_reviewer"]
 
 
 class JobRequirementCreate(APIModel):
@@ -111,6 +112,7 @@ class JobView(APIModel):
     company_name: str
     description: str
     status: str
+    staffing_status: StaffingStatus
     category: JobCategory
     city: str
     employment_type: EmploymentType
@@ -127,6 +129,7 @@ class JobSummary(APIModel):
     company_name: str
     description: str
     status: str
+    staffing_status: StaffingStatus
     category: JobCategory
     city: str
     employment_type: EmploymentType
@@ -135,6 +138,7 @@ class JobSummary(APIModel):
     is_demo: bool = False
     discovery_visible: bool = True
     team_application_count: int | None = None
+    team_in_progress_count: int | None = None
     application_count: int | None = None
     pending_application_count: int | None = None
     career_direction: str | None = None

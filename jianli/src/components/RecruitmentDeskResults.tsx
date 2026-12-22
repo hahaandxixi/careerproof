@@ -14,16 +14,17 @@ type ResultsProps = {
 };
 
 export default function RecruitmentDeskResults({ entries: roster, selectedId, onSelect, renderFollowup, busy }: ResultsProps) {
-  const entries = roster.filter(entry => !entry.managedByAnotherHr);
-  const rounds = [...new Set([1, ...entries.flatMap(entry => entry.rounds.map(round => round.roundNumber))])].sort((a, b) => a - b);
+  const entries = roster.filter(entry => !entry.managedByAnotherHr && !entry.awaitingHrClaim);
   const [round, setRound] = useState(1);
-  const roundNumber = rounds.includes(round) ? round : 1;
   const primary = entries.find(entry => entry.applicationId === selectedId) ?? entries[0];
   const primaryId = primary?.applicationId ?? "";
   const [comparing, setComparing] = useState(false);
   const [others, setOthers] = useState<Set<string>>(() => new Set());
   const otherEntries = entries.filter(entry => entry.applicationId !== primaryId);
   const selectedOthers = new Set([...others].filter(id => otherEntries.some(entry => entry.applicationId === id)));
+  const shown = entries.filter(entry => entry.applicationId === primaryId || (comparing && selectedOthers.has(entry.applicationId)));
+  const rounds = [...new Set(shown.flatMap(entry => entry.rounds.map(item => item.roundNumber)))].sort((a, b) => a - b);
+  const roundNumber = rounds.includes(round) ? round : (rounds[0] ?? 1);
   const singleRows = comparisonRows(entries, new Set(primaryId ? [primaryId] : []), roundNumber);
   const compareRows = comparisonRows(entries, new Set(primaryId ? [primaryId, ...selectedOthers] : [...selectedOthers]), roundNumber);
 
@@ -64,7 +65,7 @@ export default function RecruitmentDeskResults({ entries: roster, selectedId, on
             </option>)}
           </select>
         </label>}
-        <RoundPicker rounds={rounds} value={roundNumber} onChange={setRound} />
+        {rounds.length > 1 && <RoundPicker rounds={rounds} value={roundNumber} onChange={setRound} />}
         {entries.length > 1 && !comparing && (
           <button type="button" className="btn-secondary" disabled={busy} onClick={startCompare}>对比其他投递</button>
         )}
@@ -111,10 +112,10 @@ export default function RecruitmentDeskResults({ entries: roster, selectedId, on
         </>
       ) : (
         <>
-          <section className={styles.comparison} aria-label="单人面试结果">
+          {primary.rounds.length > 0 && <section className={styles.comparison} aria-label="单人面试结果">
             <h3>内部评估 · 仅企业可见</h3>
             <InterviewComparison entries={singleRows} roundNumber={roundNumber} single />
-          </section>
+          </section>}
           {renderFollowup?.(primary)}
         </>
       )}

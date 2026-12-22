@@ -280,7 +280,7 @@ test("requirement reading groups the saved judgment and one fixed excerpt withou
   assert.match(opened, /<details class="report-reading-layout"><summary>阅读布局<\/summary>.*审阅台分栏比例.*源码证据/s);
   assert.ok(opened.indexOf("阅读布局") > opened.indexOf('id="citation-R1-E1"'));
   assert.doesNotMatch(student, /下一步|对照项目材料，准备说明/);
-  assert.match(student, /class="report-source-links".*href="#report-materials\/implementation\/1"[^>]*>app.py · 第 1 版 · 第 12 行 ↗/s);
+  assert.match(student, /class="report-source-links".*href="#report-materials\/implementation\/1"[^>]*>AI 引用 · app.py · 第 1 版 · 第 12 行 ↗/s);
   assert.doesNotMatch(render(false), /href="#report-materials\//);
   assert.match(student, /库存服务 · 第 1 版 · 第 12–12 行/);
   assert.equal((student.match(/return inventory/g) ?? []).length, 1);

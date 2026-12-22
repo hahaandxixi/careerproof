@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, bindApiSession, errorMessage, request } from "@/lib/api/client";
+import { api, ApiError, bindApiSession, errorMessage, request } from "@/lib/api/client";
 import { displayOrganizationName, identityLabel } from "@/lib/demo-display-identity.js";
 import { readWorkspace, saveWorkspace, type Workspace } from "@/lib/workspace";
 import { useAuth } from "./AuthProvider";
@@ -21,7 +21,7 @@ export default function HrTeamDesk() {
   const [busy, setBusy] = useState(false);
   const active = useRef<AbortController | null>(null);
 
-  const update = useCallback(async (remove?: { company: string; member: string }, background = false) => {
+  const update = useCallback(async (remove?: { company: string; member: string; displayName: string }, background = false) => {
     if (!accountId) return;
     if (active.current) {
       if (!remove) return;
@@ -46,11 +46,25 @@ export default function HrTeamDesk() {
       saveWorkspace(accountId, workspace);
       let members: Member[] = [];
       if (workspace?.role === "owner") {
-        const result = remove
-          ? await request<Roster>(`/enterprises/${encodeURIComponent(remove.company)}/hr-members/${encodeURIComponent(remove.member)}/deactivate`,
-            { method: "POST", signal }, true, "json", session)
-          : await request<Roster>("/enterprises/hr-team", { cache: "no-store", signal }, true, "json", session);
-        signal.throwIfAborted();
+        let result: Roster;
+        if (remove) {
+          const path = `/enterprises/${encodeURIComponent(remove.company)}/hr-members/${encodeURIComponent(remove.member)}/deactivate`;
+          try {
+            result = await request<Roster>(path, { method: "POST", signal }, true, "json", session);
+          } catch (reason) {
+            if (!(reason instanceof ApiError && reason.status === 409 && reason.code === 4097)) throw reason;
+            controller.signal.throwIfAborted();
+            session.assertCurrent();
+            if (!window.confirm(`${reason.message}\n\n确认紧急停用【${remove.displayName}】？`)) return;
+            session.assertCurrent();
+            result = await request<Roster>(`${path}?confirmLastMember=true`, {
+              method: "POST", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]),
+            }, true, "json", session);
+          }
+        } else {
+          result = await request<Roster>("/enterprises/hr-team", { cache: "no-store", signal }, true, "json", session);
+        }
+        controller.signal.throwIfAborted();
         const org = result.owned.find(item => item.enterpriseId === workspace.id);
         if (!org || result.accountId !== accountId) throw new Error("企业身份已变化，请刷新。");
         members = org.members.map(m => ({ ...m, displayName: identityLabel(m.displayName, m.userId) || "未填写姓名" }));
@@ -110,7 +124,7 @@ export default function HrTeamDesk() {
     </header>
     {workspace.role === "owner" ?
       <HrTeamPanel key={workspace.id} enterpriseName={workspace.name} members={members} busy={busy}
-        refresh={() => void update()} deactivate={member => void update({ company: workspace.id, member })} />
+        refresh={() => void update()} deactivate={(member, displayName) => void update({ company: workspace.id, member, displayName })} />
       : <JobAssignments />}
   </div>;
 }

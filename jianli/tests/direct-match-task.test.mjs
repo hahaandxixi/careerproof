@@ -1,4 +1,4 @@
-// P0-1: direct job-detail submits always run locally, carry openReport=1, and
+// Direct job-detail submits run locally by default, carry openReport=1, and
 // the task page auto-replaces only its own completed match result once.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -162,7 +162,7 @@ function matchFormFixture({ defer = false, taskId = "new-analysis" } = {}) {
   };
 }
 
-test("job detail offers one local direct-match submit with no upfront AI choice or auto apply", async () => {
+test("job detail defaults to one local direct-match submit with no automatic sharing", async () => {
   const f = matchFormFixture();
   let tree = f.render();
   const html = renderToStaticMarkup(tree);
@@ -186,12 +186,60 @@ test("job detail offers one local direct-match submit with no upfront AI choice 
   f.choose(tree, f.ResumePicker, "new-resume");
   tree = f.render();
   assert.equal(f.button(tree).props.disabled, false);
+  const choice = nodes(tree).filter(node => node.type === "input" && node.props.type === "checkbox");
+  assert.equal(choice.length, 1);
+  assert.equal(choice[0].props.checked, false);
+  const selected = renderToStaticMarkup(tree);
+  for (const detail of ["DeepSeek", "简历相关语句", "最多 3 段", "文件路径与行号", "不附原文件、图片或历史报告", "自动脱敏", "复用已保存", "未通过核验", "不勾选只用站内规则"]) {
+    assert.ok(selected.includes(detail), detail);
+  }
   await f.submit(tree);
   assert.deepEqual(f.sent, [{
     jobId, resumeVersionId: "new-resume", projectVersionIds: ["new-project"],
     externalAiConsent: false, usePreviousReport: false,
   }]);
   assert.deepEqual(f.navigated, ["/tasks/new-analysis?openReport=1"]);
+});
+
+test("DeepSeek consent is bound to the selected versions and consumed even on a lost receipt", async () => {
+  const f = matchFormFixture({ taskId: "" });
+  const consent = () => nodes(f.render()).find(node => node.type === "input" && node.props.type === "checkbox");
+  const agree = () => consent().props.onChange({ target: { checked: true } });
+  f.choose(f.render(), f.ResumePicker, "new-resume");
+  assert.equal(consent(), undefined, "no project evidence means no AI option");
+  f.choose(f.render(), f.ProjectPicker, ["new-project"]);
+  agree();
+  f.choose(f.render(), f.ProjectPicker, ["old-project"]);
+  assert.equal(consent().props.checked, false);
+  agree();
+  f.choose(f.render(), f.ResumePicker, "another-resume");
+  assert.equal(consent().props.checked, false);
+  agree();
+  const tree = f.render();
+  assert.equal(f.button(tree).props.children, "确认发送并生成报告");
+  assert.match(renderToStaticMarkup(tree), /可能产生费用/);
+  await f.submit(tree);
+  assert.equal(consent().props.checked, false);
+  assert.equal(f.navigated.length, 0);
+  await f.submit(f.render());
+  assert.deepEqual(f.sent.map(p => [p.externalAiConsent, p.usePreviousReport]), [[true, false], [false, false]]);
+});
+
+test("a verified match blocks duplicate submissions and returning to the form starts unchecked", async () => {
+  const f = matchFormFixture({ defer: true });
+  f.choose(f.render(), f.ResumePicker, "new-resume");
+  f.choose(f.render(), f.ProjectPicker, ["new-project"]);
+  const choice = () => nodes(f.render()).find(node => node.type === "input" && node.props.type === "checkbox");
+  choice().props.onChange({ target: { checked: true } });
+  const tree = f.render();
+  const pending = [f.submit(tree), f.submit(tree)];
+  assert.equal(choice().props.checked, false);
+  assert.equal(f.sent.length, 1);
+  assert.deepEqual(f.sent[0], { jobId, resumeVersionId: "new-resume", projectVersionIds: ["new-project"], externalAiConsent: true, usePreviousReport: false });
+  f.resolvePending("consented");
+  await Promise.all(pending);
+  assert.deepEqual(f.navigated, ["/tasks/consented?openReport=1"]);
+  assert.equal(choice().props.checked, false);
 });
 
 test("direct match preserves optional comparison and only a matching single requirement", async () => {

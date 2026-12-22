@@ -29,26 +29,41 @@ function Start-LocalDockerEngine([string]$Pipe) {
     } finally { $ErrorActionPreference = $previous }
 }
 
-function Show-LocalAiConfiguration([string]$PythonPath, [string]$BackendRoot) {
-    # Use the product's provider selection. No HTTP, credentials or Python errors in the output.
+function Assert-LocalConfiguration([string]$PythonPath, [string]$BackendRoot) {
+    # Use the same settings as Alembic and the product factory. Never print secrets.
+    $probe = @'
+from pathlib import Path
+from sqlalchemy.engine import make_url
+from app.core.config import settings
+from app.agents.provider import get_ai_provider
+db = make_url(settings.database_url).database or ''
+test_storage = settings.storage_base_dir.is_relative_to(Path('.tmp/e2e-storage').resolve())
+if settings.app_env == 'test' or db.lower().startswith('cp_e2e_') or test_storage:
+    print('test-runtime')
+else:
+    print(get_ai_provider().name)
+'@
+    if ($env:E2E_SYNTHETIC_VERIFICATION_RUN) { throw 'Clear E2E_SYNTHETIC_VERIFICATION_RUN before starting the local site.' }
     Push-Location -LiteralPath $BackendRoot
     $previous = $ErrorActionPreference
     try {
         $ErrorActionPreference = 'Continue'
-        $provider = & $PythonPath -c 'from app.agents.provider import get_ai_provider; print(get_ai_provider().name)' 2>$null
+        $provider = & $PythonPath -c $probe 2>$null
         $valid = $LASTEXITCODE -eq 0 -and $provider -ceq 'deepseek'
     } finally { $ErrorActionPreference = $previous; Pop-Location }
-    if ($valid) {
-        Write-Output 'DeepSeek AI configured. No request sent during startup.'
-    } else {
-        Write-Warning 'AI is unavailable. Check AI_PROVIDER, AI_EXTERNAL_ENABLED and DeepSeek settings in backend/.env.'
+    if ($provider -ceq 'test-runtime') {
+        throw 'Refusing test data. Check APP_ENV, DATABASE_URL and STORAGE_BASE_DIR in backend/.env and the shell.'
     }
+    if (!$valid) {
+        throw 'DeepSeek is required. Check AI_PROVIDER=deepseek, AI_EXTERNAL_ENABLED=true, DEEPSEEK_API_KEY, endpoint and model in backend/.env and the shell.'
+    }
+    Write-Output 'DeepSeek AI configured. No request sent during startup.'
 }
 
 function Get-LocalConfigDigest([string]$Path) {
     $parts = @('missing-env-file')
     if (Test-Path -LiteralPath $Path) { $parts = @((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash) }
-    foreach ($name in @('DATABASE_URL','AI_PROVIDER','AI_EXTERNAL_ENABLED','DEEPSEEK_API_KEY','DEEPSEEK_MODEL','DEEPSEEK_BASE_URL','APP_ENV','STORAGE_BASE_DIR','PYTHONPATH')) {
+    foreach ($name in @('DATABASE_URL','FRONTEND_ORIGINS','E2E_SYNTHETIC_VERIFICATION_RUN','AI_PROVIDER','AI_EXTERNAL_ENABLED','DEEPSEEK_API_KEY','DEEPSEEK_MODEL','DEEPSEEK_BASE_URL','APP_ENV','STORAGE_BASE_DIR','PYTHONPATH')) {
         $parts += $name + '=' + [Environment]::GetEnvironmentVariable($name)
     }
     $sha = [System.Security.Cryptography.SHA256]::Create()

@@ -26,6 +26,6 @@ export function archiveReview(
   if (archiveStep(entry) !== "ready") return null;
   // Only the server knows whether all submitted rounds have started.
   const kind = entry.finalResult ? "final" : entry.awaitingInterviewStart === true ? "reply_waiting" : "reply";
-  const key = reviewKey(entry, kind, entry.finalResult?.kind, entry.finalResult?.at, entry.replyKind);
+  const key = reviewKey(entry, kind, entry.finalResult?.kind, entry.finalResult?.at, entry.finalResult?.message, entry.replyKind);
   return { key, kind };
 }

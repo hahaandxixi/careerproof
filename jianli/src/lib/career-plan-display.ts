@@ -47,10 +47,11 @@ export function careerPlanFailureMessage(status: string): string {
     model_output_truncated: "模型输出达到长度上限，规划未完整返回。",
     model_json_invalid: "模型未返回可读取的 JSON 规划。",
     model_output_schema_invalid: "模型规划缺少必要字段或结构不符合要求。",
+    task_plan_evidence_gap_conflict: "AI 建议中的运行记录缺少明确的实现依据。请查看原因，核对相应代码或测试文件。",
     saved_plan_needs_recheck: "这份历史规划的 AI 建议暂不可用，可继续核对已保存的岗位与材料。",
   };
   if (messages[status]) return messages[status];
-  if (["change_attribution_conflict", "change_fact_conflict", "task_plan_evidence_gap_conflict", "visible_code_fact_conflict", "model_business_validation_failed"].includes(status)) {
+  if (["change_attribution_conflict", "change_fact_conflict", "visible_code_fact_conflict", "model_business_validation_failed"].includes(status)) {
     return "本次 AI 建议暂不可用，可继续核对下方岗位与材料。";
   }
   return "本次未生成可用的 AI 规划。";

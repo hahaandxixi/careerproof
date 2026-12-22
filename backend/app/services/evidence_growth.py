@@ -46,7 +46,7 @@ class EvidenceGrowthService:
             EvidenceGrowthTask.id == task_id, EvidenceGrowthTask.created_by == user.id
         )
         if lock:
-            statement = statement.with_for_update()
+            statement = statement.with_for_update().execution_options(populate_existing=True)
         row = await self.session.scalar(statement)
         if not row:
             raise AppError("补证任务不存在或无权访问", code=4049, status_code=404)
@@ -225,15 +225,6 @@ class EvidenceGrowthService:
 
     async def analyze(self, task_id, payload, user):
         row = await self._owned(task_id, user, True)
-        if row.analysis_task_id:
-            analysis = await AnalysisService(self.session).get_task(row.analysis_task_id, user)
-            if analysis.status in {TaskStatus.FAILED, TaskStatus.CANCELLED}:
-                raise AppError(
-                    "此前分析失败已保留。请重新核对并保存材料后再发起，不自动重试",
-                    code=4099,
-                    status_code=409,
-                )
-            return await self.view(row, user)
         if not row.materials:
             raise AppError("请先保存已解析完成的补证材料版本", code=4099, status_code=409)
         resume = next(m for m in row.materials if m["kind"] == "resume")
@@ -244,6 +235,20 @@ class EvidenceGrowthService:
             external_ai_consent=payload.external_ai_consent,
             use_previous_report=False,
         )
+        if not payload.matches_saved_selection(request):
+            raise AppError(
+                "本次未发送材料。请刷新补证任务，核对已保存的岗位和材料后重新确认。",
+                code=4099, status_code=409,
+            )
+        if row.analysis_task_id:
+            analysis = await AnalysisService(self.session).get_task(row.analysis_task_id, user)
+            if analysis.status in {TaskStatus.FAILED, TaskStatus.CANCELLED}:
+                raise AppError(
+                    "此前分析失败已保留。请重新核对并保存材料后再发起，不自动重试",
+                    code=4099,
+                    status_code=409,
+                )
+            return await self.view(row, user)
         current = await resolve_materials(self.session, request, user)
         if current.snapshots != row.materials:
             raise AppError("保存后的材料依据发生变化，请重新核对版本", code=4099, status_code=409)

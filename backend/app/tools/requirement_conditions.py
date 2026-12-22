@@ -18,6 +18,7 @@ from app.tools.code_analyzer import (
 )
 from app.tools.condition_evidence import anchor
 from app.tools.frontend_conditions import assess_frontend
+from app.tools.python_business import business_evidence
 from app.tools.python_conditions import assess_python
 from app.tools.sql_conditions import assess_sql
 from app.tools.test_evidence_conditions import assess_tests
@@ -403,9 +404,12 @@ def _assess(skill, title, files, detected):
             return [replace(item, skill=skill) for item in (assess_tests(title, files, []) or [])]
         validation = assess_validation(title, files)
         if validation is not None:
-            return validation
+            return validation or business_evidence(skill, title, files)
     if skill in {"Python", "FastAPI"}:
-        return assess_python(skill, title, files, detected)
+        checked = assess_python(skill, title, files, detected)
+        if checked == [] and skill == "FastAPI":
+            return business_evidence(skill, title, files)
+        return checked
     if skill == "SQL":
         return assess_sql(title, files, detected)
     if skill == "pytest":

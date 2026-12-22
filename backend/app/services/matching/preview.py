@@ -101,7 +101,7 @@ def match_preview_items(
                     else "pending"
                     if not workflow and consent
                     else "fallback"
-                    if workflow and workflow.fallback_used
+                    if workflow and workflow.fallback_used and sources
                     else "not_used"
                 ),
                 ai_explanation=ai.explanation if validated else None,

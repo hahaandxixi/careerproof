@@ -22,7 +22,7 @@ import { parseRunnerArgs, parseCredentialDocument, withdrawnNotificationStatus,
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const CHROME = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
-const FRONTEND = "http://127.0.0.1:3001";
+const FRONTEND = "http://127.0.0.1:3101";
 const API_PATH_PREFIX = "/backend/api/v1";
 
 let selection;

@@ -37,8 +37,9 @@ def _evidence(project, number, snippet):
 @pytest.fixture
 async def sharing(jobs_db, tmp_path, monkeypatch):
     owner, student, outsider, job, rid, _, raw, factory = await setup(
-        jobs_db, tmp_path, monkeypatch
+        jobs_db, tmp_path, monkeypatch, with_hr=False
     )
+    hr = await _hr_member(jobs_db[0], factory, job, "full-report-hr@example.com")
     try:
         public, private = _project("授权项目"), _project(MARKER)
         public_entry = _evidence(public, 1, "print('shared')")
@@ -78,10 +79,10 @@ async def sharing(jobs_db, tmp_path, monkeypatch):
         yield SimpleNamespace(
             owner=owner, student=student, outsider=outsider, job=job, rid=rid,
             payload=await application_payload(student, rid), factory=factory, raw=raw,
-            resume=resume, public=public, private=private, app=jobs_db[0],
+            resume=resume, public=public, private=private, app=jobs_db[0], hr=hr,
         )
     finally:
-        await close(owner, student, outsider)
+        await close(owner, student, outsider, hr)
 
 
 async def _submit(case):
@@ -123,43 +124,40 @@ async def test_stale_scope_never_falls_back_to_whole_report(sharing):
 
 async def test_full_report_is_fixed_and_requires_authorized_reader(sharing):
     c = sharing
-    hr = await _hr_member(c.app, c.factory, c.job, "full-report-hr@example.com")
-    try:
-        receipt = await _submit(c)
-        path = f"{APPLICATIONS}/{receipt['id']}"
-        ids = [row["id"] for row in (c.resume, c.private, c.public)]
-        assert receipt["sharedMaterialIds"] == ids and receipt["canDownloadResume"]
-        assert "partialShare" not in receipt
-        assert (await c.outsider.post(path + "/view")).status_code == 403
-        async with c.factory() as session:
-            report = await session.get(MatchReport, c.rid)
-            report.summary = "this change is outside the signed report"
-            await session.commit()
-        assert (await _submit(c))["id"] == receipt["id"]
-        assert (await hr.post(path + "/view")).status_code == 404
-        assert (await hr.post(path + "/resume-download")).status_code == 404
-        opened = (await c.owner.post(path + "/view")).json()["data"]
-        await _create_ok(c.owner, receipt["id"], opened["workflowVersion"])
-        for viewer in (c.owner, hr):
-            response = await viewer.post(path + "/view")
-            assert response.status_code == 200, response.text
-            data = response.json()["data"]
-            assert data["sharedMaterialIds"] == ids and data["overallScore"] == 94.125
-            snapshot = data["report"]
-            assert snapshot["summary"] == MARKER and "partialShare" not in snapshot
-            assert snapshot["items"][0]["aiExplanation"] == MARKER
-            assert [m["id"] for m in snapshot["materials"]] == ids
-            evidence = snapshot["items"][0]["evidenceList"]
-            assert {e["projectVersionId"] for e in evidence} == set(ids[1:])
-            assert (await viewer.get(f"/api/v1/match-reports/{c.rid}")).status_code == 404
-            assert (await viewer.post(path + "/resume-download")).content == c.raw
-        assert (await c.student.post(path + "/withdraw")).status_code == 200
-        for viewer in (c.owner, hr):
-            assert (await viewer.post(path + "/view")).status_code == 404
-            assert (await viewer.post(path + "/resume-download")).status_code == 404
-        assert (await _submit(c))["id"] != receipt["id"]
-    finally:
-        await hr.aclose()
+    hr = c.hr
+    receipt = await _submit(c)
+    path = f"{APPLICATIONS}/{receipt['id']}"
+    ids = [row["id"] for row in (c.resume, c.private, c.public)]
+    assert receipt["sharedMaterialIds"] == ids and receipt["canDownloadResume"]
+    assert "partialShare" not in receipt
+    assert (await c.outsider.post(path + "/view")).status_code == 403
+    async with c.factory() as session:
+        report = await session.get(MatchReport, c.rid)
+        report.summary = "this change is outside the signed report"
+        await session.commit()
+    assert (await _submit(c))["id"] == receipt["id"]
+    assert (await hr.post(path + "/view")).status_code == 404
+    assert (await hr.post(path + "/resume-download")).status_code == 404
+    opened = (await c.owner.post(path + "/view")).json()["data"]
+    await _create_ok(c.owner, receipt["id"], opened["workflowVersion"])
+    for viewer in (c.owner, hr):
+        response = await viewer.post(path + "/view")
+        assert response.status_code == 200, response.text
+        data = response.json()["data"]
+        assert data["sharedMaterialIds"] == ids and data["overallScore"] == 94.125
+        snapshot = data["report"]
+        assert snapshot["summary"] == MARKER and "partialShare" not in snapshot
+        assert snapshot["items"][0]["aiExplanation"] == MARKER
+        assert [m["id"] for m in snapshot["materials"]] == ids
+        evidence = snapshot["items"][0]["evidenceList"]
+        assert {e["projectVersionId"] for e in evidence} == set(ids[1:])
+        assert (await viewer.get(f"/api/v1/match-reports/{c.rid}")).status_code == 404
+        assert (await viewer.post(path + "/resume-download")).content == c.raw
+    assert (await c.student.post(path + "/withdraw")).status_code == 200
+    for viewer in (c.owner, hr):
+        assert (await viewer.post(path + "/view")).status_code == 404
+        assert (await viewer.post(path + "/resume-download")).status_code == 404
+    assert (await _submit(c))["id"] != receipt["id"]
 
 
 async def test_obsolete_receipt_requires_withdrawal_before_fresh_consent(sharing):
