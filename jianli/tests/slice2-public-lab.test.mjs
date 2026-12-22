@@ -386,8 +386,13 @@ test("首页公开样例把亮色 IDE 开发示例放在三方向切换后，/de
 
   const labTree = LabPage();
   const labHtml = renderToStaticMarkup(labTree);
-  assert.match(labHtml, /<h1[^>]*>匹配过程演示<\/h1>/);
+  assert.match(labHtml, /<h1[^>]*>底层技术实验台<\/h1>/);
   assert.match(labHtml, /href="\/demo"[^>]*>← 返回示例材料库/);
+  assert.match(labHtml, /class="public-evidence-lab"/);
+  assert.ok(labHtml.includes("公开证据实验台"));
+  assert.match(labHtml, /词法基线/);
+  assert.match(labHtml, /守卫 Diff 演练/);
+  assert.match(labHtml, /href="\/demo\/heatmap"[^>]*>查看完整报告示例/);
   assert.equal([...labHtml.matchAll(/<details\b/g)].length, 1);
   const details = nodes(labTree).find(node => node.type === "details");
   assert.ok(details);

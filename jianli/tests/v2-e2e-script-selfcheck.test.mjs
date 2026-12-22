@@ -207,8 +207,8 @@ function mockRoute({ hydratedWidth = 480, disabledFault } = {}) {
         case ".quick-command-input":
         case ".quick-command-dialog": return dialog ? input : null;
         case "#main-content": return main;
-        case ".home-hero h1": return location.pathname === "/" ? main : null;
-        case ".public-evidence-lab": return location.pathname === "/demo/heatmap" ? main : null;
+        case "#home-title": return location.pathname === "/" ? main : null;
+        case "[data-public-report-example]": return location.pathname === "/demo/heatmap" ? main : null;
         default: return input;
       }
     },

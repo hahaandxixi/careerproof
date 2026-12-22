@@ -262,7 +262,7 @@ export function ApplicationEmptyState({ filtered, onClear }: { filtered: boolean
     <h2 className="section-title">{filtered ? "没有符合筛选的投递" : "暂无投递"}</h2>
     <p className="text-sm text-slate-600">{filtered ? "清除筛选后，可查看本岗位的全部授权投递。" : "候选人确认授权后，投递会显示在这里。"}</p>
     {!filtered && <Link className="btn" href="/jobs/mine">查看我的岗位</Link>}
-    <div className="flex flex-wrap gap-2">{filtered ? <button type="button" className="btn" onClick={onClear}>清除筛选</button> : <Link className="btn-secondary" href="/demo/heatmap">查看交互示例</Link>}</div>
+    <div className="flex flex-wrap gap-2">{filtered ? <button type="button" className="btn" onClick={onClear}>清除筛选</button> : <Link className="btn-secondary" href="/demo/heatmap">查看完整报告示例</Link>}</div>
   </section>;
 }
 

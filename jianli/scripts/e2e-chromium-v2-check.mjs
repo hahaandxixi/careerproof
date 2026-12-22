@@ -18,8 +18,8 @@ export const DEFAULT_VIEWPORTS = [
 const DEFAULT_BASE_URL = "http://127.0.0.1:3145";
 const TOKENS = ["--diff-canvas", "--bg-night-canvas"];
 const ROUTES = {
-  "/": ".home-hero h1",
-  "/demo/heatmap": ".public-evidence-lab",
+  "/": "#home-title",
+  "/demo/heatmap": "[data-public-report-example]",
   "/demo": ".case-library-page h1",
   "/login": 'form input[autocomplete="email"]',
 };

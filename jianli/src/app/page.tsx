@@ -2,6 +2,7 @@ import Link from "next/link";
 import HomeWorkspace from "@/components/HomeWorkspace";
 import { Suspense } from "react";
 import PublicDemoEntryLink from "@/components/PublicDemoEntryLink";
+import HomeSampleAutoRotate from "@/components/HomeSampleAutoRotate";
 import EvidenceSnippet from "@/components/EvidenceSnippet";
 import JobDiscovery from "@/components/JobDiscovery";
 import { PUBLIC_LAB_DIMENSIONS } from "@/lib/public-evidence-lab";
@@ -37,6 +38,7 @@ export default function HomePage() {
         <div className={styles.example}>
           <header className={styles.exampleHeader}>
             <h2 id="home-example-title">从作品看岗位要求</h2><span>公开样例</span>
+            <HomeSampleAutoRotate />
           </header>
           <fieldset className={styles.examples}>
             <legend className="sr-only">选择示例方向</legend>
@@ -48,25 +50,27 @@ export default function HomePage() {
             <label htmlFor="sample-dev">开发</label>
             <div className={styles.story} data-story="data">
               <h3>活动漏斗分析</h3>
-              <dl>
-                <dt>岗位要求</dt><dd>清洗活动数据，比较点击率</dd>
-                <dt>作品里写了</dt><dd>按活动编号去重，曝光量缺失时单独标记，不把缺失值当成零。</dd>
-                <dt>可以补充</dt><dd>加一张点击率对比图，标出缺失的数据。</dd>
-              </dl>
+              <p className={styles.requirement}><strong>岗位要求</strong><span>清洗活动数据，比较点击率</span></p>
+              <div className={styles.excerpt}>
+                <p className={styles.excerptLabel}>作品里写了</p>
+                <p className={styles.excerptText}>按活动编号去重，曝光量缺失时单独标记，不把缺失值当成零。</p>
+              </div>
+              <p className={styles.supplement}><strong>可以补充</strong><span>加一张点击率对比图，标出缺失的数据。</span></p>
               <Link href="/demo?group=data" className={styles.exampleLink}>查看数据分析材料 <span aria-hidden="true">→</span></Link>
             </div>
             <div className={styles.story} data-story="ops">
               <h3>七日读书活动方案</h3>
-              <dl>
-                <dt>岗位要求</dt><dd>策划用户活动，明确活动目标</dd>
-                <dt>作品里写了</dt><dd>活动为期七天，目标是让报名者完成三次读书打卡，预算为 200 元。</dd>
-                <dt>可以补充</dt><dd>如果活动已落地，附上打卡记录和完成情况。</dd>
-              </dl>
+              <p className={styles.requirement}><strong>岗位要求</strong><span>策划用户活动，明确活动目标</span></p>
+              <div className={styles.excerpt}>
+                <p className={styles.excerptLabel}>作品里写了</p>
+                <p className={styles.excerptText}>活动为期七天，目标是让报名者完成三次读书打卡，预算为 200 元。</p>
+              </div>
+              <p className={styles.supplement}><strong>可以补充</strong><span>如果活动已落地，附上打卡记录和完成情况。</span></p>
               <Link href="/demo?group=product" className={styles.exampleLink}>查看产品与运营材料 <span aria-hidden="true">→</span></Link>
             </div>
             <div className={styles.story} data-story="dev">
               <h3>订单接口</h3>
-              <p className={styles.requirement}><strong>岗位要求</strong>用 Python 处理订单请求</p>
+              <p className={styles.requirement}><strong>岗位要求</strong><span>用 Python 处理订单请求</span></p>
               <span className={styles.verdict} data-verdict={exampleRequirement.verdict}>{VERDICT_LABELS[exampleRequirement.verdict]}</span>
               <figure className={styles.figure}>
                 <figcaption>{exampleSource.filePath}</figcaption>

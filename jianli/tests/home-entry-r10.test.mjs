@@ -33,6 +33,7 @@ function loadHome() {
       }, evidence?.snippet ?? "snippet"),
     },
     "@/components/JobDiscovery": { __esModule: true, default: () => null },
+    "@/components/HomeSampleAutoRotate": { __esModule: true, default: () => null },
     "@/lib/public-evidence-lab": lab,
     "@/lib/auth-return": auth,
     "@/lib/verdict-display.js": verdict,
@@ -66,6 +67,10 @@ function loadLabPage() {
         "data-dimensions": dimensions.map(item => item.id).join(","),
         "data-drill": deploymentDrill?.reasonCode,
       }),
+    },
+    "@/components/PublicEvidenceLab": {
+      __esModule: true,
+      default: () => React.createElement("section", { "data-public-evidence-lab": "true" }, "公开证据实验台"),
     },
     "@/lib/public-evidence-lab": lab,
     "../../Home.module.css": styleSheet,
@@ -156,8 +161,10 @@ test("technical benchmarks and guard drills now live on /demo/lab instead of the
 
   const LabPage = loadLabPage();
   const labHtml = renderToStaticMarkup(React.createElement(LabPage));
-  assert.match(labHtml, /<h1[^>]*>匹配过程演示<\/h1>/);
+  assert.match(labHtml, /<h1[^>]*>底层技术实验台<\/h1>/);
   assert.match(labHtml, /href="\/demo"[^>]*>← 返回示例材料库/);
+  assert.match(labHtml, /data-public-evidence-lab="true"/);
+  assert.match(labHtml, /href="\/demo\/heatmap"[^>]*>查看完整报告示例/);
   assert.equal([...labHtml.matchAll(/<details\b/g)].length, 1);
   assert.match(labHtml, /<details[^>]*\bopen\b/);
   assert.match(labHtml, /<summary>技术详情与分析边界<\/summary>/);
