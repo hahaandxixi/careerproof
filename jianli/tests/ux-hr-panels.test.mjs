@@ -242,12 +242,12 @@ test("面试结果默认只显示单人，需主动进入对比并手动选择�
     { ...baseEntry, applicationId: "app-b", name: "乙", jobTitle: "前端工程师", rounds: [legacyRound()] },
     { ...baseEntry, applicationId: "app-c", name: "丙", jobTitle: "运营", rounds: [] },
   ];
-  const h = createResults({ entries, selectedId: "app-b" });
+  const h = createResults({ entries, selectedId: "app-b", renderFollowup: item => "处理反馈：" + item.name });
   let tree = await h.settle();
   let body = text(tree);
   assert.doesNotMatch(body, /选择对比投递|已选 1 份/);
   assert.equal(flat(tree).filter(node => node.type === "tr").length, 1);
-  assert.match(body, /乙 前端工程师/);
+  assert.match(body, /乙 前端工程师.*处理反馈：乙/);
   assert.doesNotMatch(body, /甲 后端工程师|丙 运营/);
   assert.equal(flat(tree).some(node => node.type === "input" && node.props.type === "checkbox"), false);
   assert.doesNotMatch(body, /全选当前名单/);
@@ -256,6 +256,7 @@ test("面试结果默认只显示单人，需主动进入对比并手动选择�
   tree = await h.settle();
   assert.equal(flat(tree).filter(node => node.type === "tr").length, 0, "未选择其他人时不展示对比表");
   assert.match(text(tree), /请选择另一位候选人/);
+  assert.doesNotMatch(text(tree), /处理反馈/);
   const boxes = flat(tree).filter(node => node.type === "input" && node.props.type === "checkbox");
   assert.equal(boxes.length, 2);
   assert.ok(boxes.every(node => node.props.checked === false), "进入对比后不自动勾选其他人");
@@ -274,6 +275,7 @@ test("面试结果默认只显示单人，需主动进入对比并手动选择�
   const singleRows = flat(tree).filter(node => node.type === "tr").map(text);
   assert.equal(singleRows.length, 1);
   assert.match(singleRows[0], /乙 前端工程师/);
+  assert.match(text(tree), /处理反馈：乙/);
   h.unmount();
 });
 
@@ -332,11 +334,25 @@ function createPanels(props) {
     "./RecruitmentDesk.module.css": cssDep,
   }).default;
   return vm.mount(Panels, {
-    entry: props.entry, step: props.step, application: null,
+    entry: props.entry, step: props.step, application: null, resultShown: props.resultShown,
     busy: Boolean(props.busy), act: props.act ?? (async () => {}),
     buffer: [null, () => {}], onUpdated: () => {},
   });
 }
+
+test("单人结果下继续处理反馈，再独立核对归档，没有自动发送或归档", async () => {
+  const actions = [];
+  const h = createPanels({
+    entry: { ...baseEntry, rounds: [legacyRound(1)], finalResult: { kind: "passed", at } },
+    step: "feedback", resultShown: true, act: async action => actions.push(action),
+  });
+  const tree = await h.settle();
+  assert.doesNotMatch(text(tree), /内部评估|查看各轮明细/);
+  assert.match(text(tree), /给求职者的反馈.*最终结果 · 面试通过.*下一步 · 核对归档清单.*确认归档/);
+  assert.equal(buttonByText(tree, "确认归档").props.disabled, true);
+  assert.deepEqual(actions, []);
+  h.unmount();
+});
 
 test("内部评分明细折叠，已发送的最终结果只放在求职者反馈区域", async () => {
   const entry = {

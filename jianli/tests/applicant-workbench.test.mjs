@@ -38,7 +38,7 @@ registerHooks({
 });
 
 const {
-  createWorkbenchSummary, findWorkbenchReports, recommendationCoverage, reportGapCount, workbenchCounts,
+  createWorkbenchSummary, recommendationCoverage, reportGapCount, workbenchCounts,
   workbenchEvidenceDistribution, workbenchMaterials, workbenchRecommendationError, workbenchReportGaps,
 } = await import("../src/lib/applicant-workbench.ts");
 const { ApiError } = await import("../src/lib/api/client.ts");
@@ -274,16 +274,6 @@ test("material counts include in-progress resources and ready versions are group
   assert.equal(rows.resumeVersionId, "resume-v1");
   assert.deepEqual(rows.projectVersionIds, ["project-v2"]);
   assert.deepEqual(rows.preview.map(row => [row.kind, row.versionNumber]), [["resume", 1], ["project", 2]]);
-});
-
-test("report search uses the displayed title and keeps the overview to three rows", () => {
-  const python = { id: "p", jobId: randomUUID(), jobTitle: "Python 后端（合成演示）" };
-  const alias = { id: "a", jobId: "6c8ad563-ebf8-427c-b4a3-82905f37dbd0", jobTitle: "旧数据标题" };
-  const reports = [python, alias, { id: "x", jobTitle: "测试" }, { id: "y", jobTitle: "前端" }];
-  assert.deepEqual(findWorkbenchReports(reports, "  pYthOn  "), [python]);
-  assert.deepEqual(findWorkbenchReports(reports, "数据工程"), [alias]);
-  assert.deepEqual(findWorkbenchReports(reports, "合成演示"), []);
-  assert.equal(findWorkbenchReports(reports, "").length, 3);
 });
 
 test("evidence segments use actual requirement counts and never redistribute unclassified space", () => {

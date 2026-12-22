@@ -533,6 +533,16 @@ test("default recommendations entry selects the latest ready owned versions by d
   assert.ok(matched);
   assert.equal(matched.props.result, apiResult);
   assert.equal(matched.props.jobsContext, "q=Python");
+  const rendered = walk(tree);
+  const plan = rendered.find(node => node.props.children === "需要学习计划？");
+  assert.ok(rendered.indexOf(plan) > rendered.indexOf(matched));
+  const planUrl = new URL(plan.props.href, "https://test.invalid");
+  assert.equal(planUrl.pathname, "/recommendations");
+  assert.equal(planUrl.searchParams.get("plan"), "1");
+  assert.equal(planUrl.searchParams.get("resumeVersionId"), "rBv1");
+  assert.deepEqual(planUrl.searchParams.getAll("projectVersionId"), ["p2v1", "p1v1"]);
+  assert.equal(planUrl.searchParams.get("jobsContext"), "q=Python");
+  assert.equal(planUrl.searchParams.has("externalAiConsent"), false);
 
   const changeSelector = walk(tree).find(node => node.type === MaterialSelectMock);
   changeSelector.props.onChange({ resumeVersionId: "rAv1", projectVersionIds: ["p1v1"] });

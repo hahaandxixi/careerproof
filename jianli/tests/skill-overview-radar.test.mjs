@@ -91,7 +91,7 @@ test('窄屏读数与当前雷达共用技能顺序、选中项、完整名称�
    assert.match(text, /50% · 项目里有依据 1\/2 条 · 另有 1 项还没识别或核对 · 需复核 1 条/);
   } else if (name.props.children === 'SQL') {
    assert.equal(button.props['aria-pressed'], true);
-   assert.match(text, /0% · 项目里有依据 0\/1 条/);
+   assert.match(text, /暂无充分依据 · 项目里有依据 0\/1 条/);
   }
  }
  assert.deepEqual(buttons.map(n => n.props.children[0].props.children).sort(), [longName, 'Python', 'SQL'].sort());
@@ -127,7 +127,7 @@ test('a single assessed skill keeps the selected state and a true zero without a
  assert.ok(!nodes.some(node=>node.type==='svg'));
  const sql=nodes.find(node=>node.type==='button'&&node.props['aria-pressed']===true);
  assert.equal(sql.props.children[0].props.children,'SQL');
- assert.ok(sql.props.children[1].props.children.join('').includes('0% · 项目里有依据 0/1 条'));
+ assert.ok(sql.props.children[1].props.children.join('').includes('暂无充分依据 · 项目里有依据 0/1 条'));
  sql.props.onClick();assert.equal(f.picked,'sql');
 });
 

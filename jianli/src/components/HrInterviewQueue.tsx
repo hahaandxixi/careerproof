@@ -542,31 +542,31 @@ function RequestDetail({ request, userId, hrStaff, busy, onAct }: DetailProps) {
   );
 }
 
-function QueueStats({ stats }: { stats: Stats | null }) {
-  const value = stats ?? null;
+function QueueStats({ stats: value }: { stats: Stats | null }) {
+  if (!value?.total) return null;
   return (
     <details className={styles.stats}>
       <summary>处理统计</summary>
       <dl className={styles.metrics}>
         <div>
           <dt>待认领</dt>
-          <dd>{neutralMetric(value?.queued)}</dd>
+          <dd>{neutralMetric(value.queued)}</dd>
         </div>
         <div>
           <dt>超时（24 小时）</dt>
-          <dd>{neutralMetric(value?.overdue)}</dd>
+          <dd>{neutralMetric(value.overdue)}</dd>
         </div>
         <div>
           <dt>认领中位时长</dt>
-          <dd>{minuteMetric(value?.medianClaimMinutes)}</dd>
+          <dd>{minuteMetric(value.medianClaimMinutes)}</dd>
         </div>
         <div>
           <dt>邀请中位时长</dt>
-          <dd>{minuteMetric(value?.medianInviteMinutes)}</dd>
+          <dd>{minuteMetric(value.medianInviteMinutes)}</dd>
         </div>
         <div>
           <dt>一次通过</dt>
-          <dd>{neutralMetric(value?.firstPass)}</dd>
+          <dd>{neutralMetric(value.firstPass)}</dd>
         </div>
       </dl>
       <p className={styles.muted}>仅统计本企业可见的面试请求；暂无数据用 — 表示，提醒仅站内显示。</p>

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import InterviewComparison from "@/components/InterviewComparison";
 import { comparisonRows, type RecruitmentEntry } from "@/lib/recruitment";
 import { RoundPicker } from "./RecruitmentDeskPanels";
@@ -9,9 +9,11 @@ type ResultsProps = {
   entries: RecruitmentEntry[];
   selectedId?: string;
   onSelect?: (id: string) => void;
+  renderFollowup?: (entry: RecruitmentEntry) => ReactNode;
+  busy?: boolean;
 };
 
-export default function RecruitmentDeskResults({ entries: roster, selectedId, onSelect }: ResultsProps) {
+export default function RecruitmentDeskResults({ entries: roster, selectedId, onSelect, renderFollowup, busy }: ResultsProps) {
   const entries = roster.filter(entry => !entry.managedByAnotherHr);
   const rounds = [...new Set([1, ...entries.flatMap(entry => entry.rounds.map(round => round.roundNumber))])].sort((a, b) => a - b);
   const [round, setRound] = useState(1);
@@ -53,7 +55,7 @@ export default function RecruitmentDeskResults({ entries: roster, selectedId, on
       <div className={styles.line}>
         {entries.length > 1 && onSelect && <label>
           <span className="sr-only">查看候选人结果</span>
-          <select className="field" value={primaryId} onChange={event => {
+          <select className="field" disabled={busy} value={primaryId} onChange={event => {
             exitCompare();
             onSelect(event.target.value);
           }}>
@@ -64,7 +66,7 @@ export default function RecruitmentDeskResults({ entries: roster, selectedId, on
         </label>}
         <RoundPicker rounds={rounds} value={roundNumber} onChange={setRound} />
         {entries.length > 1 && !comparing && (
-          <button type="button" className="btn-secondary" onClick={startCompare}>对比其他投递</button>
+          <button type="button" className="btn-secondary" disabled={busy} onClick={startCompare}>对比其他投递</button>
         )}
       </div>
       {comparing ? (
@@ -108,11 +110,13 @@ export default function RecruitmentDeskResults({ entries: roster, selectedId, on
           )}
         </>
       ) : (
-        <div className={styles.comparison} aria-label="单人面试结果">
-          <InterviewComparison entries={singleRows} roundNumber={roundNumber} single />
-          {primary && !primary.archived && !primary.finalResult &&
-            <a href="#feedback" className="action-link" onClick={() => onSelect?.(primary.applicationId)}>反馈与汇报 →</a>}
-        </div>
+        <>
+          <section className={styles.comparison} aria-label="单人面试结果">
+            <h3>内部评估 · 仅企业可见</h3>
+            <InterviewComparison entries={singleRows} roundNumber={roundNumber} single />
+          </section>
+          {renderFollowup?.(primary)}
+        </>
       )}
     </div>
   );

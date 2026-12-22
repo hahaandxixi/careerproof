@@ -279,7 +279,8 @@ test("requirement reading groups the saved judgment and one fixed excerpt withou
   }, React.createElement(RequirementReading, { report, item, canOpenMaterial: true, filter: "all", origin: "" })));
   assert.match(opened, /<details class="report-reading-layout"><summary>阅读布局<\/summary>.*审阅台分栏比例.*源码证据/s);
   assert.ok(opened.indexOf("阅读布局") > opened.indexOf('id="citation-R1-E1"'));
-  assert.match(student, /下一步.*class="report-source-links".*href="#report-materials\/implementation\/1"[^>]*>app.py · 第 1 版 · 第 12 行 ↗/s);
+  assert.doesNotMatch(student, /下一步|对照项目材料，准备说明/);
+  assert.match(student, /class="report-source-links".*href="#report-materials\/implementation\/1"[^>]*>app.py · 第 1 版 · 第 12 行 ↗/s);
   assert.doesNotMatch(render(false), /href="#report-materials\//);
   assert.match(student, /库存服务 · 第 1 版 · 第 12–12 行/);
   assert.equal((student.match(/return inventory/g) ?? []).length, 1);
@@ -293,6 +294,13 @@ test("requirement reading groups the saved judgment and one fixed excerpt withou
   const gap = render(true, { item: { ...item, verdict: "partial", evidenceLevelGap: "已有测试代码，缺少执行结果。" } });
   assert.match(gap, /已保存的接口说明。.*当前缺口.*已有测试代码，缺少执行结果。/s);
   assert.equal((gap.match(/已有测试代码，缺少执行结果。/g) ?? []).length, 1);
+  const sparse = render(true, { item: { ...item, verdict: "partial", evidenceLevelGap: "请补充能说明这项要求的项目代码或测试记录。" } });
+  assert.doesNotMatch(sparse, /下一步|请补充能说明/);
+  assert.match(sparse, /app.py · 第 1 版/);
+  const concrete = render(true, { report: { ...report, actionPlan: [{ requirementId: item.requirementId, source: "rules", action: "补充预约接口的响应码与测试结果。" }] },
+    item: { ...item, verdict: "partial", evidenceLevelGap: "补充预约接口的响应码与测试结果。" } });
+  assert.equal((concrete.match(/补充预约接口的响应码与测试结果。/g) ?? []).length, 1);
+  assert.match(concrete, /下一步/);
 });
 
 test("applicant shortcuts distinguish fixed same-name files and exclude unavailable evidence from direct links", () => {

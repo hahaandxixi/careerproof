@@ -604,7 +604,9 @@ function CareerPlanWorkspace({ initialResumeVersionId, initialProjectVersionIds,
   </div>;
 
   const planning = <form className={styles.planning} hidden={!!result} onSubmit={submit}>
-    <div className={styles.planHead}><h2>AI 职业规划</h2></div>
+    <div className={styles.planHead}><h2>AI 职业规划</h2>
+      <p className={styles.meta}>对照不同岗位，看看先练什么、要交付什么、如何验收。</p>
+    </div>
     <fieldset disabled={loading || busy || historyLoading}>
       <div className="rec-consent"><label className="material-consent"><input type="checkbox" checked={externalAiConsent} onChange={event => setExternalAiConsent(event.target.checked)} /><span>同意将岗位要求和相关材料片段发给 AI</span></label>
         <button type="button" className="rec-help" aria-label="查看发送给 AI 的内容" popoverTarget="rec-ai-scope">?</button>
@@ -699,7 +701,7 @@ function CareerPlanWorkspace({ initialResumeVersionId, initialProjectVersionIds,
 
   return <div className={styles.workspace}>
     <header className={styles.heading}>
-      <h1>{result ? "职业规划" : "推荐岗位"}</h1>
+      <h1>{result ? "职业规划" : "学习计划"}</h1>
       {!result && historyButton}
     </header>
     {notices}

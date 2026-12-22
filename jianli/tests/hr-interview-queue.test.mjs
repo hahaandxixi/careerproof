@@ -379,10 +379,8 @@ test("同岗位待办逐行展示，面试进度按本人的投递和岗位匹�
   }));
   let revoked = false;
   const reads = [];
-  let sidebarExpanded = false;
   const component = compileTsx("components/ReviewQueue.tsx", {
-    "./ReviewNavigationContext": { ReviewNavigationContext: {} },
-    "react": { ...vm.hooks, useContext: () => sidebarExpanded }, "react/jsx-runtime": runtime, "@/lib/interview-rounds": interviewRounds,
+    "react": vm.hooks, "react/jsx-runtime": runtime, "@/lib/interview-rounds": interviewRounds,
     "./ReviewQueue.module.css": { __esModule: true, default: cssModule },
     "@/lib/departments": { reviewTickets: async () => tickets },
     "@/lib/scheduling": {
@@ -407,7 +405,8 @@ test("同岗位待办逐行展示，面试进度按本人的投递和岗位匹�
   let tree = await h.settle();
   const rows = view => flat(view).filter(node => node.type === "tbody");
   const pageTitle = view => text(flat(view).find(node => node.type === "h1"));
-  assert.equal(pageTitle(tree), "部门待办");
+  assert.equal(pageTitle(tree), "核验工作区");
+  assert.equal(flat(tree).filter(node => node.type === "button" && text(node) === "刷新待办").length, 1);
   assert.doesNotMatch(text(tree), /核验队列/);
   assert.equal(flat(tree).filter(node => node.type === "table").length, 1);
   assert.equal(rows(tree).length, 2);
@@ -418,16 +417,9 @@ test("同岗位待办逐行展示，面试进度按本人的投递和岗位匹�
   assert.deepEqual(reads, []);
   buttonByText(tree, "我负责的").props.onClick();
   tree = await h.settle();
-  assert.equal(pageTitle(tree), "我负责的");
+  assert.equal(pageTitle(tree), "核验工作区");
   assert.equal(flat(tree).filter(node => node.props?.role === "tab").length, 3);
-  sidebarExpanded = true;
-  tree = await h.settle();
-  assert.equal(pageTitle(tree), "我负责的");
-  assert.equal(flat(tree).filter(node => node.props?.role === "tab").length, 0);
-  assert.equal(flat(tree).filter(node => node.props?.role === "tabpanel").length, 0);
-  sidebarExpanded = false;
-  tree = await h.settle();
-  assert.equal(pageTitle(tree), "我负责的");
+  assert.equal(flat(tree).find(node => node.props?.role === "tabpanel").props["aria-labelledby"], "review-queue-tab-mine");
   assert.equal(flat(tree).filter(node => node.props?.role === "tab" && node.props["aria-selected"]).length, 1);
   assert.deepEqual(reads, [[]], "多行进度只读一次");
   const [first, second] = rows(tree);
@@ -571,6 +563,26 @@ test("HR 从个人详情打开约面只读取该投递，直接选中最近一�
   assert.equal(h.calls.requestStats, 0);
   assert.match(text(tree), /丁宁/);
   assert.match(text(tree), /查看最终结果/);
+});
+
+test("统计样本为空时保留待认领和超时任务，隐藏空统计", async t => {
+  const env = environment();
+  const h = createQueueHarness({
+    userId: "hr-1", workspace: { id: "ent-1", role: "hr" },
+  }, {
+    requestStats: async () => ({ total: 0, queued: 0, overdue: 0, firstPass: 0,
+      medianClaimMinutes: null, medianInviteMinutes: null, confirmed: 0 }),
+    listRequests: async () => [{
+      id: "req-a", status: "queued", jobTitle: "研发工程师", version: 2, roundNumber: 1,
+      preferredSlots: [], focusLabels: [], overdue: true,
+    }],
+    staff: async () => [],
+  });
+  t.after(() => { h.unmount(); env.restore(); });
+  const body = text(await h.settle());
+  assert.doesNotMatch(body, /处理统计|中位时长/);
+  assert.match(body, /待认领候选人.*超时 24 小时/);
+  assert.equal(h.calls.actRequest.length, 0);
 });
 
 test("HR queue hides unclaimed candidate fields, claims with current version and clears on revocation", async t => {

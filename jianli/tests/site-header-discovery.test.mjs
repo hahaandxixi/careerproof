@@ -88,8 +88,6 @@ test("applicant primary navigation keeps the four compact workflows and overflow
     ["/skills", "技能全景"],
     ["/interview", "模拟面试"],
     ["/reports", "我的报告"],
-    ["/growth", "材料完善记录"],
-    ["/interview?practiceStatus=completed", "练习记录"],
   ]);
   assert.doesNotMatch(navigation(html, "主导航"), /aria-current="page"/);
   assert.match(navigation(html, "更多页面"), /href="\/reports" aria-current="page">我的报告<\/a>/);
@@ -159,8 +157,6 @@ test("the applicant capsule drops the example link and the header renders one me
     ["/skills", "技能全景"],
     ["/interview", "模拟面试"],
     ["/reports", "我的报告"],
-    ["/growth", "材料完善记录"],
-    ["/interview?practiceStatus=completed", "练习记录"],
   ]);
   assert.doesNotMatch(navigation(html, "更多页面"), /aria-current="page"/);
 });

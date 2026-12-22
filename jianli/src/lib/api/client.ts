@@ -657,7 +657,11 @@ export const api = {
   existingGrowthTask(reportId: string, requirementId: string) { return request<GrowthTask | null>(`/match-reports/${reportId}/growth-tasks/${requirementId}`); },
   enterpriseReplyContext(reportId: string, requirementId: string) { return request<EnterpriseReplyContext | null>(`/match-reports/${reportId}/enterprise-replies/${requirementId}`); },
   createGrowthTask(reportId: string, plan: GrowthPlan) { return request<GrowthTask>(`/match-reports/${reportId}/growth-tasks`, { method: "POST", ...jsonBody(plan) }); },
-  listGrowthTasks(page = 1, pageSize = 20) { return request<Page<GrowthTask> & { unavailableCount: number }>(`/growth-tasks?page=${page}&pageSize=${pageSize}`); },
+  listGrowthTasks(page = 1, pageSize = 20, q = "") {
+    const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
+    if (q) params.set("q", q);
+    return request<Page<GrowthTask> & { unavailableCount: number }>(`/growth-tasks?${params}`);
+  },
   growthTask(id: string) { return request<GrowthTask>(`/growth-tasks/${id}`); },
   growthMaterials(id: string, payload: { resumeVersionId: string; projectVersionIds: string[]; targetJobId?: string }) {
     // 可省略 targetJobId=沿用原岗位；undefined 不会被 JSON 序列化。

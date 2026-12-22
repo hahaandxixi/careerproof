@@ -24,6 +24,7 @@ type PanelProps = {
   act: (action: RecruitmentAction) => Promise<void>;
   buffer: RatingBuffer;
   onUpdated?: () => void;
+  resultShown?: boolean;
 };
 
 const dateFormat = new Intl.DateTimeFormat("zh-CN", {
@@ -418,7 +419,8 @@ function Reply({ entry, application, busy, act }: PanelProps) {
   );
 }
 
-function Archive({ entry, busy, act }: PanelProps) {
+function Archive(props: PanelProps) {
+  const { entry, busy, act } = props;
   const step = archiveStep(entry);
   const review = archiveReview(entry);
   const [confirmed, setConfirmed] = useReviewConfirmation(review?.key);
@@ -438,7 +440,7 @@ function Archive({ entry, busy, act }: PanelProps) {
         <li><strong>站内回复</strong>：{replyText}</li>
         <li><strong>面试轮次</strong>：{roundCount ?? "尚无已完成轮次"}{entry.rounds.length ? `（共 ${entry.rounds.length} 轮安排）` : ""}</li>
       </ul>
-      {entry.rounds.length > 0 && <RoundHistory entry={entry} showScores detailsOnly />}
+      {entry.rounds.length > 0 && !props.resultShown && <RoundHistory entry={entry} showScores detailsOnly />}
       {step === "archived" ? canExportScores(entry) ? <>
         <p className={styles.notice}>该投递已归档。导出包括姓名、岗位、轮次、已提交的评分和归档时间。</p>
         <div className={styles.actions}>
@@ -490,7 +492,7 @@ function Archive({ entry, busy, act }: PanelProps) {
             </>}
             {step === "feedback" && <>
               <p className={styles.muted}>评分已提交，确认最终结果或发送站内回复后即可归档。</p>
-              <a href="#feedback" className="action-link">前往反馈与汇报</a>
+              <a href="#feedback" className="action-link">前往结果与反馈</a>
             </>}
           </div>
         )}
@@ -531,17 +533,22 @@ export default function RecruitmentDeskPanels(props: PanelProps) {
       : <Score {...props} />;
     case "feedback": return (
       <>
-        <section aria-label="内部评估">
+        {!props.resultShown && <section aria-label="内部评估">
           <h3>内部评估 · 仅企业可见</h3>
           <p className={styles.muted}>面试评分、评语和记录只供企业内部查看。</p>
           <RoundHistory entry={props.entry} showScores />
-        </section>
-        <section aria-label="给求职者的反馈">
+        </section>}
+        <section className={styles.feedback} aria-label="给求职者的反馈">
           <h3>给求职者的反馈 · 求职者可见</h3>
           <Reply {...props} />
           <RecruitmentDeskFinalResult {...props} />
         </section>
-        {readyToArchive(props.entry) && <a className="action-link" href="#archive">核对归档清单</a>}
+        {props.entry.archived || readyToArchive(props.entry) ? (
+          <details className={styles.choose}>
+            <summary>{props.entry.archived ? "已归档 · 查看记录" : "下一步 · 核对归档清单"}</summary>
+            <div className={styles.stack}><Archive {...props} /></div>
+          </details>
+        ) : <p className={styles.muted}>确认最终结果或发送站内回复后，可在这里核对归档。</p>}
       </>
     );
     case "archive": return <Archive {...props} />;

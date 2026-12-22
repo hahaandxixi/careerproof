@@ -321,8 +321,16 @@ export default function ReportRequirementReader({
     }, HOVER_BROWSE_DELAY_MS);
     pendingHover.current = { row, timer };
   };
+  // A small report only needs controls for distinct, nonempty subsets.
+  const compact = comparison && items.length <= COMPLETE_REQUIREMENT_LIST;
+  const secondaryFilters = compact ? filters.filter(option => {
+    if (option.key === "all" || option.key === "gaps") return false;
+    if (option.key === filter) return true;
+    if (option.count === 0 || option.count === items.length) return false;
+    return option.key !== "priority" || (state.gaps.length > 0 && state.other.length > 0);
+  }) : filters;
   const filterButtons = <div className="report-index-filters" role="group" aria-label="按已保存的材料支持状态筛选">
-        {filters.map(option => <button key={option.key} type="button" aria-pressed={filter === option.key} data-status={option.key}
+        {secondaryFilters.map(option => <button key={option.key} type="button" aria-pressed={filter === option.key} data-status={option.key}
           onClick={() => changeFilter(option.key)} className={filter === option.key ? "is-active" : ""}>
           {option.label} <strong>{option.count}</strong>
         </button>)}
@@ -350,10 +358,10 @@ export default function ReportRequirementReader({
     return <>
       <section id="evidence-workspace-title" className="job-comparison" aria-labelledby="report-requirement-heading">
         <header>
-          <div className="job-advice"><h2 id="report-requirement-heading">岗位要求</h2>{advice}</div>
+          <div className="job-advice"><h2 id="report-requirement-heading">岗位要求</h2><span>点选查看依据</span>{advice}</div>
           <div role="group" aria-label="筛选岗位要求">
-            <button type="button" aria-pressed={filter === "all"} onClick={() => changeFilter("all")}>全部 {items.length}</button>
-            <button type="button" aria-pressed={filter === "gaps"} onClick={() => changeFilter("gaps")}>待完善 {state.gaps.length}</button>
+            <button type="button" data-status="all" aria-pressed={filter === "all"} onClick={() => changeFilter("all")}>全部 {items.length}</button>
+            <button type="button" data-status="gaps" aria-pressed={filter === "gaps"} onClick={() => changeFilter("gaps")}>待完善 {state.gaps.length}</button>
           </div>
         </header>
         <div className="job-comparison-body" data-chart={hasChart}>
@@ -361,10 +369,16 @@ export default function ReportRequirementReader({
           <div className="job-requirements">
             <div className="job-counts">
               <span role="status">{Array.from(counts, ([label, count]) => `${count} 项${label}`).join("　·　") || "0 项"}</span>
-              <details ref={filterDetails} onKeyDown={event => { if (event.key === "Escape") closeFilterMenu(); }}>
-                <summary>{filter === "all" || filter === "gaps" ? "更多筛选" : currentFilter?.label}</summary>
+              {secondaryFilters.length > 0 && <details ref={filterDetails} onKeyDown={event => { if (event.key === "Escape") closeFilterMenu(); }}>
+                <summary>{filter !== "all" && filter !== "gaps" ? currentFilter?.label : compact ?
+                  <span className="job-filter-icon" title="更多筛选">
+                    <svg aria-hidden="true" width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
+                      <path d="M2 5h16M5 10h10M8 15h4" />
+                    </svg>
+                    <span className="sr-only">更多筛选</span>
+                  </span> : "更多筛选"}</summary>
                 {filterButtons}
-              </details>
+              </details>}
             </div>
             {!visible.length && <p className="report-index-empty">当前没有这类要求。<button type="button" className="btn-secondary" onClick={() => changeFilter("all")}>查看全部要求</button></p>}
             <ul>{entries.filter(({ item }) => visible.includes(item)).map(({ item }) => {

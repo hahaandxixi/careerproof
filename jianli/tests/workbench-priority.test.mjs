@@ -27,7 +27,7 @@ const modules = {
     request: async () => ({ reportCount: 0, jobCount: 0, gapCount: 0, preview: [] }),
   },
   "@/lib/api/domain": {},
-  "@/lib/applicant-workbench": { findWorkbenchReports: () => [], workbenchEvidenceDistribution: () => null },
+  "@/lib/applicant-workbench": { workbenchEvidenceDistribution: () => null },
   "@/lib/applicant-guidance": guidance,
   "@/lib/demo-display-identity.js": {
     displayFixtureText: value => value,
@@ -37,7 +37,7 @@ const modules = {
   "@/lib/notification-session": { isApplicationTracking: params => params.get("view") === "jobs" },
   "@/lib/recommendation-selection": {},
   "@/lib/report-navigation": {
-    reportVersionHref: (id, ...rest) => `/reports/${id}${rest.includes("#report-comparison") ? "#report-comparison" : ""}`,
+    reportVersionHref: (id, _origin, hash = "") => `/reports/${id}${hash}`,
     WORKBENCH_GAPS: "workbench-gaps",
     WORKBENCH_RECOMMENDATIONS: "workbench-recommendations",
     WORKBENCH_REPORTS: "workbench-reports",
@@ -71,7 +71,28 @@ new Function("require", "module", "exports", code)(id => {
   return modules[id];
 }, componentModule, componentModule.exports);
 const ApplicantWorkbench = componentModule.exports.default;
-const { latestReadyMaterial } = componentModule.exports;
+const { latestReadyMaterial, SupplementReminder } = componentModule.exports;
+
+test("one reminder keeps a distinct, read-only entry per saved job report", () => {
+  const gap = {
+    jobId: "job-a", jobTitle: "岗位一", reportId: "a", requirementId: "first",
+    title: "实现报名接口", skill: "FastAPI", hint: "补充请求", related: [
+      { jobId: "job-b", jobTitle: "岗位二", reportId: "b", requirementId: "second" },
+    ],
+  };
+  const render = gap => renderToStaticMarkup(React.createElement(SupplementReminder, { gap }));
+  const html = render(gap);
+  assert.match(html, /<details><summary>FastAPI 接口证明 · 涉及 2 个岗位/);
+  assert.match(html, /href="\/reports\/a#supplement-first">岗位一/);
+  assert.match(html, /href="\/reports\/b#supplement-second">岗位二/);
+  assert.doesNotMatch(html, /<button|<input|<form/);
+  assert.match(html, /补充请求/);
+  assert.doesNotMatch(render({ ...gap, hint: "核对候选与要求的对应关系，补充直接相关的材料或经校验的 AI 引用解释。" }), /项目代码或测试记录|AI 引用解释/);
+  assert.doesNotMatch(render({ ...gap, hint: gap.title + "。" }), /实现报名接口 · 实现报名接口/);
+  const single = render({ ...gap, related: [] });
+  assert.doesNotMatch(single, /<details|岗位二/);
+  assert.match(single, /href="\/reports\/a#supplement-first"/);
+});
 
 function renderOverview(summary, params = new URLSearchParams()) {
   summaryState = summary;
@@ -129,6 +150,9 @@ test("matching preparation reserves a fixed-height skeleton and keeps report lin
   assert.match(html, /正在匹配岗位…/);
   assert.match(html, /id="workbench-reports"/);
   assert.match(html, /data-workbench-report-skeleton/);
+  assert.match(html, /href="\/reports">全部报告/);
+  assert.doesNotMatch(html, /type="search"|按岗位查找/);
+  assert.match(source, /api\.listReports\(1, 2,/);
   assert.match(html, /正在读取报告…/);
   assert.doesNotMatch(html, /\/reports\/report-/);
   assert.equal(matchedJobsProps.length, 0);

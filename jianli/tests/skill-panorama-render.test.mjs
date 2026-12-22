@@ -685,7 +685,12 @@ test("a single-column overview places only the selected skill's existing evidenc
   const records = [report("mixed", [
     item("a", "Python", "supported"), item("b", "SQL", "gap"), item("c", "Git", "supported"),
   ], 1)];
-  const current = { ...state, reports: records, summaries: records, total: 1, hasMore: false };
+  const single = render({ state: { ...state, reports: records, summaries: records, total: 1, hasMore: false }, selected: "sql", singleColumn: true });
+  assert.doesNotMatch(single, /技能记录概览/);
+  assert.match(single, /暂无充分依据/);
+  assert.match(single, /id="skill-evidence-sql"/);
+  records.push(report("second", [item("d", "Python", "supported")], 1));
+  const current = { ...state, reports: records, summaries: records, total: 2, hasMore: false };
   const regions = html => html.split('<section class="cards"');
   for (const key of ["sql", "python"]) {
     const action = `id="skill-evidence-${key}"`;

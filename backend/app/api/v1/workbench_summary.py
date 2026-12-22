@@ -1,8 +1,11 @@
 """Read-only student overview. Use the saved report, never the current job."""
 
+import json
 import re
+from itertools import zip_longest
 from uuid import UUID
 
+from pydantic import Field, ValidationError
 from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -10,19 +13,24 @@ from app.core.exceptions import AppError
 from app.models.analysis import AnalysisTask, MatchItem, MatchReport, SkillEvidence
 from app.models.enums import ConfirmationStatus, UserRole
 from app.models.identity import User
-from app.schemas.analysis import MatchItemView
+from app.schemas.analysis import MatchItemView, ReportMaterial
 from app.schemas.common import APIModel
 from app.services.report_presentation import project_report_item
 from app.tools.fixture_provenance import fixture_job_ids, retired_demo_job_ids
 
 
-class WorkbenchGap(APIModel):
+class WorkbenchTarget(APIModel):
     report_id: UUID
     job_id: UUID
     job_title: str
     requirement_id: UUID
+
+
+class WorkbenchGap(WorkbenchTarget):
     title: str
+    skill: str
     hint: str
+    related: list[WorkbenchTarget] = Field(default_factory=list)
 
 
 class WorkbenchSummary(APIModel):
@@ -46,6 +54,39 @@ def _hint(item: MatchItemView, context: str | None, fallback: bool | None) -> st
     ):
         return item.ai_information_gap or item.evidence_level_gap or "请核对本要求未证实的部分。"
     return item.evidence_level_gap
+
+
+def _shared_gap_key(item: MatchItemView, materials: list, hint: str) -> tuple | None:
+    """Compare only this student's saved inputs. Incomplete old sources stay separate."""
+    try:
+        pinned = [ReportMaterial.model_validate(value) for value in materials]
+    except ValidationError:
+        return None
+    sources = item.evidence_list or ([item.evidence] if item.evidence else [])
+    projects = {value.id for value in pinned if value.kind == "project"}
+    if not sources or not item.requirement_title or not item.skill or any(
+        src.project_version_id not in projects or not src.project_file_id or not src.content_hash
+        or src.line_start < 1 or src.line_end < src.line_start for src in sources
+    ):
+        return None
+    versions = frozenset(
+        (v.kind, v.id, v.version_number, v.content_hash, v.material_role) for v in pinned
+    )
+    # Citation and source ids can be local to one analysis. Compare the pinned file and lines.
+    references = frozenset(
+        (src.project_version_id, src.project_file_id, src.file_path, src.line_start,
+         src.line_end, src.content_hash, src.provenance) for src in sources
+    )
+    # Only normalize the introductory verb before the same named skill.
+    title = " ".join(item.requirement_title.split())
+    if title.startswith("使用 " + item.skill):
+        title = title.removeprefix("使")
+    return (
+        versions, references, item.skill, title, item.verdict,
+        json.dumps(item.rating_criteria, sort_keys=True), hint, item.ai_suggestion,
+        item.ai_information_gap, item.evidence_level_gap,
+        item.ai_task_plan.model_dump_json() if item.ai_task_plan else None,
+    )
 
 
 def _summary_query(user_id: UUID):
@@ -87,8 +128,8 @@ def _summary_query(user_id: UUID):
         .where(history.c.position == 1, MatchItem.verdict.in_(("partial", "gap", "claimed_only")))
         .cte("gaps")
     )
-    # Window totals precede LIMIT. Only project snapshots for the two most
-    # recent eligible jobs, within the very same statement as the totals.
+    # A third eligible job can fill the second slot if both top reminders coincide.
+    # Keep this bounded and calculate totals before the preview limit.
     chosen = (
         select(
             history.c.id, history.c.created_at,
@@ -102,7 +143,7 @@ def _summary_query(user_id: UUID):
         .order_by(
             (func.count(gaps.c.eligible_id) > 0).desc(),
             history.c.created_at.desc(), history.c.id.desc(),
-        ).limit(2).cte("chosen")
+        ).limit(3).cte("chosen")
     )
     return (
         select(
@@ -110,7 +151,7 @@ def _summary_query(user_id: UUID):
             MatchReport.job_id, MatchReport.job_snapshot["title"].as_string(),
             MatchReport.analysis_metadata["evidenceContextVersion"].as_string(),
             MatchReport.analysis_metadata["fallbackUsed"].as_boolean(),
-            MatchItem, SkillEvidence,
+            MatchReport.materials_snapshot, MatchItem, SkillEvidence,
         )
         .select_from(chosen).join(MatchReport, MatchReport.id == chosen.c.id)
         .outerjoin(gaps, and_(gaps.c.report_id == chosen.c.id, gaps.c.eligible_id.is_not(None)))
@@ -125,9 +166,9 @@ async def workbench_summary(session: AsyncSession, user: User) -> WorkbenchSumma
         raise AppError("仅求职者可查看工作台", code=4030, status_code=403)
     rows = await session.execute(_summary_query(user.id))
     reports = jobs = count = 0
-    candidates: dict[UUID, list[tuple[int, int, WorkbenchGap]]] = {}
+    candidates: dict[UUID, list[tuple[int, int, WorkbenchGap, tuple | None]]] = {}
     for row in rows:
-        reports, jobs, count, job, title, context, fallback, item, evidence = row
+        reports, jobs, count, job, title, context, fallback, materials, item, evidence = row
         if item is None:
             continue
         view = project_report_item(item, evidence)
@@ -135,14 +176,31 @@ async def workbench_summary(session: AsyncSession, user: User) -> WorkbenchSumma
             report_id=item.report_id, job_id=job,
             job_title=title if title is not None else "历史岗位",
             requirement_id=view.requirement_id, title=view.requirement_title,
-            hint=_hint(view, context, fallback),
+            skill=view.skill, hint=_hint(view, context, fallback),
         )
-        priority = (-view.weight, view.evidence_level or 0, gap)
+        key = _shared_gap_key(view, materials, gap.hint)
+        priority = (-view.weight, view.evidence_level or 0, gap, key)
         candidates.setdefault(item.report_id, []).append(priority)
-    # Stable ties preserve report_items' creation order. Prefer different jobs.
-    preview = []
-    per_job = 2 if len(candidates) == 1 else 1
+    # Round-robin keeps different jobs first. Only combine identical needs across jobs.
     for items in candidates.values():
         items.sort(key=lambda entry: entry[:2])
-        preview.extend(entry[2] for entry in items[:per_job])
+    preview: list[WorkbenchGap] = []
+    shared: dict[tuple, WorkbenchGap] = {}
+    for batch in zip_longest(*candidates.values()):
+        for entry in batch:
+            if entry is None:
+                continue
+            _, _, gap, key = entry
+            existing = shared.get(key) if key else None
+            if existing and existing.job_id != gap.job_id and all(
+                other.job_id != gap.job_id for other in existing.related
+            ):
+                existing.related.append(WorkbenchTarget(
+                    report_id=gap.report_id, job_id=gap.job_id, job_title=gap.job_title,
+                    requirement_id=gap.requirement_id,
+                ))
+            elif len(preview) < 2:
+                preview.append(gap)
+                if key:
+                    shared.setdefault(key, gap)
     return WorkbenchSummary(report_count=reports, job_count=jobs, gap_count=count, preview=preview)

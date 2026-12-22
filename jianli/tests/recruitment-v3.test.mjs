@@ -33,7 +33,6 @@ test("HR navigation separates the new queue from legacy recruitment steps and ke
     "/recruitment#schedule",
     "/recruitment#score",
     "/recruitment#results",
-    "/recruitment#feedback",
     "/recruitment#archive",
   ]);
   const queueLink = hrLinks[0];
@@ -41,7 +40,9 @@ test("HR navigation separates the new queue from legacy recruitment steps and ke
   assert.equal(nav.currentSiteHref("/recruitment", new URLSearchParams(), "#preview"), queueLink.href);
   assert.equal(nav.currentSiteHref("/recruitment", new URLSearchParams(), ""), queueLink.href);
   const legacyLinks = hrLinks.filter(item => item.href.includes("#"));
-  assert.equal(legacyLinks.length, 5);
+  assert.equal(legacyLinks.length, 4);
+  assert.equal(desk.recruitmentStep("#feedback"), "feedback");
+  assert.equal(nav.currentSiteHref("/recruitment", new URLSearchParams(), "#feedback"), "/recruitment#results");
   for (const { label, href } of legacyLinks) {
     const hash = href.slice(href.indexOf("#"));
     assert.equal(desk.recruitmentSteps[desk.recruitmentStep(hash)], label);

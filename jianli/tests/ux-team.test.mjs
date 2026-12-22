@@ -13,6 +13,9 @@ test("HR team panel exposes three hash-addressable views with in-page links", ()
   assert.match(source, /view === "team" && <div className=\{styles\.team\}>[\s\S]*id="members"[\s\S]*<JobAssignments key=[\s\S]*?<\/div>/);
   assert.match(source, /view === "invite" && <section/);
   assert.match(source, /view === "codes" && <section/);
+  assert.match(source, /aria-label="成员邀请"/);
+  assert.match(source, /href="#invite"[^>]*>新建邀请/);
+  assert.match(source, /href="#codes"[^>]*>已有邀请/);
   assert.match(source, /停用成员/);
   assert.match(source, /重新生成加入码？旧码将立即失效/);
   assert.match(source, /停用加入码/);
@@ -35,7 +38,7 @@ test("HR invite keeps multiple HR allowed with configurable HR maxUses defaultin
   assert.match(source, /HR 加入码默认 1 人可用，可按需调整人数/);
 });
 
-test("HR team view renders multiple HR members without the old single-HR warning", () => {
+function renderTeam(view, codes) {
   const require = createRequire(import.meta.url);
   const React = require("react");
   const { renderToStaticMarkup } = require("react-dom/server");
@@ -45,7 +48,11 @@ test("HR team view renders multiple HR members without the old single-HR warning
   });
   const styleSheet = { __esModule: true, default: new Proxy({}, { get: (_t, key) => String(key) }) };
   const modules = {
-    react: React,
+    react: { ...React, useState(initial) {
+      if (initial === "team") return [view, () => {}];
+      if (initial === undefined) return [codes, () => {}];
+      return React.useState(initial);
+    } },
     "react/jsx-runtime": require("react/jsx-runtime"),
     "@/lib/api/client": { errorMessage: reason => String(reason) },
     "@/lib/departments": { departments: async () => [], issueCode: async () => ({}), joinCodes: async () => [], stopCode: async () => ({}) },
@@ -62,9 +69,28 @@ test("HR team view renders multiple HR members without the old single-HR warning
     { userId: "u2", membershipId: "m2", displayName: "HR 乙", role: "hr", departmentName: null },
     { userId: "u3", membershipId: "m3", displayName: "HR 丙", role: "hr", departmentName: null },
   ];
-  const html = renderToStaticMarkup(React.createElement(mod.exports.default, {
+  return renderToStaticMarkup(React.createElement(mod.exports.default, {
     members, busy: false, refresh() {}, deactivate() {},
   }));
+}
+
+test("成员邀请保留有效码和历史，历史记录只显示状态，不允许复制或再次停用", () => {
+  const codes = ["expired", "revoked", "full", "active"].map((status, id) => ({
+    id: String(id), role: "reviewer", departmentName: "部门" + id, usedCount: 1,
+    maxUses: 2, expiresAt: "2026-12-21T10:00:00Z", code: "测试明文", status,
+  }));
+  const page = renderTeam("codes", codes);
+  assert.match(page, /成员邀请.*已有邀请.*1 个有效.*部门3.*停用加入码/s);
+  assert.equal(page.match(/>停用加入码</g)?.length, 1);
+  assert.match(page, /历史邀请 · 3.*部门0.*已到期.*部门1.*已停用.*部门2.*人数已满/s);
+  assert.doesNotMatch(page, /复制加入码|测试明文|生成加入码/);
+  const invite = renderTeam("invite", codes);
+  assert.match(invite, /成员邀请.*新建邀请.*生成加入码/s);
+  assert.doesNotMatch(invite, /历史邀请|测试明文|停用加入码/);
+});
+
+test("HR team view renders multiple HR members without the old single-HR warning", () => {
+  const html = renderTeam("team", []);
   assert.match(html, /团队成员与分工/);
   assert.match(html, /HR 乙/);
   assert.match(html, /HR 丙/);
@@ -76,6 +102,7 @@ test("HR job list keeps 岗位分工 as a separate hash view and publish/edit li
   assert.match(source, /window\.location\.hash === "#assignments" \? "assignments" : "jobs"/);
   assert.match(source, /view === "assignments"[\s\S]*<JobAssignments \/>[\s\S]*<ManagedJobList/);
   assert.match(source, /<Link className="btn" href="\/jobs\/new">发布新岗位<\/Link>/);
+  assert.match(source, /href="\/jobs">查看公开岗位<\/Link>/);
   assert.match(source, /href=\{editHref\}>编辑岗位<\/Link>/);
   assert.match(source, /addEventListener\("hashchange", sync\)/);
 });

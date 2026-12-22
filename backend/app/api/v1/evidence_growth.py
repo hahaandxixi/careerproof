@@ -57,10 +57,11 @@ async def create(
 async def list_tasks(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100, alias="pageSize"),
+    q: str = Query(default="", max_length=200),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
-    return success(await EvidenceGrowthService(session).list(user, page, page_size))
+    return success(await EvidenceGrowthService(session).list(user, page, page_size, q))
 
 
 @router.get("/growth-tasks/{task_id}", response_model=ApiResponse[dict])

@@ -389,7 +389,7 @@ export function SkillPanoramaView({ state, selected, filter = "all", restoredKey
   // A skill stays visible when any saved record matches; its own card keeps every
   // original status, so the same skill can match more than one filter.
   const assessed = landscape.skills.filter(value => skillRecordMeasure(value).ratio !== null);
-  const useGroupedOverview = assessed.filter(value => value.jobMeasure?.ratio != null).length <= 2;
+  const useGroupedOverview = reports.length === 1 || assessed.filter(value => value.jobMeasure?.ratio != null).length <= 2;
   const visibleSkills = assessed.filter(value => filterSkillContexts(value.contexts, filter).length > 0);
   const selectedSkill = visibleSkills.find(value => value.key === selected);
   const overviewSkill = singleColumn && selectionInOverview && (!useGroupedOverview || restoredInOverview)
@@ -469,7 +469,7 @@ export function SkillPanoramaView({ state, selected, filter = "all", restoredKey
                     {useGroupedOverview && value.jobMeasure?.ratio != null && (
                       <span className={styles.currentBar}>
                         <span aria-hidden="true"><i style={{ width: `${value.jobMeasure.ratio * 100}%` }} /></span>
-                        当前报告：项目里有依据 {value.jobMeasure.supported}/{value.jobMeasure.total} 条
+                        {value.jobMeasure.supported ? `当前报告：项目里有依据 ${value.jobMeasure.supported}/${value.jobMeasure.total} 条` : "暂无充分依据"}
                       </span>
                     )}
                     <span className={styles.statusCounts} role="img" aria-label={presentStatuses.map(status => `${PANORAMA_STATUS_LABELS[status]} ${value.counts[status]}/${measure.total} 条`).join(" · ")}>

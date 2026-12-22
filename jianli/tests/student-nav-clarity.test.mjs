@@ -97,12 +97,10 @@ test("student compact navigation derives from the shared groups with exact label
     ["/skills", "技能全景"],
     ["/interview", "模拟面试"],
     ["/reports", "我的报告"],
-    ["/growth", "材料完善记录"],
-    ["/interview?practiceStatus=completed", "练习记录"],
   ]);
   assert.equal(TRACKING_HREF, "/applications?tab=tracking");
   const all = siteNavigation("student").groups.flatMap(group => group.links);
-  assert.equal(all.find(link => link.href === "/growth")?.label, "材料完善记录");
+  assert.ok(!all.some(link => link.href === "/growth" || link.href.includes("practiceStatus")));
   assert.ok(!all.some(link => link.label === "成长记录"));
   for (const [url, active] of [
     ["/applications", "/applications"],
@@ -112,12 +110,12 @@ test("student compact navigation derives from the shared groups with exact label
     ["/applications?tab=tracking", TRACKING_HREF],
     ["/applications?page=2", TRACKING_HREF],
     ["/reports/saved-report", "/reports"],
-    ["/growth/task", "/growth"],
-    ["/interview?practiceStatus=completed", "/interview?practiceStatus=completed"],
+    ["/growth/task", "/reports"],
+    ["/interview?practiceStatus=completed", "/interview"],
   ]) assert.equal(current(url), active, url);
 });
 
-test("narrow student header keeps four primary links and six account overflow links without the demo example", () => {
+test("narrow student header keeps four primary links and four account overflow links without the demo example", () => {
   const html = renderHeader({ role: "student", pathname: "/portfolio" });
   assert.deepEqual(links(html, "主导航"), [
     ["/applications", "工作台"],
@@ -130,8 +128,6 @@ test("narrow student header keeps four primary links and six account overflow li
     ["/skills", "技能全景"],
     ["/interview", "模拟面试"],
     ["/reports", "我的报告"],
-    ["/growth", "材料完善记录"],
-    ["/interview?practiceStatus=completed", "练习记录"],
   ]);
   assert.match(navigationHtml(html, "主导航"), /href="\/portfolio" aria-current="page">我的材料<\/a>/);
   assert.equal((html.match(/aria-current="page"/g) || []).length, 1);
@@ -204,7 +200,7 @@ test("enterprise workspace menu, admin and public navigation remain intact", () 
 
 test("growth history uses the unified material improvement wording", () => {
   const source = readFileSync(new URL("../src/components/GrowthHistory.tsx", import.meta.url), "utf8");
-  assert.match(source, /材料完善记录/);
+  assert.match(source, /补充历史/);
   assert.doesNotMatch(source, /成长记录|历史补证记录/);
 });
 

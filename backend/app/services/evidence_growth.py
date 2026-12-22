@@ -144,11 +144,14 @@ class EvidenceGrowthService:
             context = candidate
         return context
 
-    async def list(self, user, page: int = 1, page_size: int = 20):
+    async def list(self, user, page: int = 1, page_size: int = 20, q: str = ""):
         await self._student(user)
         # Bounded DB pagination over the student's owned saved rows: total counts every
         # owned record, the page slice is one query, and history is never fully scanned.
         conditions = [EvidenceGrowthTask.created_by == user.id]
+        if q.strip():
+            title = EvidenceGrowthTask.base_snapshot["report"]["jobTitle"].as_string()
+            conditions.append(title.icontains(q.strip(), autoescape=True))
         total = await self.session.scalar(
             select(func.count()).select_from(EvidenceGrowthTask).where(*conditions)
         )

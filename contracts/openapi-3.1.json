@@ -9173,6 +9173,13 @@
             "title": "Jobtitle",
             "type": "string"
           },
+          "related": {
+            "items": {
+              "$ref": "#/components/schemas/WorkbenchTarget"
+            },
+            "title": "Related",
+            "type": "array"
+          },
           "reportId": {
             "format": "uuid",
             "title": "Reportid",
@@ -9181,6 +9188,10 @@
           "requirementId": {
             "format": "uuid",
             "title": "Requirementid",
+            "type": "string"
+          },
+          "skill": {
+            "title": "Skill",
             "type": "string"
           },
           "title": {
@@ -9194,6 +9205,7 @@
           "jobTitle",
           "requirementId",
           "title",
+          "skill",
           "hint"
         ],
         "title": "WorkbenchGap",
@@ -9228,6 +9240,37 @@
           "preview"
         ],
         "title": "WorkbenchSummary",
+        "type": "object"
+      },
+      "WorkbenchTarget": {
+        "properties": {
+          "jobId": {
+            "format": "uuid",
+            "title": "Jobid",
+            "type": "string"
+          },
+          "jobTitle": {
+            "title": "Jobtitle",
+            "type": "string"
+          },
+          "reportId": {
+            "format": "uuid",
+            "title": "Reportid",
+            "type": "string"
+          },
+          "requirementId": {
+            "format": "uuid",
+            "title": "Requirementid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reportId",
+          "jobId",
+          "jobTitle",
+          "requirementId"
+        ],
+        "title": "WorkbenchTarget",
         "type": "object"
       },
       "WorkflowEdit": {
@@ -11660,6 +11703,17 @@
               "minimum": 1,
               "title": "Pagesize",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 200,
+              "title": "Q",
+              "type": "string"
             }
           }
         ],

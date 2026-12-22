@@ -185,6 +185,15 @@ test("the consent list states the sent scope without exposing principles", () =>
   assert.doesNotMatch(joined, /参考要点|principle|答案/);
 });
 
+test("empty knowledge is omitted without losing the material or question scope", () => {
+  const withFile = consentItems(session({ knowledge: [] })).join(" ");
+  assert.match(withFile, /test_pipeline\.py/);
+  assert.doesNotMatch(withFile, /技术知识条目|0 条/);
+  const jobOnly = consentItems(session({ knowledge: [], evidence: [] })).join(" ");
+  assert.match(jobOnly, /当前要求的岗位原文/);
+  assert.doesNotMatch(jobOnly, /技术知识条目|0 条/);
+});
+
 test("failed turns keep the saved answer and never claim a finished critique", () => {
   assert.match(turnNotice(turn(0, "failed")), /点评未生成/);
   assert.match(turnNotice({ ...turn(0, "failed"), failureReason: "模型响应超时，回答已保存，可稍后重试" }), /超时/);

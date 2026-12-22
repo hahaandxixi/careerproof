@@ -22,9 +22,9 @@ function current(href) {
 test("求职者投递记录紧跟我的材料独立展示，子页只匹配一项", () => {
   const groups = siteNavigation("student").groups;
   assert.deepEqual(groups.map(group => group.title ?? group.links[0].label),
-    ["工作台", "我的材料", "投递记录", "岗位中心", "能力中心", "面试中心"]);
+    ["工作台", "我的材料", "投递记录", "岗位中心", "能力中心", "模拟面试"]);
   assert.deepEqual(hrefs("student"), ["/applications", "/portfolio", "/applications?tab=tracking", "/jobs", "/recommendations",
-    "/skills", "/reports", "/growth", "/interview", "/interview?practiceStatus=completed"]);
+    "/skills", "/reports", "/interview"]);
   assert.equal(groups[1].title, undefined);
   assert.equal(groups[2].title, undefined);
   assert.deepEqual(groups[2].links.map(link => link.label), ["投递记录"]);
@@ -33,9 +33,9 @@ test("求职者投递记录紧跟我的材料独立展示，子页只匹配一�
   for (const [url, active] of [
     ["/applications#workbench-reports", "/applications"], ["/applications?messages=1", "/applications"],
     ["/applications#application-abc01234-dead-beef-dada-abc01234abcd", "/applications?tab=tracking"],
-    ["/applications?page=2", "/applications?tab=tracking"], ["/interview?practiceSkill=Java&practiceStatus=completed", "/interview?practiceStatus=completed"],
+    ["/applications?page=2", "/applications?tab=tracking"], ["/interview?practiceSkill=Java&practiceStatus=completed", "/interview"],
     ["/interview/practice-1", "/interview"], ["/materials/project/one", "/portfolio"], ["/reports/fixed", "/reports"],
-    ["/tasks/one", "/reports"], ["/growth/task", "/growth"], ["/jobs/one", "/jobs"],
+    ["/tasks/one", "/reports"], ["/growth", "/reports"], ["/growth/task", "/reports"], ["/jobs/one", "/jobs"],
   ]) assert.deepEqual(hrefs("student").filter(href => href === current(url)), [active], url);
 });
 
@@ -50,17 +50,21 @@ test("单角色企业身份按角色开放对应入口，多角色与失效选�
     [{ role: "owner" }, { role: "hr" }, { role: "reviewer" }],
   ]) assert.equal(enterpriseAccess(memberships), "member");
   const hr = enterpriseAccess([{ role: "hr" }]);
-  const stages = ["/recruitment", "/recruitment#schedule", "/recruitment#score", "/recruitment#results", "/recruitment#feedback", "/recruitment#archive"];
+  const stages = ["/recruitment", "/recruitment#schedule", "/recruitment#score", "/recruitment#results", "/recruitment#archive"];
   assert.deepEqual(hrefs("enterprise", hr).filter(href => href.startsWith("/recruitment")), stages);
   for (const url of stages) assert.equal(current(url), url);
-  assert.deepEqual(hrefs("enterprise", hr), [...stages, "/jobs/mine", "/jobs/mine#assignments", "/jobs/new", "/jobs", "/notifications"]);
-  for (const url of ["/hr-team#invite", "/hr-team#codes", "/jobs/mine#assignments"]) assert.equal(current(url), url);
+  assert.deepEqual(hrefs("enterprise", hr), [...stages, "/jobs/mine", "/jobs/mine#assignments", "/notifications"]);
+  for (const url of ["/hr-team#invite", "/jobs/mine#assignments"]) assert.equal(current(url), url);
+  assert.equal(current("/hr-team#codes"), "/hr-team#invite");
+  assert.equal(current("/recruitment#feedback"), "/recruitment#results");
+  assert.equal(currentSiteHref("/jobs/new", new URLSearchParams(), "", "hr"), "/jobs/mine");
+  assert.equal(current("/jobs/new"), "/jobs/new");
   const owner = enterpriseAccess([{ role: "owner" }]);
   assert.equal(siteNavigation("enterprise", owner).label, "企业管理员");
-  assert.deepEqual(hrefs("enterprise", owner), ["/hr-team", "/hr-team#invite", "/hr-team#codes"]);
+  assert.deepEqual(hrefs("enterprise", owner), ["/hr-team", "/hr-team#invite"]);
   const reviewer = enterpriseAccess([{ role: "reviewer" }]);
   assert.equal(siteNavigation("enterprise", reviewer).label, "用人部门");
-  assert.deepEqual(hrefs("enterprise", reviewer), ["/", "/#mine", "/#rating", "/jobs/mine", "/notifications"]);
+  assert.deepEqual(hrefs("enterprise", reviewer), ["/", "/jobs/mine", "/notifications"]);
   for (const scope of [undefined, enterpriseAccess([]), enterpriseAccess([{ role: "owner" }, { role: "hr" }])]) {
     assert.equal(siteNavigation("enterprise", scope).label, "企业空间");
     assert.deepEqual(hrefs("enterprise", scope), ["/"]);
@@ -76,14 +80,14 @@ test("单角色企业身份按角色开放对应入口，多角色与失效选�
   }
 });
 
-test("用人部门的候选详情与待评分分别高亮原任务，岗位列表和其他身份不变", () => {
+test("用人部门的候选详情与待评分统一高亮核验工作区，岗位列表和其他身份不变", () => {
   const path = "/jobs/id/applications";
   const query = new URLSearchParams("applicationId=abc");
   for (const hash of ["", "#application-abc", "#technical-handoff", "#technical-history"]) {
-    assert.equal(currentSiteHref(path, query, hash, true), "/#mine");
+    assert.equal(currentSiteHref(path, query, hash, "reviewer"), "/");
   }
-  assert.equal(currentSiteHref(path, query, "#technical-score", true), "/#rating");
-  assert.equal(currentSiteHref(path, new URLSearchParams(), "", true), "/jobs/mine");
+  assert.equal(currentSiteHref(path, query, "#technical-score", "reviewer"), "/");
+  assert.equal(currentSiteHref(path, new URLSearchParams(), "", "reviewer"), "/jobs/mine");
   assert.equal(currentSiteHref(path, query, "#application-abc"), "/jobs/mine");
 });
 
@@ -101,7 +105,6 @@ function shell({ role, status = "authenticated", desktop = true, previous = fals
     "@/lib/api/client": { api: { listEnterprises: async () => [] }, errorMessage: String },
     "@/lib/workspace": { readWorkspace, saveWorkspace },
     "@/lib/site-navigation": navigation,
-    "./ReviewNavigationContext": { ReviewNavigationContext: React.createContext(false) },
     "./SiteSidebar.module.css": { __esModule: true, default: {} },
     "./AuthProvider": { useAuth: () => ({ user, status, error }) },
     "./SiteHeader": { __esModule: true, default: ({workspaceTools,compactLinks}) => workspaceTools ??
@@ -124,7 +127,7 @@ test("侧栏和窄屏账户菜单不沿用其他账户的 HR 身份，公共页�
   assert.match(html, /aria-label="岗位管理" aria-expanded="false"/);
   assert.doesNotMatch(html, /inert=""[^>]*><div[^>]*><a[^>]*href="\/recruitment"/);
   assert.match(shell({ role: "enterprise", desktop: false }), /<header>\/recruitment<\/header>/);
-  assert.match(shell({ role: "student", desktop: false }), /\/growth/);
+  assert.match(shell({ role: "student", desktop: false }), /\/reports/);
   for (const options of [{previous:true}, {error:"offline"}, {desktop:false,previous:true}, {role:"admin"}, {role:"student"}]) {
     assert.doesNotMatch(shell({ role: "enterprise", ...options }), /\/recruitment|面试评分/);
   }
@@ -233,7 +236,6 @@ async function renderSidebar({
     },
     "@/lib/workspace": { readWorkspace, saveWorkspace },
     "@/lib/site-navigation": navigation,
-    "./ReviewNavigationContext": { ReviewNavigationContext: React.createContext(false) },
     "./SiteSidebar.module.css": { __esModule: true, default: {} },
     "./AuthProvider": { useAuth: () => ({ user, status, error, reload() {} }) },
     "./SiteHeader": { __esModule: true, default: SiteHeaderStub },
@@ -321,7 +323,7 @@ test("侧栏采用当前账号已选且仍有效的企业工作台，切换失�
     saved: { id: "ent-1", name: "云栈科技", role: "hr", code: "A" },
   });
   try {
-    assert.deepEqual(groupHrefs(singleOwner.groups), ["/hr-team", "/hr-team#invite", "/hr-team#codes"]);
+    assert.deepEqual(groupHrefs(singleOwner.groups), ["/hr-team", "/hr-team#invite"]);
     assert.match(singleOwner.workspaceText, /云栈科技/);
     assert.match(singleOwner.workspaceText, /企业管理员/);
     assert.doesNotMatch(singleOwner.workspaceText, /HR/);

@@ -48,7 +48,7 @@ export default function HrTeamPanel({ enterpriseName, members, busy, refresh, de
       const [rows, groups] = await Promise.all([joinCodes(), departments()]);
       if (seq !== latest.current) return;
       const active = rows.filter(c => c.status === "active");
-      setCodes(active);
+      setCodes(rows);
       setOptions(groups);
       setIssued(current => active.some(c => c.id === current?.id) ? current : null);
     } catch (reason) {
@@ -82,7 +82,9 @@ export default function HrTeamPanel({ enterpriseName, members, busy, refresh, de
 
   const locked = busy || working || !codes;
   const label = role === "hr" ? "HR" : name.trim();
-  const replacing = codes?.find(c => c.role === role && c.departmentName === (role === "hr" ? null : label));
+  const activeCodes = codes?.filter(c => c.status === "active");
+  const pastCodes = codes?.filter(c => c.status !== "active");
+  const replacing = activeCodes?.find(c => c.role === role && c.departmentName === (role === "hr" ? null : label));
 
   async function change(event: FormEvent, existing?: JoinCode) {
     event.preventDefault();
@@ -122,7 +124,11 @@ export default function HrTeamPanel({ enterpriseName, members, busy, refresh, de
   }
 
   return <>
-    <h1 className="page-title">{view === "team" ? "团队成员与分工" : view === "invite" ? "邀请成员" : "加入码管理"}</h1>
+    <h1 className="page-title">{view === "team" ? "团队成员与分工" : "成员邀请"}</h1>
+    {view !== "team" && <nav className={styles.invitationTabs} aria-label="成员邀请">
+      <a href="#invite" aria-current={view === "invite" ? "page" : undefined}>新建邀请</a>
+      <a href="#codes" aria-current={view === "codes" ? "page" : undefined}>已有邀请</a>
+    </nav>}
     {feedback && <p role="status" className={styles.notice}>{feedback}</p>}
     {error && <p role="alert" className={styles.error}>{error} <button type="button" className={styles.textButton}
       onClick={() => { setError(""); void load(); refresh(); }}>刷新</button></p>}
@@ -194,18 +200,26 @@ export default function HrTeamPanel({ enterpriseName, members, busy, refresh, de
           <h2 id="codes-title">有效加入码</h2>
           <p className={styles.meta}>查看当前有效的加入码并随时停用。停用后其他人将无法再用它加入，已加入的成员不受影响。</p>
         </div>
-        {codes && <span className={styles.count}>{codes.length} 个有效</span>}
+        {activeCodes && <span className={styles.count}>{activeCodes.length} 个有效</span>}
       </div>
-      {!codes && <p role="status" className={styles.meta}>正在读取加入码…</p>}
-      {codes?.length === 0 && <div className={styles.empty}>
+      {!codes && !error && <p role="status" className={styles.meta}>正在读取加入码…</p>}
+      {activeCodes?.length === 0 && <div className={styles.empty}>
         <p>暂无有效的加入码。</p>
         <a className={styles.linkAction} href="/hr-team#invite">去邀请成员</a>
       </div>}
-      {codes?.map(c => <div key={c.id} className={styles.line}>
+      {activeCodes?.map(c => <div key={c.id} className={styles.line}>
         <span><strong>{c.departmentName ?? "HR"}</strong> · {c.usedCount}/{c.maxUses} 人已加入</span>
         <span className={styles.meta}>{endTime(c.expiresAt)} 失效</span>
         <button type="button" className={styles.danger} disabled={locked} onClick={e => void change(e, c)}>停用加入码</button>
       </div>)}
+      {pastCodes && pastCodes.length > 0 && <details className={styles.history}>
+        <summary>历史邀请 · {pastCodes.length}</summary>
+        {pastCodes.map(c => <div key={c.id} className={styles.line}>
+          <span><strong>{c.departmentName ?? "HR"}</strong> · {c.usedCount}/{c.maxUses} 人已加入</span>
+          <span className={styles.meta}>{c.status === "expired" ? "已到期" : c.status === "full" ? "人数已满" : "已停用"}</span>
+          <span className={styles.meta}>{c.revokedAt ? "停用于 " + endTime(c.revokedAt) : "有效期至 " + endTime(c.expiresAt)}</span>
+        </div>)}
+      </details>}
     </section>}
   </>;
 }

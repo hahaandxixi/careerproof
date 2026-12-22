@@ -1,5 +1,5 @@
 import { ApiError, errorMessage, type api, type ProjectHistory, type ResumeHistory } from "./api/client";
-import type { JobRecommendation, JobRecommendationResult, MatchReport, ReportSummary, VerdictCounts } from "./api/domain";
+import type { JobRecommendation, JobRecommendationResult, MatchReport, VerdictCounts } from "./api/domain";
 import { displayFixtureText, displayJobTitle } from "./demo-display-identity.js";
 import { evidenceWorkspace } from "./evidence-workspace";
 import { isListedMaterialProject, latestMaterialVersions } from "./material-upload";
@@ -145,11 +145,6 @@ export function createWorkbenchSummary(readers: WorkbenchReaders, session: Abort
     },
     retryRecommendations: () => snapshot.materials && refreshRecommendations(snapshot.materials, true),
   };
-}
-
-export function findWorkbenchReports(reports: ReportSummary[], query: string) {
-  const term = query.trim().toLocaleLowerCase();
-  return reports.filter(report => displayJobTitle(report.jobTitle, report.jobId).toLocaleLowerCase().includes(term)).slice(0, 3);
 }
 
 export function reportGapCount(counts?: VerdictCounts | null) {
