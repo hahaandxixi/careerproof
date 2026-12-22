@@ -69,7 +69,7 @@ test("applicant filters preserve an included pin and clear an excluded pin witho
   assert.equal(h.workspaceProps.at(-1).selectedRequirementId,"a");
   h.workspaceProps.at(-1).onFilterChange("gaps"); await h.settle(); h.html();
   assert.equal(h.workspaceProps.at(-1).selectedRequirementId,null);
-  assert.equal(h.workspaceProps.at(-1).hoverBrowseUnlocked,false);
+  assert.equal(h.workspaceProps.at(-1).comparison.highlight,null);
   assert.equal(h.radarProps.at(-1).filter,"gaps");
   assert.equal(h.radarProps.at(-1).selectedRequirementId,null);
   assert.equal(globalThis.window.location.hash,"");
@@ -126,12 +126,12 @@ test("a fresh report restores the URL requirement and section navigation preserv
   assert.equal(h.radarProps.at(-1).selectedRequirementId,"a");
 
   h.workspaceProps.at(-1).onRequirementChange("a"); await h.settle(); h.html();
-  h.workspaceProps.at(-1).onRequirementHover("b"); await h.settle(); h.html();
+  h.workspaceProps.at(-1).comparison.onHighlight("b"); await h.settle(); h.html();
   assert.equal(globalThis.window.location.search,"?filter=all&requirement=a");
   for (const hash of ["#report-materials", "#report-matching"]) {
     h.navigate(hash); await h.settle(); h.html();
-    assert.equal(h.workspaceProps.at(-1).selectedRequirementId,"b");
-    assert.equal(h.radarProps.at(-1).selectedRequirementId,"b");
+    assert.equal(h.workspaceProps.at(-1).selectedRequirementId,"a");
+    assert.equal(h.radarProps.at(-1).selectedRequirementId,"a");
   }
  } finally { h.dispose(); }
 });

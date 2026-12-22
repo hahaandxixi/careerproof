@@ -8,8 +8,8 @@ import ReportMaterialVersions from "./ReportMaterialVersions";
 import { ReportStamp } from "./ReportScope";
 
 /** Identity shared by all report sections; it must stay outside the hidden panels. */
-export default function ReportPaperHeader({ report, backHref = "/reports", backLabel = "我的报告", compact = false, student = false }: {
-  report: MatchReport; backHref?: string; backLabel?: string; compact?: boolean; student?: boolean;
+export default function ReportPaperHeader({ report, backHref = "/reports", backLabel = "我的报告", compact = false, student = false, shared = false }: {
+  report: MatchReport; backHref?: string; backLabel?: string; compact?: boolean; student?: boolean; shared?: boolean;
 }) {
   const title = <h1 id="report-title" className="page-title break-words">{displayJobTitle(report.jobTitle, report.jobId)}</h1>;
   const back = <Link className="review-back" href={backHref}><span aria-hidden="true">←</span> {backLabel}</Link>;
@@ -19,7 +19,10 @@ export default function ReportPaperHeader({ report, backHref = "/reports", backL
       <span aria-hidden="true">/</span>
       <span>求职者端</span>
     </div>
-    {title}
+    <div className="job-report-title">
+      {title}
+      <a className="btn" href="#report-sharing">{shared ? "查看授权" : "核对投递材料"} →</a>
+    </div>
   </header>;
 
   const status = reportReadingStatus(report);

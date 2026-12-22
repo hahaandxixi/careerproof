@@ -141,7 +141,8 @@ export default function ReportSections({ sections, versions, header }: {
         return;
       }
       if (id === "report-comparison" && target.contains(document.activeElement)) return;
-      scrollDeepTarget(target);
+      if (target.closest("dialog[open]")) target.scrollIntoView({ block: "nearest" });
+      else scrollDeepTarget(target);
       focusTarget(target);
     };
 
