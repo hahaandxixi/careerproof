@@ -118,7 +118,7 @@ export function useReportDelivery(jobId?: string) {
     reload: () => { setReceipt(undefined); setRevision(n => n + 1); } };
 }
 
-type SubmitProps = { report: SharingReport; blocked?: boolean; onRefresh?: () => void;
+type SubmitProps = { report: SharingReport; active?: boolean; blocked?: boolean; onRefresh?: () => void;
   onCheckReceipt?: () => void };
 
 export function ReportAuthorization({ delivery, ...props }: SubmitProps & {
@@ -156,7 +156,7 @@ export function ReportAuthorization({ delivery, ...props }: SubmitProps & {
   </section>;
 }
 
-export default function ApplicationSubmit({ report, blocked = false, onRefresh, onCheckReceipt }: SubmitProps) {
+export default function ApplicationSubmit({ report, active = true, blocked = false, onRefresh, onCheckReceipt }: SubmitProps) {
   const { id: reportId, jobId, reviewRevision } = report;
   const [recipient, setRecipient] = useState<RecipientRead>({ status: "loading" });
   const [readAttempt, setReadAttempt] = useState(0);
@@ -173,24 +173,17 @@ export default function ApplicationSubmit({ report, blocked = false, onRefresh, 
     && materials.filter(material => material.kind === "resume").length <= 1
     && new Set(materials.map(material => material.id)).size === materials.length;
   const [consentKey, setConsentKey] = useState<string | null>(null);
-  const consent = scopeValid && consentKey === scopeKey;
+  const consent = active && scopeValid && consentKey === scopeKey;
   const [state, setState] = useState<ApplicationSubmitState>({ busy: false, notice: "", done: false, applicationId: "" });
   useEffect(() => {
     if (state.done && state.applicationId) appliedReport(reportId);
   }, [state.done, state.applicationId, reportId]);
   const synchronized = !blocked && Number.isSafeInteger(reviewRevision) && (reviewRevision ?? 0) >= 1;
   const recipientReady = recipient.status === "resolved" && recipient.jobId === jobId && Boolean(recipient.companyName);
-  const panel = useRef<HTMLElement>(null);
-  useEffect(() => {
-    const dialog = panel.current?.closest("dialog");
-    const clearConsent = () => setConsentKey(null);
-    dialog?.addEventListener("close", clearConsent);
-    return () => dialog?.removeEventListener("close", clearConsent);
-  }, []);
   const reportTitle = report.jobTitle?.trim() ? displayJobTitle(report.jobTitle, jobId) : "";
   const reportTime = report.createdAt && reportTimestamp(report.createdAt);
   const reportTimeKnown = Boolean(reportTime) && Number.isFinite(Date.parse(reportTime));
-  useEffect(() => { setConsentKey(null); }, [scopeKey, blocked]);
+  useEffect(() => { setConsentKey(null); }, [scopeKey, blocked, active]);
   useEffect(() => {
     const ticket = ++recipientRead.current;
     let current = true;
@@ -238,7 +231,7 @@ export default function ApplicationSubmit({ report, blocked = false, onRefresh, 
   const retryRecipient = <button type="button" className="btn-secondary" onClick={() => setReadAttempt(value => value + 1)}>重试读取接收方</button>;
 
   const title = recipient.status === "resolved" ? recipient.title : reportTitle;
-  return <section ref={panel} id="application-submit" className="applicant-consent" aria-labelledby="application-submit-title">
+  return <section id="application-submit" className="applicant-consent" aria-labelledby="application-submit-title">
     <div className="consent-heading">
       <h2 id="application-submit-title">投递授权</h2>
     </div>

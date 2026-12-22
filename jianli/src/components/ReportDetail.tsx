@@ -35,7 +35,7 @@ import { initialReportRequirement, reportAnchorId, reportEntryRequirement, repor
 
 
 const REVIEW_LABELS: Record<string, string> = { pending: "待核对", accepted: "已采纳", rejected: "已驳回", corrected: "已修正" };
-const REPORT_SECTION_HASHES = new Set(["#report-matching", "#report-materials", "#report-supplement", "#report-sharing", "#report-material-versions", "#report-comparison"]);
+const REPORT_SECTION_HASHES = new Set(["#report-matching", "#report-materials", "#report-supplement", "#report-sharing", "#application-submit", "#report-material-versions", "#report-comparison"]);
 
 type PinnedMaterial = MatchReport["materials"][number];
 
@@ -429,7 +429,7 @@ function ReportWorkspace({ id, renderSelectedAction }: ReportProps) {
             </details>}
           </>}
         </> },
-        { id: "report-sharing", label: delivery.record ? "查看授权" : "投递授权", defer: true, content: <ReportAuthorization delivery={delivery} key={`${report.id}:${report.reviewRevision}`} report={report} blocked={reviewing !== null || needsSync} onRefresh={() => void session.load()} /> },
+        { id: "report-sharing", label: delivery.record ? "查看授权" : "投递授权", defer: true, content: (active: boolean) => <ReportAuthorization active={active} delivery={delivery} key={`${report.id}:${report.reviewRevision}`} report={report} blocked={reviewing !== null || needsSync} onRefresh={() => void session.load()} /> },
       ] : []),
     ]} />
   </div>;

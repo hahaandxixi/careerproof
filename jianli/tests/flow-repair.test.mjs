@@ -49,22 +49,17 @@ function fixture({ hash = '', getClientRects = () => [{ height: 24 }], position 
     const panel = { id, closest() { return panel; }, parentElement: null, scrollIntoView() {}, focus() { focus.push(id); } }; targets.set(id, panel);
     return { id, label: ['岗位对照', '材料来源', '补充证据', '投递授权'][index], content: React.createElement('input', { defaultValue: 'draft-' + id }) };
   });
-  const dialog = {
-    open: false, scrollTop: 99,
-    showModal() { this.open = true; focus.push('关闭投递授权'); },
-    close() { this.open = false; },
-  };
   sections[3].defer = true;
-  const linkBoxes = sections.map((_, index) => ({ offsetLeft: 4 + index * 88, offsetWidth: 84 }));
+  const linkBoxes = sections.map((_, index) => ({ offsetLeft: 4 + index * 88, offsetWidth: 84, hash: "#" + sections[index].id, focus: () => focus.push(index) }));
   sections[1].renderSource = id => React.createElement('div', { 'data-fixed-source': id });
   const activeLink = () => nodes(tree).find(node => node.type === 'a' && node.props['aria-current'] === 'location');
   const directory = {
-    dataset: {},
+    dataset: {}, clientWidth: 356, clientLeft: 0, setPointerCapture() {},
     style: { setProperty: (name, value) => indicator.set(name, value) },
     getBoundingClientRect() {
       const offset = parseFloat(rootStyles.get('--report-sticky-offset'));
       const top = position === 'sticky' ? Math.max(offset, directoryTop - scrollY) : directoryTop - scrollY;
-      return { top, bottom: top + 44, height: 44 };
+      return { left: 0, top, bottom: top + 44, height: 44 };
     },
     querySelector: () => linkBoxes[sections.findIndex(section => activeLink().props.href === '#' + section.id)],
     querySelectorAll: () => linkBoxes,
@@ -111,7 +106,6 @@ function fixture({ hash = '', getClientRects = () => [{ height: 24 }], position 
       header: React.createElement('header', { id: 'report-title' }, '共享报告身份'),
     });
     tree.props.ref.current = root;
-    nodes(tree).find(node => node.type === 'dialog').props.ref.current = dialog;
     nodes(tree).find(node => node.props?.className === 'report-section-directory').props.ref.current = directory;
     stopMeasuring?.();
     stopMeasuring = measureDirectory();
@@ -123,8 +117,9 @@ function fixture({ hash = '', getClientRects = () => [{ height: 24 }], position 
   tree = render();
   const flush = () => { while (frames.length) frames.splice(0).forEach(fn => fn()); };
   return {
-    render, sections, details, focus, scrolls, flush, indicator, directory, linkBoxes, dialog,
-    get sharing() { return nodes(tree).find(node => node.type === 'dialog'); },
+    render, sections, details, focus, scrolls, flush, indicator, directory, linkBoxes,
+    get nav() { return nodes(tree).find(node => node.props?.className === 'report-section-directory').props; },
+    get sharing() { return this.panels[3]; },
     get scrollY() { return scrollY; },
     get offset() { return rootStyles.get('--report-sticky-offset'); },
     get panels() { return nodes(tree).filter(node => node.props?.['data-report-section'] !== undefined); },
@@ -144,24 +139,45 @@ function fixture({ hash = '', getClientRects = () => [{ height: 24 }], position 
     scrollTo(value) { scrollY = value; },
   };
 }
-test('report directory retains three reading panels and opens sharing over the current panel', () => {
+test('the four report pages switch in place and preserve visited form state', () => {
   const h = fixture(); try {
-    assert.equal(h.active, '#report-matching'); assert.equal(h.panels.filter(panel => !panel.props.hidden).length, 1);
+    assert.equal(h.active, '#report-matching');
     assert.equal(h.header.props.children, '共享报告身份');
-    h.click('report-materials'); assert.equal(h.active, '#report-materials'); assert.equal(h.panels.find(panel => !panel.props.hidden).props.id, 'report-materials');
-    for (let i = 0; i < h.panels.length; i++) assert.equal(h.panels[i].props.children, h.sections[i].content);
-    assert.equal(h.panels.length, 3);
-    assert.equal(h.sharing.props.id, 'report-sharing');
-    assert.equal(h.sharing.props.children[1], false, 'defer the form until the dialog is opened');
-    h.click('report-sharing');
-    assert.equal(h.dialog.open, true); assert.equal(h.dialog.scrollTop, 0);
+    assert.equal(h.panels.length, 4);
+    h.click('report-materials');
     assert.equal(h.active, '#report-materials');
-    assert.equal(h.sharing.props.children[1], h.sections[3].content);
+    assert.equal(h.sharing.props.children, false, 'defer consent until opened');
+    h.click('report-sharing');
+    assert.equal(h.active, '#report-sharing');
+    assert.deepEqual(h.panels.map(panel => panel.props.hidden), [true, true, true, false]);
     h.hash('#report-materials');
-    assert.equal(h.dialog.open, false); assert.equal(h.active, '#report-materials');
+    assert.equal(h.active, '#report-materials');
     h.click('report-supplement');
     assert.equal(h.active, '#report-supplement');
-    assert.equal(h.sharing.props.children[1], h.sections[3].content);
+    assert.ok(h.sharing.props.hidden);
+    for (let i = 0; i < h.panels.length; i++) assert.equal(h.panels[i].props.children, h.sections[i].content);
+  } finally { h.cleanup(); }
+});
+test('capsule follows a primary pointer without activating until release, and cancels safely', () => {
+  const h = fixture(); try {
+    const pointer = { currentTarget: h.directory, pointerId: 1, isPrimary: true, button: 0, clientX: 12 };
+    h.nav.onPointerDown(pointer);
+    h.nav.onPointerMove({ ...pointer, clientX: 15 });
+    assert.equal(h.directory.dataset.dragging, undefined);
+    h.nav.onPointerMove({ ...pointer, clientX: 300 });
+    assert.equal(h.indicator.get('--report-section-indicator-x'), '258px');
+    assert.equal(h.active, '#report-matching');
+    h.nav.onPointerCancel({ ...pointer, type: 'pointercancel' });
+    assert.equal(h.indicator.get('--report-section-indicator-x'), '4px');
+    h.nav.onPointerDown(pointer);
+    h.nav.onPointerMove({ ...pointer, clientX: 300 });
+    h.nav.onLostPointerCapture({ ...pointer, type: 'lostpointercapture', target: h.linkBoxes[0] });
+    assert.equal(h.directory.dataset.dragging, '', 'a touch link passes capture to the track');
+    h.nav.onPointerUp({ ...pointer, clientX: 300, type: 'pointerup' });
+    h.flush(); h.render();
+    assert.equal(h.active, '#report-sharing');
+    assert.equal(h.focus.at(-1), 3);
+    assert.equal(h.directory.dataset.dragging, undefined);
   } finally { h.cleanup(); }
 });
 test('direct material reading restores the source and exact scroll on browser back and in-page return', () => {
@@ -229,12 +245,11 @@ for (const [position, headerHeight, offset, readingStart] of [
 }
 test('source bookmark, disclosure opening, sharing bookmark, back to no hash and focus remain coherent', () => {
   const h = fixture({ hash: '#application-submit' }); try {
-    assert.equal(h.active, '#report-matching');
-    assert.equal(h.dialog.open, true);
-    assert.equal(h.focus.at(-1), '关闭投递授权');
+    assert.equal(h.active, '#report-sharing');
+    assert.equal(h.sharing.props.hidden, false);
     assert.equal(h.scrollY, 0);
     h.hash('#citation-x'); assert.equal(h.active, '#report-matching'); assert.equal(h.details.open, true); assert.equal(h.focus.at(-1), 'citation-x');
-    assert.equal(h.dialog.open, false);
+    assert.equal(h.sharing.props.hidden, true);
     assert.equal(h.scrollY, 140);
     h.hash('#report-materials'); assert.equal(h.active, '#report-materials'); h.hash(''); assert.equal(h.active, '#report-matching');
     h.hash('#report-materials');

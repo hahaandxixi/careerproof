@@ -75,6 +75,18 @@ test('a synchronized consent submits the displayed revision exactly once while b
   h.submit(tree).props.onClick();h.submit(tree).props.onClick();tree=await h.settle();assert.deepEqual(h.calls,[['r', 3]]);assert.equal(h.calls[0].length,2);assert.match(text(tree),/投递已确认/);
   const progress=nodes(tree).find(n=>n.props?.href&&String(n.props.href).includes('#application-a'));assert.ok(progress,'成功入口必须定位新建投递');
 });
+test('leaving the full-page authorization clears the check without submitting', async () => {
+  const h = mount();
+  h.check(await h.settle());
+  assert.equal(h.submit(h.render()).props.disabled, false);
+  h.setProps({ active: false });
+  h.submit(await h.settle()).props.onClick();
+  h.setProps({ active: true });
+  const tree = await h.settle();
+  assert.equal(checkbox(tree).props.checked, false);
+  assert.equal(h.submit(tree).props.disabled, true);
+  assert.equal(h.calls.length, 0);
+});
 test('review synchronization revokes consent; successful reread needs another explicit check',async()=>{
   const h=mount();h.check(await h.settle());h.setProps({blocked:true});let tree=await h.settle();
   assert.equal(h.submit(tree).props.disabled,true);assert.equal(nodes(tree).find(n=>n.type==='input').props.checked,false);
