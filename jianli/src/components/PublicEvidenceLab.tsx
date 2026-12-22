@@ -50,7 +50,7 @@ export default function PublicEvidenceLab({initial, onChange}: {initial?: Public
   return <section className="public-evidence-lab" aria-labelledby={`${id}-title`}>
     <header className="public-lab-heading">
       <h2 id={`${id}-title`}>公开证据实验台</h2>
-      <p id={originId}>Python 后端 · 订单示例代码仅用于检索实验，不属于下方任何候选人</p>
+      <p id={originId}>Python 后端 · 订单示例代码只用于检索方式对比实验，不等同于完整报告示例里的材料判定</p>
     </header>
     <div className="public-lab-grid" data-lab-layout="42-58">
       <div className="public-lab-controls">

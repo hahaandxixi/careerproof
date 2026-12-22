@@ -1,5 +1,6 @@
 import Link from "next/link";
 import HomeScenarioPreview from "@/components/HomeScenarioPreview";
+import PublicEvidenceLab from "@/components/PublicEvidenceLab";
 import { LAB_BENCHMARK_ANCHOR, PUBLIC_GUARD_DRILLS, PUBLIC_LAB_DIMENSIONS } from "@/lib/public-evidence-lab";
 import styles from "../../Home.module.css";
 
@@ -8,9 +9,15 @@ const deploymentDrill = PUBLIC_GUARD_DRILLS.find(drill => drill.reasonCode === "
 
 export default function LabPage() {
   return <div className={styles.lab}>
-    <Link className="action-link" href="/demo">← 返回示例材料库</Link>
-    <h1 className="page-title">匹配过程演示</h1>
-    <p>这里使用固定样例，可以对照不同查找方式的结果，不会读取你的材料。</p>
+    <nav aria-label="公开示例导航" className="flex flex-wrap items-center gap-x-4">
+      <Link className="action-link" href="/demo">← 返回示例材料库</Link>
+      <Link className="action-link" href="/demo/heatmap">查看完整报告示例 →</Link>
+    </nav>
+    <h1 className="page-title">底层技术实验台</h1>
+    <p>这里用固定样例说明检索召回、引用守卫与人工核对边界，不读取你的材料。</p>
+    <section aria-label="公开证据实验台">
+      <PublicEvidenceLab />
+    </section>
     <aside className="home-boundary">
       <details open>
         <summary>技术详情与分析边界</summary>

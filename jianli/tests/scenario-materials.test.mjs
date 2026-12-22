@@ -69,7 +69,7 @@ test("demo page delegates cases to the gallery, links the enterprise and lab dem
   assert.match(html, /<h1[^>]*>示例材料库<\/h1>/);
   assert.match(html, /href="\/portfolio"[^>]*>进入我的材料/);
   assert.match(html, /href="\/demo\/enterprise-scenario"[^>]*>企业对照示例/);
-  assert.match(html, /href="\/demo\/lab"[^>]*>匹配过程演示/);
+  assert.match(html, /href="\/demo\/lab"[^>]*>底层技术实验台/);
   assert.match(html, /这些材料可用于练习岗位核对/);
   assert.match(html, /代码不会执行，报告和投递由你发起/);
   assert.doesNotMatch(html, /规则覆盖与来源演示|demo\/heatmap/);

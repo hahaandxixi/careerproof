@@ -37,6 +37,9 @@ registerHooks({
     return nextResolve(specifier, context);
   },
   load(url, context, nextLoad) {
+    if (url.endsWith(".module.css")) {
+      return { format: "module", source: "export default new Proxy({}, { get: (_, key) => String(key) });", shortCircuit: true };
+    }
     if (url.endsWith(".ts") || url.endsWith(".tsx")) {
       const out = transform(readFileSync(fileURLToPath(url), "utf8"), {
         transforms: ["typescript", "jsx"], jsxRuntime: "automatic", production: false, filePath: url,
@@ -72,13 +75,26 @@ test("actual demo parent uses one index scale for table and radar without presen
  const unknown=dim("SQL","supported",38.27);
  assert.match(renderToStaticMarkup(React.createElement(DemoSupportValue,{dimension:unknown,dimensions:[unknown]})),/原值（未换算） 38.27/);
 });
-test("public heatmap identifies the example and keeps its original cell controls and scale", () => {
+test("public report example is one job × one work with four requirement tabs and no lab noise", () => {
   const html = renderToStaticMarkup(React.createElement(HeatmapDemoPage));
-  assert.match(html, /<h1[^>]*>候选人材料对照示例<\/h1>/);
-  assert.match(html, /显示 3 位候选人/);
-  assert.equal((html.match(/<button[^>]*aria-label="[^"]+，查看证据"/g) ?? []).length, 12);
-  assert.match(html, />计量详情<\/summary><p>指数 = 原始分值 ÷ 65 × 100/);
-  assert.doesNotMatch(html, /筛选逻辑与真实投递页面共用|点选候选人后|数据说明|来源说明|不读取真实投递|固定材料 v1|<pre\b/);
+  assert.match(html, /<h1[^>]*>完整报告示例 · Python 后端实习<\/h1>/);
+  assert.match(html, /公开样例/);
+  assert.match(html, /href="\/login\?next=%2Fportfolio%3Fmatch%3D1"[^>]*>上传我的材料，生成我的报告/);
+  assert.match(html, /href="\/demo"[^>]*>去示例材料库/);
+  assert.match(html, /href="\/"[^>]*>← 返回首页/);
+  assert.equal((html.match(/role="tab"/g) ?? []).length, 4);
+  assert.equal((html.match(/role="tabpanel"/g) ?? []).length, 4);
+  assert.equal((html.match(/aria-selected="true"/g) ?? []).length, 1);
+  for (const title of ["Python 数据处理", "SQL 聚合查询", "自动化测试", "本人贡献记录"]) assert.ok(html.includes(title), title);
+  for (const label of ["材料里有依据", "简历提过，项目佐证不足", "材料待补充"]) assert.ok(html.includes(label), label);
+  assert.ok(html.includes("route_handlers.py"));
+  assert.ok(html.includes("L18–L21"));
+  assert.ok(html.includes("定位到了订单创建接口与参数校验逻辑。"));
+  assert.ok(html.includes("建议补充什么"));
+  assert.match(html, /href="\/demo\/enterprise-scenario"[^>]*>我是企业\/HR，想看多人对比示例 →/);
+  assert.match(html, /href="\/demo\/lab"[^>]*>想了解检索召回与防幻觉机制？查看底层技术实验台 →/);
+  assert.doesNotMatch(html, /公开证据实验台|守卫 Diff 演练|守卫拦截|Recall@2|ONNX|候选人|61\.5|15\.4|<table\b|<svg\b|type="search"/);
+  assert.doesNotMatch(html, /证据支持|仅简历声明|部分支持|规则暂未支持/);
 });
 
 test("the public heatmap cell still chooses its candidate and requirement together", async () => {

@@ -298,6 +298,35 @@
   --diff-mod-word: #DDE3E9;
   --diff-mod-ink: #38424E;
   --diff-mod-border: #606A76;
+
+  /* Homepage sample cards: data / operations / development accent sets. */
+  --home-sample-data-accent: #0e6b66;
+  --home-sample-data-strong: #0a514e;
+  --home-sample-data-tint: #e4f3ef;
+  --home-sample-data-edge: #9ccbc4;
+  --home-sample-data-deep: #0b2a2c;
+  --home-sample-data-deep-bar: #12383a;
+  --home-sample-data-deep-ink: #e7f6f2;
+  --home-sample-data-deep-muted: #9fd0c7;
+  --home-sample-data-bright: #7dd7c4;
+  --home-sample-ops-accent: #98601c;
+  --home-sample-ops-strong: #7b4511;
+  --home-sample-ops-tint: #fbefd8;
+  --home-sample-ops-edge: #e0bf8c;
+  --home-sample-ops-deep: #2f2210;
+  --home-sample-ops-deep-bar: #3e2e15;
+  --home-sample-ops-deep-ink: #fbf0dd;
+  --home-sample-ops-deep-muted: #d8b985;
+  --home-sample-ops-bright: #f0c276;
+  --home-sample-dev-accent: #1d4ed8;
+  --home-sample-dev-strong: #1e3a8a;
+  --home-sample-dev-tint: #e6eefc;
+  --home-sample-dev-edge: #a9c1ea;
+  --home-sample-dev-deep: #0a2036;
+  --home-sample-dev-deep-bar: #14314e;
+  --home-sample-dev-deep-ink: #e6f0fb;
+  --home-sample-dev-deep-muted: #9dbddb;
+  --home-sample-dev-bright: #86c4f5;
 }
 
 @supports (color: oklch(0 0 0)) {

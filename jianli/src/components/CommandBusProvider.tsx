@@ -38,7 +38,7 @@ const navigationCommands: readonly {
     label: "打开报告列表以访问报告内的 MCP 控制台",
     href: "/reports",
   },
-  { id: "nav.heatmapLab", label: "打开热力图实验室", href: "/demo/heatmap" },
+  { id: "nav.heatmapLab", label: "查看完整报告示例", href: "/demo/heatmap" },
   { id: "nav.jobs", label: "打开岗位列表", href: "/jobs" },
 ];
 

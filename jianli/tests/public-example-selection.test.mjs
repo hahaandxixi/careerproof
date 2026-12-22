@@ -76,7 +76,7 @@ test("两种模式均在检索选择和源码旁标明订单示例独立于候�
   for (const mode of ["lexical", "hybrid"]) for (const dimension of lab.PUBLIC_LAB_DIMENSIONS) {
     const html = renderLab({ mode, dimensionId: dimension.id, drillId: lab.PUBLIC_GUARD_DRILLS[0].id });
     const heading = html.match(/<header[^>]*>(.*?)<\/header>/s)[1];
-    assert.match(heading, /订单示例.*检索实验.*不属于.*候选人/);
+    assert.match(heading, /订单示例.*检索方式对比实验.*不等同于.*材料判定/);
     const originId = heading.match(/<p id="([^"]+)"/)[1];
     const group = html.match(/<div class="lab-dimensions"[^>]*>/)[0];
     assert.ok(group.includes(`aria-describedby="${originId}"`));
