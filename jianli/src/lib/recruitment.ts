@@ -70,6 +70,8 @@ export interface RecruitmentEntry {
   archived: boolean;
   teamReview?: boolean;
   managedByAnotherHr?: boolean;
+  assignedHrName?: string;
+  awaitingHrClaim?: boolean;
   awaitingInterviewStart?: boolean;
   finalResult?: { kind: FinalResultKind; at: string } | null;
   rounds: InterviewRound[];
@@ -79,6 +81,16 @@ export interface RecruitmentEntry {
 }
 
 export function displayEntry(entry: RecruitmentEntry): RecruitmentEntry {
+  // The team progress row is already anonymized. Never resolve its name
+  // against the demo identity table or carry a previous owner's assessment.
+  if (entry.managedByAnotherHr) return {
+    applicationId: entry.applicationId, jobId: entry.jobId, version: entry.version,
+    jobTitle: displayJobTitle(entry.jobTitle, entry.jobId) || "未命名岗位",
+    name: entry.candidateId ? "已隐藏姓名" : entry.name, candidateId: "",
+    managedByAnotherHr: true, assignedHrName: entry.assignedHrName, awaitingHrClaim: entry.awaitingHrClaim,
+    archived: entry.archived, stage: entry.stage, teamReview: entry.teamReview,
+    rounds: [], reviewed: false, replyKind: null, replyText: null,
+  };
   return {
     ...entry,
     name: identityLabel(entry.name, entry.candidateId) || "未填写姓名",
@@ -229,7 +241,7 @@ export function submittedHrReview(round?: InterviewRound) {
 }
 
 export function comparisonRows(entries: RecruitmentEntry[], selected: ReadonlySet<string>, roundNumber: number) {
-  return entries.filter(item => selected.has(item.applicationId)).map(item => {
+  return entries.filter(item => !item.managedByAnotherHr && selected.has(item.applicationId)).map(item => {
     const round = item.rounds.find(value => value.roundNumber === roundNumber);
     return {
       applicationId: item.applicationId,
@@ -286,7 +298,7 @@ export function finalResultOptions(entry: RecruitmentEntry): FinalResultKind[] {
 }
 
 export function canExportScores(entry: RecruitmentEntry): boolean {
-  return entry.archived && entry.finalResult?.kind !== "closed_without_interview" &&
+  return !entry.managedByAnotherHr && entry.archived && entry.finalResult?.kind !== "closed_without_interview" &&
     entry.rounds.some(round => validTeamRatings(round) || submittedHrReview(round) || submittedScores(round) !== null);
 }
 

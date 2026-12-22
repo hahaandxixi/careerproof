@@ -33,6 +33,18 @@ const entry = {
 };
 const pageEntry = { ...entry, rounds: [{ roundNumber: 1, startsAt: "", location: "", status: "pending", scores: null }] };
 
+test("非负责人无法通过旧入口请求材料、归档导出或写入", async () => {
+  const client = {
+    bindApiSession: () => ({}),
+    ApiError: class extends Error { constructor(message, status) { super(message); this.status = status; } },
+    request() { assert.fail("非负责人没有操作权限"); },
+  };
+  const api = loadTs("lib/recruitment-api.ts", { "./api/client": client, "./recruitment": desk });
+  for (const kind of ["view", "export", "schedule", "score", "reply", "result", "archive"]) {
+    await assert.rejects(api.updateRecruitment("hr", { ...pageEntry, managedByAnotherHr: true }, { kind }), { status: 403 });
+  }
+});
+
 test("paged API sends page, page_size and global q/job_id to both scopes", async () => {
   const requests = [];
   let role = "hr";
@@ -847,6 +859,87 @@ test("HR restores only an already-open authorized report after a route change", 
     assert.equal(h.calls.update.length, 0);
     if (!org) assert.equal(JSON.parse(memory.get(key)).openedVersion, undefined, "discard stale restore metadata");
   }
+});
+
+const teamOnly = makeEntry(2, {
+  name: "何**", candidateId: "", assignedHrName: "程以宁", managedByAnotherHr: true,
+  teamReview: true, archived: true, stage: "archived",
+});
+
+test("团队进度行不可点击，本人负责的候选人仍能正常打开", async t => {
+  const env = environment();
+  const page = pageResult([teamOnly, makeEntry(1)], { total: 2 });
+  const h = createHarness({
+    workspace: { id: "org", role: "hr" },
+    read: async () => page, access: async () => accessFor(page),
+  });
+  t.after(() => { h.unmount(); env.restore(); });
+  const tree = await h.settle();
+  const list = flat(tree).find(node => node.props?.["aria-label"] === "候选人名单");
+  assert.match(text(list), /何\*\*研发工程师已归档.*程以宁/);
+  assert.equal(rosterButton(tree, "何**"), undefined);
+  assert.ok(rosterButton(tree, "候选人1"));
+  assert.equal(h.calls.update.length, 0);
+});
+
+for (const step of Object.keys(desk.recruitmentSteps)) {
+  test(`非负责人不能用 ${step} 直链查看已归档的投递详情`, async t => {
+    const env = environment();
+    env.windowMock.location.search = "?applicationId=a2";
+    env.windowMock.location.hash = "#" + step;
+    const page = pageResult([teamOnly], { total: 1 });
+    const h = createHarness({
+      workspace: { id: "org", role: "hr" },
+      read: async () => page, access: async () => accessFor(page),
+    });
+    t.after(() => { h.unmount(); env.restore(); });
+    const tree = await h.settle();
+    assert.match(text(tree), /何\*\*.*研发工程师.*已归档.*程以宁/);
+    assert.equal(panelsNode(tree, h.Panels), undefined);
+    assert.ok(!flat(tree).some(node => node.props?.showScores || node.props?.entries || node.props?.onClaimConflict));
+    assert.equal(h.calls.update.length, 0);
+  });
+}
+
+test("待认领保留进度和约面队列，认领后才可访问详情", async t => {
+  const env = environment();
+  const row = desk.displayEntry({ ...teamOnly, archived: false, assignedHrName: "待认领", awaitingHrClaim: true, stage: "arrange" });
+  let page = pageResult([{ ...row, stage: "verify" }], { total: 1 });
+  const harness = () => createHarness({
+    workspace: { id: "org", role: "hr" },
+    read: async () => page, access: async () => accessFor(page),
+  });
+  let h = harness();
+  t.after(() => { h.unmount(); env.restore(); });
+  let tree = await h.settle();
+  assert.match(text(tree), /待技术部发起约面/);
+  assert.doesNotMatch(text(tree), /其他 HR 跟进|去约面待办认领/);
+  assert.equal(rosterButton(tree, "何**"), undefined);
+  page = pageResult([{ ...row, version: 2 }], { total: 1 });
+  h.watchers.at(-1).accept(accessFor(page));
+  tree = await h.settle();
+  assert.match(text(tree), /去约面待办认领.*何\*\*.*待认领/);
+  assert.equal(rosterButton(tree, "何**"), undefined);
+  h.unmount();
+  env.windowMock.location.search = "?applicationId=a2";
+  env.windowMock.location.hash = "#schedule";
+  h = harness();
+  tree = await h.settle();
+  const queue = flat(tree).find(el => el.props?.onClaimConflict);
+  assert.equal(queue?.props.applicationId, "a2");
+  assert.doesNotMatch(text(tree), /其他 HR 跟进|刷新约面待办/);
+  assert.equal(h.calls.update.length, 0);
+  h.unmount();
+  env.windowMock.location.hash = "#preview";
+  h = harness();
+  tree = await h.settle();
+  assert.ok(flat(tree).some(el => el.props?.href === "#schedule" && text(el) === "去约面待办认领"));
+  assert.equal(panelsNode(tree, h.Panels), undefined);
+  page = pageResult([makeEntry(2, { teamReview: true, version: 3 })], { total: 1 });
+  h.watchers.at(-1).accept(accessFor(page));
+  tree = await h.settle();
+  assert.equal(panelsNode(tree, h.Panels)?.props.entry.candidateId, "c2");
+  assert.equal(h.calls.update.length, 0);
 });
 
 test("抢单反馈只在名单重新授权、负责人和投递版本相符时保留", async t => {

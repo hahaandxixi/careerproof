@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from sqlalchemy import Text, and_, cast, func, or_, select
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import aliased
 
 from app.core.exceptions import AppError
 from app.models.audit import AuditLog
@@ -19,8 +20,9 @@ from app.services.application_scope import (
     TEAM_CONSENT,
     full_report_clause,
     granted_to_hr,
+    hr_roster_scope,
     iso_utc,
-    managed_by_another_hr,
+    masked_candidate,
     member_role,
     memberships,
     revoke_handoff,
@@ -96,6 +98,28 @@ def _summary(item, job, candidate, rounds, result_event=None):
     }
 
 
+def _team_progress(item, job, candidate, stage, owner_name):
+    # Explicit allowlist: adding fields to _summary must never expand team access.
+    return {
+        "applicationId": str(item.id),
+        "jobId": str(job.id),
+        "jobTitle": job.title,
+        "version": item.version,
+        "stage": stage,
+        "archived": item.hr_archived_at is not None,
+        "teamReview": item.consent_version == TEAM_CONSENT,
+        "managedByAnotherHr": True,
+        "assignedHrName": owner_name or "待认领",
+        "awaitingHrClaim": item.assigned_hr_id is None,
+        "name": masked_candidate(candidate.display_name),
+        "candidateId": "",
+        "rounds": [],
+        "reviewed": False,
+        "replyKind": None,
+        "replyText": None,
+    }
+
+
 class RecruitmentService:
     def __init__(self, session):
         self.session = session
@@ -112,7 +136,6 @@ class RecruitmentService:
             raise AppError("投递不存在或无权访问", status_code=404, code=4049)
         _require(item.version == payload.version, "投递已更新，请刷新后再试")
         if role == MembershipRole.HR and not export:
-            _require(not managed_by_another_hr(item, actor.id), "这份投递由其他 HR 跟进")
             _require(not item.hr_archived_at, "已归档的面试记录不可修改")
             if not archive:
                 _require(
@@ -187,9 +210,20 @@ class RecruitmentService:
         if payload.transferred != active:
             if payload.transferred:
                 _require(item.status in {"viewed", "downloaded", "replied"}, "请先核对本次授权报告")
-                _require(
-                    await active_hr_ids(self.session, job.enterprise_id), "请联系管理员先配置 HR"
+                active_hrs = await active_hr_ids(self.session, job.enterprise_id)
+                _require(active_hrs, "请联系管理员先配置 HR")
+                # Only a legacy handoff can be reinstated here. Restore an
+                # existing signed review to its active author, never the team.
+                previous = await self.session.scalar(
+                    select(HiringRound.assessed_by)
+                    .where(
+                        HiringRound.application_id == item.id,
+                        HiringRound.enterprise_id == job.enterprise_id,
+                        HiringRound.status == "submitted",
+                    )
+                    .order_by(HiringRound.round_number.desc()).limit(1)
                 )
+                item.assigned_hr_id = previous if previous in active_hrs else None
                 item.hr_enterprise_id = job.enterprise_id
                 action, text = "handoff", "用人部门已将本次投递转交 HR"
             else:
@@ -240,15 +274,17 @@ class RecruitmentService:
             ),
             Job.enterprise_id.is_not(None),
             Job.enterprise_id.in_(allowed),
-            granted_to_hr(Job.enterprise_id, actor.id),
+            hr_roster_scope(Job.enterprise_id, actor.id),
             Job.id.not_in(fixture_job_ids()),
         )
+        detailed = granted_to_hr(Job.enterprise_id, actor.id)
+        owner = aliased(User)
         filters = list(authorized)
         keyword = (q or "").strip()
         if keyword:
             filters.append(
                 or_(
-                    User.display_name.icontains(keyword, autoescape=True),
+                    and_(detailed, User.display_name.icontains(keyword, autoescape=True)),
                     Job.title.icontains(keyword, autoescape=True),
                 )
             )
@@ -270,6 +306,8 @@ class RecruitmentService:
             )
             if events:
                 statement = statement.outerjoin(
+                    owner, owner.id == Application.assigned_hr_id
+                ).outerjoin(
                     ApplicationEvent,
                     and_(
                         ApplicationEvent.application_id == Application.id,
@@ -306,21 +344,21 @@ class RecruitmentService:
             return {"versions": versions}
         statement = (
             scoped(
-                select(Application, Job, User, ApplicationEvent, stage_value), filters, events=True
+                select(Application, Job, User, ApplicationEvent, stage_value,
+                       detailed, owner.display_name), filters, events=True
             )
             .order_by(Application.created_at.desc(), Application.id.asc())
         )
         if paged:
             statement = statement.limit(page_size).offset(offset)
         rows = (await self.session.execute(statement)).all()
-        grouped = await self._rounds([item.id for item, *_ in rows])
+        grouped = await self._rounds(
+            [item.id for item, *_, can_read, _name in rows if can_read]
+        )
         items = [
-            {
-                **_summary(item, job, user, grouped.get(item.id, []), event),
-                "stage": current,
-                **({"managedByAnotherHr": True} if managed_by_another_hr(item, actor.id) else {}),
-            }
-            for item, job, user, event, current in rows
+            {**_summary(item, job, user, grouped.get(item.id, []), event), "stage": current}
+            if can_read else _team_progress(item, job, user, current, owner_name)
+            for item, job, user, event, current, can_read, owner_name in rows
         ]
         if paged:
             options = (
@@ -431,6 +469,8 @@ class RecruitmentService:
             self.session.add(current)
         if current.status == "cancelled":
             current.status = "pending"
+        # Legacy scheduling does not have a separate queue claim.
+        item.assigned_hr_id = actor.id
         current.starts_at, current.location = start, location
         await self._record(
             item,
@@ -496,6 +536,8 @@ class RecruitmentService:
             "尚有已评分的面试未到开始时间，暂不能确认招聘结果",
         )
         try:
+            # A legacy rejection may have no interview to establish ownership.
+            item.assigned_hr_id = actor.id
             await self._record(item, actor, FINAL_RESULT_EVENT, notice=kind)
         except IntegrityError:
             # SQLite has no row locks. The unique application event guards a concurrent retry.

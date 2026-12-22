@@ -10,6 +10,7 @@ from app.models.analysis import MatchItem, MatchReport
 from app.models.recruitment import Application
 from app.tests.submission_helpers import application_payload
 from app.tests.test_applications_api import close, setup
+from app.tests.test_interview_requests import _create_ok
 from app.tests.test_recruitment_v3 import _hr_member
 
 APPLICATIONS = "/api/v1/applications"
@@ -135,6 +136,10 @@ async def test_full_report_is_fixed_and_requires_authorized_reader(sharing):
             report.summary = "this change is outside the signed report"
             await session.commit()
         assert (await _submit(c))["id"] == receipt["id"]
+        assert (await hr.post(path + "/view")).status_code == 404
+        assert (await hr.post(path + "/resume-download")).status_code == 404
+        opened = (await c.owner.post(path + "/view")).json()["data"]
+        await _create_ok(c.owner, receipt["id"], opened["workflowVersion"])
         for viewer in (c.owner, hr):
             response = await viewer.post(path + "/view")
             assert response.status_code == 200, response.text

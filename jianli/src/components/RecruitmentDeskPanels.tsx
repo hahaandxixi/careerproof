@@ -49,6 +49,7 @@ function RatingList({ scores }: { scores: number[] }) {
 }
 
 export function RoundHistory({ entry, showScores = false, detailsOnly = false, now = Date.now() }: { entry: RecruitmentEntry; showScores?: boolean; detailsOnly?: boolean; now?: number }) {
+  if (entry.managedByAnotherHr) return null;
   const resultLabel = entry.finalResult ? finalResultLabels[entry.finalResult.kind] : null;
   if (!entry.rounds.length) {
     if (!resultLabel) return <p className={styles.muted}>{entry.finalResult ? "未安排面试" : "尚未预约面试"}</p>;
@@ -151,7 +152,6 @@ function ScheduleLink({ entry, now }: { entry: RecruitmentEntry; now?: number })
     });
     return () => { current = false; };
   }, [entry.applicationId, enabled, key]);
-  if (entry.managedByAnotherHr && !entry.archived) return <span className={styles.muted}>其他 HR 跟进中</span>;
   const requests = enabled && result?.key === key ? result.rows : [];
   if (!requests) return <span role="alert">约面记录读取失败
     <button type="button" className="action-link" onClick={() => setAttempt(n => n + 1)}>重新读取</button>
@@ -521,13 +521,7 @@ function HrScores({ entry, busy, onUpdated, buffer }: PanelProps) {
 }
 
 export default function RecruitmentDeskPanels(props: PanelProps) {
-  if (props.entry.managedByAnotherHr && !props.entry.archived && props.step !== "preview") {
-    return <>
-      <p role="status">这份投递由其他 HR 跟进。你可以查看授权材料和已提交的面试结果。</p>
-      <RoundHistory entry={props.entry} showScores />
-      <a className="action-link" href="#preview">查看候选人</a>
-    </>;
-  }
+  if (props.entry.managedByAnotherHr) return null;
   switch (props.step) {
     case "preview": return <Preview {...props} />;
     case "schedule": return props.entry.teamReview

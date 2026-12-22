@@ -86,7 +86,7 @@ test("applicant filters preserve an included pin and clear an excluded pin witho
   assert.equal(h.hashEvents,0);
  } finally { h.dispose(); }
 });
-test("the applicant report opens unpinned, previews an excluded axis and returns to the same filter", async () => {
+test("the applicant report opens unpinned and ignores activation of an excluded axis", async () => {
  const h=fixture({differentStatus:true});
  try {
   await h.settle(); h.html();
@@ -95,11 +95,11 @@ test("the applicant report opens unpinned, previews an excluded axis and returns
   assert.equal(globalThis.window.location.search,"");
   h.workspaceProps.at(-1).onFilterChange("supported"); await h.settle(); h.html();
   h.radarProps.at(-1).onRequirementChange("b"); await h.settle(); h.html();
-  assert.equal(h.workspaceProps.at(-1).selectedRequirementId,"b");
-  assert.equal(h.radarProps.at(-1).selectedRequirementId,"b");
+  assert.equal(h.workspaceProps.at(-1).selectedRequirementId,null);
+  assert.equal(h.radarProps.at(-1).selectedRequirementId,null);
   assert.equal(h.workspaceProps.at(-1).filter,"supported");
   assert.equal(h.radarProps.at(-1).filter,"supported");
-  assert.equal(globalThis.window.location.search,"?filter=supported&requirement=b");
+  assert.equal(globalThis.window.location.search,"?filter=supported&requirement=");
   h.workspaceProps.at(-1).onRequirementChange(null); await h.settle(); h.html();
   assert.equal(h.radarProps.at(-1).selectedRequirementId,null);
   assert.equal(h.workspaceProps.at(-1).selectedRequirementId,null);
@@ -180,6 +180,29 @@ test("same-fragment report links ask the report shell to restore the exact targe
   assert.equal(focused,0);
  } finally { h.dispose(); }
 });
+test("applicant footer uses one materials entry and more, enabling comparison once another version is known", async () => {
+ const h=fixture({materials:[{kind:"resume",id:"resume-v1",versionNumber:1,title:"简历"}]});
+ try {
+  const tree=await h.settle();
+  const footer=nodes(tree).find(n=>n.props?.className==="job-comparison-note");
+  const tools=React.Children.toArray(footer.props.children).filter(n=>n.type==="details");
+  const labels=tools.map(tool=>text(React.Children.toArray(tool.props.children)[0]));
+  assert.equal(labels.length,3);
+  assert.match(labels[1],/^查看 .*份材料$/);
+  assert.equal(labels[2],"更多");
+  assert.ok(nodes(tools[2]).some(n=>n.props?.id==="report-audit"));
+  assert.doesNotMatch(text(tree), /材料优势与下一步|核验记录与高级选项/);
+  const comparison=tree=>nodes(tree).find(n=>n.props?.className==="report-comparison-disclosure");
+  assert.equal(comparison(tree).props.hidden,true);
+  const picker=nodes(comparison(tree)).find(n=>n.props?.onAvailabilityChange);
+  picker.props.onAvailabilityChange(true);
+  assert.equal(comparison(h.render()).props.hidden,false);
+  picker.props.onAvailabilityChange(false);
+  assert.equal(comparison(h.render()).props.hidden,true);
+  assert.equal(h.writes,0);
+ } finally { h.dispose(); }
+});
+
 test("student review lives in the closed report audit drawer, separate from the requirement articles",async()=>{
  const h=fixture();
  try {

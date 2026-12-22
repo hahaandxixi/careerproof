@@ -18,6 +18,7 @@ from app.services.application_scope import (
     department_jobs,
     full_report_clause,
     iso_utc,
+    masked_candidate,
 )
 from app.services.interview_assessments import rating_view
 from app.services.workspace import require_workspace
@@ -65,6 +66,18 @@ def _overdue(meeting, now):
     ) >= timedelta(hours=24)
 
 
+def latest_claimable_round():
+    # Deactivation can release several rounds. Only the latest active or
+    # completed request may transfer the application and its history.
+    other = aliased(Meeting)
+    return ~select(other.id).where(
+        other.application_id == Meeting.application_id,
+        other.enterprise_id == Meeting.enterprise_id,
+        other.status.in_((*OPEN, "completed")),
+        other.round_number > Meeting.round_number,
+    ).correlate(Meeting).exists()
+
+
 async def _scope(session, user):
     common = [
         Meeting.enterprise_id == Job.enterprise_id,
@@ -86,13 +99,14 @@ async def _scope(session, user):
     eid, role = await require_workspace(session, user)
     if role == MembershipRole.HR:
         access = or_(
-            and_(Meeting.assignee_hr_id.is_(None), Meeting.status.in_((*OPEN, "completed"))),
+            and_(
+                Meeting.assignee_hr_id.is_(None), Application.assigned_hr_id.is_(None),
+                Meeting.status.in_((*OPEN, "completed")), latest_claimable_round(),
+            ),
             and_(
                 Meeting.assignee_hr_id == user.id,
-                or_(
-                    Meeting.status == "cancelled",
-                    Application.assigned_hr_id == user.id,
-                ),
+                Application.assigned_hr_id == user.id,
+                Application.hr_enterprise_id == eid,
             ),
         )
     elif role == MembershipRole.REVIEWER:
@@ -175,18 +189,17 @@ async def list_requests(session, user, application_id=None, *, request_id=None):
         }
         if not student:
             unclaimed = is_hr and not req.assignee_hr_id
-            # Team HR may already open the candidate's report. Keep private notes
-            # and appointment details exclusive to the person handling the request.
-            named = not unclaimed or app.consent_version == TEAM_CONSENT
+            team_queue = unclaimed and app.consent_version == TEAM_CONSENT
             if unclaimed and request_id:
                 continue
-            if unclaimed and named:
+            if team_queue:
                 public["teamReview"] = True
             if unclaimed:
+                name = masked_candidate(name) if team_queue else "待认领候选人"
                 # Reclaimed appointments keep their true state and times in storage.
                 public.update(
                     status="queued",
-                    applicationId=str(app.id) if named else "",
+                    applicationId=str(app.id) if team_queue else "",
                     location=None,
                     startsAt=None,
                     candidateMessage="",
@@ -194,7 +207,7 @@ async def list_requests(session, user, application_id=None, *, request_id=None):
                     confirmedAt=None,
                 )
             public.update(
-                candidateName=name if named else "待认领候选人",
+                candidateName=name,
                 interviewerId="" if unclaimed else str(req.interviewer_id),
                 interviewerName="" if unclaimed else examiner,
                 assigneeHrId=str(req.assignee_hr_id) if req.assignee_hr_id else None,

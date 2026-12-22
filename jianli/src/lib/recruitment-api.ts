@@ -239,6 +239,7 @@ export async function updateRecruitment(
   const session = bindApiSession(userId, "enterprise");
   const id = encodeURIComponent(entry.applicationId);
   const mismatch = () => new ApiError("投递或授权已变更，请重新读取名单。", 403);
+  if (entry.managedByAnotherHr) throw mismatch();
   if ((entry.finalResult || entry.archived) &&
       (action.kind === "schedule" || action.kind === "score" || action.kind === "reply" || action.kind === "result")) {
     throw new ApiError("招聘流程已结束，请刷新名单核对。", 409);

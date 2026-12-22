@@ -21,12 +21,14 @@ export default function ReportComparisonPanel({
   initialBaseId = "",
   origin = "",
   revision,
+  onAvailabilityChange,
 }: {
   report: MatchReport;
   ownerId: string;
   initialBaseId?: string;
   origin?: string;
   revision: string;
+  onAvailabilityChange?: (available: boolean) => void;
 }) {
   const entryReport = useRef(report);
   return (
@@ -35,6 +37,7 @@ export default function ReportComparisonPanel({
       report={report}
       ownerId={ownerId}
       restoreOnMount={entryReport.current === report}
+      onAvailabilityChange={onAvailabilityChange}
       initialBaseId={initialBaseId}
       origin={origin}
     />
@@ -44,12 +47,14 @@ function ReportPairPicker({
   report,
   ownerId,
   restoreOnMount,
+  onAvailabilityChange,
   initialBaseId,
   origin,
 }: {
   report: MatchReport;
   ownerId: string;
   restoreOnMount: boolean;
+  onAvailabilityChange?: (available: boolean) => void;
   initialBaseId: string;
   origin: string;
 }) {
@@ -96,6 +101,15 @@ function ReportPairPicker({
     !state.error &&
     !state.value &&
     state.reports.length < 2;
+  // Do not flash a comparison entry while the first page is still loading.
+  // Preserve access to pagination and recovery when the list is incomplete.
+  const available =
+    !!state &&
+    !noComparison &&
+    (state.reports.length > 1 || state.page > 0 || !!state.error);
+  useEffect(() => {
+    onAvailabilityChange?.(available);
+  }, [available, onAvailabilityChange]);
   if (!state || noComparison) {
     return (
       <section

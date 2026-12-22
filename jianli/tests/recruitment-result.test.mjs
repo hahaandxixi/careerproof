@@ -54,6 +54,27 @@ const passed = { kind: "passed", at };
 const render = (step, item, busy = false) =>
   renderToStaticMarkup(React.createElement(Panels, { entry: item, step, application: null, busy, act() {} }));
 
+test("其他 HR 负责的记录不保留历史评分，不能对比、导出或显示面板", () => {
+  const hidden = {
+    ...entry, managedByAnotherHr: true, assignedHrName: "程以宁", archived: true,
+    rounds: [submitted], finalResult: passed, replyText: "私密评价",
+  };
+  const progress = desk.displayEntry(hidden);
+  assert.deepEqual(progress.rounds, []);
+  assert.equal(progress.replyText, null);
+  assert.equal(progress.finalResult, undefined);
+  assert.equal(progress.candidateId, "");
+  assert.notEqual(progress.name, hidden.name);
+  assert.equal(desk.displayEntry({ ...hidden, candidateId: "", name: "江**" }).name, "江**");
+  assert.equal(desk.canExportScores(hidden), false);
+  assert.deepEqual(desk.comparisonRows([hidden], new Set([hidden.applicationId]), 1), []);
+  for (const archived of [true, false]) {
+    for (const step of ["preview", "schedule", "score", "archive", "feedback"]) {
+      assert.equal(render(step, { ...hidden, archived }), "");
+    }
+  }
+});
+
 test("HR 面试结果只显示一份页内对比，保留选人和轮次切换", () => {
   const { default: Results } = load("components/RecruitmentDeskResults.tsx", {
     "@/lib/recruitment": desk,
@@ -67,6 +88,15 @@ test("HR 面试结果只显示一份页内对比，保留选人和轮次切换",
   const html = renderToStaticMarkup(React.createElement(Results, {
     entries: [{ ...entry, rounds: [submitted, cancelled] }],
   }));
+  const other = { ...entry, applicationId: "b", name: "不应出现", managedByAnotherHr: true, rounds: [cancelled] };
+  const mixed = renderToStaticMarkup(React.createElement(Results, {
+    entries: [other, { ...entry, rounds: [submitted] }], onSelect() {},
+  }));
+  assert.match(mixed, /江辰/);
+  assert.doesNotMatch(mixed, /不应出现|第 2 轮|对比其他投递/);
+  const empty = renderToStaticMarkup(React.createElement(Results, { entries: [other] }));
+  assert.match(empty, /查看团队进度/);
+  assert.doesNotMatch(empty, /不应出现|单人面试结果|对比其他投递/);
   assert.match(html, /第 1 轮<\/button>.*第 2 轮<\/button>/s);
   assert.match(html, /单人面试结果/);
   assert.doesNotMatch(html, /对比|已选 1 份/);

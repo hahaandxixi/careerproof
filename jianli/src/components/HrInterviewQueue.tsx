@@ -314,7 +314,7 @@ function RequestDetail({ request, userId, hrStaff, busy, onAct }: DetailProps) {
           </div>
         </header>
         {request.overdue && <p className={styles.warning} role="note">已超时：超过 24 小时未处理，请尽快认领。</p>}
-        <p className={styles.muted}>{request.teamReview ? "认领后可查看时间偏好和内部备注，向求职者发送邀请。" : "认领后可查看候选人信息、时间偏好和内部备注。未认领前不展示候选人材料。"}</p>
+        <p className={styles.muted}>{request.teamReview ? "认领后可查看候选人材料和内部记录。" : "认领后可查看候选人信息、时间偏好和内部备注。未认领前不展示候选人材料。"}</p>
         <div className={styles.actions}>
           <button className="btn" type="button" disabled={busy}
             onClick={() => { setFormError(""); return onAct({ action: "claim" }, "已认领面试请求。"); }}>

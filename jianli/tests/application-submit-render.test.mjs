@@ -95,7 +95,7 @@ test('the sharing section keeps explicit consent and actionable risks in the for
   const tree = await h.settle();
   assert.match(text(tree), /投递后内容固定/);
   assert.match(text(tree), /查看报告后可下载简历原件/);
-  assert.match(text(tree), /企业 HR 和负责核验的用人部门成员可查看/);
+  assert.match(text(tree), /负责本次投递的 HR 和核验人可查看/);
   assert.match(text(tree), /我同意向绑定企业分享以上内容/);
   assert.match(text(tree), /已下载的副本无法收回/);
   assert.doesNotMatch(text(tree), /其他分享说明与限制|打开求职工作台/);
@@ -298,7 +298,7 @@ test('no material switches or partial choices remain; one explicit consent cover
   assert.match(text(tree), /简历 · 第 2 版.*联系方式.*查看报告后可下载简历原件/);
   assert.match(text(tree), /项目 · 第 5 版.*仅供查阅引用.*仅看引用片段，不可下载/);
   assert.match(text(tree), /匹配报告及综合评分.*全部报告评分.*可查看/);
-  assert.match(text(tree), /企业 HR 和负责核验的用人部门成员可查看/);
+  assert.match(text(tree), /负责本次投递的 HR 和核验人可查看/);
   assert.match(text(tree), /投递后内容固定/);
   assert.match(text(tree), /已下载的副本无法收回.*重新授权/);
   assert.match(text(tree), /核对报告与引用范围/);

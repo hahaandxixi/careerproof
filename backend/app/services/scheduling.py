@@ -30,6 +30,7 @@ from app.services.meeting_read import (
     active_hr_ids,
     focus_labels,
     get_request,
+    latest_claimable_round,
     list_requests,
     request_stats,
 )
@@ -473,6 +474,11 @@ class SchedulingService:
                 *ACTIVE_STATUSES, "completed",
             ):
                 raise await self._claim_conflict(req, user)
+            # A released historical round cannot transfer an already owned
+            # application back to another HR, even with a fresh version.
+            if (action == "claim" and req.assignee_hr_id is None
+                    and item.assigned_hr_id is not None):
+                raise _conflict("该候选人已有负责人。请刷新待办。")
             self._check_version(item, payload.version)
             if not (action == "claim" and req.status == "completed" and req.assignee_hr_id is None):
                 await self._check_locked_application(item)
@@ -492,6 +498,7 @@ class SchedulingService:
                         SchedulingRequest.id == req.id,
                         SchedulingRequest.assignee_hr_id.is_(None),
                         SchedulingRequest.status == previous,
+                        latest_claimable_round(),
                     )
                     .values(
                         assignee_hr_id=user.id,

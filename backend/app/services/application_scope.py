@@ -47,7 +47,8 @@ def full_report_clause():
     return Application.report_snapshot["partialShare"].as_boolean().is_not(True)
 
 
-def granted_to_hr(enterprise_id, user_id):
+def hr_roster_scope(enterprise_id, user_id):
+    """Team consent grants progress visibility. Legacy handoffs keep their original scope."""
     return or_(
         Application.consent_version == TEAM_CONSENT,
         and_(
@@ -55,6 +56,33 @@ def granted_to_hr(enterprise_id, user_id):
             or_(Application.assigned_hr_id.is_(None), Application.assigned_hr_id == user_id),
         ),
     )
+
+
+def granted_to_hr(enterprise_id, user_id):
+    """Team progress never implies permission to read a candidate or a score.
+
+    Older handoffs have no claim step. They remain readable before the first
+    appointment, which records the responsible HR under the application lock.
+    """
+    legacy_before_interview = and_(
+        Application.consent_version.is_distinct_from(TEAM_CONSENT),
+        Application.assigned_hr_id.is_(None),
+        Application.hr_archived_at.is_(None),
+        ~select(HiringRound.id).where(
+            HiringRound.application_id == Application.id,
+            HiringRound.enterprise_id == enterprise_id,
+            HiringRound.status != "cancelled",
+        ).correlate(Application, Job).exists(),
+    )
+    return and_(
+        Application.hr_enterprise_id == enterprise_id,
+        or_(Application.assigned_hr_id == user_id, legacy_before_interview),
+    )
+
+
+def masked_candidate(name):
+    value = (name or "").strip()
+    return value[:1] + "**" if len(value) > 1 else "候选人"
 
 
 def visible_applications(user_id):
@@ -116,10 +144,6 @@ async def member_role(session, job, user, *, expected_role=None):
     return roles[0]
 
 
-def managed_by_another_hr(item, user_id):
-    return item.consent_version == TEAM_CONSENT and item.assigned_hr_id not in (None, user_id)
-
-
 def full_report(item):
     # Imported receipts must never grant more access than the original consent.
     return bool(item.report_snapshot) and not item.report_snapshot.get("partialShare")
@@ -134,10 +158,12 @@ async def access_role(session, item, job, user, *, expected_role=None):
     if role == MembershipRole.REVIEWER:
         return role if item.assigned_reviewer_id == user.id else None
     if role == MembershipRole.HR:
-        if item.consent_version == TEAM_CONSENT:
-            return role
-        if item.hr_enterprise_id == job.enterprise_id and item.assigned_hr_id in (None, user.id):
-            return role
+        allowed = await session.scalar(
+            select(Application.id).where(
+                Application.id == item.id, granted_to_hr(job.enterprise_id, user.id)
+            )
+        )
+        return role if allowed else None
     return None
 
 

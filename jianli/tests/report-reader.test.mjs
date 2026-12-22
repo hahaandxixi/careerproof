@@ -792,6 +792,9 @@ async function mountApplicantReport(t, suffix = "") {
     hash(value) { url.hash = value; window.dispatchEvent(new Event("hashchange")); commit(); },
     visible: () => items.filter((_, index) => trigger(index)).map(item => item.requirementId),
     activeFilter: () => elementNodes(accordion).find(node => node.props["aria-pressed"] && node.props["data-status"])?.props["data-status"],
+    activeAxes: () => elementNodes(radar).filter(node => node.props.className === "report-radar-link").map(node => node.props.href),
+    mutedAxes: () => elementNodes(radar).filter(node => node.props.className === "report-radar-muted"),
+    counts: () => elementNodes(byClass(accordion, "job-counts")).find(node => node.props.role === "status").props.children,
     factCount: () => elementNodes(radar).filter(node => node.props.className === "report-radar-facts-link").length,
     dismiss() { dialog().props.onDismiss(); commit(); },
     escape() {
@@ -969,23 +972,30 @@ test("exact citation and radar both select the right article and reset unrelated
   assert.equal(f.source(0).props["aria-expanded"], false);
 });
 
-test("an out-of-filter radar selection only opens the dialog and leaves the list unchanged", async t => {
+test("filter keeps all radar positions but only the included requirements are links and counted", async t => {
   const f = await mountApplicantReport(t);
+  assert.equal(f.activeAxes().length, 3);
   f.filter("gaps");
   assert.deepEqual(f.visible(), ["tests", "run"]);
-  f.chooseRadar("implementation");
-  assert.equal(f.activeFilter(), "gaps");
-  assert.equal(f.url.searchParams.get("filter"), "gaps");
-  assert.equal(f.url.searchParams.get("requirement"), "implementation");
+  assert.deepEqual(f.activeAxes(), ["#requirement-tests", "#requirement-run"]);
+  assert.equal(f.mutedAxes().length, 1);
+  const muted = f.mutedAxes()[0];
+  assert.equal(muted.type, "g");
+  assert.equal(muted.props.onClick, undefined);
+  assert.equal(muted.props.onFocus, undefined);
+  assert.equal(muted.props.tabIndex, undefined);
+  assert.equal(muted.props.href, undefined);
+  assert.doesNotMatch(f.counts(), /有依据/);
   assert.equal(f.factCount(), 2);
-  assert.deepEqual(f.visible(), ["tests", "run"]);
-  assert.deepEqual(f.expanded(), ["implementation"]);
-  f.toggleSource(0);
+  f.chooseRadar("tests");
+  assert.deepEqual(f.expanded(), ["tests"]);
   f.dismiss();
   assert.deepEqual(f.visible(), ["tests", "run"]);
-  assert.deepEqual(f.expanded(), []);
-  assert.equal(f.url.searchParams.get("requirement"), "");
   assert.equal(f.url.searchParams.get("filter"), "gaps");
+  f.filter("all");
+  assert.equal(f.activeAxes().length, 3);
+  assert.equal(f.mutedAxes().length, 0);
+  assert.match(f.counts(), /1 项有依据/);
 });
 
 test("refresh and Escape preserve the original filter for excluded and included skills", async t => {
@@ -1002,13 +1012,12 @@ test("refresh and Escape preserve the original filter for excluded and included 
   assert.deepEqual(f.visible(), ["tests", "run"]);
 });
 
-test("preview in an empty filter preserves zero matches until a filter switch", async t => {
+test("an empty filter leaves no clickable radar axes until a filter switch", async t => {
   const f = await mountApplicantReport(t, "?filter=other");
-  f.chooseRadar("tests");
-  assert.deepEqual(f.visible(), []);
-  assert.deepEqual(f.expanded(), ["tests"]);
+  assert.deepEqual(f.activeAxes(), []);
+  assert.equal(f.mutedAxes().length, 3);
+  assert.equal(f.counts(), "0 项");
   assert.equal(f.factCount(), 0);
-  f.dismiss();
   assert.deepEqual(f.visible(), []);
   f.filter("gaps");
   assert.deepEqual(f.visible(), ["tests", "run"]);
