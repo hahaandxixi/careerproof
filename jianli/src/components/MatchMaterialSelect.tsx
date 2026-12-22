@@ -84,13 +84,14 @@ export default function MatchMaterialSelect({ resumes, projects, resumeVersionId
             const checked = option.id === resumeVersionId;
             const action = `${checked ? "已选" : "选用"}第 ${option.versionNumber} 版`;
             return <li key={option.id}>
-              <span className="rec-name" title={`${option.name} 第 ${option.versionNumber} 版`}>{option.name}</span>
-              <button type="button" className="rec-version" aria-pressed={checked} disabled={disabled}
-                aria-label={`${action} · ${option.name}`}
+              <button type="button" className="rec-resume-pick" aria-pressed={checked} disabled={disabled}
+                aria-label={`${option.name} · ${action}`}
                 title={`${option.name} 第 ${option.versionNumber} 版`}
                 onClick={() => {
                   if (!checked) onChange({ resumeVersionId: option.id, projectVersionIds });
-                }}>{action}</button>
+                }}>
+                <span className="rec-name">{option.name}</span><span className="rec-version">{action}</span>
+              </button>
             </li>;
           })}
         </ul> : <p className="rec-empty">还没有解析完成的简历。<Link className="underline" href="/portfolio">去上传简历</Link></p>}

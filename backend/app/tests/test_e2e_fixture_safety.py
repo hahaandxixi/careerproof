@@ -436,6 +436,7 @@ async def test_seed_creates_two_students_three_frozen_deliveries_and_notificatio
             )
         )
         assert len(jobs) == 2
+        assert all(job.status == "published" and not job.discovery_visible for job in jobs)
         assert all(job.department_id == reviewer.department_id for job in jobs)
         join_codes = list(await session.scalars(select(TeamJoinCode)))
         assert len(join_codes) == 2

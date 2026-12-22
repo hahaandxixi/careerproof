@@ -229,9 +229,9 @@ test("compact material selector lists only ready owned versions and changes one 
   const tree = Select(props);
   const nodes = walk(tree);
   const labels = nodes.filter(node => node.type === "button").map(node => node.props["aria-label"]);
-  assert.ok(labels.includes("已选第 3 版 · 我的简历"));
-  assert.ok(labels.includes("选用第 1 版 · 我的简历"));
-  assert.ok(!labels.includes("选用第 2 版 · 我的简历"));
+  assert.ok(labels.includes("我的简历 · 已选第 3 版"));
+  assert.ok(labels.includes("我的简历 · 选用第 1 版"));
+  assert.ok(!labels.includes("我的简历 · 选用第 2 版"));
   assert.ok(!labels.some(label => label.includes("归档简历")));
   assert.ok(labels.includes("取消第 2 版 · 项目甲"));
   assert.ok(labels.includes("取消第 1 版 · 项目甲"));
@@ -242,11 +242,11 @@ test("compact material selector lists only ready owned versions and changes one 
   const html = renderToStaticMarkup(React.createElement(Select, props));
   assert.match(html, /我的简历 第 3 版/);
   assert.match(html, /2 个项目版本/);
-  assert.match(html, /aria-pressed="true"[^>]*>已选第 3 版</);
+  assert.match(html, /aria-pressed="true"[^>]*><span class="rec-name">我的简历<\/span><span class="rec-version">已选第 3 版</);
   assert.match(html, /选用第 1 版/);
   assert.match(html, /取消第 2 版/);
 
-  const chooseResume = nodes.find(node => node.type === "button" && node.props["aria-label"]?.startsWith("选用第 1 版 · 我的简历"));
+  const chooseResume = nodes.find(node => node.type === "button" && node.props["aria-label"] === "我的简历 · 选用第 1 版");
   chooseResume.props.onClick();
   assert.deepEqual(changes.at(-1), { resumeVersionId: "r1v1", projectVersionIds: ["p1v2", "p1v1"] });
   const removeProject = nodes.find(node => node.type === "button" && node.props["aria-label"]?.startsWith("取消第 2 版 · 项目甲"));

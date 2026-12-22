@@ -8,7 +8,7 @@ const require = createRequire(import.meta.url);
 const { transform } = require("sucrase");
 const React = require("react");
 
-function withAuthPage(file, url, verify) {
+function withAuthPage(file, url, verify, overrides = {}) {
   const originalWindow = globalThis.window;
   globalThis.window = { location: new URL(url, "https://local.invalid"), addEventListener() {}, removeEventListener() {} };
   const cells = [];
@@ -36,6 +36,7 @@ function withAuthPage(file, url, verify) {
     "next/navigation": { usePathname: () => window.location.pathname, useSearchParams: () => window.location.search, useRouter: () => ({}) },
     "@/lib/auth-return": { authEntry, authReturnFromLocation, checkedReturnPath, registrationDefaultRole, safeReturnPath },
     "@/components/AuthProvider": { useAuth: () => ({}) }, "@/lib/api/client": {},
+    ...overrides,
   };
   const code = transform(readFileSync(new URL(file, import.meta.url), "utf8"), {
     transforms: ["typescript", "jsx", "imports"], jsxRuntime: "automatic", production: true,
@@ -49,7 +50,7 @@ function withAuthPage(file, url, verify) {
       const tree = loaded.exports.default(props);
       return tree.type === React.Suspense ? tree.props.children.type(tree.props.children.props) : tree;
     }
-    verify(props => {
+    return verify(props => {
       render(props);
       for (const effect of effects.splice(0)) effect();
       return walk(render(props));
@@ -84,6 +85,29 @@ test("the enterprise route preselects enterprise, and a manual role change survi
     nodes = render();
     assert.equal(radio("student").props.checked, true);
     assert.equal(radio("enterprise").props.checked, false);
+  });
+});
+
+test("登录提示按用户所选身份区分，保留非凭据错误", async () => {
+  class ApiError extends Error { code = 4012; }
+  let reason = new ApiError("校验未通过");
+  await withAuthPage("../src/app/login/page.tsx", "/login", async render => {
+    const submit = async () => {
+      await render().find(node => node.type === "form").props.onSubmit({ preventDefault() {} });
+      return render().find(node => node.props.role === "alert").props.children;
+    };
+    const student = await submit();
+    assert.match(student, /邮箱和密码/);
+    assert.doesNotMatch(student, /密钥|加入码/);
+    render().filter(node => node.props.name === "accountType")[1].props.onChange();
+    assert.ok(!render().some(node => node.props.role === "alert"));
+    assert.match(await submit(), /身份密钥.*联系企业管理员/);
+    assert.ok(render().some(node => String(node.props.children).includes("加入码只用于加入团队")));
+    reason = new Error("请稍后再试");
+    assert.equal(await submit(), reason.message);
+  }, {
+    "@/components/AuthProvider": { useAuth: () => ({ login: async () => { throw reason; } }) },
+    "@/lib/api/client": { ApiError, errorMessage: err => err.message },
   });
 });
 

@@ -65,7 +65,7 @@ from app.models.enums import TaskStatus
 from app.models.identity import StudentProfile
 from app.models.notification import Notification
 from app.models.portfolio import Resume, ResumeVersion
-from app.models.recruitment import Application, ApplicationEvent
+from app.models.recruitment import Application, ApplicationEvent, Job
 from app.services.application_scope import TEAM_CONSENT
 
 RUN_ID_PATTERN = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,31})")
@@ -602,6 +602,13 @@ async def _insert_fixture_rows(
     storage_key_by_student: dict[str, str],
     material_by_student: dict[str, dict],
 ) -> tuple[dict[str, str], dict[str, str]]:
+    # Fixture deliveries still need published jobs by ID, never in discovery or matching.
+    for slot, data in job_by_slot.items():
+        job = await session.get(Job, UUID(data["id"]))
+        if job is None:
+            raise IsolationError(f"published fixture job {slot} is missing")
+        job.discovery_visible = False
+
     # One resume version per student; every report of that student cites the same
     # version, so both deliveries of one student share the identical material item.
     versions = {
