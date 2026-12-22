@@ -1,10 +1,24 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { navigateEvidenceFragment, revealEvidenceAnchor } from "@/lib/evidence-anchor";
 
-type Section = { id: string; label: string; content: ReactNode; defer?: boolean; renderSource?: (anchor: string) => ReactNode };
+type Section = { id: string; label: string; content: ReactNode | ((active: boolean) => ReactNode); defer?: boolean; renderSource?: (anchor: string) => ReactNode };
+
+function moveIndicator(track: HTMLElement, link: HTMLAnchorElement, center?: number) {
+  const width = link.offsetWidth;
+  const x = center === undefined ? link.offsetLeft
+    : Math.max(4, Math.min(center - width / 2, track.clientWidth - width - 4));
+  track.style.setProperty("--report-section-indicator-width", `${width}px`);
+  track.style.setProperty("--report-section-indicator-x", `${x}px`);
+  track.dataset.indicatorReady = "";
+}
+
+function alignIndicator(track: HTMLElement) {
+  const selected = track.querySelector<HTMLAnchorElement>(':scope > a[aria-current="location"]');
+  if (selected) moveIndicator(track, selected);
+}
 
 /** Report-level navigation is independent of requirement selection and source disclosures.
  * Opened panels remain mounted to preserve drafts and file selection.
@@ -12,22 +26,13 @@ type Section = { id: string; label: string; content: ReactNode; defer?: boolean;
 export default function ReportSections({ sections, versions, header }: {
   sections: Section[]; versions?: ReactNode; header?: ReactNode;
 }) {
-  const [active, setActive] = useState(sections[0].id);
+  const [active, setActiveId] = useState(sections[0].id);
   const [materialSource, setMaterialSource] = useState("");
   const [visited, setVisited] = useState<ReadonlySet<string>>(() => new Set());
   const root = useRef<HTMLDivElement>(null);
   const directory = useRef<HTMLElement>(null);
-  const sharing = useRef<HTMLDialogElement>(null);
-  const sharingOrigin = useRef<string | null>(null);
-  const dismissSharing = () => {
-    if (sharingOrigin.current !== null) {
-      window.history.back();
-    } else {
-      // A direct link must close onto this report, even when the prior page is elsewhere.
-      window.history.replaceState(window.history.state, "", "#" + sections[0].id);
-      window.dispatchEvent(new Event("hashchange"));
-    }
-  };
+  const capsule = sections.some(section => section.id === "report-sharing");
+  const drag = useRef<{ id: number; start: number; target?: HTMLAnchorElement } | null>(null);
   const sectionsRef = useRef(sections);
   sectionsRef.current = sections;
   const scrollFrame = useRef(0);
@@ -37,11 +42,7 @@ export default function ReportSections({ sections, versions, header }: {
     const track = directory.current;
     if (!track) return;
     const syncIndicator = () => {
-      const current = track.querySelector<HTMLAnchorElement>(':scope > a[aria-current="location"]');
-      if (!current) return;
-      track.style.setProperty("--report-section-indicator-width", `${current.offsetWidth}px`);
-      track.style.setProperty("--report-section-indicator-x", `${current.offsetLeft}px`);
-      track.dataset.indicatorReady = "";
+      if (!drag.current?.target) alignIndicator(track);
     };
     syncIndicator();
 
@@ -51,12 +52,6 @@ export default function ReportSections({ sections, versions, header }: {
     track.querySelectorAll(":scope > a").forEach(link => observer.observe(link));
     return () => observer.disconnect();
   }, [active, sections.length]);
-
-  useEffect(() => {
-    if (sectionsRef.current.some(section => section.id === active && section.defer)) {
-      setVisited(previous => previous.has(active) ? previous : new Set([...previous, active]));
-    }
-  }, [active]);
 
   useEffect(() => {
     const rootElement = root.current;
@@ -81,6 +76,12 @@ export default function ReportSections({ sections, versions, header }: {
 
   useEffect(() => {
     const reportRoot = root.current;
+    const setActive = (id: string) => {
+      setActiveId(id);
+      if (sectionsRef.current.some(section => section.id === id && section.defer)) {
+        setVisited(previous => previous.has(id) ? previous : new Set([...previous, id]));
+      }
+    };
     const stickyOffset = () => {
       const measured = root.current
         ? Number.parseFloat(getComputedStyle(root.current).getPropertyValue("--report-sticky-offset"))
@@ -154,22 +155,8 @@ export default function ReportSections({ sections, versions, header }: {
       currentHash = window.location.hash;
       let id: string;
       try { id = decodeURIComponent(window.location.hash.slice(1)); } catch { return; }
-      const dialog = sharing.current;
-      if (dialog && (id === "report-sharing" || id === "application-submit")) {
-        if (!dialog.open) {
-          sharingOrigin.current = previousHash === currentHash ? null : previousHash;
-          flushSync(() => setVisited(previous => new Set([...previous, "report-sharing"])));
-          dialog.showModal();
-          dialog.scrollTop = 0;
-        }
-        return;
-      }
-      if (dialog?.open) {
-        dialog.close();
-        const origin = sharingOrigin.current;
-        sharingOrigin.current = null;
-        if (origin === currentHash) return;
-      }
+      // Keep previously shared links to the form working on a cold load.
+      if (id === "application-submit") id = "report-sharing";
       const material = id.startsWith("report-materials/") &&
         sectionsRef.current.find(item => item.id === "report-materials" && item.renderSource);
       if (material) {
@@ -257,34 +244,86 @@ export default function ReportSections({ sections, versions, header }: {
     };
   }, []);
 
+  function activate(hash: string) {
+    if (window.location.hash === hash) {
+      recoverReadingStart.current();
+      return;
+    }
+    navigateEvidenceFragment(hash);
+  }
+
+  function choose(link: HTMLAnchorElement) {
+    activate(link.hash);
+    link.focus({ preventScroll: true });
+  }
+
+  function move(event: PointerEvent<HTMLElement>) {
+    const gesture = drag.current;
+    if (!gesture || gesture.id !== event.pointerId) return;
+    const track = event.currentTarget;
+    if (!gesture.target) {
+      if (Math.abs(event.clientX - gesture.start) < 5) return;
+      track.setPointerCapture(event.pointerId);
+      track.dataset.dragging = "";
+    }
+    const x = event.clientX - track.getBoundingClientRect().left - track.clientLeft;
+    const links = Array.from(track.querySelectorAll<HTMLAnchorElement>(":scope > a"));
+    const distance = (link: HTMLAnchorElement) => Math.abs(link.offsetLeft + link.offsetWidth / 2 - x);
+    gesture.target = links.reduce((nearest, link) => distance(link) < distance(nearest) ? link : nearest);
+    moveIndicator(track, gesture.target, x);
+  }
+
+  function finish(event: PointerEvent<HTMLElement>) {
+    // Touch starts with implicit capture on the link. Its loss bubbles when
+    // capture moves to the track and must not cancel the ongoing drag.
+    if (event.type === "lostpointercapture" && event.target !== event.currentTarget) return;
+    const gesture = drag.current;
+    if (!gesture || gesture.id !== event.pointerId) return;
+    drag.current = null;
+    if (!gesture.target) return;
+    const track = event.currentTarget;
+    delete track.dataset.dragging;
+    if (event.type === "pointerup") choose(gesture.target);
+    alignIndicator(track);
+  }
+
   return <div ref={root} className="report-document-grid" data-report-sections>
-    <aside ref={directory} className="report-section-directory" aria-label="本报告目录">
+    <aside ref={directory} className="report-section-directory" aria-label="本报告目录"
+      onPointerDown={event => {
+        if (capsule && event.isPrimary && event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+          drag.current = { id: event.pointerId, start: event.clientX };
+        }
+      }}
+      onPointerMove={move} onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish}>
       <p>本报告</p>
       <span className="report-section-directory-indicator" aria-hidden="true" />
-      {sections.map(section => <a key={section.id} href={`#${section.id}`} aria-current={active === section.id ? "location" : undefined} aria-controls={section.id} className={active === section.id ? "report-section-active" : undefined} onClick={event => {
-        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-        event.preventDefault();
-        const nextHash = `#${section.id}`;
-        if (window.location.hash === nextHash) {
-          flushSync(() => setActive(section.id));
-          recoverReadingStart.current();
-        }
-        else navigateEvidenceFragment(nextHash);
-      }}>{section.label}</a>)}
+      {sections.map((section, index) => <a key={section.id} href={`#${section.id}`}
+        aria-current={active === section.id ? "location" : undefined} aria-controls={section.id}
+        className={active === section.id ? "report-section-active" : undefined}
+        tabIndex={capsule && active !== section.id ? -1 : undefined} draggable={capsule ? false : undefined}
+        onKeyDown={event => {
+          if (!capsule || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+          const length = sections.length;
+          const next = { ArrowLeft: (index + length - 1) % length, ArrowRight: (index + 1) % length,
+            Home: 0, End: length - 1 }[event.key];
+          if (next === undefined) return;
+          event.preventDefault();
+          choose(directory.current!.querySelectorAll<HTMLAnchorElement>(":scope > a")[next]);
+        }}
+        onClick={event => {
+          if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          activate(`#${section.id}`);
+        }}>{section.label}</a>)}
       {versions && <div className="report-directory-versions">{versions}</div>}
     </aside>
     <div className="report-paper min-w-0" data-report-paper>
       {header}
-      {sections.map(section => section.id === "report-sharing" ? (
-        <dialog id={section.id} ref={sharing} key={section.id} className="applicant-consent-dialog"
-          aria-label={section.label} onCancel={event => { event.preventDefault(); dismissSharing(); }}>
-          <button type="button" className="consent-close" aria-label="关闭投递授权" onClick={dismissSharing}>×</button>
-          {(!section.defer || visited.has(section.id)) && section.content}
-        </dialog>
-      ) : <section key={section.id} id={section.id} data-report-section="" tabIndex={-1} aria-label={section.label} hidden={active !== section.id} className="report-content-section">
+      {sections.map(section => <section key={section.id} id={section.id} data-report-section="" tabIndex={-1} aria-label={section.label} hidden={active !== section.id} className="report-content-section">
         {section.renderSource && materialSource
           ? active === section.id && section.renderSource(materialSource)
-          : (!section.defer || active === section.id || visited.has(section.id)) && section.content}
+          : (!section.defer || active === section.id || visited.has(section.id)) &&
+            (typeof section.content === "function" ? section.content(active === section.id) : section.content)}
       </section>)}
     </div>
   </div>;
