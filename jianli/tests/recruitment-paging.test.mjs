@@ -891,6 +891,71 @@ const teamOnly = makeEntry(2, {
   teamReview: true, archived: true, stage: "archived",
 });
 
+test("从岗位进入团队进度按岗位查名单和权限，不读取材料", async t => {
+  const env = environment();
+  env.windowMock.location.search = "?jobId=job-1";
+  const page = pageResult([teamOnly], { total: 1 });
+  const h = createHarness({ read: async () => page, access: async () => accessFor(page) });
+  t.after(() => { h.unmount(); env.restore(); });
+  const tree = await h.settle();
+  assert.deepEqual(h.calls.read[0].query, { page: 1, q: "", jobId: "job-1" });
+  assert.deepEqual(h.calls.access[0].query, h.calls.read[0].query);
+  assert.match(text(tree), /团队投递 1 份/);
+  assert.match(text(tree), /仅查看进度/);
+  assert.equal(h.calls.update.length, 0);
+});
+
+const completed = makeEntry(5, { archived: true, stage: "archived", teamReview: true,
+  rounds: [{ roundNumber: 1, status: "submitted" }] });
+for (const step of ["score", "results", "feedback"]) {
+  test(`${step} 只列本人待办，主列表不展开归档和同事投递，历史只含本人记录`, async t => {
+    const env = environment();
+    env.windowMock.location.hash = "#" + step;
+    const page = pageResult([teamOnly, completed], { total: 2 });
+    const h = createHarness({ read: async () => page, access: async () => accessFor(page) });
+    t.after(() => { h.unmount(); env.restore(); });
+    let tree = await h.settle();
+    assert.match(text(tree), /待(评分|处理结果) 0 份/);
+    assert.doesNotMatch(text(tree), /何\*\*|候选人5|请选择一位|2 份投递/);
+    assert.equal(panelsNode(tree, h.Panels), undefined);
+    assert.equal(flat(tree).some(n => n.props?.entries), false);
+    flat(tree).find(n => n.type === "button" && text(n) === "查看历史 1 份").props.onClick();
+    tree = await h.settle();
+    if (step === "score") {
+      assert.ok(flat(tree).some(n => n.props?.href === "/recruitment?applicationId=a5#results"));
+    } else {
+      assert.deepEqual(flat(tree).find(n => n.props?.entries).props.entries, [completed]);
+    }
+    assert.doesNotMatch(text(tree), /何\*\*/);
+    assert.equal(h.calls.update.length, 0);
+  });
+}
+
+test("待评分仅显示已到时间且本人未提交的面试，选中后再出现表单", async t => {
+  const env = environment();
+  env.windowMock.location.hash = "#score";
+  const round = { roundNumber: 1, status: "pending", startsAt: "2020-06-01T09:00:00Z" };
+  const rows = [
+    makeEntry(1, { rounds: [round] }),
+    { ...teamOnly, archived: false, rounds: [round] },
+    makeEntry(3, { rounds: [{ ...round, startsAt: "2090-01-01T00:00:00Z" }] }),
+    makeEntry(4, { rounds: [{ ...round, status: "draft", ratings: { hr: { status: "submitted" } } }] }),
+    completed,
+    makeEntry(6, { rounds: [{ ...round, status: "cancelled" }] }),
+  ];
+  const page = pageResult(rows, { total: rows.length });
+  const h = createHarness({ read: async () => page, access: async () => accessFor(page) });
+  t.after(() => { h.unmount(); env.restore(); });
+  let tree = await h.settle();
+  assert.match(text(tree), /待评分 1 份/);
+  assert.doesNotMatch(text(tree), /何\*\*|候选人[3456]|请选择一位/);
+  assert.equal(panelsNode(tree, h.Panels), undefined);
+  rosterButton(tree, "候选人1").props.onClick();
+  tree = await h.settle();
+  assert.equal(panelsNode(tree, h.Panels).props.entry.applicationId, "a1");
+  assert.equal(h.calls.update.length, 0);
+});
+
 test("团队进度行不可点击，本人负责的候选人仍能正常打开", async t => {
   const env = environment();
   const page = pageResult([teamOnly, makeEntry(1, { teamReview: true, archived: true }), makeEntry(3)], { total: 3 });

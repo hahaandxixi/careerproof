@@ -4,7 +4,7 @@
 .back:hover, .reportLink:hover { text-decoration: underline; }
 .heading { display: flex; justify-content: space-between; align-items: end; gap: 24px; padding: 10px 0 16px; }
 .eyebrow { color: var(--ink-muted); font-size: 12px; letter-spacing: .12em; font-weight: 700; }
-.heading h1 { margin: 2px 0 4px; font-size: 28px; color: var(--ink-primary); }
+.heading h1 { margin: 2px 0 4px; font: 700 clamp(30px, 3vw, 42px)/1.2 var(--font-display); color: var(--ink-nav); }
 .loadbar { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 16px; padding: 6px 0; border-block: 1px solid var(--ink-line); font-size: 14px; color: var(--ink-muted); }
 .loadDetails { flex: 1 1 220px; min-width: 0; }
 .loadDetails > summary { width: fit-content; padding-block: 7px; color: var(--ink-primary); font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer; }
@@ -260,7 +260,8 @@
 .comparison summary span { display: inline-block; margin-inline-start: 14px; color: var(--ink-muted); font-size: 13px; font-weight: 500; }
 .comparison[open] { padding-bottom: 14px; }
 .comparison p { margin-top: 8px; font-size: 13px; color: var(--ink-muted); }
-.jobPickers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 20px; }
+.statistics > summary { cursor: pointer; padding-block: 16px; font-weight: 650; }
+.jobPickers { margin-block: 0 18px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 20px; }
 .jobPickers label { display: grid; align-items: center; gap: 12px; grid-template-columns: auto minmax(0, 1fr); color: var(--ink-secondary); font-weight: 600; }
 .jobPickers select {
   min-height: 42px;
@@ -274,11 +275,11 @@
 }
 .compareSection { margin-top: 16px; }
 .compareSection h3 { font-size: 14px; font-weight: 650; padding: 8px 12px; background: var(--bg-subtle); }
-.compareRow { display: grid; grid-template-columns: minmax(90px, 18%) repeat(2, minmax(0, 1fr)); gap: 10px 18px; padding: 14px 12px; }
+.compareSection h3, .compareRow { display: grid; grid-template-columns: minmax(90px, 18%) repeat(2, minmax(0, 1fr)); gap: 10px 18px; overflow-wrap: anywhere; }
+.compareRow { padding: 14px 12px; }
 .compareRow + .compareRow { border-top: 1px solid var(--ink-line); }
 .compareRow h4 { font-size: 15px; font-weight: 650; }
-.compareCell { display: flex; gap: 10px; align-items: baseline; }
-.compareCell strong { color: var(--ink-muted); font-size: 12px; }
+.compareCell strong { display: none; color: var(--ink-muted); font-size: 13px; }
 .compareRequirement + .compareRequirement { margin-block-start: 9px; }
 .compareRequirement small, .notListed, .originalSkill, .skillScope { display: block; color: var(--ink-muted); font-size: 12px; }
 .compareRequirement small { margin-top: 3px; }
@@ -287,6 +288,8 @@
 @media (max-width: 760px) {
   .comparison { padding-inline: 12px; }
   .comparison summary span { display: block; margin: 4px 0 0; }
-  .jobPickers, .compareRow { grid-template-columns: minmax(0, 1fr); }
+  .jobPickers, .compareSection h3, .compareRow { grid-template-columns: minmax(0, 1fr); }
+  .compareSection h3 span:not(:first-child) { display: none; }
+  .compareCell strong { display: block; margin-bottom: 4px; }
   .compareRow { padding-inline: 4px; }
 }

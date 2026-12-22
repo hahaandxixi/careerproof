@@ -169,10 +169,14 @@ test("one integrated workspace keeps the complete saved items even when a plan i
  assert.equal(JSON.stringify(value),before);
 });
 
-test("identical rules advice and gap appear once in the action panel", () => {
- const value = item("same"); const html=render(report([value],[advice(value)]));
- assert.equal(count(html,value.evidenceLevelGap),1);
- assert.ok(!html.includes("本地规则提示")); assert.ok(!html.includes("本项已保存的具体要求"));
+test("identical rules advice and gap appear once per view in both comparison and supplement", () => {
+ const value = item("same");
+ const props = { item: value, report: report([value],[advice(value)]) };
+ for (const component of [RequirementActionPanel, RequirementSupplementTarget]) {
+  const html = renderToStaticMarkup(React.createElement(component,props));
+  assert.equal(count(html,value.evidenceLevelGap),1);
+  assert.ok(!html.includes("本地规则提示")); assert.ok(!html.includes("本项已保存的具体要求"));
+ }
 });
 
 test("valid AI advice uses the saved requirement without adding citation shortcuts in the action panel", () => {
@@ -209,6 +213,29 @@ test("review-only keeps review guidance while unsupported keeps its rule gap wit
  assert.ok(unsupported.includes("暂未自动识别")); assert.ok(unsupported.includes("请人工核对岗位要求和已保存材料"));
  assert.ok(!unsupported.includes("添加项目材料")); assert.ok(!unsupported.includes("上传即可解决"));
  assert.ok(!unsupported.includes("查看补证建议")); assert.ok(!unsupported.includes('href="/portfolio"'));
+});
+
+test("supplement keeps the comparison verdict separate from saved SQL guidance and copies the same status", async () => {
+ const {followUpCopyText,followUpGuidance}=await import("../src/lib/report-follow-up.ts");
+ const entry=item("SQL","partial",{requirementTitle:"使用 SQL 约束处理重复报名",evidenceLevelGap:"先对照SQL读写条件、参数与事务边界，逐条核对本项岗位要求。"});
+ const card=(value,actions=[])=>renderToStaticMarkup(React.createElement(RequirementSupplementTarget,{report:report([value],actions),item:value,targeted:true}));
+ const html=card(entry);
+ assert.match(html,/id="supplement-SQL" aria-current="location"/);
+ assert.match(html,/SQL · 部分支持.*使用 SQL 约束处理重复报名.*<strong>下一步<\/strong> · 核对 SQL 读写条件、参数与事务边界，补充缺少的测试记录。/);
+ assert.doesNotMatch(html,/材料待补充/);
+ const action=advice(entry,{action:"补充重复报名的运行记录"});
+ const saved=report([entry],[action]);
+ assert.match(card(entry,[action]),/下一步<\/strong> · 补充重复报名的运行记录/);
+ assert.match(followUpCopyText(saved,entry,followUpGuidance(saved,entry,true)),/材料支持状态：部分支持.*补充重复报名的运行记录/s);
+});
+
+test("supplement does not invent a next step from a verdict or a generic fallback", () => {
+ for(const [verdict,label] of [["partial","部分支持"],["claimed_only","简历提及"],["gap","待佐证"]]) {
+  const entry=item("SQL",verdict,{evidenceLevelGap:"",explanation:""});
+  const html=renderToStaticMarkup(React.createElement(RequirementSupplementTarget,{report:report([entry]),item:entry}));
+  assert.ok(html.includes(`SQL · ${label}`));
+  assert.doesNotMatch(html,/材料待补充|下一步|运行记录|当前缺口/);
+ }
 });
 
 test("partial support and gaps expose their existing plan and explicit task trigger", () => {

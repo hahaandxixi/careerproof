@@ -256,6 +256,15 @@ export function comparisonRows(entries: RecruitmentEntry[], selected: ReadonlySe
   });
 }
 
+// The roster includes masked team progress. Only an accessible, started
+// appointment with an outstanding HR card belongs in the scoring queue.
+export function hrScoreDue(entry: RecruitmentEntry, now: number) {
+  if (entry.archived || entry.managedByAnotherHr || entry.awaitingHrClaim || entry.finalResult) return false;
+  const round = entry.rounds.at(-1);
+  return !!round && (round.status === "pending" || round.status === "draft") &&
+    Date.parse(round.startsAt) <= now && round.ratings?.hr.status !== "submitted";
+}
+
 export function editableRound(entry: RecruitmentEntry) {
   if (entry.archived || entry.finalResult) return null;
   const last = entry.rounds.at(-1);

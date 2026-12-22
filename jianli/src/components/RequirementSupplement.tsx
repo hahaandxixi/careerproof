@@ -3,7 +3,8 @@
 import type { MatchReport, ReportItem } from "@/lib/api/domain";
 import { ACTION_SOURCE_LABELS } from "@/lib/evidence-workspace";
 import { followUpGuidance, followUpCopyText } from "@/lib/report-follow-up";
-import { workspaceStatusLabel } from "@/lib/report-workspace";
+import { applicantRequirementLabel } from "@/lib/report-workspace";
+import { specificAdvice } from "@/lib/applicant-guidance";
 import { CopySupplementAdvice } from "./ReportFollowUpActions";
 import SupplementPlanDetails from "./SupplementPlanDetails";
 
@@ -13,19 +14,24 @@ export function RequirementSupplementTarget({ report, item, targeted = false }: 
 }) {
   const guidance = followUpGuidance(report, item, true);
   const { gap, action, plan, text } = guidance;
-  const summary = plan?.deliverable || text?.advice || item.requirementTitle;
+  const status = applicantRequirementLabel(item);
+  const savedGap = guidance.savedGap;
+  const step = [plan?.deliverable, text?.advice, savedGap]
+    .find(value => specificAdvice(value, item.requirementTitle, status, "材料待补充"));
+  const label = step === plan?.deliverable ? "补充内容"
+    : step === savedGap && !/^(?:请|建议|核对|补充|添加|提供|上传|提交)/.test(step ?? "") ? "当前缺口" : "下一步";
   const focus = gap === plan?.deliverable ? "" : gap;
   const copyText = followUpCopyText(report, item, guidance);
   return <section id={`supplement-${item.requirementId}`} aria-current={targeted ? "location" : undefined} className="supplement-reading space-y-3 border-t border-brand-line py-5 scroll-mt-24">
     <div className="supplement-reading__head min-w-0">
-      <h3 className="break-words text-lg font-semibold">{item.skill || "岗位要求"} · {workspaceStatusLabel(item)}{targeted && <span className="supplement-reading__current">当前要求</span>}</h3>
-      <p className="mt-1 break-words text-sm leading-6 text-slate-700">{summary.length > 50 ? summary.slice(0, 49) + "…" : summary}</p>
+      <h3 className="break-words text-lg font-semibold">{item.skill || "岗位要求"} · {status}{targeted && <span className="supplement-reading__current">当前要求</span>}</h3>
+      <p className="mt-1 break-words text-sm leading-6 text-slate-700">{item.requirementTitle}</p>
+      {step && <p className="mt-1 break-words text-sm leading-6 text-slate-800"><strong>{label}</strong> · {step}</p>}
     </div>
     {(plan || text?.advice || text?.gap || item.aiTaskPlanWarning) && <div className="supplement-reading__body space-y-3">
       {item.aiTaskPlanWarning && <p role="alert" className="supplement-reading__warning text-sm leading-6 text-amber-900">{item.aiTaskPlanWarning}</p>}
       <details>
         <summary className="disclosure">查看指南</summary>
-        {(summary !== item.requirementTitle || summary.length > 50) && <p className="mt-2 text-sm">{item.requirementTitle}</p>}
       {(plan || text?.advice) &&
       <div className="supplement-reading__heading">
         <div className="supplement-reading__heading-text flex flex-wrap items-baseline gap-x-2">
@@ -34,7 +40,6 @@ export function RequirementSupplementTarget({ report, item, targeted = false }: 
         </div>
         {copyText && <CopySupplementAdvice variant="icon" scope={`${report.id}:${item.requirementId}`} text={copyText} />}
       </div>}
-      {!plan && text?.advice && summary.length > 50 && <p className="supplement-reading__advice whitespace-pre-wrap break-words text-slate-800">{text.advice}</p>}
       {plan && <SupplementPlanDetails {...plan} gap={focus} supplement />}
       {text && (text.gap || (plan && text.advice)) ? <details className="supplement-reading__notes"><summary className="disclosure">报告补充说明</summary><div className="mt-2 space-y-2 text-slate-700">
         {plan && text.advice && <p className="whitespace-pre-wrap break-words">{text.advice}</p>}

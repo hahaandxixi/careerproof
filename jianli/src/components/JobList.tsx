@@ -169,10 +169,7 @@ function HrJobs({ ownerId, initialQuery }: { ownerId: string; initialQuery: stri
       </div>}
     </div>
     {view === "assignments"
-      ? <div className="space-y-3">
-        <p className="text-sm leading-6 text-slate-600">为岗位指定用人部门。保存后原部门将失去查看权限，这个岗位的投递需要重新认领。</p>
-        <JobAssignments />
-      </div>
+      ? <JobAssignments />
       : <ManagedJobList key={ownerId} ownerId={ownerId} initialQuery={initialQuery} canViewApplications embedded />}
   </div>;
 }

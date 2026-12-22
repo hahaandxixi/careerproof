@@ -5,7 +5,7 @@ import type { ReportItem } from "@/lib/api/domain";
 import { navigateEvidenceFragment } from "@/lib/evidence-anchor";
 import { initialReportRequirement, reportAnchorId, reportEntryRequirement, requirementForReportAnchor } from "@/lib/report-reader";
 import { effectiveReportStatus, evidenceWorkspace, nextReportGap, reportStatusTone } from "@/lib/evidence-workspace";
-import { COMPLETE_REQUIREMENT_LIST, filterForRequirement, initialWorkspaceFilter, requirementEntries, workspaceRequirements, workspaceStatusLabel, type WorkspaceFilter } from "@/lib/report-workspace";
+import { applicantRequirementLabel, COMPLETE_REQUIREMENT_LIST, filterForRequirement, initialWorkspaceFilter, requirementEntries, workspaceRequirements, workspaceStatusLabel, type WorkspaceFilter } from "@/lib/report-workspace";
 import { reportRequirementLabels } from "@/lib/skill-radar";
 
 type ReaderEntry = { selected: string | null; anchor: string | null; revision: number; filter: WorkspaceFilter };
@@ -14,11 +14,7 @@ const HOVER_BROWSE_DELAY_MS = 90;
 
 /** Keep a partial match distinct from a missing reference in the applicant's list. */
 export function applicantStatusLabel(item: ReportItem) {
-  const status = effectiveReportStatus(item);
-  if (status === "partial") return "部分支持";
-  if (status === "gap") return "证据不足";
-  if (status === "unsupported") return "暂未自动识别";
-  return workspaceStatusLabel(item);
+  return applicantRequirementLabel(item, false);
 }
 
 function accordionHeightTransition(body: Element | null) {
@@ -38,16 +34,6 @@ type JobComparison = {
   highlight: string | null;
   onHighlight: (id: string | null) => void;
 };
-
-function shortStatus(item: ReportItem) {
-  switch (effectiveReportStatus(item)) {
-    case "supported": return "有依据";
-    case "claimed_only": return "简历提及";
-    case "gap": return "待佐证";
-    case "rejected": case "corrected": return "需复核";
-    default: return applicantStatusLabel(item);
-  }
-}
 
 /** Keep every citation mounted. A section link temporarily leaves the dialog,
  * and Back from a file returns to the exact source link in the same article. */
@@ -350,7 +336,7 @@ export default function ReportRequirementReader({
     const { highlight, onHighlight, advice } = comparison;
     const counts = new Map<string, number>();
     for (const item of visible) {
-      const label = shortStatus(item);
+      const label = applicantRequirementLabel(item);
       counts.set(label, (counts.get(label) ?? 0) + 1);
     }
     const hasChart = items.length >= 3 && items.length <= 12;
@@ -391,7 +377,7 @@ export default function ReportRequirementReader({
                   onFocus={() => onHighlight(id)} onBlur={() => onHighlight(null)}>
                   <strong>{skill}{bonusIds?.has(id) && <small>加分项</small>}</strong>
                   <span>{skill !== item.requirementTitle && item.requirementTitle}</span>
-                  <span data-verdict={effectiveReportStatus(item)}>{shortStatus(item)}</span>
+                  <span data-verdict={effectiveReportStatus(item)}>{applicantRequirementLabel(item)}</span>
                   <span aria-hidden="true">›</span>
                 </button>
               </li>;

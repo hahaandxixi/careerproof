@@ -487,7 +487,6 @@
 
 .form,
 .askForm,
-.completed,
 .confirm {
   display: grid;
   gap: 12px;
@@ -497,12 +496,42 @@
   border-radius: 10px;
 }
 
-.completed {
-  background: color-mix(in srgb, var(--tone-green-bg) 55%, var(--bg-paper));
+.history {
+  margin-top: 12px;
+  border-block-start: 1px solid var(--workbench-line);
 }
 
-.completed p {
+.history summary {
+  padding-block: 12px;
+  color: var(--workbench-ink);
+  cursor: pointer;
+  font-weight: 650;
+}
+
+.history ul {
   margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.history li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 12px;
+  border-block-start: 1px solid var(--workbench-line);
+  scroll-margin-top: 6rem;
+}
+
+.history li[aria-current] {
+  background: var(--bg-paper);
+  box-shadow: inset 3px 0 var(--header-bg);
+}
+
+.history p {
+  margin: 2px 0 0;
 }
 
 .formRow {
