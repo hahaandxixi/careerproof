@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
 from app.agents.evidence_workflow import citation_for_source, run_evidence_workflow
+from app.agents.local_shadow import schedule_shadow
 from app.agents.provider import EVIDENCE_PROMPT_VERSION
 from app.core.config import settings
 from app.core.database import async_session_factory
@@ -1326,6 +1327,10 @@ async def execute_match_task(task_id: UUID) -> None:
                 await session.commit()
             else:
                 await session.rollback()
+        else:
+            # Only compare a committed report. Never block a task or alter its score.
+            if external_allowed and snapshot.get("externalAiConsent", False) and workflow.analysis:
+                schedule_shadow(workflow)
         finally:
             heartbeat.cancel()
             with suppress(asyncio.CancelledError):
