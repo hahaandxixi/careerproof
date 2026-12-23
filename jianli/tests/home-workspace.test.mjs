@@ -62,7 +62,7 @@ test("the workspace names the company and job of the exact saved reply without r
   const reply = { id: "application-b", jobId: "same-title-job-b", jobTitle: "数据工程实习生", companyName: "松云科技",
     replyKind: "continue", events: [{ type: "replied", at: replyAt }] };
   const task = { status: "running", taskId: "existing-task", originalFilename: "演示学生（合成演示）.pdf", createdAt: replyAt };
-  const values = [{ reply, replyCount: 1, report: null, versions: [task], tasksIncomplete: false }, { planId: "saved-plan", recommendations: [] }, false, 0];
+  const values = [{ reply, replyCount: 1, report: null, versions: [task], tasksIncomplete: false }, 0, false];
   let cursor = 0;
   const component = loadComponent(readFileSync(new URL("../src/components/JobWorkspaceNextStep.tsx", import.meta.url), "utf8"), {
     react: { ...React, useState: () => [values[cursor++], () => {}], useEffect() {}, useRef: value => ({ current: value }) },
@@ -109,7 +109,8 @@ test("the workspace names the company and job of the exact saved reply without r
   assert.ok(!walk(priority[0]).some(node => node.props.href === "/tasks/existing-task"));
   const planLink = walk(tree).find(node => node.props.id === "workspace-career-plan");
   const plan = new URL(planLink.props.href, "http://localhost");
-  assert.equal(plan.searchParams.get("returnPlan"), "saved-plan");
+  assert.equal(plan.searchParams.get("returnPlan"), null);
+  assert.equal(plan.searchParams.get("plan"), "1");
   assert.equal(plan.searchParams.get("from"), "/applications?q=SQL&view=action&page=2#workspace-career-plan");
   walk(tree).find(node => node.type === "button" && node.props.children === "查看企业回复").props.onClick();
   assert.deepEqual(opened, [reply.id]);

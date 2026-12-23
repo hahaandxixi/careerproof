@@ -651,6 +651,10 @@ export const api = {
       body: JSON.stringify(options.idempotencyKey ? { ...payload, idempotencyKey: options.idempotencyKey } : payload),
     });
   },
+  lastValidCareerPlanId(before?: string) {
+    const query = before ? "?before=" + encodeURIComponent(before) : "";
+    return request<string | null>("/career-plans/last-valid" + query);
+  },
   latestCareerPlan() { return request<CareerPlanResult | null>("/career-plans/latest"); },
   getCareerPlan(id: string) { return request<CareerPlanResult>(`/career-plans/${id}`); },
   listReports(page = 1, pageSize = 20, filters: { q?: string; jobId?: string; candidateId?: string; scope?: "product" | "all"; view?: "reports" | "jobs" } = {}) { const query = new URLSearchParams({ page: String(page), pageSize: String(pageSize) }); for (const [key, value] of Object.entries(filters)) if (value) query.set(key, value); return request<Page<ReportSummary>>(`/match-reports?${query}`); },

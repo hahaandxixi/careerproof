@@ -249,10 +249,6 @@ export interface JobRecommendationResult {
 export interface CareerPlanResult extends JobRecommendationResult {
   planId: string | null; previousPlanId: string | null;
   partialAdvice?: NonNullable<CareerPlanResult["aiPlan"]>["advice"] | null;
-  previousLearningPlan?: {
-    planId: string; savedAt: string; materials: JobRecommendationResult["materials"];
-    jobTitle: string; nextTask: string; steps: string[];
-  } | null;
   aiPlan: {
     comparison: string; focusJobId: string | null;
     advice: { jobId: string; reason: string; keyGap: string; nextTask: string; taskPlan?: { deliverable: string; steps: string[]; acceptanceChecks: string[] } | null; citationIds: string[] }[];

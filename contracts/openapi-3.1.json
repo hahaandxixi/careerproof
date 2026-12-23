@@ -1116,7 +1116,7 @@
         "title": "ApiResponse[TaskAccepted]",
         "type": "object"
       },
-      "ApiResponse_Union_CareerPlanWithHistory__CareerPlanResult__": {
+      "ApiResponse_Union_CareerPlanResult__NoneType__": {
         "properties": {
           "code": {
             "default": 0,
@@ -1125,51 +1125,13 @@
           },
           "data": {
             "anyOf": [
-              {
-                "$ref": "#/components/schemas/CareerPlanWithHistory"
-              },
-              {
-                "$ref": "#/components/schemas/CareerPlanResult"
-              }
-            ],
-            "title": "Data"
-          },
-          "message": {
-            "default": "success",
-            "title": "Message",
-            "type": "string"
-          },
-          "requestId": {
-            "title": "Requestid",
-            "type": "string"
-          }
-        },
-        "required": [
-          "data"
-        ],
-        "title": "ApiResponse[Union[CareerPlanWithHistory, CareerPlanResult]]",
-        "type": "object"
-      },
-      "ApiResponse_Union_CareerPlanWithHistory__CareerPlanResult__NoneType__": {
-        "properties": {
-          "code": {
-            "default": 0,
-            "title": "Code",
-            "type": "integer"
-          },
-          "data": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/CareerPlanWithHistory"
-              },
               {
                 "$ref": "#/components/schemas/CareerPlanResult"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Data"
+            ]
           },
           "message": {
             "default": "success",
@@ -1184,7 +1146,7 @@
         "required": [
           "data"
         ],
-        "title": "ApiResponse[Union[CareerPlanWithHistory, CareerPlanResult, NoneType]]",
+        "title": "ApiResponse[Union[CareerPlanResult, NoneType]]",
         "type": "object"
       },
       "ApiResponse_Union_ReportComparison__NoneType__": {
@@ -1218,6 +1180,41 @@
           "data"
         ],
         "title": "ApiResponse[Union[ReportComparison, NoneType]]",
+        "type": "object"
+      },
+      "ApiResponse_Union_UUID__NoneType__": {
+        "properties": {
+          "code": {
+            "default": 0,
+            "title": "Code",
+            "type": "integer"
+          },
+          "data": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data"
+          },
+          "message": {
+            "default": "success",
+            "title": "Message",
+            "type": "string"
+          },
+          "requestId": {
+            "title": "Requestid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "ApiResponse[Union[UUID, NoneType]]",
         "type": "object"
       },
       "ApiResponse_Union_VisualReviewView__NoneType__": {
@@ -2298,158 +2295,6 @@
           "summary"
         ],
         "title": "CareerPlanResult",
-        "type": "object"
-      },
-      "CareerPlanWithHistory": {
-        "description": "Read-only context, never included in a saved planning snapshot.",
-        "properties": {
-          "aiFallbackUsed": {
-            "default": false,
-            "title": "Aifallbackused",
-            "type": "boolean"
-          },
-          "aiModel": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Aimodel"
-          },
-          "aiPlan": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/CareerPlanAnalysis"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "aiStatus": {
-            "default": "not_requested",
-            "title": "Aistatus",
-            "type": "string"
-          },
-          "aiUsage": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Aiusage"
-          },
-          "aiValidationIssues": {
-            "items": {
-              "$ref": "#/components/schemas/CareerValidationIssue"
-            },
-            "maxItems": 3,
-            "title": "Aivalidationissues",
-            "type": "array"
-          },
-          "changes": {
-            "items": {
-              "$ref": "#/components/schemas/CareerPlanChange"
-            },
-            "title": "Changes",
-            "type": "array"
-          },
-          "materials": {
-            "items": {
-              "$ref": "#/components/schemas/ReportMaterial"
-            },
-            "title": "Materials",
-            "type": "array"
-          },
-          "partialAdvice": {
-            "anyOf": [
-              {
-                "items": {
-                  "$ref": "#/components/schemas/CareerAdvice"
-                },
-                "maxItems": 3,
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Partialadvice"
-          },
-          "planId": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Planid"
-          },
-          "previousLearningPlan": {
-            "$ref": "#/components/schemas/PreviousLearningPlan"
-          },
-          "previousPlanId": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Previousplanid"
-          },
-          "primaryDirection": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Primarydirection"
-          },
-          "recommendations": {
-            "items": {
-              "$ref": "#/components/schemas/JobRecommendationView"
-            },
-            "title": "Recommendations",
-            "type": "array"
-          },
-          "skippedProjectCount": {
-            "anyOf": [
-              {
-                "minimum": 0.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Skippedprojectcount"
-          },
-          "summary": {
-            "title": "Summary",
-            "type": "string"
-          }
-        },
-        "required": [
-          "summary",
-          "previousLearningPlan"
-        ],
-        "title": "CareerPlanWithHistory",
         "type": "object"
       },
       "CareerTaskPlan": {
@@ -7560,52 +7405,6 @@
         "title": "PracticeTurnView",
         "type": "object"
       },
-      "PreviousLearningPlan": {
-        "properties": {
-          "jobTitle": {
-            "title": "Jobtitle",
-            "type": "string"
-          },
-          "materials": {
-            "items": {
-              "$ref": "#/components/schemas/ReportMaterial"
-            },
-            "title": "Materials",
-            "type": "array"
-          },
-          "nextTask": {
-            "title": "Nexttask",
-            "type": "string"
-          },
-          "planId": {
-            "format": "uuid",
-            "title": "Planid",
-            "type": "string"
-          },
-          "savedAt": {
-            "format": "date-time",
-            "title": "Savedat",
-            "type": "string"
-          },
-          "steps": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Steps",
-            "type": "array"
-          }
-        },
-        "required": [
-          "planId",
-          "savedAt",
-          "materials",
-          "jobTitle",
-          "nextTask",
-          "steps"
-        ],
-        "title": "PreviousLearningPlan",
-        "type": "object"
-      },
       "ProductAnswer": {
         "properties": {
           "answer": {
@@ -11604,6 +11403,61 @@
         ]
       }
     },
+    "/api/v1/career-plans/last-valid": {
+      "get": {
+        "operationId": "last_valid_career_plan_api_v1_career_plans_last_valid_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_Union_UUID__NoneType__"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Last Valid Career Plan",
+        "tags": [
+          "analysis"
+        ]
+      }
+    },
     "/api/v1/career-plans/latest": {
       "get": {
         "operationId": "latest_career_plan_endpoint_api_v1_career_plans_latest_get",
@@ -11612,7 +11466,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiResponse_Union_CareerPlanWithHistory__CareerPlanResult__NoneType__"
+                  "$ref": "#/components/schemas/ApiResponse_Union_CareerPlanResult__NoneType__"
                 }
               }
             },
@@ -11650,7 +11504,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiResponse_Union_CareerPlanWithHistory__CareerPlanResult__"
+                  "$ref": "#/components/schemas/ApiResponse_CareerPlanResult_"
                 }
               }
             },

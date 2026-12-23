@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, type ApplicationView, type ProjectHistory, type ResumeHistory } from "@/lib/api/client";
 import { applicationReplyInfo, latestApplicationAction, RESULT_LABELS } from "@/lib/application-display";
 import { displayJobCompany, displayJobTitle } from "@/lib/demo-display-identity.js";
-import { CATEGORY_LABELS, type CareerPlanResult, type ReportSummary } from "@/lib/api/domain";
+import type { ReportSummary } from "@/lib/api/domain";
 import { jobWorkspaceNextStep } from "@/lib/job-workspace-next-step";
 import { reportVersionHref } from "@/lib/report-navigation";
 import { reportTimestamp } from "@/lib/report-timestamp";
@@ -46,13 +46,10 @@ export default function JobWorkspaceNextStep({ refreshVersion, workspaceHref, on
   onViewReplies: () => void;
 }) {
   const [state, setState] = useState<WorkspaceState | null>(null);
-  const [plan, setPlan] = useState<CareerPlanResult | null | undefined>(undefined);
-  const [planFailed, setPlanFailed] = useState(false);
   const [revision, setRevision] = useState(0);
   // Keep a focused reply button mounted until blur so deduplication cannot drop keyboard focus.
   const [keepFocusedReply, setKeepFocusedReply] = useState(false);
   const lastReads = useRef<{ refreshVersion: number; results: WorkspaceReads } | null>(null);
-  const lastPlanRead = useRef<number | null>(null);
   useEffect(() => {
     let current = true;
     const previous = lastReads.current?.refreshVersion === refreshVersion ? lastReads.current.results : undefined;
@@ -81,21 +78,8 @@ export default function JobWorkspaceNextStep({ refreshVersion, workspaceHref, on
     return () => { current = false; };
   }, [refreshVersion, revision]);
 
-  useEffect(() => {
-    if (lastPlanRead.current === refreshVersion) return;
-    let active = true;
-    setPlanFailed(false);
-    void api.latestCareerPlan().then(value => {
-      if (active) {
-        lastPlanRead.current = refreshVersion;
-        setPlan(value);
-      }
-    }).catch(() => { if (active) { setPlan(null); setPlanFailed(true); } });
-    return () => { active = false; };
-  }, [refreshVersion, revision]);
-  const direction = plan?.primaryDirection;
   const planQuery = new URLSearchParams({ from: workspaceHref + "#workspace-career-plan" });
-  if (plan?.planId) planQuery.set("returnPlan", plan.planId);
+  planQuery.set("plan", "1");
   const next = state && jobWorkspaceNextStep({ versions: state.versions, incomplete: state.tasksIncomplete });
   const materialTask = next?.href?.startsWith("/tasks/") ? next : null;
   const latest = state?.reply;
@@ -117,13 +101,12 @@ export default function JobWorkspaceNextStep({ refreshVersion, workspaceHref, on
   const storedReportTime = report && reportTimestamp(report.createdAt);
   const reportTime = storedReportTime && Number.isFinite(Date.parse(storedReportTime)) ? storedReportTime : null;
   const replyMeta = reply ? [displayJobCompany(reply.companyName, reply.jobId), displayJobTitle(reply.jobTitle, reply.jobId)].filter(Boolean).join(" · ") : "";
-  const readFailed = planFailed || state?.tasksIncomplete || (state && report === undefined);
+  const readFailed = state?.tasksIncomplete || (state && report === undefined);
   const retry = () => setRevision(value => value + 1);
 
   return <section className={`workbench-card ${styles.replyCard}`} aria-labelledby="workspace-reply-title">
     <header className="workbench-card-head">
       <h2 id="workspace-reply-title" className="section-title">{reply?.finalResult ? "招聘结果" : reply ? "最新企业回复" : alreadyReading && report && !materialTask ? "报告与推荐" : "下一步"}</h2>
-      {plan && direction && <span className={styles.direction}>{CATEGORY_LABELS[direction] ?? direction} · {plan.recommendations.length} 个岗位</span>}
     </header>
     <div id="workspace-recent-report" tabIndex={-1} className="job-workspace-actions scroll-mt-24" aria-label="待办与最近报告">
       {!state && <p role="status">正在读取待办与报告…</p>}
@@ -157,7 +140,6 @@ export default function JobWorkspaceNextStep({ refreshVersion, workspaceHref, on
     <footer className={styles.footer}>
       <Link id="workspace-career-plan" className="action-link scroll-mt-24" href={`/recommendations?${planQuery}`}
         onNavigate={() => history.replaceState({ ...history.state, workspacePlanFocus: true }, "")}>职业推荐 <span aria-hidden="true">→</span></Link>
-      {planFailed && <span role="status">推荐读取失败</span>}
     </footer>
   </section>;
 }

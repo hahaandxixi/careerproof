@@ -47,7 +47,7 @@ def test_focus_is_one_required_gap_without_borrowing_another_reference():
     assert job.model_dump() == original
     assert sent["taskFocus"]["requirementId"] == str(job.requirements[0].requirement_id)
     assert sent["taskFocus"]["citationIds"] == []
-    assert "具名实现" in sent["taskFocus"]["action"]
+    assert "基础知识点" in sent["taskFocus"]["action"]
     assert sent["citationPolicy"] == {"allowedIds": ["J1-E1"], "citationRequired": True}
     job.requirements[0].skill = "SQL"
     assert _planning_input([job], [])["jobs"][0]["taskFocus"]["citationIds"] == []
@@ -64,7 +64,7 @@ def test_unknown_rules_and_legacy_ids_do_not_invent_a_binding():
     req = job.requirements[0]
     req.rule_verdict = "unsupported"
     focus = _planning_input([job], [])["jobs"][0]["taskFocus"]
-    assert "人工核对" in focus["action"] and not focus["citationIds"]
+    assert "值得了解" in focus["action"] and not focus["citationIds"]
     req.requirement_id = None
     assert _planning_input([job], [])["jobs"][0]["taskFocus"] is None
 

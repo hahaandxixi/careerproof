@@ -86,13 +86,12 @@ async def test_skips_invalid_duplicate_and_other_accounts(app_database, student)
             data = response.json()["data"]
             assert data["aiPlan"] is None and data["aiFallbackUsed"]
             assert data["materials"][0]["title"] == "材料50"
-            previous = data["previousLearningPlan"]
-            assert previous["planId"] == str(chosen.id)
-            assert datetime.fromisoformat(previous["savedAt"]) == chosen.created_at
-            assert previous["materials"][0]["title"] == "材料4"
-            assert previous["jobTitle"] == "岗位4"
-            assert previous["nextTask"] == "补充查询脚本。"
-            assert previous["steps"] == ["保存查询代码"]
+            assert "previousLearningPlan" not in data
+            query = "" if handle == "latest" else "?before=" + handle
+            ref = await student.get(URL + "last-valid" + query)
+            assert ref.json()["data"] == str(chosen.id)
+        inaccessible = await peer.get(URL + "last-valid?before=" + str(current.id))
+        assert inaccessible.json()["data"] is None
         assert (await peer.get(URL + str(current.id))).status_code == 404
         saved = (await student.get(URL + str(chosen.id))).json()["data"]
         assert saved.get("previousLearningPlan") is None
@@ -119,3 +118,17 @@ async def test_strict_cutoff_and_partial_success(app_database, student):
     assert not data.get("previousLearningPlan")
     latest = (await student.get(URL + "latest")).json()["data"]
     assert latest["partialAdvice"] and not latest.get("previousLearningPlan")
+    assert (await student.get(URL + "last-valid")).json()["data"] == str(partial.id)
+    assert (await student.get(URL + "last-valid?before=" + str(failed.id))).json()["data"] is None
+    previous = await student.get(URL + "last-valid?before=" + str(partial.id))
+    assert previous.json()["data"] == str(newer.id)
+
+
+async def test_empty_history_never_offers_a_failed_attempt(app_database, student):
+    assert (await student.get(URL + "last-valid")).json()["data"] is None
+    owner = UUID((await student.get("/api/v1/users/me")).json()["data"]["id"])
+    sessions = asynccontextmanager(app_database.dependency_overrides[get_session])
+    async with sessions() as session:
+        session.add(record(owner, 1))
+        await session.commit()
+    assert (await student.get(URL + "last-valid")).json()["data"] is None
