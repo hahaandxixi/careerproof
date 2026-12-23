@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import datetime
 from uuid import UUID
 
 from pydantic import ValidationError
@@ -9,7 +9,6 @@ from app.models.analysis import AnalysisTask
 from app.models.enums import TaskStatus
 from app.models.identity import User
 from app.schemas.analysis import CareerPlanResult
-from app.schemas.career_history import CareerPlanView, CareerPlanWithHistory, PreviousLearningPlan
 from app.services.career_planning import PLAN_HISTORY_PAGE_SIZE, latest_plan
 
 
@@ -48,75 +47,51 @@ async def _saved_at(session: AsyncSession, owner_id: UUID, task_id: UUID) -> dat
     return source.created_at
 
 
-def _learning_plan(
-    plan: CareerPlanResult, task_id: UUID, saved_at: datetime,
-) -> PreviousLearningPlan | None:
-    if (
-        plan.plan_id != task_id or plan.ai_status != "validated" or not plan.ai_model
-        or plan.ai_fallback_used or not plan.ai_plan
-    ):
-        return None
-    focus = plan.ai_plan.focus_job_id
-    jobs = [job for job in plan.recommendations if job.job_id == focus]
-    advice = [item for item in plan.ai_plan.advice if item.job_id == focus]
-    if len(jobs) != 1 or len(advice) != 1 or not advice[0].task_plan:
-        return None
-    return PreviousLearningPlan(
-        plan_id=task_id,
-        saved_at=saved_at if saved_at.tzinfo else saved_at.replace(tzinfo=UTC),
-        materials=plan.materials,
-        job_title=jobs[0].job_title,
-        next_task=advice[0].next_task,
-        steps=advice[0].task_plan.steps,
+def _usable(plan: CareerPlanResult, task_id: UUID) -> bool:
+    if plan.plan_id != task_id or plan.ai_fallback_used or not (plan.ai_model or "").strip():
+        return False
+    if plan.ai_status == "partially_validated":
+        return bool(plan.partial_advice)
+    return bool(
+        plan.ai_status == "validated" and plan.ai_plan
+        and any(row.job_id == plan.ai_plan.focus_job_id for row in plan.ai_plan.advice)
     )
 
 
-async def _previous(
-    session: AsyncSession, user: User, before: datetime,
-) -> PreviousLearningPlan | None:
-    history = _records(user.id).where(AnalysisTask.created_at < before).order_by(
+async def last_valid_plan_id(
+    session: AsyncSession, user: User, before: UUID | None = None,
+) -> UUID | None:
+    """Look up only the owner's most recent usable plan. Do not send the plan itself."""
+    history = _records(user.id)
+    if before:
+        cutoff = await _saved_at(session, user.id, before)
+        if not cutoff:
+            return None
+        history = history.where(AnalysisTask.created_at < cutoff)
+    history = history.order_by(
         AnalysisTask.created_at.desc(), AnalysisTask.id.desc()
     ).limit(PLAN_HISTORY_PAGE_SIZE)
     page = history
     while True:
         rows = (await session.execute(page)).all()
-        for task_id, saved_at, snapshot in rows:
-            # Skip async duplicates and failed attempts before re-reading candidates.
+        for task_id, _, snapshot in rows:
             if not isinstance(snapshot, dict) or snapshot.get("mode") == "async":
                 continue
             data = snapshot.get("result")
             if not isinstance(data, dict) or data.get(
                 "aiStatus", data.get("ai_status")
-            ) != "validated":
+            ) not in {"validated", "partially_validated"}:
                 continue
             try:
                 candidate = await latest_plan(session, user, task_id)
             except ValidationError:
-                # A damaged old snapshot must not hide the current result.
+                # A damaged old snapshot must not hide an earlier usable plan.
                 continue
-            if candidate:
-                summary = _learning_plan(candidate, task_id, saved_at)
-                if summary:
-                    return summary
+            if candidate and _usable(candidate, task_id):
+                return task_id
         if len(rows) < PLAN_HISTORY_PAGE_SIZE:
             return None
         last = rows[-1]
         page = history.where(
             tuple_(AnalysisTask.created_at, AnalysisTask.id) < (last.created_at, last.id)
         )
-
-
-async def read_career_plan(
-    session: AsyncSession, user: User, plan_id: UUID | None = None,
-) -> CareerPlanView | None:
-    current = await latest_plan(session, user, plan_id)
-    if not current or not current.ai_fallback_used or current.ai_plan or current.partial_advice:
-        return current
-    task_id = plan_id or current.plan_id
-    if not task_id:
-        return current
-    before = await _saved_at(session, user.id, task_id)
-    previous = await _previous(session, user, before) if before else None
-    if not previous:
-        return current
-    return CareerPlanWithHistory(**current.model_dump(), previous_learning_plan=previous)

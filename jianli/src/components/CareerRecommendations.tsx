@@ -33,15 +33,21 @@ async function readTaskPlan(taskId: string) {
   return result && (result.planId === null || result.planId === taskId) ? result : null;
 }
 
-const validationHint = (status: string) => status === "change_attribution_conflict"
-  ? "请分别核对岗位和材料的变化。"
-  : status === "change_fact_conflict"
-    ? "这段 AI 说明与已保存的材料或岗位变化冲突，请以下方逐项变化为准。"
-    : status === "task_plan_evidence_gap_conflict"
-      ? "可在下方查看岗位要求，确认文件里能找到对应实现，再对照运行记录。"
-      : status === "saved_plan_needs_recheck"
-        ? "请核对下方岗位和原文，历史 AI 建议不会自动恢复。"
-        : "请对照原文，确认代码做了什么、实际运行结果如何。";
+// Older snapshots may contain code-verification assignments instead of study advice.
+function careerText(value?: string | null) {
+  const text = value?.trim() ?? "";
+  return /人工核对|补证|模拟面试|(?:核查|核对|查看|检查|定位|标注|列出|复查|编写|提交|补充|补交|上传|提供|整理|记录|运行|执行)[^。！？\n]{0,24}(?:代码|源码|行号|文件|材料|证明|证据|截图|报告|记录|日志|脚本|接口|测试|用例|输出|实现)|(?:查看|检查|打开|定位|核对)[^。！？\n]{0,30}\.(?:py|tsx?|js|sql)\b/i.test(text)
+    ? "" : text;
+}
+
+type Advice = NonNullable<CareerPlanResult["aiPlan"]>["advice"][number];
+
+function studyNext(advice: Advice, job: JobRecommendation) {
+  if (!advice.taskPlan) return careerText(advice.nextTask);
+  const skill = job.requirements?.find(row => row.skill.trim() && ["partial", "gap", "claimed_only"].includes(row.ruleVerdict))?.skill;
+  return skill ? "岗位中可继续了解的技能 · " + skill : "";
+}
+
 const EMPTY_PROJECT_IDS: string[] = [];
 const UNAVAILABLE_SELECTION = "链接中的部分材料版本不可用或不属于当前账号，请重新选择并核对版本。";
 
@@ -134,6 +140,9 @@ function CareerPlanWorkspace({ initialResumeVersionId, initialProjectVersionIds,
   const opener = historyRequest?.opener ?? restored?.opener;
   const historyOpener = useRef<HTMLButtonElement>(null);
   const previousPlanLink = useRef<HTMLAnchorElement>(null);
+  const [historyLink, setHistoryLink] = useState<{ before?: string; id: string | null } | null>(null);
+  const [linkError, setLinkError] = useState(false);
+  const [linkRetry, setLinkRetry] = useState(0);
   const returnPosition = useRef<RecommendationOpener | null>(null);
   const savedPlanHeading = useRef<HTMLHeadingElement>(null);
   const [historyError, setHistoryError] = useState("");
@@ -201,12 +210,13 @@ function CareerPlanWorkspace({ initialResumeVersionId, initialProjectVersionIds,
 
   useEffect(() => {
     if (!historyRequest) return;
+    const { planId, taskId } = historyRequest;
+    if (!taskId && !planId) return;
     let current = true;
     setHistoryLoading(true);
     setHistoryError("");
     setHistoryNotice("");
-    const { planId, taskId } = historyRequest;
-    const request = taskId ? readTaskPlan(taskId) : planId ? api.getCareerPlan(planId) : api.latestCareerPlan();
+    const request = taskId ? readTaskPlan(taskId) : api.getCareerPlan(planId!);
     void request.then(saved => {
       if (!current) return;
       if (saved) {
@@ -244,10 +254,26 @@ function CareerPlanWorkspace({ initialResumeVersionId, initialProjectVersionIds,
     }
   }, [historyRequest, historyLoading, savedResult]);
 
+  const failed = !!savedResult && (savedResult.aiStatus === "model_output_schema_invalid" || savedResult.aiFallbackUsed);
+  const before = failed ? savedResult.planId ?? temporaryTaskId : undefined;
+  const findHistory = !busy && (failed || (!savedResult && (!historyRequest || historyRequest.opener) && !restoring));
+  const validId = historyLink?.before === before ? historyLink?.id : null;
+  useEffect(() => {
+    if (!findHistory) return;
+    let active = true;
+    setLinkError(false);
+    api.lastValidCareerPlanId(before).then(id => {
+      if (active) setHistoryLink({ before, id });
+    }, () => {
+      if (active) { setHistoryLink({ before, id: null }); setLinkError(true); }
+    });
+    return () => { active = false; };
+  }, [before, findHistory, linkRetry]);
+
   // The previous plan opens as a separate document. Consume the marker on
   // this entry once, including when the browser restores the cached document.
   useLayoutEffect(() => {
-    if (!savedResult || historyLoading) return;
+    if (!savedResult || historyLoading || (failed && (!historyLink || historyLink.before !== before))) return;
     const restoreLink = () => {
       const { previousPlanReturn, ...state } = history.state ?? {};
       if (!previousPlanReturn) return;
@@ -256,7 +282,7 @@ function CareerPlanWorkspace({ initialResumeVersionId, initialProjectVersionIds,
       const params = new URLSearchParams(location.search);
       const handle = savedResult.planId ?? temporaryTaskId;
       if (!link || !handle || location.hash || previousPlanReturn.handle !== handle ||
-        previousPlanReturn.previousId !== savedResult.previousPlanId ||
+        previousPlanReturn.previousId !== validId ||
         params.get(savedResult.planId ? "returnPlan" : "returnTask") !== handle) return;
       window.scrollTo({ top: previousPlanReturn.y });
       link.focus({ preventScroll: true });
@@ -265,7 +291,7 @@ function CareerPlanWorkspace({ initialResumeVersionId, initialProjectVersionIds,
     const onShow = (event: PageTransitionEvent) => { if (event.persisted) restoreLink(); };
     window.addEventListener("pageshow", onShow);
     return () => window.removeEventListener("pageshow", onShow);
-  }, [historyLoading, savedResult, temporaryTaskId]);
+  }, [historyLoading, savedResult, temporaryTaskId, failed, historyLink, before, validId]);
 
   const materialsReady = materialsRead.resumes && materialsRead.projects;
 
@@ -291,7 +317,7 @@ function CareerPlanWorkspace({ initialResumeVersionId, initialProjectVersionIds,
   // Back can restore an earlier route tree. Only reselect versions in the
   // recovered result that are still available to this account.
   useEffect(() => {
-    if (!materialsReady || !savedResult || (!historyRequest?.planId && !historyRequest?.taskId)) return;
+    if (!materialsReady || !savedResult || historyRequest?.opener || (!historyRequest?.planId && !historyRequest?.taskId)) return;
     if (!savedResult.recommendations.some(job => location.hash === `#plan-job-${encodeURIComponent(job.jobId)}`)) return;
     const resume = savedResult.materials.find(material => material.kind === "resume")?.id ?? "";
     const ids = savedResult.materials.filter(material => material.kind === "project").map(material => material.id);
@@ -355,7 +381,7 @@ function CareerPlanWorkspace({ initialResumeVersionId, initialProjectVersionIds,
     setWaitingTaskId(null);
     setElapsedSeconds(0);
     setBusy(false);
-    setWaitingNotice("已停止等待。后台若已完成，可稍后点击“查看上次保存的规划”刷新查看。");
+    setWaitingNotice("已停止等待。稍后刷新页面，可查看已保存的有效规划。");
   }
 
   async function submit(event: React.FormEvent) {
@@ -390,7 +416,7 @@ function CareerPlanWorkspace({ initialResumeVersionId, initialProjectVersionIds,
       setExternalAiConsent(false);
       if (careerPlanConfigurationBlocked(next.aiStatus)) setConfigurationStatus(next.aiStatus);
     } catch (reason) {
-      if (isAbortError(reason)) setWaitingNotice("已停止等待。后台若已完成，可稍后点击“查看上次保存的规划”刷新查看。");
+      if (isAbortError(reason)) setWaitingNotice("已停止等待。稍后刷新页面，可查看已保存的有效规划。");
       else setError(errorMessage(reason));
     } finally {
       abortController.current = null;
@@ -409,6 +435,9 @@ function CareerPlanWorkspace({ initialResumeVersionId, initialProjectVersionIds,
   }
 
   function returnToRecommendations() {
+    // Restore the explicit history opener before refreshing the link.
+    if (opener && savedResult?.planId) setHistoryLink({ id: savedResult.planId });
+    setHistoryRequest(null);
     returnPosition.current = opener ?? null;
     clearDisplayedResult();
     setExternalAiConsent(false);
@@ -435,8 +464,8 @@ function CareerPlanWorkspace({ initialResumeVersionId, initialProjectVersionIds,
   }
 
   function viewPreviousPlan() {
-    if (busy || historyLoading) return;
-    setHistoryRequest({ opener: { y: window.scrollY, url: location.search + location.hash,
+    if (busy || historyLoading || !validId) return;
+    setHistoryRequest({ planId: validId, opener: { y: window.scrollY, url: location.search + location.hash,
       picker: materialPickers().findIndex(item => item.open) } });
   }
 
@@ -556,12 +585,10 @@ function CareerPlanWorkspace({ initialResumeVersionId, initialProjectVersionIds,
   const visibleRecommendations = visiblePlan?.recommendations ?? [];
   const visibleChanges = result ? visibleCareerChanges(result.changes, visibleRecommendations) : [];
   const invalidFormat = result?.aiStatus === "model_output_schema_invalid";
-  const failed = invalidFormat || result?.aiFallbackUsed;
   const comparison = result && !failed && result.aiPlan?.comparison
-    ? careerComparisonText(result.aiPlan.comparison, result.recommendations) : "";
+    ? careerComparisonText(careerText(result.aiPlan.comparison), result.recommendations) : "";
   const compareRequirements = new Set(visibleRecommendations.map(item => item.jobTitle)).size > 1 &&
     visibleRecommendations.some(item => item.requirements?.length);
-  const previousLearning = failed && result?.previousLearningPlan;
   const partial = result?.aiStatus === "partially_validated" && result.partialAdvice?.length
     && result.aiModel?.trim() && result.aiFallbackUsed === false ? result.partialAdvice : null;
   const acceptedPlan = partial ? { focusJobId: partial[0].jobId, advice: partial }
@@ -571,8 +598,10 @@ function CareerPlanWorkspace({ initialResumeVersionId, initialProjectVersionIds,
   const focused = focusId && acceptedPlan.advice.filter(entry => entry.jobId === focusId).length === 1
     ? visibleRecommendations.filter(job => job.jobId === focusId) : [];
   const focusJob = focused.length === 1 ? focused[0] : undefined;
+  const direction = focusJob?.category || result?.primaryDirection;
   const focusAdvice = focusJob && acceptedPlan?.advice.find(item => item.jobId === focusJob.jobId);
-  const focusSteps = focusAdvice?.taskPlan?.steps?.filter(step => step.trim()) ?? [];
+  const why = focusAdvice && careerText(focusAdvice.reason);
+  const study = focusAdvice && focusJob && studyNext(focusAdvice, focusJob);
   const comparisonLabel = acceptedPlan
     ? resultKind === "history" ? "AI 解释 · 已保存的比较说明" : "AI 解释 · 完整比较说明"
     : "完整比较说明";
@@ -584,15 +613,15 @@ function CareerPlanWorkspace({ initialResumeVersionId, initialProjectVersionIds,
     ? { planId: result?.planId ?? undefined, taskId: temporaryTaskId, jobsContext, workbenchOrigin }
     : undefined;
   const savedMaterials = result && resultKind === "history" ? savedMaterialSummary(result.materials) : "";
-  const previousId = failed && result?.previousPlanId;
+  const previousId = failed && validId;
   const previousQuery = previousId && UUID.test(previousId) &&
     previousId.toLowerCase() !== (result?.planId ?? temporaryTaskId)?.toLowerCase()
     ? new URLSearchParams({ returnPlan: previousId }) : null;
   if (previousQuery && workbenchOrigin) previousQuery.set("from", workbenchOrigin);
   if (previousQuery && jobsContext) previousQuery.set("jobsContext", jobsContext);
 
-  const historyButton = <button ref={historyOpener} type="button" className={styles.textButton} disabled={busy || loading || historyLoading}
-    onClick={viewPreviousPlan}>{historyLoading ? (historyRequest?.taskId ? "正在恢复这次推荐…" : "正在读取上次规划…") : "查看上次保存的规划"}</button>;
+  const historyButton = validId && <button ref={historyOpener} type="button" className={styles.textButton} disabled={busy || loading || historyLoading}
+    onClick={viewPreviousPlan}>{historyLoading ? (historyRequest?.taskId ? "正在恢复这次推荐…" : "正在读取上次规划…") : "查看上次有效规划"}</button>;
 
   const materialForm = <div id="career-material-selection" hidden={!!result}>
     <div className="career-selection-head">
@@ -613,7 +642,7 @@ function CareerPlanWorkspace({ initialResumeVersionId, initialProjectVersionIds,
 
   const planning = <form className={styles.planning} hidden={!!result} onSubmit={submit}>
     <div className={styles.planHead}><h2>AI 职业规划</h2>
-      <p className={styles.meta}>先练什么、怎么做、怎样检查结果。</p>
+      <p className={styles.meta}>适合哪个方向、为什么、下一步先学什么。</p>
     </div>
     <fieldset disabled={loading || busy || historyLoading}>
       <div className="rec-consent"><label className="material-consent"><input type="checkbox" checked={externalAiConsent} onChange={event => setExternalAiConsent(event.target.checked)} /><span>同意将岗位要求和相关材料片段发给 AI。未通过检查的岗位最多再问一次，可能增加费用。</span></label>
@@ -627,6 +656,7 @@ function CareerPlanWorkspace({ initialResumeVersionId, initialProjectVersionIds,
   </form>;
 
   const notices = <>
+    {findHistory && linkError && <ErrorNotice message="暂时无法确认上次有效规划。" retryLabel="重新读取" retry={() => setLinkRetry(n => n + 1)} />}
     {!result && historyNotice && <p role="status" className="text-sm text-slate-600">{historyNotice}</p>}
     {historyError && <ErrorNotice message={historyError} retryLabel={historyRequest?.taskId ? "重新读取这次推荐" : "重新读取历史规划"}
       retry={historyRequest?.opener ? viewPreviousPlan : () => setHistoryRequest(request => request && { ...request })} />}
@@ -643,74 +673,61 @@ function CareerPlanWorkspace({ initialResumeVersionId, initialProjectVersionIds,
     if (!result) return null;
     const activeEvidence = readingCitation ? item.evidence.filter(evidence => evidence.citationId === readingCitation) : [];
     const advice = acceptedPlan?.advice.find(entry => entry.jobId === item.jobId);
-    const deliverable = advice?.taskPlan?.deliverable?.trim();
-    const steps = advice === focusAdvice ? [] : advice?.taskPlan?.steps?.filter(step => step.trim()) ?? [];
-    const checks = advice?.taskPlan?.acceptanceChecks?.filter(check => check.trim()) ?? [];
-    const task = advice !== focusAdvice && advice?.nextTask;
-    const hasDetails = advice?.reason || advice?.keyGap || deliverable || steps.length || checks.length;
+    const reason = advice && advice !== focusAdvice && careerText(advice.reason);
+    const task = advice && advice !== focusAdvice && studyNext(advice, item);
     return <>
-      <p className={styles.meta}>{item.assessedCount
-        ? `站内匹配 · 已核对 ${item.assessedCount}/${item.requirementCount} 项要求`
-        : "尚未核对岗位要求，请查看原文"}</p>
-      {advice ? <div data-plan-advice className="space-y-1 text-sm leading-6">
-        {task && <p><strong>下一步</strong>　<span>{careerComparisonText(task, result.recommendations)}</span></p>}
-        {!!hasDetails && <details>
-          <summary className="disclosure">查看 AI 建议详情</summary>
-          {advice.reason && <p>{careerComparisonText(advice.reason, result.recommendations)}</p>}
-          {advice.keyGap && <p>{careerComparisonText(advice.keyGap, result.recommendations)}</p>}
-          {(deliverable || !!steps.length || !!checks.length) && <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1">
-            {deliverable && <><dt className="font-medium">准备什么</dt><dd>{careerComparisonText(deliverable, result.recommendations)}</dd></>}
-            {!!steps.length && <><dt className="font-medium">步骤</dt><dd><ol className="list-decimal pl-5">
-              {steps.map((step, index) => <li key={index}>{careerComparisonText(step, result.recommendations)}</li>)}
-            </ol></dd></>}
-            {!!checks.length && <><dt className="font-medium">怎么检查</dt><dd><ul className="list-disc pl-5">
-              {checks.map((check, index) => <li key={index}>{careerComparisonText(check, result.recommendations)}</li>)}
-            </ul></dd></>}
-          </dl>}
-        </details>}
+      {advice ? <div className="space-y-1 text-sm leading-6">
+        {reason && <p><strong>为什么适合</strong>　<span>{careerComparisonText(reason, result.recommendations)}</span></p>}
+        {task && <p><strong>下一步学什么</strong>　<span>{careerComparisonText(task, result.recommendations)}</span></p>}
       </div> : !failed && <p className={styles.meta}>仅作岗位参考，暂无学习建议。</p>}
-      {!!item.evidence.length && <div className="career-citation-links" data-recommendation-citations>
-        <span>查看原文</span>
-        {item.evidence.map((evidence, index) => {
-          const citationId = evidence.citationId ?? "";
-          const direct = !!(evidence.projectFileId && evidence.projectVersionId);
-          if (!citationId && !direct) return null;
-          const path = citationPath(evidence, result.materials);
-          if (path === null) return <span key={index}>引用的项目版本不在本次规划材料中。</span>;
-          const label = `${displayFixtureText(evidence.skill) || "岗位引用"} · ${path} · 第 ${evidence.lineStart}–${evidence.lineEnd} 行`;
-          const scope = citationScope(item, evidence) ?? "岗位引用";
-          const title = `${scope} · ${label}${citationId ? ` · ${citationId}` : ""}`;
-          return direct
-            ? <Link key={`${evidence.filePath}-${index}`} className="career-citation-link"
-              href={materialEvidenceHref(evidence, result.planId)} title={title}
-              onNavigate={() => rememberFile(item.jobId, evidence)}
-              aria-label={`${label} · ${scope} · 打开原始文件`}>{label}</Link>
-            : <a key={`${evidence.filePath}-${index}`} className="career-citation-link"
-              href={evidenceHref(citationId)} title={title} aria-label={`${label} · ${scope} · 查看引用`}
-              onClick={event => openEvidence(event, citationId)}>{label}</a>;
-        })}
-      </div>}
-      {!!activeEvidence.length && <ul className="space-y-3 border-t border-slate-100 pt-3">{activeEvidence.map((evidence, index) => {
-        const path = citationPath(evidence, result.materials);
-        if (path === null) return <li key={index} tabIndex={-1} id={`plan-citation-${evidence.citationId}`}>无法查看这条引用，项目版本不在本次规划材料中。</li>;
-        const scope = citationScope(item, evidence);
-        return <li tabIndex={-1} id={evidence.citationId ? `plan-citation-${evidence.citationId}` : undefined}
-          className="scroll-mt-24 text-xs leading-6 text-slate-600" key={`${evidence.filePath}-${index}`}>
-          <strong>{evidence.citationId ? `${evidence.citationId} · ` : ""}{scope ?? evidence.skill}</strong> · {evidence.explanation}<br />
-          <span data-citation-location className="break-all text-slate-600">{path} · 第 {evidence.lineStart}–{evidence.lineEnd} 行</span>
-          {evidence.snippet && <EvidenceSnippet theme="dark" showContextNote={false} evidence={{ ...evidence, snippet: evidence.snippet }} materials={result.materials} />}
-          {evidence.projectFileId && evidence.projectVersionId && <Link className="mt-2 inline-block text-brand-hover underline"
-            href={materialEvidenceHref(evidence, result.planId)}
-            onNavigate={() => rememberFile(item.jobId, evidence)}
-            aria-label={scope ? `打开原始文件并定位行号 · ${scope}` : undefined}>打开原始文件并定位行号</Link>}
-        </li>;
-      })}</ul>}
+      <div data-plan-advice><details>
+        <summary className="disclosure">查看推荐依据</summary>
+        <p className={styles.meta}>{item.assessedCount
+          ? `站内匹配 · 已核对 ${item.assessedCount}/${item.requirementCount} 项要求`
+          : "尚未核对岗位要求，请查看原文"}</p>
+          {!!item.evidence.length && <div className="career-citation-links" data-recommendation-citations>
+            <span>查看原文</span>
+            {item.evidence.map((evidence, index) => {
+              const citationId = evidence.citationId ?? "";
+              const direct = !!(evidence.projectFileId && evidence.projectVersionId);
+              if (!citationId && !direct) return null;
+              const path = citationPath(evidence, result.materials);
+              if (path === null) return <span key={index}>引用的项目版本不在本次规划材料中。</span>;
+              const label = `${displayFixtureText(evidence.skill) || "岗位引用"} · ${path} · 第 ${evidence.lineStart}–${evidence.lineEnd} 行`;
+              const scope = citationScope(item, evidence) ?? "岗位引用";
+              const title = `${scope} · ${label}${citationId ? ` · ${citationId}` : ""}`;
+              return direct
+                ? <Link key={`${evidence.filePath}-${index}`} className="career-citation-link"
+                  href={materialEvidenceHref(evidence, result.planId)} title={title}
+                  onNavigate={() => rememberFile(item.jobId, evidence)}
+                  aria-label={`${label} · ${scope} · 打开原始文件`}>{label}</Link>
+                : <a key={`${evidence.filePath}-${index}`} className="career-citation-link"
+                  href={evidenceHref(citationId)} title={title} aria-label={`${label} · ${scope} · 查看引用`}
+                  onClick={event => openEvidence(event, citationId)}>{label}</a>;
+            })}
+          </div>}
+          {!!activeEvidence.length && <ul className="space-y-3 border-t border-slate-100 pt-3">{activeEvidence.map((evidence, index) => {
+            const path = citationPath(evidence, result.materials);
+            if (path === null) return <li key={index} tabIndex={-1} id={`plan-citation-${evidence.citationId}`}>无法查看这条引用，项目版本不在本次规划材料中。</li>;
+            const scope = citationScope(item, evidence);
+            return <li tabIndex={-1} id={evidence.citationId ? `plan-citation-${evidence.citationId}` : undefined}
+              className="scroll-mt-24 text-xs leading-6 text-slate-600" key={`${evidence.filePath}-${index}`}>
+              <strong>{evidence.citationId ? `${evidence.citationId} · ` : ""}{scope ?? evidence.skill}</strong> · {evidence.explanation}<br />
+              <span data-citation-location className="break-all text-slate-600">{path} · 第 {evidence.lineStart}–{evidence.lineEnd} 行</span>
+              {evidence.snippet && <EvidenceSnippet theme="dark" showContextNote={false} evidence={{ ...evidence, snippet: evidence.snippet }} materials={result.materials} />}
+              {evidence.projectFileId && evidence.projectVersionId && <Link className="mt-2 inline-block text-brand-hover underline"
+                href={materialEvidenceHref(evidence, result.planId)}
+                onNavigate={() => rememberFile(item.jobId, evidence)}
+                aria-label={scope ? `打开原始文件并定位行号 · ${scope}` : undefined}>打开原始文件并定位行号</Link>}
+            </li>;
+          })}</ul>}
+      </details></div>
     </>;
   }
 
   return <div className={styles.workspace}>
     <header className={styles.heading}>
-      <h1>{result ? "职业规划" : "学习计划"}</h1>
+      <h1>职业规划</h1>
       {!result && historyButton}
     </header>
     {notices}
@@ -725,7 +742,7 @@ function CareerPlanWorkspace({ initialResumeVersionId, initialProjectVersionIds,
       <p className="text-sm leading-6 text-slate-700">{streamTask?.currentStep || "任务已受理，正在准备材料与岗位要求…"}{typeof streamTask?.progress === "number" ? ` · ${Math.round(streamTask.progress)}%` : ""}</p>
       {stream.error && <p className="text-xs text-amber-800">实时进度暂时中断：{stream.error}。任务仍在后台运行，可继续等待或稍后刷新。</p>}
       <button type="button" className="btn-secondary" onClick={cancelWaiting}>取消等待</button>
-      <p className="text-xs leading-5 text-slate-500">取消只停止本页等待，不会删除后台任务；若后台已完成，可稍后点击“查看上次保存的规划”刷新查看。</p>
+      <p className="text-xs leading-5 text-slate-500">取消只停止本页等待。后台任务仍会继续。</p>
     </section>}
     {waitingNotice && <p role="status" className="rounded-xl bg-slate-50 p-3 text-sm text-slate-600">{waitingNotice}</p>}
     {result && <section className="space-y-4" data-plan-id={result.planId ?? undefined}>
@@ -733,17 +750,15 @@ function CareerPlanWorkspace({ initialResumeVersionId, initialProjectVersionIds,
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <p className="text-sm text-slate-600">{resultKind === "history"
-              ? historyRequest?.planId || historyRequest?.taskId ? "已保存的规划" : "上次保存的规划"
+              ? historyRequest?.opener ? "上次有效规划" : "已保存的规划"
               : result.planId ? "本次规划" : "本次候选岗位（未保存）"}</p>
-            <h2 ref={savedPlanHeading} tabIndex={-1} className="scroll-mt-24 text-2xl font-semibold">{result.primaryDirection ? CATEGORY_LABELS[result.primaryDirection] ?? result.primaryDirection : "暂未确定职业方向"}</h2>
+            <h2 ref={savedPlanHeading} tabIndex={-1} className="scroll-mt-24 text-2xl font-semibold">{direction ? CATEGORY_LABELS[direction] ?? direction : "暂未确定职业方向"}</h2>
             {focusJob && <>
-              <p className="mt-2 text-base text-brand-ink"><strong>{partial ? "先看这项建议" : "AI 建议先看"}</strong>　{focusJob.companyName} · {focusJob.jobTitle}</p>
+              <p className="mt-2 text-base text-brand-ink"><strong>建议方向</strong>　{focusJob.companyName} · {focusJob.jobTitle}</p>
               {partial && <p className={styles.meta}>已核对 {partial.length} 个岗位的学习建议。其他内容未通过检查，已隐藏。</p>}
-              {focusAdvice && (focusAdvice.nextTask || focusSteps.length > 0) && <section aria-label="学习顺序" className="mt-4 space-y-2 leading-7">
-                {focusAdvice.nextTask && <h3 className="text-lg font-semibold">{careerComparisonText(focusAdvice.nextTask, result.recommendations)}</h3>}
-                {focusSteps.length > 0 && <ol className="list-decimal space-y-1 pl-6 marker:font-semibold marker:text-brand-hover">
-                  {focusSteps.map((step, index) => <li key={index}>{careerComparisonText(step, result.recommendations)}</li>)}
-                </ol>}
+              {why && <p className="mt-3 leading-7"><strong>为什么适合</strong>　{careerComparisonText(why, result.recommendations)}</p>}
+              {study && <section aria-label="下一步学什么" className="mt-3 leading-7">
+                <strong>下一步学什么</strong>　{careerComparisonText(study, result.recommendations)}
               </section>}
               {comparisonDetails}
             </>}
@@ -769,7 +784,7 @@ function CareerPlanWorkspace({ initialResumeVersionId, initialProjectVersionIds,
               if (!planOrigin || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
               const previousPlanReturn = { handle: planOrigin.planId ?? planOrigin.taskId, previousId, y: window.scrollY };
               history.replaceState({ ...history.state, previousPlanReturn }, "", evidenceHref(""));
-            }}>查看前一份规划</a>}
+            }}>查看上次有效规划</a>}
         </div>
         {!careerPlanConfigurationBlocked(result.aiStatus) && <p>如需重新生成，请返回材料选择，再次确认发送范围。</p>}
         {!!result.aiValidationIssues?.length && <details className="space-y-2">
@@ -777,20 +792,8 @@ function CareerPlanWorkspace({ initialResumeVersionId, initialProjectVersionIds,
           {result.aiValidationIssues.map((issue, index) => <div key={index} className="space-y-2 rounded-lg border border-amber-200 p-3">
             <p>{issue.reason}</p>
             <div>{issue.citationIds.map(id => <a key={id} className="mr-3 underline" href={evidenceHref(id)} onClick={event => openEvidence(event, id)}>核对引用 {id}</a>)}</div>
-            <p className="text-xs">{validationHint(result.aiStatus)}</p>
           </div>)}
         </details>}
-      </section>}
-      {previousLearning && <section className="panel space-y-3 leading-7" aria-label="上次通过核对的学习计划">
-        <h3 className="text-lg font-semibold">上次通过核对的学习计划</h3>
-        <p className={styles.meta}>
-          <time dateTime={previousLearning.savedAt}>{new Date(previousLearning.savedAt).toLocaleDateString("zh-CN")}</time>
-          {" · "}{displayFixtureText(previousLearning.jobTitle)}　沿用当时的材料，未按这次的材料重新判断。
-        </p>
-        <p className="text-sm">{previousLearning.materials.map(m => displayFixtureText(m.title) + " 第 " + m.versionNumber + " 版").join("、") || "当时未记录材料版本"}</p>
-        <p className="font-semibold">{displayFixtureText(previousLearning.nextTask)}</p>
-        <ol className="list-decimal space-y-1 pl-6">{previousLearning.steps.map((step, index) => <li key={index}>{displayFixtureText(step)}</li>)}</ol>
-        <Link className="action-link" href={"/recommendations?plan=1&returnPlan=" + encodeURIComponent(previousLearning.planId)}>查看当时的计划和依据 →</Link>
       </section>}
       {!invalidFormat && !result.recommendations.length && <div className="panel text-sm text-slate-500">当前没有可推荐的已发布岗位。</div>}
       {visiblePlan && visibleRecommendations.length > 0 && <RecommendationResults

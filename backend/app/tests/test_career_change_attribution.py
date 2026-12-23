@@ -337,13 +337,9 @@ async def test_saved_plan_explains_simultaneous_job_edit_and_project_version_cha
                 "focusJobId": jobs[0]["jobId"],
                 "advice": [{
                     "jobId": job_input["jobId"],
-                    "reason": "请核对当前项目材料。",
-                    "keyGap": "运行记录待核验。",
-                    "nextTask": "补充具名项目实现材料。",
+                    "reason": "该岗位涉及数据处理。",
+                    "keyGap": "查询条件", "nextTask": "先学习筛选记录的条件。",
                     "citationIds": [],
-                    "deliverable": "具名项目实现材料",
-                    "steps": ["整理项目实现材料"],
-                    "acceptanceChecks": ["可定位到对应实现"],
                 } for job_input in jobs],
             }
             return httpx.Response(200, json={
@@ -630,10 +626,8 @@ async def test_api_omits_bad_comparison_and_keeps_valid_job(matching_db, monkeyp
             "comparison": "补证使推荐档位提升。",
             "focusJobId": jobs[0]["jobId"],
             "advice": [{
-                "jobId": job["jobId"], "reason": "当前材料需要继续核对。",
-                "keyGap": "运行记录待核验。", "nextTask": "补充运行记录。",
-                "deliverable": "运行记录", "steps": ["保存运行记录"],
-                "acceptanceChecks": ["记录可定位"],
+                "jobId": job["jobId"], "reason": "该岗位需要查询能力。",
+                "keyGap": "筛选", "nextTask": "先了解筛选条件的组合方式。",
                 "citationIds": [entry["citationId"] for entry in job["evidence"][:1]],
             } for job in jobs],
         }

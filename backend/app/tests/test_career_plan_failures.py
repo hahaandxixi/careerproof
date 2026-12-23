@@ -81,11 +81,9 @@ async def test_unavailable_configuration_never_sends_or_saves_a_plan(
 
 
 def answer():
-    return {"comparison": "当前引用不足，请补充可核对的实现材料。", "focusJobId": str(JOB),
-            "advice": [{"jobId": str(JOB), "reason": "当前没有可定位的SQL实现。",
-                        "keyGap": "SQL实现材料待补充。", "nextTask": "提交SQL查询源码。",
-                        "deliverable": "SQL查询源码", "steps": ["编写SQL查询"],
-                        "acceptanceChecks": ["提供可定位的源码片段"],
+    return {"comparison": "可以了解数据查询方向。", "focusJobId": str(JOB),
+            "advice": [{"jobId": str(JOB), "reason": "这个岗位涉及查询。",
+                        "keyGap": "分组汇总", "nextTask": "先了解 SQL 分组如何统计预约量。",
                         "citationIds": []}]}
 
 
@@ -180,6 +178,7 @@ async def test_correction_only_sends_failed_job_and_keeps_accepted(planning, mon
     ("internal", "model_internal_error", "model_request"),
     ("citation", "model_business_validation_failed", "business_validation"),
     ("duplicate-citation", "model_business_validation_failed", "business_validation"),
+    ("off-topic", "model_business_validation_failed", "business_validation"),
     ("valid", "validated", None),
 ])
 async def test_real_provider_failure_stage_is_safe_and_specific(
@@ -198,7 +197,7 @@ async def test_real_provider_failure_stage_is_safe_and_specific(
         example_json = system.split(example_marker)[1].splitlines()[0]
         wire_example = json.loads(example_json)
         example = career_planning.parse_career_model_output(wire_example)
-        assert example.advice[0].task_plan is not None
+        assert example.advice[0].task_plan is None
         assert "taskPlan" not in wire_example["advice"][0]
         if fault == "timeout":
             raise httpx.ReadTimeout("synthetic-private-material", request=request)
@@ -212,23 +211,25 @@ async def test_real_provider_failure_stage_is_safe_and_specific(
             return httpx.Response(fault, json={"error": "synthetic-private-material"})
         body = answer()
         item = body["advice"][0]
+        if fault == "off-topic":
+            item["nextTask"] = "请人工核对代码，再上传运行记录。"
         if fault == "citation":
             item["citationIds"] = ["cross-job-secret-citation"]
         if fault == "duplicate-citation":
             item["citationIds"] = ["cross-job-secret-citation"] * 2
         if fault == "missing-task":
-            del item["steps"]
+            del item["nextTask"]
         if fault == "wrong-task-type":
-            item["steps"] = "编写SQL查询"
+            item["nextTask"] = ["分组汇总"]
         if fault in {"mixed-task", "nested-citations"}:
             task_fields = ("deliverable", "steps", "acceptanceChecks")
-            item["taskPlan"] = {key: item[key] for key in task_fields}
+            item["taskPlan"] = {key: ["旧建议"] for key in task_fields}
         malformed = '{"comparison":"synthetic-private-material'
         if fault in {"json", "json-private-finish", "truncated"}:
             content = malformed
         elif fault == "nested-citations":
             for key in task_fields:
-                del item[key]
+                item.pop(key, None)
             item["taskPlan"]["citationIds"] = item.pop("citationIds")
             item_json = json.dumps(item, ensure_ascii=False)[:-1]
             content = '{"advice":[' + ",".join([item_json] * 3) + "]}"
@@ -257,7 +258,7 @@ async def test_real_provider_failure_stage_is_safe_and_specific(
     session, request, user = planning
     with caplog.at_level(logging.WARNING, logger=career_planning.__name__):
         response = await career_planning.create_career_plan(session, request, user)
-    retryable = {"missing-task", "wrong-task-type", "mixed-task",
+    retryable = {"off-topic", "missing-task", "wrong-task-type", "mixed-task",
                  "citation", "duplicate-citation"}
     assert len(requests) == (2 if fault in retryable else 1)
     if fault in retryable:
@@ -273,12 +274,9 @@ async def test_real_provider_failure_stage_is_safe_and_specific(
     assert bool(saved["aiPlan"]) == (fault == "valid")
     if fault == "valid":
         advice = saved["aiPlan"]["advice"][0]
-        assert advice["taskPlan"] == {
-            "deliverable": "SQL查询源码",
-            "steps": ["编写SQL查询"],
-            "acceptanceChecks": ["提供可定位的源码片段"],
-        }
         assert "deliverable" not in advice
+        assert advice["taskPlan"] is None
+        assert advice["nextTask"] == answer()["advice"][0]["nextTask"]
     records = [r for r in caplog.records if r.name == career_planning.__name__]
     if stage:
         assert len(records) == 1 and records[0].stage == stage

@@ -59,7 +59,7 @@ from app.tools.visible_checks import (
     visible_code_facts,
 )
 
-PLAN_VERSION = "career-plan-v14-requirement-actions"
+PLAN_VERSION = "career-plan-v15-direction"
 PLAN_HISTORY_PAGE_SIZE = 32
 
 # Stages an async plan reports on its SSE stream. The labels are the contract the
@@ -635,11 +635,11 @@ def _task_focus(requirements: list[dict], evidence: list[dict]) -> dict | None:
         if ref["requirementId"] == row["requirementId"] and ref["citationId"]
     ]
     if row["ruleVerdict"] in {"gap", "claimed_only"}:
-        action = "先提交具名实现，再记录测试输入与预期结果"
+        action = "选择这项要求中的一个基础知识点，不推断求职者不会"
     elif ids:
-        action = "指出引用片段中的具体操作，只补仍待核验的环节"
+        action = "从片段体现的经验出发，选择一个可以深入学习的原理"
     else:
-        action = "人工核对该条要求，列出可复查的材料和核对步骤"
+        action = "从岗位要求中选一个值得了解的主题，不判断个人水平"
     return {"requirementId": row["requirementId"], "citationIds": ids, "action": action}
 
 
@@ -708,24 +708,18 @@ PLAN_PROMPT = (
     "ruleVerdict只是候选检索线索，必须以snippet可见事实解释，不盲从supported标记。"
     "visibleCodeFacts是程序提取的局部语法事实，所列引用中的参数条件判断和HTTPException"
     "不能被说成未展示。即使对应规则不能评估，也要区分已见操作与完整覆盖、运行记录、"
-    "实际响应和本人贡献仍待核验。补证任务不要要求重复提交已经可见的相同代码片段。"
-    "不修改规则排序、分数或评级。每个岗位说明当前可见的证据、最大缺口和一项"
-    "可提交且可核验的补证任务，任务须写出具体产物与验收方式。"
-    "如果gaps为空，不得虚构其他岗位要求；可指出运行记录、本人贡献或更完整实现尚未核验。"
-    "按相同的requirementId把每条引用与要求对应起来，不按顺序或技能名猜测。"
+    "实际响应和本人贡献仍待核验。不修改规则排序、分数或评级。"
+    "只回答三个问题：适合哪个岗位方向、为什么、下一步先学什么。"
+    "comparison用一句话概括优先方向和区别，focusJobId选有依据的优先岗位。"
+    "reason用一句通俗的话把材料中可见的经验和岗位需要联系起来。没有片段就说明仅按岗位要求建议。"
+    "keyGap只写下一项学习主题的名称。nextTask用一句话写先学什么、为什么值得学，"
+    "具体到一个知识点，避免空泛的提升能力。不要列操作步骤。"
+    "禁止安排人工核对、查看或编写代码、提交或补充材料、运行测试、准备交付物、模拟面试。"
+    "不写文件名、行号、引用编号或内部术语。不要让求职者证明自己。"
+    "有taskFocus时参考其requirementId和action选择学习主题。引用按requirementId与要求对应，"
+    "其citationIds为空时其他引用仅说明别的已见事实。没有缺口时可延伸已有主题。"
     "supportedCount只计算完整支持，partialCount表示部分支持。"
-    "有taskFocus时，按其requirementId和action只安排这一项任务，不混入其他技能或可选扩展。"
-    "其citationIds只对应这条要求；为空时其他引用仅能说明别的已见事实，不能作为该项证明。"
-    "gap或claimed_only即使同技能另有证据，涉及运行时也要在deliverable写明技能名和源码、"
-    "测试文件或查询脚本，steps先写具体实现，再用样例核对预期与实际结果，不能只交日志。"
-    "acceptanceChecks写出可复查的输入、预期行为或文件位置，不预设结果已通过。"
-    "requirements是岗位原文要求；ruleVerdict为unsupported或not_evaluated表示规则暂不能判断，"
-    "不能说申请者缺乏能力或没有材料，应说明需要人工核对并提出对应的补证产物。"
-    "缺少片段时只说当前材料还不能确认哪一步，不能推断项目没实现或求职者不会做。"
-    "写可见动作，不写候选人会什么、实现了什么、已通过或满足要求。"
-    "需要检查结果时用将来动作，如“对照两次提交后的记录条数”，不要预先声称验证成功。"
-    "每项先写一个可动手的任务，steps按先后顺序用短句，写出先检查或补哪段代码、"
-    "再怎样用具体输入核对结果。不要在多个字段反复概括岗位或照抄简历。"
+    "缺少片段、规则不支持或证据不全，只能说材料尚不能确认，不推断求职者不会或没有实现。"
     "不能推断录用概率、本人贡献、代码运行结果或测试通过。引用只能选本岗位 evidence.citationId，"
     "引用要支持reason中描述的可见事实；无证据时citationIds为空。"
     "每个岗位的citationPolicy明确引用契约：citationRequired为true时，"
@@ -741,20 +735,15 @@ PLAN_PROMPT = (
     "status为not_in_current只表示上轮重点岗位未进入本轮候选列表；"
     "不能推断岗位下架、材料退步或本人能力下降。"
     "只返回一个完整的JSON对象，保留示例中的字段名和双引号，不加代码围栏或额外文字。"
-    "每项advice内的字段都在同一层，分开填写citationIds、deliverable、steps和"
-    "acceptanceChecks，不要再套一层taskPlan。"
+    "每条建议只有jobId、reason、keyGap、nextTask、citationIds五个字段。"
     "面向学生的正文使用自然语言，正文中不提内部字段名或系统实现细节。\n"
     "JSON格式示例（示例值须替换，岗位编号和引用编号来自输入）：\n"
-    '{"comparison":"比较结论","focusJobId":"00000000-0000-0000-0000-000000000001",'
-    '"advice":[{"jobId":"00000000-0000-0000-0000-000000000001","reason":"当前依据",'
-    '"keyGap":"主要缺口","nextTask":"下一步","citationIds":[],"deliverable":"具体产物",'
-    '"steps":["执行步骤"],"acceptanceChecks":["可观察验收条件"]}]}\n'
-    "最后逐项检查。comparison必须是非空短句。focusJobId逐字复制一个入选岗位的jobId。"
-    "advice按输入顺序逐个列出每个岗位且不重复，jobId原样复制，不能换成岗位名或序号。"
-    "reason、keyGap、nextTask和deliverable各写一个非空字符串，不给对象或空值。"
-    "citationIds只写本岗位的编号，最多3个。steps和acceptanceChecks分别为字符串数组。"
-    "每项advice必须给出一项具体产物、1-4个执行步骤、1-4个可观察验收条件，"
-    "每条最多200字。验收条件写需要提供什么记录，不宣称已通过；与本岗位缺口直接相关。"
+    '{"comparison":"方向和区别","focusJobId":"00000000-0000-0000-0000-000000000001",'
+    '"advice":[{"jobId":"00000000-0000-0000-0000-000000000001","reason":"经验与岗位的联系",'
+    '"keyGap":"学习主题","nextTask":"先学什么及其用途","citationIds":[]}]}\n'
+    "comparison必须是非空短句。focusJobId逐字复制一个入选岗位的jobId。"
+    "advice按输入顺序逐个列出每个岗位且不重复，jobId原样复制。"
+    "reason、keyGap和nextTask各写一个非空字符串，citationIds是字符串数组。"
 )
 
 
@@ -768,6 +757,11 @@ def parse_career_model_output(raw: dict) -> CareerPlanAnalysis:
         raise CareerPlanContractError("invalid_wire_advice")
     items = []
     for item in advice:
+        if isinstance(item, dict) and item.keys() == advice_fields:
+            items.append(item)
+            continue
+        # Recognize old replies for the existing evidence/attribution diagnostics.
+        # Their verification assignments cannot become new learning advice.
         if not isinstance(item, dict) or item.keys() != expected_fields:
             raise CareerPlanContractError("invalid_wire_advice_fields")
         items.append({
@@ -777,9 +771,20 @@ def parse_career_model_output(raw: dict) -> CareerPlanAnalysis:
     return CareerPlanAnalysis.model_validate({**raw, "advice": items})
 
 
+_OFF_TOPIC = re.compile(
+    r"人工核对|补证|模拟面试|(?:核查|核对|查看|检查|定位|标注|列出|复查|编写|提交|补充|补交|上传|提供|整理|记录|运行|执行)"
+    r"[^。！？\n]{0,24}(?:代码|源码|行号|文件|材料|证明|证据|截图|报告|记录|日志|脚本|接口|测试|用例|输出|实现)"
+    r"|(?:查看|检查|打开|定位|核对)[^。！？\n]{0,30}\.(?:py|tsx?|js|sql)\b"
+)
+
+
+def _learning_only(item: CareerAdvice) -> None:
+    fields = (item.reason, item.key_gap, item.next_task)
+    if item.task_plan or any(not text.strip() or _OFF_TOPIC.search(text) for text in fields):
+        raise CareerPlanContractError("not_career_guidance")
+
+
 def _check_advice(item: CareerAdvice, job: JobRecommendationView, changes) -> None:
-    if item.task_plan is None:
-        raise CareerPlanContractError("actionable_task_omitted")
     # The neutral comparison is only used to run the existing per-job checks.
     # It is never saved or presented as a model response.
     validate_plan(CareerPlanAnalysis(
@@ -801,6 +806,7 @@ def _valid_rows(raw: dict, jobs: list[JobRecommendationView], changes) -> list[C
                 "comparison": "逐项核对", "focusJobId": str(job.job_id), "advice": matches,
             }).advice[0]
             _check_advice(item, job, changes)
+            _learning_only(item)
         except ValueError:
             continue
         accepted.append(item)
@@ -825,7 +831,7 @@ async def _recover_advice(provider, raw, jobs, changes, deadline) -> list[Career
         async with asyncio.timeout_at(deadline), _model_semaphore():
             corrected = await provider.generate_bounded_json(
                 system=PLAN_PROMPT + "\n仅重写所列岗位。逐岗位核对引用编号，不推断能力或运行结果。"
-                "只写待做的动作，说明先检查哪段实现、用什么输入、应记录哪些输出。"
+                "只给出岗位理由和学习主题，不安排代码核查、补材料、测试或面试任务。"
                 "保持规定的字段和数组格式，勿把字段放入子对象。",
                 data=data, max_tokens=min(2200, remaining), input_token_limit=inputs,
                 single_attempt=True,
@@ -1045,8 +1051,10 @@ async def create_career_plan(
                                 analysis = parse_career_model_output(raw)
                                 stage = "business_validation"
                                 validate_plan(analysis, shortlist, changes)
-                                if any(item.task_plan is None for item in analysis.advice):
-                                    raise CareerPlanContractError("actionable_task_omitted")
+                                if _OFF_TOPIC.search(analysis.comparison):
+                                    raise CareerPlanContractError("not_career_comparison")
+                                for item in analysis.advice:
+                                    _learning_only(item)
                                 response.ai_plan = analysis
                                 response.ai_status = "validated"
                             except ValueError:
