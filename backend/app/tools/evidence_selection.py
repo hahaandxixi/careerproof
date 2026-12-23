@@ -7,10 +7,21 @@ from pathlib import PurePosixPath
 OUTPUT_SUMMARY = re.compile(
     r"(?m)^[ \t]*(?:=+[ \t]*)?\d+[ \t]+(?:passed|failed|errors?|skipped)\b[^\n]*$"
 )
+PYTEST_COMMAND = re.compile(
+    r"^\s*(?:\$\s*)?(?:python(?:3(?:\.\d+)?)?(?:\s+-\w+)*\s+-m\s+)?pytest(?:\s|$)"
+)
 
 
 def pytest_output_line(path: str, content: str) -> int | None:
-    if PurePosixPath(path).suffix.lower() not in {".txt", ".log"}:
+    suffix = PurePosixPath(path).suffix.lower()
+    if suffix == ".md":
+        # A number in prose is not a terminal transcript. Only pair adjacent lines.
+        lines = content.splitlines()
+        for index in range(1, len(lines)):
+            if OUTPUT_SUMMARY.match(lines[index]) and PYTEST_COMMAND.match(lines[index - 1]):
+                return index + 1
+        return None
+    if suffix not in {".txt", ".log"}:
         return None
     # Recognize an output format, never its truth or its relation to the code.
     if (
@@ -30,10 +41,17 @@ def output_candidate(entry) -> bool:
     )
 
 
-def select_test_context(entries, limit: int):
+def select_test_context(entries, limit: int, *, direct_limit: int | None = None):
     personal_tests = [entry for entry in entries
                       if entry.provenance == "portfolio" and entry.evidence_type == "pytest_test"]
     outputs = [entry for entry in entries if output_candidate(entry)]
+    if direct_limit is not None:
+        # Only a recognized output can supplement a full set of test assertions.
+        # A spare slot is not permission to send an unrelated document.
+        supplement = bool(outputs) and len(personal_tests) >= direct_limit > 0
+        limit = min(limit, direct_limit + int(supplement))
+        if limit == 0:
+            return []
     if not personal_tests:
         return entries[:limit]
     # Keep real assertion code ahead of fixtures/dependencies. With room, reserve

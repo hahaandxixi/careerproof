@@ -5,6 +5,7 @@ import { ACTION_SOURCE_LABELS } from "@/lib/evidence-workspace";
 import { followUpGuidance, followUpCopyText } from "@/lib/report-follow-up";
 import { applicantRequirementLabel } from "@/lib/report-workspace";
 import { specificAdvice } from "@/lib/applicant-guidance";
+import { applicantBrief, plainRequirementTitle } from "@/lib/applicant-brief";
 import { CopySupplementAdvice } from "./ReportFollowUpActions";
 import SupplementPlanDetails from "./SupplementPlanDetails";
 
@@ -14,7 +15,8 @@ export function RequirementSupplementTarget({ report, item, targeted = false }: 
 }) {
   const guidance = followUpGuidance(report, item, true);
   const { gap, action, plan, text } = guidance;
-  const status = applicantRequirementLabel(item);
+  const brief = applicantBrief(report, item);
+  const status = brief?.status ?? applicantRequirementLabel(item);
   const savedGap = guidance.savedGap;
   const step = [plan?.deliverable, text?.advice, savedGap]
     .find(value => specificAdvice(value, item.requirementTitle, status, "材料待补充"));
@@ -25,13 +27,15 @@ export function RequirementSupplementTarget({ report, item, targeted = false }: 
   return <section id={`supplement-${item.requirementId}`} aria-current={targeted ? "location" : undefined} className="supplement-reading space-y-3 border-t border-brand-line py-5 scroll-mt-24">
     <div className="supplement-reading__head min-w-0">
       <h3 className="break-words text-lg font-semibold">{item.skill || "岗位要求"} · {status}{targeted && <span className="supplement-reading__current">当前要求</span>}</h3>
-      <p className="mt-1 break-words text-sm leading-6 text-slate-700">{item.requirementTitle}</p>
-      {step && <p className="mt-1 break-words text-sm leading-6 text-slate-800"><strong>{label}</strong> · {step}</p>}
+      <p className="mt-1 break-words text-sm leading-6 text-slate-700">{plainRequirementTitle(item.requirementTitle)}</p>
+      {brief?.action ? <p className="mt-1 break-words text-sm leading-6 text-slate-800"><strong>怎么补</strong> · {brief.action}</p>
+        : step && <p className="mt-1 break-words text-sm leading-6 text-slate-800"><strong>{label}</strong> · {step}</p>}
     </div>
-    {(plan || text?.advice || text?.gap || item.aiTaskPlanWarning) && <div className="supplement-reading__body space-y-3">
+    {(plan || text?.advice || text?.gap || item.aiTaskPlanWarning || (brief?.action && step)) && <div className="supplement-reading__body space-y-3">
       {item.aiTaskPlanWarning && <p role="alert" className="supplement-reading__warning text-sm leading-6 text-amber-900">{item.aiTaskPlanWarning}</p>}
       <details>
         <summary className="disclosure">查看指南</summary>
+        {brief?.action && step && !plan && <p>{step}</p>}
       {(plan || text?.advice) &&
       <div className="supplement-reading__heading">
         <div className="supplement-reading__heading-text flex flex-wrap items-baseline gap-x-2">

@@ -15,9 +15,9 @@ function savedReviewLabel(report: MatchReport) {
   const blocked = states.filter(state => state === "blocked").length;
   const noSource = states.filter(state => state === "noSource").length;
   const labels = [];
-  if (adopted) labels.push(`已采信 ${report.aiProvider === "deepseek" ? "DeepSeek" : "AI"} 解释 ${adopted} 项`);
-  if (blocked) labels.push(`${blocked} 项未通过核验`);
-  if (noSource) labels.push(`${noSource} 项缺少片段`);
+  if (adopted) labels.push(`${adopted} 项采用了 ${report.aiProvider === "deepseek" ? "DeepSeek" : "AI"} 的解读`);
+  if (blocked) labels.push(`${blocked} 项 AI 解释未通过核验`);
+  if (noSource) labels.push(`${noSource} 项没找到相关材料`);
   if (report.aiFallbackUsed && !blocked) {
     const reason = reportReadingStatus(report)?.label;
     if (reason && reason !== "AI 分析未完成") labels.push(reason);

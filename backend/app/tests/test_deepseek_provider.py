@@ -46,6 +46,8 @@ def test_regular_report_requests_reviewable_boundaries_without_fixed_example_dat
     assert "上限为1时operation和task必须为false" in instructions
     assert "上限为2时task必须为false" in instructions
     assert "不生成代码" in instructions
+    assert "面向求职者，用日常中文短句" in instructions
+    assert "请核对记录与这版代码是否相符" in instructions
     # The standard report does not send the local verifier's examples or response skeleton.
     request = json.loads(messages[1]["content"])
     assert request["requirements"]

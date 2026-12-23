@@ -14,13 +14,22 @@ from collections import Counter, OrderedDict
 from dataclasses import dataclass, replace
 from pathlib import PurePosixPath
 
-from app.tools.code_analyzer import CodeEvidence, ProjectFileSnapshot
+from app.tools.code_analyzer import (
+    CodeEvidence,
+    ProjectFileSnapshot,
+    _parsed_python,
+    _python_function_nodes,
+)
 from app.tools.evidence_selection import pytest_output_line
+from app.tools.pytest_requests import request_helpers
+from app.tools.python_conditions import _functions, _route
+from app.tools.requirement_conditions import _version
+from app.tools.test_evidence_conditions import _checks, _required, _same_route
 
 VERSION = "hybrid-lexical-v1"
 # Builder identity is part of the line-index cache key: a scoring or masking
 # change must never be served from a previous build's cached terms.
-BUILDER_VERSION = "lexical-line-index-v1"
+BUILDER_VERSION = "lexical-line-index-v2"
 MAX_CANDIDATES = 4
 MAX_SCANNED_LINES = 20_000
 LINE_CACHE_MAX_FILES = 64
@@ -86,8 +95,9 @@ def _line_index(file: ProjectFileSnapshot) -> LineIndex:
         _CACHE_STATS["hits"] += 1
         return cached
     lines = tuple(file.content.splitlines())
+    # A directory, filename or extension cannot justify citing an arbitrary line.
     terms = tuple(
-        None if _comment_only(line) else frozenset(lexical_terms(f"{file.path} {line}"))
+        None if _comment_only(line) else frozenset(lexical_terms(line))
         for line in lines
     )
     index = LineIndex(lines, terms)
@@ -105,6 +115,13 @@ def _line_index(file: ProjectFileSnapshot) -> LineIndex:
 
 _WORD_PATTERN = re.compile(r"[A-Za-z][A-Za-z0-9_.+#-]*|[\u4e00-\u9fff]{2,}")
 _CAMEL_BOUNDARY = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
+_INSTALL_COMMAND = re.compile(
+    r"^\s*(?:\$\s*)?(?:python[\d.]*(?:\s+-\w+)*\s+-m\s+)?pip[\d.]*\s+install\b", re.I
+)
+_EXCLUDED_SCOPE = re.compile(
+    r"[，,。；;！？]\s*(?:但|且|并|而)?(?:没有|未涉及|不包含|不涉及)"
+    r"([^，,。；;！？]+)[。；;！？]?$"
+)
 _SAFE_SUFFIXES = {
     ".c",
     ".cpp",
@@ -196,6 +213,7 @@ _CAVEATS = (
     ),
 )
 _WARNING_PREFIX = "反证线索"
+_RESPONSE_NOTE = "有相同请求方法与路径的状态断言，未核实执行结果。"
 
 
 def retrieval_caveat(text: str) -> str:
@@ -207,14 +225,18 @@ def retrieval_caveat(text: str) -> str:
 
 def order_context(entries: list[CodeEvidence]) -> list[CodeEvidence]:
     """Keep a warning within the three-slot context when other clues are available."""
-    ordinary, warnings = [], []
+    assertions, ordinary, warnings = [], [], []
     for entry in entries:
         if entry.explanation.startswith(_WARNING_PREFIX):
             warnings.append(entry)
         elif note := retrieval_caveat(entry.snippet):
             warnings.append(replace(entry, explanation=note))
+        elif entry.explanation == _RESPONSE_NOTE:
+            assertions.append(entry)
         else:
             ordinary.append(entry)
+    # The handler-specific check outranks documentation about the same stack.
+    ordinary = assertions + ordinary
     return ordinary[:2] + warnings[:1] + ordinary[2:] + warnings[1:]
 
 
@@ -249,12 +271,78 @@ def _comment_only(line: str) -> bool:
     return not stripped or stripped.startswith(("#", "//", "/*", "*", "<!--"))
 
 
+def _weak_document_hit(
+    line: str, skill: str, skill_terms: set[str], overlap: set[str],
+) -> bool:
+    """A bare fragment or a scope exclusion cannot supply the missing task terms."""
+    if skill in line:
+        return False
+    if len(overlap) == 1 and re.fullmatch(r"[\u4e00-\u9fff]{2}。?", line):
+        return True
+    exclusion = _EXCLUDED_SCOPE.search(line)
+    if not exclusion or retrieval_caveat(line) or re.search(
+        r"时|(?<!规)则|失败|失效|返回|拒绝", exclusion[1]
+    ):
+        return False
+    positive = overlap & lexical_terms(line[:exclusion.start()])
+    return positive != overlap and (len(positive) < 2 or positive <= skill_terms)
+
+
+def _response_assertions(
+    title: str, primary: CodeEvidence | None, files: list[ProjectFileSnapshot],
+) -> set[tuple[str, int]]:
+    """Find checks of the selected handler's response, never change its rating."""
+    if not primary or primary.evidence_type not in {"python_code", "fastapi_route"}:
+        return set()
+    # Avoid enriching an explicit exclusion with the very operation it excludes.
+    if re.search(r"无需|不要求|不需要|无须|不必|不用|不含|不要", title):
+        return set()
+    requested = _required(title)
+    if "冲突" in title and not any(fact.isdecimal() for fact in requested):
+        requested.add("409")
+    if not requested:
+        return set()
+
+    source = next((f for f in files if f.path.replace("\\", "/") == primary.file_path), None)
+    if not source:
+        return set()
+    routes = {
+        (method, path.rstrip("/"))
+        for fn, receivers, _ in _functions(source)
+        for decorator, method, _, path in _route(fn, receivers)
+        if (decorator.lineno == primary.line_start
+            or fn.lineno <= primary.line_start <= fn.end_lineno)
+    }
+    if not routes:
+        return set()
+    matches = set()
+    version = _version(primary.file_path)
+    for file in files:
+        if not file.path.endswith(".py") or _version(file.path) != version:
+            continue
+        if "test_" not in file.content or not (tree := _parsed_python(file.content)):
+            continue
+        helpers = request_helpers(tree)
+        for fn in _python_function_nodes(file.content):
+            if not fn.name.startswith("test_") or any(
+                getattr(getattr(d, "func", d), "attr", "") in {"skip", "skipif", "xfail"}
+                for d in fn.decorator_list
+            ):
+                continue
+            for route, facts, line in _checks(fn, helpers):
+                if requested & facts and any(_same_route(route, target) for target in routes):
+                    matches.add((file.path, line))
+                    break
+    return matches
+
+
 def retrieve_requirement_candidates(
     requirement_title: str,
     skill: str,
     files: list[ProjectFileSnapshot],
     *,
     limit: int = MAX_CANDIDATES,
+    primary: CodeEvidence | None = None,
 ) -> list[CodeEvidence]:
     """Return low-strength, source-exact candidates without changing rule scores."""
     if limit < 1 or limit > MAX_CANDIDATES:
@@ -262,34 +350,54 @@ def retrieve_requirement_candidates(
     skill_terms = lexical_terms(skill)
     query_terms = lexical_terms(f"{skill} {requirement_title}")
     is_pytest = skill.strip().lower() in {"pytest", "py.test"}
+    compound_skill = re.fullmatch(r"[\u4e00-\u9fff]{3,}", skill.strip())
+    asks_for_install = re.search(
+        r"安装|依赖|环境|部署|\b(?:pip|install)\b", requirement_title, re.I
+    )
     if not query_terms:
         return []
 
-    rows: list[tuple[ProjectFileSnapshot, int, str, set[str]]] = []
-    output_lines: dict[str, int | None] = {}
-    # Guard the physical line count, not the number of accepted candidates:
-    # a project can hold thousands of irrelevant lines before the first hit.
-    scanned_lines = 0
+    # Share the physical line budget between lexical and assertion matching.
+    # Only inspect syntax trees for files wholly inside the scanned prefix.
+    indexed = []
+    remaining = MAX_SCANNED_LINES
     for file in files:
         if not _eligible(file):
             continue
-        output_line = pytest_output_line(file.path, file.content) if is_pytest else None
-        output_lines[file.path] = output_line
         index = _line_index(file)
-        for line_number, terms in enumerate(index.terms, 1):
-            if scanned_lines >= MAX_SCANNED_LINES:
-                break
-            scanned_lines += 1
+        count = min(remaining, len(index.lines))
+        indexed.append((file, index, count))
+        remaining -= count
+        if not remaining:
+            break
+    assertions = _response_assertions(
+        requirement_title, primary,
+        [file for file, index, count in indexed if count == len(index.lines)],
+    )
+
+    rows: list[tuple[ProjectFileSnapshot, int, str, frozenset[str]]] = []
+    output_lines: dict[str, int | None] = {}
+    for file, index, count in indexed:
+        output_line = pytest_output_line(file.path, file.content) if is_pytest else None
+        document = compound_skill and file.path.lower().endswith((".md", ".txt"))
+        output_lines[file.path] = output_line
+        for line_number, terms in enumerate(index.terms[:count], 1):
             if terms is None:
                 continue
             overlap = query_terms & terms
             # A skill-name hit is sufficient; otherwise require two query terms
             # so generic words do not become evidence candidates.
-            if not (skill_terms & terms) and len(overlap) < 2 and line_number != output_line:
+            if (
+                not (skill_terms & terms) and len(overlap) < 2
+                and line_number != output_line and (file.path, line_number) not in assertions
+            ):
                 continue
-            rows.append((file, line_number, index.lines[line_number - 1], terms))
-        if scanned_lines >= MAX_SCANNED_LINES:
-            break
+            line = index.lines[line_number - 1]
+            if not asks_for_install and overlap <= skill_terms and _INSTALL_COMMAND.match(line):
+                continue
+            if document and _weak_document_hit(line.strip(), skill.strip(), skill_terms, overlap):
+                continue
+            rows.append((file, line_number, line, terms))
     if not rows:
         return []
 
@@ -298,7 +406,7 @@ def retrieve_requirement_candidates(
     )
     row_count = len(rows)
 
-    def score(row: tuple[ProjectFileSnapshot, int, str, set[str]]):
+    def score(row: tuple[ProjectFileSnapshot, int, str, frozenset[str]]):
         file, line_number, line, terms = row
         overlap = query_terms & terms
         idf_score = sum(
@@ -307,7 +415,7 @@ def retrieve_requirement_candidates(
         )
         exact_skill = (
             2.5
-            if skill.strip() and skill.strip().lower() in f"{file.path} {line}".lower()
+            if skill.strip() and skill.strip().lower() in line.lower()
             else 0.0
         )
         code_signal = (
@@ -317,7 +425,8 @@ def retrieve_requirement_candidates(
         )
         output_summary = line_number == output_lines.get(file.path)
         return (
-            output_summary, not retrieval_caveat(line), idf_score + exact_skill + code_signal,
+            output_summary, not retrieval_caveat(line), (file.path, line_number) in assertions,
+            idf_score + exact_skill + code_signal,
             -line_number, file.path,
         )
 
@@ -339,6 +448,8 @@ def retrieve_requirement_candidates(
                 snippet=line.strip()[:240],
                 strength="low",
                 explanation=retrieval_caveat(line) or (
+                    _RESPONSE_NOTE
+                    if (file.path, line_number) in assertions else
                     "关键词与岗位要求相关，仍需核实功能实现、运行结果和本人贡献。"
                 ),
                 content_hash=hashlib.sha256(file.content.encode("utf-8")).hexdigest(),

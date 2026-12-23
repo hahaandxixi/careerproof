@@ -67,11 +67,11 @@ test("saved AI attribution keeps a retained citation distinct from a failed requ
   const bad = { ...retained, requirementId: "other", aiStatus: "fallback", aiExplanation: "不得采信这段" };
   const value = { ...repaired, items: [retained, bad] };
   const header = renderToStaticMarkup(React.createElement(PaperHeader, { report: value, student: true }));
-  assert.match(header, /已采信 DeepSeek 解释 1 项 · 1 项未通过核验/);
+  assert.match(header, /1 项采用了 DeepSeek 的解读 · 1 项 AI 解释未通过核验/);
   const render = entry => renderToStaticMarkup(React.createElement(Reading, {
     report: value, item: entry, canOpenMaterial: true, filter: "all", origin: "",
   }));
-  assert.match(render(retained), /已采信的 DeepSeek 解释.*AI 引用 · check.py.*第 7 行/s);
+  assert.match(render(retained), /DeepSeek 对原文的说明.*AI 引用 · check.py.*第 7 行/s);
   const blocked = render(bad);
   assert.match(blocked, /AI 解释未通过核验.*站内判断.*check.py/s);
   assert.doesNotMatch(blocked, /不得采信这段|AI 引用 ·/);
@@ -83,7 +83,7 @@ test("a missing source in a partial report is not a rejected AI explanation", ()
       aiCitationIds: [], aiExplanation: null, aiStatus };
     const value = { ...repaired, items: [retained, missing] };
     const header = renderToStaticMarkup(React.createElement(PaperHeader, { report: value, student: true }));
-    assert.match(header, /已采信 DeepSeek 解释 1 项 · 1 项缺少片段/);
+    assert.match(header, /1 项采用了 DeepSeek 的解读 · 1 项没找到相关材料/);
     assert.doesNotMatch(header, /未通过核验/);
   }
 });
@@ -97,11 +97,11 @@ test("the saved method never presents mock, rules or provider errors as accepted
     [{ analysisMode: "rules", aiProcess: { skippedReason: "no_evidence" } }, /没有可供 AI 核对的项目片段/],
     [{ aiProvider: "mock" }, /示例记录 · 未调用真实 AI/],
     [{ aiFallbackUsed: true, aiProcess: { fallbackReason: "timeout" } }, /AI 请求超时 · 站内判断/],
-    [{ items: [{ ...retained, aiCitationIds: ["R1-E9"] }] }, /1 项未通过核验/],
+    [{ items: [{ ...retained, aiCitationIds: ["R1-E9"] }] }, /1 项 AI 解释未通过核验/],
   ]) {
     const html = show(changes);
     assert.match(html, label);
-    assert.doesNotMatch(html, /已采信|实时调用/);
+    assert.doesNotMatch(html, /采用了 (?:DeepSeek|AI) 的解读|实时调用/);
   }
 });
 

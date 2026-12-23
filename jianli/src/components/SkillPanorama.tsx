@@ -14,6 +14,7 @@ import {
 import { applicantRequirementLabel } from "@/lib/report-workspace";
 import { skillEvidence, skillExcerptLinks, type SkillExcerpt } from "@/lib/skill-evidence";
 import { compactSourceLabel, sourceRelativePath } from "@/lib/source-label";
+import { plainRequirementTitle } from "@/lib/applicant-brief";
 import { reportVersionHref, skillEvidenceReturnHref } from "@/lib/report-navigation";
 import AccessGate from "./AccessGate";
 import EvidenceSnippet from "./EvidenceSnippet";
@@ -128,7 +129,7 @@ function SelectedContext({ context, origin, report, restoredSource, requirementS
     {item.skill && skillIdentity(item.skill).name !== skillDisplayName(item.skill) &&
       <p className={styles.originalSkill}>原报告技能名 · {item.skill}</p>}
     <div className={styles.contextMeta}>
-      <h3 className={styles.selectedRequirement}>{item.requirementTitle}</h3>
+      <h3 className={styles.selectedRequirement}>{plainRequirementTitle(item.requirementTitle)}</h3>
       {requirementScore !== undefined && <small>本项支持度　{formatSupport(requirementScore)}</small>}
       <span data-status={panoramaStatus(item.verdict)}>原报告 · {applicantRequirementLabel({ ...item, confirmationStatus: null }, false)}</span>
       {item.confirmationStatus && item.confirmationStatus !== "pending" && <strong className={styles.reviewMark}>本人核对：{{ accepted: "已采纳", rejected: "已驳回，需复核", corrected: "已标记修正，需复核" }[item.confirmationStatus]}</strong>}
@@ -247,7 +248,7 @@ function JobSkillComparison({ jobs, skills, unclassified, origin, pages }: {
         const restored = context.reportId === restore.get("report") && item.requirementId === restore.get("requirement");
         return <div key={key} className={styles.compareRequirement}>
           <Link {...linkTo(context)} ref={restored ? restoredLink : undefined} aria-current={restored ? "location" : undefined}>
-            {item.requirementTitle} <span aria-hidden="true">↗</span>
+            {plainRequirementTitle(item.requirementTitle)} <span aria-hidden="true">↗</span>
           </Link>
           <small data-verdict={panoramaStatus(item.verdict)}>{applicantRequirementLabel(item)}
             {item.skill !== name && " · 原名 " + item.skill}
@@ -298,7 +299,7 @@ function SkillContextRecords({ reports, contexts, skillKey, filter, restoredKey,
       <h3>补充 {tableRow.skill.name} 材料</h3>
       {tableRow.pending.map(context => <Link key={context.key} {...supplementLink(context)}
         aria-current={context.key === active.key ? "location" : undefined}>
-        <span>{labels.get(context.jobId)} · {context.item.requirementTitle}</span><strong>去补充 ↗</strong>
+        <span>{labels.get(context.jobId)} · {plainRequirementTitle(context.item.requirementTitle)}</span><strong>去补充 ↗</strong>
       </Link>)}
     </div>}
     <div className={styles.drawerJobs} aria-label="按岗位查看记录">
@@ -313,7 +314,7 @@ function SkillContextRecords({ reports, contexts, skillKey, filter, restoredKey,
       <ul>{history.map(context => <li key={context.key}>
         <button type="button" className={styles.recordButton} aria-pressed={active.key === context.key}
           onClick={() => choose(context.key)}>
-          {context.reportId === active.reportId ? "同份报告" : new Date(context.createdAt).toLocaleString("zh-CN")} · {context.item.requirementTitle}
+          {context.reportId === active.reportId ? "同份报告" : new Date(context.createdAt).toLocaleString("zh-CN")} · {plainRequirementTitle(context.item.requirementTitle)}
           {context.isLatestForJob === true && " · 该岗位最新报告"}
         </button>
       </li>)}</ul>

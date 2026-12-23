@@ -211,6 +211,37 @@ class _ScriptedProvider(OpenAICompatibleProvider):
 
 
 @pytest.mark.asyncio
+async def test_three_invalid_citations_only_repair_three_and_keep_checked_sibling(monkeypatch):
+    result = match_candidate(
+        [RequirementInput(uuid4(), "有 FastAPI 接口开发实践", "FastAPI", 4) for _ in range(4)],
+        parse_resume("熟悉 FastAPI"),
+        [ProjectFileSnapshot(
+            "app.py",
+            "from fastapi import FastAPI\napp = FastAPI()\n"
+            '@app.get("/health")\ndef health(): pass',
+        )],
+    )
+    contexts = build_evidence_contexts(result)
+    first = _valid_item(contexts[0])
+    invalid = [
+        _valid_item(c).model_copy(update={"citation_ids": ["R1-E1"]}) for c in contexts[1:]
+    ]
+    provider = _ScriptedProvider([
+        _analysis([first, *invalid]), ProviderOutputBudgetError("repair limit"),
+    ])
+    monkeypatch.setattr(settings, "ai_external_enabled", True)
+    monkeypatch.setattr(settings, "ai_local_fallback_enabled", True)
+    outcome = await run_evidence_workflow(result, provider_override=provider)
+    assert outcome.request_count == len(provider.calls) == 2
+    assert provider.calls[1]["contexts"] == [c.requirement_id for c in contexts[1:]]
+    assert outcome.fallback_used and outcome.fallback_reason == "output_token_limit"
+    assert outcome.analysis and outcome.analysis.items == [first]
+    assert {r["requirementId"] for r in outcome.guard_interceptions} == {
+        c.requirement_id for c in contexts[1:]
+    }
+
+
+@pytest.mark.asyncio
 async def test_provider_drops_only_oversized_optional_plan_and_keeps_valid_items():
     _result, contexts = _two_context_result()
     good = _raw_item(

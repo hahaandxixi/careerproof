@@ -1263,7 +1263,51 @@
   margin-top: .65rem;
 }
 .workspace :global(.job-requirement-dialog .requirement-reading-panel) { padding: 1.25rem 1.5rem 1.6rem; }
-.workspace :global(.job-requirement-dialog .report-supplement-link) { display: inline-block; margin-top: 1rem; }
+.workspace :global(.job-requirement-dialog .report-supplement-link) {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.65rem;
+  margin-top: 1rem;
+  padding-inline: 1rem;
+  border-radius: .55rem;
+  background: var(--brand-primary);
+  color: white;
+  text-decoration: none;
+  font-weight: 600;
+}
+.workspace :global(.job-requirement-dialog .report-supplement-link:hover) {
+  background: var(--brand-hover);
+}
+.workspace :global(.applicant-facts) {
+  display: grid;
+  gap: 1rem;
+  line-height: 1.65;
+  color: var(--ink-primary);
+}
+.workspace :global(.applicant-facts dt) {
+  margin-bottom: .125rem;
+  font-size: .875rem;
+  font-weight: 650;
+  color: var(--ink-secondary);
+}
+.workspace :global(.applicant-facts dd) { margin: 0; font-size: 1rem; }
+.workspace :global(.applicant-facts > div:first-child dt) { color: var(--sem-verified-fg); }
+.workspace :global(.applicant-facts > div:has(+ div):nth-child(2) dt) { color: var(--comparison-partial-ink); }
+.workspace :global(.applicant-facts > div:nth-child(3)) {
+  background: var(--bg-subtle);
+  border-radius: .5rem;
+  padding: .8rem 1rem;
+}
+.workspace :global(.applicant-explanation > summary) {
+  cursor: pointer;
+  width: fit-content;
+  color: var(--brand-primary);
+  font-size: .875rem;
+  font-weight: 550;
+  padding-block: .25rem;
+}
+.workspace :global(.applicant-explanation[open] > :not(summary, :empty)) { margin-top: .875rem; }
+.workspace :global(.applicant-explanation[open]) { overflow-wrap: anywhere; }
 .workspace :global(.job-requirement-dialog:has(.report-source-toggle[aria-expanded=true])) { width: min(58rem, calc(100vw - 2rem)); }
 @container (min-width: 47rem) {
   .workspace :global(.job-comparison-body[data-chart=true]) {

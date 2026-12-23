@@ -47,7 +47,6 @@ logger = logging.getLogger(__name__)
 
 # A batch answer that fails locally on a few requirements is repaired item by
 # item; a broadly broken answer still goes through the single full repair.
-SALVAGE_MAX_FAILED = 2
 _SALVAGE_REASON_LIMIT = 160
 
 
@@ -129,7 +128,10 @@ def build_evidence_contexts(
     contexts: list[RequirementEvidenceContext] = []
     for requirement_index, item in enumerate(result.items, 1):
         ordered = (
-            select_test_context(item.evidence_list, max_evidence)
+            select_test_context(
+                item.evidence_list, max_evidence,
+                direct_limit=quota.direct_limit if quota is not None else None,
+            )
             if item.skill.lower() in {"pytest", "py.test"}
             else item.evidence_list
         )
@@ -574,10 +576,9 @@ def _rebuild_partial_analysis(
 def salvage_applicable(
     contexts: list[RequirementEvidenceContext], failures: dict[str, str]
 ) -> bool:
-    """Only a mostly-valid batch is worth a targeted repair."""
+    """Keep validated siblings even when most of the other items need repair."""
     return (
         bool(failures)
-        and len(failures) <= SALVAGE_MAX_FAILED
         and len(failures) < len(contexts)
         and not any(reason in _STRUCTURAL_ID_FAILURE_REASONS for reason in failures.values())
     )
@@ -847,9 +848,9 @@ async def run_evidence_workflow(
             provider = provider_override or get_ai_provider()
             if provider.name == "mock":
                 return EvidenceWorkflowOutcome(contexts, None, "rules", None, False, None)
-            contexts = build_evidence_contexts(
-                result, max_evidence=settings.ai_context_evidence_limit
-            )
+            # The configured cap limits direct findings. Let the shared policy
+            # reserve its third slot for retrieved context such as a test log.
+            contexts = build_evidence_contexts(result, quota=EvidenceQuotaPolicy.from_settings())
             model_contexts = [context for context in contexts if context.evidence]
             stage = "request"
             await _notify(progress, "等待可用的模型调用名额")
@@ -1223,7 +1224,7 @@ async def run_evidence_workflow(
                             + first_usage.output_tokens
                         )
                         # Salvage first: keep every item that already passed and
-                        # re-ask only for the 1-2 requirements that failed locally.
+                        # re-ask only for the requirements that failed locally.
                         failures = item_validation_failures(
                             model_contexts, analysis, result
                         )

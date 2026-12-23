@@ -4,6 +4,7 @@ import { useCallback, useContext, useEffect, useId, useRef, useState, type Keybo
 import type { MatchReport, ReportItem } from "@/lib/api/domain";
 import { effectiveReportStatus, reportStatusTone } from "@/lib/evidence-workspace";
 import { applicantGuidance, specificAdvice } from "@/lib/applicant-guidance";
+import type { ApplicantBrief } from "@/lib/applicant-brief";
 import { requirementConclusion } from "@/lib/report-workspace";
 import { followUpGuidance } from "@/lib/report-follow-up";
 import { reportAnchorId } from "@/lib/report-reader";
@@ -25,9 +26,11 @@ export default function ReportEvidenceWorkspace({ report, ...reader }: {
   return <ReportRequirementReader items={report.items} {...reader} />;
 }
 
-export function RequirementActionPanel({ report, item, continuousReading = false, narrowReading = false, explanationVisible = false, explanationPanel, sourceLinks, evidenceVerification, sourcePanel }: {
+export function RequirementActionPanel({ report, item, continuousReading = false, narrowReading = false, explanationVisible = false, explanationPanel, sourceLinks, evidenceVerification, sourcePanel, brief, detailLabel }: {
   report: MatchReport; item: ReportItem; explanationVisible?: boolean;
   continuousReading?: boolean;
+  brief?: ApplicantBrief | null;
+  detailLabel?: string;
   narrowReading?: boolean;
   explanationPanel?: ReactNode; sourceLinks?: ReactNode; evidenceVerification?: ReactNode; sourcePanel?: ReactNode;
 }) {
@@ -272,6 +275,16 @@ export function RequirementActionPanel({ report, item, continuousReading = false
       {layoutControls}
     </details>
     : layoutControls);
+  const reasoning = <>
+    {explanationPanel && <div className="requirement-explanation">{explanationPanel}</div>}
+    {showConclusion && !gapIsAction && <div className={actionable ? "report-current-gap" : undefined}><h4 className="text-base font-semibold text-slate-900">{supported ? "判断依据" : actionable ? "当前缺口" : "当前需核对"}</h4>
+      <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-7 text-slate-700">{conclusion}</p>
+    </div>}
+    {continuousReading && nextAction && <div className="report-next-action">
+      <h4>下一步</h4>
+      <p className="break-words">{nextAction}</p>
+    </div>}
+  </>;
   return <section
     ref={containerRef}
     data-continuous={continuousReading && !useSplitControls ? true : undefined}
@@ -283,17 +296,20 @@ export function RequirementActionPanel({ report, item, continuousReading = false
   >
     {!narrowReading && !continuousReading && layout}
     <div className="requirement-reading-copy min-w-0 space-y-4">
-    {explanationPanel && <div className="requirement-explanation">{explanationPanel}</div>}
-    {showConclusion && !gapIsAction && <div className={actionable ? "report-current-gap" : undefined}><h4 className="text-base font-semibold text-slate-900">{supported ? "判断依据" : actionable ? "当前缺口" : "当前需核对"}</h4>
-      <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-7 text-slate-700">{conclusion}</p>
-    </div>}
+    {brief ? <>
+      <dl className="applicant-facts">
+        <div><dt>从代码能看出</dt><dd>{brief.finding}</dd></div>
+        {brief.question && <div><dt>还要确认</dt><dd>{brief.question}</dd></div>}
+        {brief.action && <div><dt>怎么补</dt><dd>{brief.action}</dd></div>}
+      </dl>
+      {(explanationVisible || nextAction || (showConclusion && !gapIsAction)) && <details className="applicant-explanation">
+        <summary>{detailLabel}</summary>
+        {reasoning}
+      </details>}
+    </> : reasoning}
     {!continuousReading && status === "unsupported" && <p className="text-sm leading-6 text-slate-700">暂未自动识别，请人工核对岗位要求和已保存材料。</p>}
     {!report.aiFallbackUsed && item.aiStatus && !["validated", "not_used", "not_requested", "rules_only", "skipped"].includes(item.aiStatus) && <p className="text-sm leading-6 text-amber-900">本项未采用 AI 解释。</p>}
     {continuousReading && !item.evidenceList.length && <div id={sourceContextId} className="requirement-source-context min-w-0">{sourcePanel}</div>}
-    {continuousReading && nextAction && <div className="report-next-action">
-      <h4>下一步</h4>
-      <p className="break-words">{nextAction}</p>
-    </div>}
     {sourceLinks}
     {showSource && evidenceVerification}
     {hasSourceToggle && (

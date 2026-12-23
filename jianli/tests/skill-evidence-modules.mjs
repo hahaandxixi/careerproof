@@ -11,6 +11,7 @@ const resolver = registerHooks({
 const evidence = await import("../src/lib/skill-evidence.ts");
 const workspace = await import("../src/lib/report-workspace.ts");
 const statuses = await import("../src/lib/evidence-workspace.ts");
+const brief = await import("../src/lib/applicant-brief.ts");
 resolver.deregister();
 
-export const evidenceModules = { "@/lib/report-workspace": workspace, "@/lib/evidence-workspace": statuses, "@/lib/skill-evidence": evidence, "@/lib/source-label": labels };
+export const evidenceModules = { "@/lib/applicant-brief": brief, "@/lib/report-workspace": workspace, "@/lib/evidence-workspace": statuses, "@/lib/skill-evidence": evidence, "@/lib/source-label": labels };
