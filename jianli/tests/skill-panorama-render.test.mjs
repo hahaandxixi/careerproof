@@ -773,6 +773,27 @@ test("latest skills table separates diagnosis from support, and keeps the two de
   assert.match(table, /<details><summary>怎么算的？<\/summary>.*先在岗位内平均，再按岗位平均/);
 });
 
+test("pending skills use the saved requirement and never fill a missing diagnosis with generic advice", () => {
+  const generic = "补充与要求直接相关的材料。";
+  const rows = [report("a", [
+    { ...item("db", "SQL", "gap"), evidenceLevelGap: generic, requirementTitle: "按日期查询预约记录" },
+    { ...item("api", "FastAPI", "claimed_only"), evidenceLevelGap: generic, requirementTitle: "验证重复预约请求" },
+    { ...item("empty", "Redis", "gap"), evidenceLevelGap: generic, requirementTitle: "  " },
+    { ...item("bare", "Git", "partial"), evidenceLevelGap: generic, requirementTitle: "Git" },
+  ], 1)];
+  const before = JSON.stringify(rows);
+  const table = renderCurrent(rows).split("</table>")[0];
+  assert.doesNotMatch(table, /补充与要求直接相关的材料|项目里还需补充例子/);
+  assert.match(table, /#supplement-db".*?证据不足 · 按日期查询预约记录/);
+  assert.match(table, /#supplement-api".*?简历提及 · 验证重复预约请求/);
+  for (const skill of ["redis", "git"]) {
+    const row = table.split("<tr ").find(value => value.includes("skill-table-" + skill + '"'));
+    assert.match(row, /查看依据/);
+    assert.doesNotMatch(row, /class="diagnosis"|#supplement-|＋补充/);
+  }
+  assert.equal(JSON.stringify(rows), before);
+});
+
 test("single supplement targets the exact requirement, multi-job choices return to that skill and report", () => {
   const a = report("a", [item("a1", "SQL", "partial"), item("a2", "Git", "gap")], 1);
   const b = report("b", [{ ...item("b1", "SQL", "claimed_only"), formulaVersion:"evidence-v6", finalScore: 13 }], 1);

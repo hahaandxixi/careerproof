@@ -910,7 +910,7 @@ function MemberDesk({ userId, step }: { userId: string; step: RecruitmentStep })
               {step === "schedule" ? "本页可安排" : archiveList ? "已归档" : view.stage || view.q ? "符合筛选" : view.mine ? "我负责" : "团队投递"} {step === "schedule" ? roster.length : pagination.total} 份
               {step === "preview" && !view.mine && pagination.visibleMaterialCount != null && <> · 我可查看的材料 {pagination.visibleMaterialCount} 份</>}
             </span>}
-            {taskView && <strong aria-live="polite">{paged && "本页"}{inHistory ? `历史记录 ${visible.length} 份` : step === "score" ? scoreSummary : `待处理结果 ${visible.length + feedbackQueue.length} 份`}</strong>}
+            {taskView && (step === "score" || visible.length + feedbackQueue.length > 0) && <strong aria-live="polite">{paged && "本页"}{inHistory ? `历史记录 ${visible.length} 份` : step === "score" ? scoreSummary : `待处理结果 ${visible.length + feedbackQueue.length} 份`}</strong>}
             {view.stage && step !== "preview" && !archiveList && <span className="status-chip">{recruitmentStages[view.stage]}</span>}
             {(activeFilters || queryInput) && (
               <button type="button" className="btn-ghost" disabled={busy} onClick={clearFilters}>清除筛选</button>

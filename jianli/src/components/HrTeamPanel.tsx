@@ -184,8 +184,7 @@ export default function HrTeamPanel({ enterpriseName, members, busy, refresh, de
       </section>
       <JobAssignments key={[...options.map(o => o.id), ...members.map(m => m.membershipId)].join("-")} showHeading />
     </div>}
-    {view === "invite" && <section className={styles.sheet} id="invite" aria-labelledby="invite-title">
-      <h2 id="invite-title" className="sr-only">生成加入码</h2>
+    {view === "invite" && <section className={styles.sheet} id="invite" aria-label="新建邀请">
       {!codes && !error && <p role="status" className={styles.meta}>正在读取邀请信息…</p>}
       {!hrCount && <p className={styles.notice}>HR 加入后才能邀请用人部门。{" "}
         <button type="button" className={styles.textButton} onClick={refresh} disabled={busy}>刷新成员</button>

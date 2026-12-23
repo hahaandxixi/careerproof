@@ -31,6 +31,7 @@ function load(local) {
 }
 
 const { default: Reading } = load(path.join(src, "components/ReportRequirementReading.tsx"));
+const { default: Reader } = load(path.join(src, "components/ReportRequirementReader.tsx"));
 const { default: PaperHeader } = load(path.join(src, "components/ReportPaperHeader.tsx"));
 const { materialReportReturn } = load(path.join(src, "lib/material-report-link.ts"));
 
@@ -110,7 +111,9 @@ test("partial scope is visible before expanding, and a blocked explanation gives
   const blocked = readEntry({ ...entry, aiStatus: "fallback" }, {
     aiFallbackUsed: false, guardAudit: { interceptions: [{ requirementId: item.requirementId, action: "blocked_fallback" }] },
   });
-  assert.match(blocked, /AI 解释未通过核验/);
+  assert.match(blocked, /AI 未核验通过，以下是站内判断。部分片段不完整，点材料出处查看原文。/);
+  assert.doesNotMatch(blocked, /请打开原文核对/);
+  assert.equal(blocked.split("AI 未核验通过").length - 1, 1);
   assert.doesNotMatch(blocked, /本项未采用 AI 解释|模型解释占位/);
 });
 
@@ -118,15 +121,35 @@ test("saved AI attribution keeps a retained citation distinct from a failed requ
   const bad = { ...retained, requirementId: "other", aiStatus: "fallback", aiExplanation: "不得采信这段" };
   const value = { ...repaired, items: [retained, bad] };
   const header = renderToStaticMarkup(React.createElement(PaperHeader, { report: value, student: true }));
-  assert.match(header, /<details class="report-saved-method"><summary[^>]*>分析详情<\/summary><p>1 项采用了 DeepSeek 的解读 · 1 项 AI 解释未通过核验<\/p><\/details>/);
-  assert.doesNotMatch(header.replace(/<details.*?<\/details>/s, ""), /采用了 DeepSeek|未通过核验/);
+  assert.match(header, /<details class="report-saved-method"><summary[^>]*>分析详情<\/summary><p>1 项采用了 DeepSeek 的解读 · 1 项 AI 未核验通过<\/p><\/details>/);
+  assert.doesNotMatch(header.replace(/<details.*?<\/details>/s, ""), /采用了 DeepSeek|未核验通过/);
   const render = entry => renderToStaticMarkup(React.createElement(Reading, {
     report: value, item: entry, canOpenMaterial: true, filter: "all", origin: "",
   }));
   assert.match(render(retained), /DeepSeek 对原文的说明.*AI 引用 · check.py.*第 7 行/s);
   const blocked = render(bad);
-  assert.match(blocked, /AI 解释未通过核验.*站内判断.*check.py/s);
+  assert.match(blocked, /AI 未核验通过.*站内判断.*原文.*href="#report-materials\/other\/1".*check.py.*第 7 行/s);
   assert.doesNotMatch(blocked, /不得采信这段|AI 引用 ·/);
+});
+
+test("only blocked requirements carry the short warning in the job comparison", () => {
+  const items = [retained, { ...retained, requirementId: "other", skill: "SQL", aiStatus: "fallback" },
+    { ...retained, requirementId: "absent", skill: "Redis", evidenceList: [], aiCitationIds: [], aiStatus: "not_used" }];
+  const html = renderToStaticMarkup(React.createElement(Reader, {
+    items, selectedRequirementId: null, filter: "all", comparison: { report: { ...repaired, items } },
+  }, items.map(entry => React.createElement("article", { key: entry.requirementId }))));
+  const rows = html.match(/<button[^>]*class="job-requirement".*?<\/button>/gs);
+  assert.equal(rows.length, 3);
+  assert.doesNotMatch(rows[0] + rows[2], /data-ai-blocked|未核验通过/);
+  assert.match(rows[1], /SQL.*<small data-ai-blocked="true">AI 未核验通过<\/small>.*部分支持/s);
+});
+
+test("blocked items without a readable source never promise a link to it", () => {
+  for (const evidenceList of [[], [{ ...source, projectVersionId: "unlisted-version", contextComplete: false }]]) {
+    const html = readEntry({ ...retained, requirementId: "other", aiStatus: "fallback", evidenceList });
+    assert.match(html, /AI 未核验通过，以下是站内判断。(?:部分片段不完整，)?暂无可读原文。/);
+    assert.doesNotMatch(html, /请打开原文核对|点材料出处|return checked_result|href="#report-materials\//);
+  }
 });
 
 test("a missing source in a partial report is not a rejected AI explanation", () => {
@@ -136,7 +159,7 @@ test("a missing source in a partial report is not a rejected AI explanation", ()
     const value = { ...repaired, items: [retained, missing] };
     const header = renderToStaticMarkup(React.createElement(PaperHeader, { report: value, student: true }));
     assert.match(header, /1 项采用了 DeepSeek 的解读 · 1 项没找到相关材料/);
-    assert.doesNotMatch(header, /未通过核验/);
+    assert.doesNotMatch(header, /未核验通过/);
   }
 });
 
@@ -150,7 +173,7 @@ test("the saved method never presents mock, rules or provider errors as accepted
     [{ analysisMode: "rules", aiProcess: { skippedReason: "usage_budget" } }, /站内判断 · AI 用量不足/],
     [{ aiProvider: "mock" }, /示例记录 · 未调用真实 AI/],
     [{ aiFallbackUsed: true, aiProcess: { fallbackReason: "timeout" } }, /AI 请求超时 · 站内判断/],
-    [{ items: [{ ...retained, aiCitationIds: ["R1-E9"] }] }, /1 项 AI 解释未通过核验/],
+    [{ items: [{ ...retained, aiCitationIds: ["R1-E9"] }] }, /1 项 AI 未核验通过/],
   ]) {
     const html = show(changes);
     assert.match(changes.items ? html : html.replace(/<details.*?<\/details>/s, ""), label);

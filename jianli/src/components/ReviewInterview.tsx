@@ -1132,7 +1132,7 @@ export default function ReviewInterview({
               <a className="action-link" href={`/jobs/${encodeURIComponent(application.jobId)}/applications?applicationId=${encodeURIComponent(application.id)}#technical-score`}>
                 {request.status === "completed" ? "查看本轮评分" : request.ratings.technical.status === "submitted"
                   ? "已提交，查看进度" : !canScore ? "查看面试安排"
-                  : request.ratings.technical.interviewFinished ? "填写技术评分" : "去完成面试"}
+                  : request.ratings.technical.interviewFinished ? "填写技术评分" : "查看面试"}
               </a>
             ) : request.status === "completed" ? (
               hasServerScores ? (

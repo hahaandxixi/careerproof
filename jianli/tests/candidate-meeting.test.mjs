@@ -78,6 +78,20 @@ test("当前投递在邀请、更新及取消后刷新，别人的或未发出�
   assert.equal(changed([], [fixture({ applicationId: "app-2" }), fixture({ status: "queued" })], "app-1"), false);
 });
 
+test("工作台只为仍可回复的邀请显示原有回执，不显示企业信息或内部评语", () => {
+  const render = request => renderToStaticMarkup(React.createElement(meeting.WorkbenchInvitation, {
+    request, onRefresh() { assert.fail("只读渲染不应发出回执"); },
+  }));
+  const live = fixture({ startsAt: new Date(Date.now() + 3600000).toISOString() });
+  const html = render(live);
+  assert.match(html, /确认参加.*申请改期.*放弃/s);
+  assert.doesNotMatch(html, /秘密|secret-|987/);
+  assert.doesNotMatch(render({ ...live, startsAt: new Date(0).toISOString() }), /<button/);
+  for (const status of ["confirmed", "cancelled", "completed", "reschedule"]) {
+    assert.equal(render({ ...live, status }), "");
+  }
+});
+
 function renderList(requests, extra = {}) {
   return renderToStaticMarkup(React.createElement(meeting.CandidateMeetingList, {
     requests, withdrawn: false, ...extra,

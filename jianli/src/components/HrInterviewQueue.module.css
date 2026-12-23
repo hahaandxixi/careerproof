@@ -171,6 +171,10 @@
   margin-top: 16px;
 }
 
+.workspace[data-single] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .rail {
   display: grid;
   align-content: start;

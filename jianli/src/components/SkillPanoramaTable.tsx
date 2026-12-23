@@ -20,10 +20,9 @@ function diagnosis({ contexts, status, pending, review }: Row) {
   const { item } = contexts[0];
   if (status === "review") return applicantRequirementLabel(item, false);
   if (pending.length) {
-    const gap = item.evidenceLevelGap?.trim();
-    if (gap && gap.length <= 32) return gap;
-    if (item.verdict === "claimed_only") return "简历提过，项目里还需补充例子";
-    return applicantRequirementLabel(item) + " · " + plainRequirementTitle(item.requirementTitle);
+    const requirement = item.requirementTitle?.trim();
+    if (!requirement || requirement === item.skill?.trim()) return null;
+    return applicantRequirementLabel(item) + " · " + plainRequirementTitle(requirement);
   }
   return contexts.length - review > 1 ? contexts.length + " 条要求均有材料依据" : "材料支持 · " + plainRequirementTitle(item.requirementTitle);
 }
@@ -79,14 +78,16 @@ export default function SkillPanoramaTable({ summary, labels, onEvidence, supple
       </tr></thead>
       <tbody>{rows.map(row => {
         const { skill, jobs, pending, status } = row;
-        const direct = pending.length === 1 ? supplementLink(pending[0]) : null;
+        const finding = diagnosis(row);
+        const direct = finding && pending.length === 1 ? supplementLink(pending[0]) : null;
+        const choose = finding && pending.length > 1;
         const titles = jobs.map(job => labels.get(job.jobId)).join("、");
         const scope = jobs.length === 1 ? titles : jobs.length + " 岗共同";
         return <tr key={skill.key} data-tone={status}>
           <th scope="row">
             <div className={styles.rowAction}>
               <button type="button" className={styles.rowEvidence} id={"skill-table-" + encodeURIComponent(skill.key)}
-                aria-label={pending.length > 1 ? "选择要补充的 " + skill.name + " 要求，查看材料依据" : skill.name + "，" + titles + "，查看材料依据"}
+                aria-label={choose ? "选择要补充的 " + skill.name + " 要求，查看材料依据" : skill.name + "，" + titles + "，查看材料依据"}
                 onClick={() => onEvidence(skill.key)}
                 aria-haspopup="dialog" aria-controls="skill-evidence-drawer">
                 <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -99,8 +100,8 @@ export default function SkillPanoramaTable({ summary, labels, onEvidence, supple
             </div>
           </th>
           <td><SupportBar row={row} /></td>
-          <td><div className={styles.diagnosis}><b aria-hidden="true">{symbols[status]}</b><span>{diagnosis(row)}</span></div></td>
-          <td><span className={styles.showSources} aria-hidden="true">{pending.length > 1
+          <td>{finding && <div className={styles.diagnosis}><b aria-hidden="true">{symbols[status]}</b><span>{finding}</span></div>}</td>
+          <td><span className={styles.showSources} aria-hidden="true">{choose
             ? row.pendingJobs > 1 ? "选择岗位补充" : "选择要求补充"
             : status === "review" ? "核对原文" : "查看依据"}</span></td>
         </tr>;

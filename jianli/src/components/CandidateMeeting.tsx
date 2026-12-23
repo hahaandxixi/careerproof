@@ -303,8 +303,26 @@ export function meetingChanged(previous: MeetingRequest[], next: MeetingRequest[
     row.id !== before[i].id || row.status !== before[i].status || row.version !== before[i].version);
 }
 
-function useCandidateMeeting({ applicationId, version, withdrawn, closed, onRefresh }: CandidateMeetingProps) {
-  const [requests, setRequests] = useState<MeetingRequest[] | null>(null);
+// Workbench rows are keyed by invitation and version. The parent already
+// refreshes the full list, so only the open tracking detail needs its own poll.
+export function WorkbenchInvitation({ request, onRefresh }: { request: MeetingRequest; onRefresh: () => void }) {
+  const { entries, reply, busy, notice, loadError, refresh } = useCandidateMeeting({
+    applicationId: request.applicationId, version: request.version, withdrawn: false, onRefresh,
+  }, request);
+  const current = entries.at(-1);
+  return <>
+    {notice && <p role={notice.kind === "error" ? "alert" : "status"}>{notice.text}</p>}
+    {loadError && <p role="alert">{loadError}</p>}
+    {notice?.refresh || loadError
+      ? <button type="button" className="btn-secondary btn-compact" onClick={() => void refresh()}>刷新安排</button>
+      : current?.status === "invited" && current.id === request.id && current.version === request.version &&
+        <CandidateMeetingReply row={current} busy={busy} onReply={reply} />}
+  </>;
+}
+
+function useCandidateMeeting({ applicationId, version, withdrawn, closed, onRefresh }: CandidateMeetingProps, invitation?: MeetingRequest) {
+  const fromList = !!invitation;
+  const [requests, setRequests] = useState<MeetingRequest[] | null>(() => invitation ? [invitation] : null);
   const [loadError, setLoadError] = useState("");
   const [notice, setNotice] = useState<CandidateMeetingNotice | null>(null);
   const [busy, setBusy] = useState(false);
@@ -321,6 +339,7 @@ function useCandidateMeeting({ applicationId, version, withdrawn, closed, onRefr
   }, []);
 
   useEffect(() => {
+    if (fromList) return;
     const identityChanged = previousIdRef.current !== applicationId;
     previousIdRef.current = applicationId;
     const ticket = ++ticketRef.current;
@@ -347,7 +366,7 @@ function useCandidateMeeting({ applicationId, version, withdrawn, closed, onRefr
       }
     })();
     return () => { cancelled = true; };
-  }, [applicationId, version, withdrawn]);
+  }, [applicationId, version, withdrawn, fromList]);
 
   const entries = candidateMeetingRequests(requests, applicationId);
 
@@ -364,7 +383,7 @@ function useCandidateMeeting({ applicationId, version, withdrawn, closed, onRefr
   // Only the open application needs live updates. Reload its invitation list
   // when the workflow version changes and ignore stale responses.
   useEffect(() => {
-    if (!applicationId || withdrawn || closed || !requests || loadError || busy || notice?.refresh) return;
+    if (fromList || !applicationId || withdrawn || closed || !requests || loadError || busy || notice?.refresh) return;
     let cancelled = false;
     let reading = false;
     const ticket = ticketRef.current;
@@ -390,7 +409,7 @@ function useCandidateMeeting({ applicationId, version, withdrawn, closed, onRefr
     };
     const timer = window.setInterval(check, 10_000);
     return () => { cancelled = true; window.clearInterval(timer); };
-  }, [applicationId, version, withdrawn, closed, requests, loadError, busy, notice?.refresh, triggerParentRefresh]);
+  }, [applicationId, version, withdrawn, closed, requests, loadError, busy, notice?.refresh, triggerParentRefresh, fromList]);
 
   const refresh = useCallback(async () => {
     if (!applicationIdRef.current || writing.current) return;

@@ -80,6 +80,7 @@ export default function ReportRequirementReading({ report, item, canOpenMaterial
     item.evidenceList.every(source => sourceLimit(report, source)?.readable === false);
   const number = report.items.findIndex(entry => entry.requirementId === item.requirementId) + 1;
   const check = canOpenMaterial ? applicantAiReview(report, item) : null;
+  const partial = canOpenMaterial && item.evidenceList.some(source => source.contextComplete === false);
   const brief = canOpenMaterial ? applicantBrief(report, item) : null;
   const limited = check === "adopted" && (unsentRuleSources(item).length > 0 || historicalScopeOnly(item));
   const title = item.requirementTitle || item.skill;
@@ -110,13 +111,17 @@ export default function ReportRequirementReading({ report, item, canOpenMaterial
       </details>
       </>}
     </header>
-    {check === "blocked" && <p className="text-sm leading-6 text-amber-900">AI 解释未通过核验，以下是站内判断。</p>}
+    {check === "blocked" && <p className="text-sm leading-6 text-amber-900">
+      AI 未核验通过，以下是站内判断。{partial && "部分片段不完整，"}
+      {blocked || !item.evidenceList.length ? "暂无可读原文。" : "点材料出处查看原文。"}
+    </p>}
     {check === "noSource" && !brief && <p className="text-sm leading-6 text-slate-600">没有可供 AI 核对的片段，可补充项目证明。</p>}
     {check === "unavailable" && report.aiFallbackUsed && <p className="text-sm leading-6 text-slate-600">未获得可用的 AI 解释，以下采用站内判断。</p>}
     {check && (check === "local" || check === "unavailable") && !report.aiFallbackUsed && item.aiStatus && !["validated", "not_used", "not_requested", "rules_only", "skipped"].includes(item.aiStatus) &&
       <p className="text-sm leading-6 text-amber-900">本项未采用 AI 解释。</p>}
-    {canOpenMaterial && item.evidenceList.some(source => source.contextComplete === false) &&
-      <p className="text-sm leading-6 text-amber-900">部分片段不完整，请打开原文核对。</p>}
+    {partial && check !== "blocked" && <p className="text-sm leading-6 text-amber-900">
+      部分片段不完整，{blocked ? "暂无可读原文。" : "请打开原文核对。"}
+    </p>}
     <RequirementScope report={report} item={item} applicant={canOpenMaterial} />
     <RequirementActionPanel
       report={report} item={item}

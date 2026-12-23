@@ -379,7 +379,7 @@ export default function ReportRequirementReader({
                   onPointerEnter={() => onHighlight(id)} onPointerLeave={() => onHighlight(null)}
                   onFocus={() => onHighlight(id)} onBlur={() => onHighlight(null)}>
                   <strong>{skill}{bonusIds?.has(id) && <small>加分项</small>}</strong>
-                  <span>{skill !== item.requirementTitle && plainRequirementTitle(item.requirementTitle)}{blocked && <small data-ai-blocked>AI 解释未通过核验</small>}</span>
+                  <span>{skill !== item.requirementTitle && plainRequirementTitle(item.requirementTitle)}{blocked && <small data-ai-blocked>AI 未核验通过</small>}</span>
                   <span data-verdict={effectiveReportStatus(item)}>{applicantRequirementLabel(item)}</span>
                   <span aria-hidden="true">›</span>
                 </button>

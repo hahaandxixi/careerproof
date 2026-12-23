@@ -1067,7 +1067,8 @@ for (const step of ["score", "results", "feedback"]) {
     const h = createHarness({ read: async () => page, access: async () => accessFor(page) });
     t.after(() => { h.unmount(); env.restore(); });
     let tree = await h.settle();
-    assert.match(text(tree), /待(评分|处理结果) 0 份/);
+    if (step === "score") assert.match(text(tree), /待评分 0 份/);
+    else assert.doesNotMatch(text(tree), /待处理结果 0 份/);
     assert.doesNotMatch(text(tree), /何\*\*|候选人5|请选择一位|2 份投递/);
     assert.equal(panelsNode(tree, h.Panels), undefined);
     assert.equal(flat(tree).some(n => n.props?.entries), false);

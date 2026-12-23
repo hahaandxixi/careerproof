@@ -438,7 +438,7 @@ function RequestDetail({ request, userId, hrStaff, busy, onAct }: DetailProps) {
         request.ratings.hr.status === "submitted"
           ? <p className={styles.muted}>HR 评分已提交，等待技术部评分。</p>
           : <a className="btn" href={`/recruitment?applicationId=${encodeURIComponent(request.applicationId)}#score`}>
-              {request.ratings.hr.interviewFinished ? "填写 HR 评分" : "去完成面试"}
+              {request.ratings.hr.interviewFinished ? "填写 HR 评分" : "查看面试"}
             </a>
       )}
       {canInvite && (
@@ -790,16 +790,20 @@ export default function HrInterviewQueue({ userId, workspace, applicationId, onC
     };
   }, [active, enterpriseId, userId, refresh]);
 
+  const deepLink = readRequestIdFromUrl();
+  const pending = requests?.filter(request => !isEnded(request)) ?? [];
+  const single = pending.length === 1 ? pending[0] : null;
+
+  // Only select from the authorized queue. Never substitute a different person for a stale link.
   useEffect(() => {
     if (!requests) return;
     setSelectedId(previous => {
       if (previous && requests.some(request => request.id === previous)) return previous;
-      const deep = readRequestIdFromUrl();
-      if (deep) return requests.some(request => request.id === deep) ? deep : "";
-      if (!applicationId) return "";
-      return requests.find(request => !isEnded(request))?.id ?? requests[0]?.id ?? "";
+      if (deepLink) return requests.some(request => request.id === deepLink) ? deepLink : "";
+      if (single) return single.id;
+      return applicationId && !pending.length ? requests[0]?.id ?? "" : "";
     });
-  }, [requests, applicationId]);
+  }, [requests, applicationId, deepLink, single, pending.length]);
 
   function selectRequest(id: string) {
     setSelectedId(id);
@@ -870,7 +874,7 @@ export default function HrInterviewQueue({ userId, workspace, applicationId, onC
     }
   }
 
-  const selected = requests?.find(request => request.id === selectedId) ?? null;
+  const selected = requests?.find(request => request.id === selectedId) ?? (deepLink ? null : single);
   const historyTarget = selected && isEnded(selected) ? selected.id : "";
   const historyRow = useRef<HTMLLIElement>(null);
   useEffect(() => {
@@ -879,14 +883,12 @@ export default function HrInterviewQueue({ userId, workspace, applicationId, onC
 
   if (!active) return null;
 
-  const deepLink = readRequestIdFromUrl();
   const deepMissing = Boolean(deepLink && requests && !requests.some(request => request.id === deepLink));
-  const queued = requests?.filter(request => request.status === "queued" && !request.historyClaim) ?? [];
-  const reschedule = requests?.filter(request => request.status === "reschedule") ?? [];
+  const queued = pending.filter(request => request.status === "queued");
+  const reschedule = pending.filter(request => request.status === "reschedule");
   const ended = requests?.filter(isEnded) ?? [];
   const inHistory = ended.length > 0 && (historyOpen ?? Boolean(historyTarget));
-  const mine = requests?.filter(request =>
-    request.status !== "queued" && request.status !== "reschedule" && !isEnded(request)) ?? [];
+  const mine = pending.filter(request => request.status !== "queued" && request.status !== "reschedule");
   const groups = [
     { key: "queued", title: "待认领", items: queued },
     { key: "mine", title: "我的处理", items: mine },
@@ -949,8 +951,8 @@ export default function HrInterviewQueue({ userId, workspace, applicationId, onC
         </div>
       )}
       {firstPending && (!inHistory || (selected && !historyTarget)) && (
-        <div className={styles.workspace} hidden={inHistory}>
-          <div className={styles.rail}>
+        <div className={styles.workspace} hidden={inHistory} data-single={single ? true : undefined}>
+          {(!single || deepMissing) && <div className={styles.rail}>
             {groups.map(group => (
               <section key={group.key} className={styles.group} aria-label={group.title}>
                 <h3 className={styles.groupTitle}>{group.title} <span>{group.items.length}</span></h3>
@@ -963,8 +965,8 @@ export default function HrInterviewQueue({ userId, workspace, applicationId, onC
                 </ul>
               </section>
             ))}
-          </div>
-          <div className={styles.detail}>
+          </div>}
+          {(!single || !deepMissing) && <div className={styles.detail}>
             {selected && !historyTarget ? (
               <RequestDetail key={`${selected.id}:${selected.version}`} request={selected}
                 userId={userId} hrStaff={hrStaff} busy={busy || checking}
@@ -978,7 +980,7 @@ export default function HrInterviewQueue({ userId, workspace, applicationId, onC
                 </button>
               </div>
             )}
-          </div>
+          </div>}
         </div>
       )}
       {inHistory && (

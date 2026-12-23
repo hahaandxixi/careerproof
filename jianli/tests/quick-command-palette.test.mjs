@@ -351,7 +351,10 @@ test("verified enterprise duties and unanswered confirmations cannot cross works
   view.render();
   await ask("如何核对候选人的证据？");
   await ask("如何发起约面？");
+  await ask("如何确认结束？");
+  assert.match(view.html(), /「查看面试」.*「确认结束」/);
   await ask("怎么保存评分草稿？");
+  assert.match(view.html(), /「待评分」.*「保存草稿」/);
   await ask("如何发送反馈？");
   assert.match(view.html(), /href="\/#mine"/);
   assert.match(view.html(), /href="\/#rating"/);

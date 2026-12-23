@@ -59,6 +59,9 @@ const modules = {
     MatchedJobs: props => { matchedJobsProps.push(props); return React.createElement("div", { "data-matched-jobs": "1" }); },
   },
   "@/lib/application-display": { RESULT_LABELS },
+  "@/lib/scheduling": {},
+  "@/lib/interview-rounds": {},
+  "./CandidateMeeting": {},
   "./ApplicantWorkbench.module.css": {
     __esModule: true,
     default: new Proxy({}, { get: (_target, key) => String(key) }),
