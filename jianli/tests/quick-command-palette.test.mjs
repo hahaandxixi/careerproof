@@ -44,6 +44,8 @@ function palette(
     status = initialRole ? "authenticated" : "unauthenticated",
     error = "",
     readReport = () => assert.fail("Unexpected report read"),
+    listReports = async () => ({items: []}),
+    lastValidCareerPlanId = () => assert.fail("Unexpected history read"),
     askProductAssistant = () => assert.fail("Unexpected external query"),
   } = {},
 ) {
@@ -140,7 +142,7 @@ function palette(
     "react/jsx-runtime": jsxRuntime,
     "next/navigation": { usePathname: () => pathname, useRouter: () => router },
     "@/lib/api/client": {
-      api: { getReport: readReport, askProductAssistant },
+      api: { getReport: readReport, listReports, lastValidCareerPlanId, askProductAssistant },
       errorMessage: (error) => error.message,
     },
     "@/lib/bubble-assistant": assistant,
@@ -391,6 +393,72 @@ test("common applicant actions stay local while specific results and complex adv
   }
 });
 
+test("the assistant reuses saved reports, planning links and the matching supplementary item", async () => {
+  const reads = [];
+  const jobId = "bc8246d5-a662-43d1-8849-4385ca79f06f";
+  const view = palette("/applications", {
+    listReports: async (...args) => {
+      reads.push(args);
+      return {items: [{id:"saved", candidateId:"current-user", jobId, jobTitle:"接口开发"}]};
+    },
+    lastValidCareerPlanId: async () => { reads.push("valid"); return "plan"; },
+    readReport: async id => {
+      reads.push(id);
+      return {materials:[], items:[
+        {requirementId:"sq",skill:"SQL",requirementTitle:"预约查询",verdict:"gap",weight:2},
+        {requirementId:"other",skill:"其他技能",requirementTitle:"次要要求",verdict:"partial",weight:1},
+      ]};
+    },
+  });
+  const ask = async text => {view.type(text); view.enter(); await new Promise(setImmediate);};
+  view.open();
+  assert.deepEqual(reads, []);
+  await ask("帮我生成一份岗位报告");
+  assert.match(view.html(),/接口开发.*href="\/reports\/saved#report-matching"/s);
+  await ask("还需要补什么？");
+  assert.doesNotMatch(view.html(), /其他技能|次要要求/);
+  assert.match(view.html(),/先看「SQL」.*href="\/reports\/saved#supplement-sq"/s);
+  await ask("我的职业规划");
+  assert.match(view.html(),/href="\/recommendations\?returnPlan=plan".*查看上次有效规划/s);
+  assert.deepEqual(reads, [[1,1,{scope:"product", view:"reports", jobId:undefined}],"saved","valid"]);
+  assert.deepEqual(view.calls, []);
+  view.go("/jobs/"+jobId);
+  await ask("补证建议");
+  assert.deepEqual(reads.slice(-2), [[1,1,{scope:"product", view:"reports", jobId}],"saved"]);
+  assert.doesNotMatch(view.html(),/同意发送给 DeepSeek/);
+});
+
+test("saved result lookups never reuse another account, another job or a test report", async () => {
+  const jobId = "bc8246d5-a662-43d1-8849-4385ca79f06f";
+  for (const change of [{candidateId:"other"}, {jobId:"other"}, {recordProvenance:"test_fixture"}]) {
+    const view = palette("/jobs/"+jobId, {listReports: async () => ({items:[
+      {id:"forbidden", jobId, candidateId:"current-user", jobTitle:"外部记录", ...change}
+    ]})});
+    view.open();
+    view.type("查看最新报告"); view.enter();
+    await new Promise(setImmediate);
+    assert.match(view.html(),/核对当前账号和岗位/);
+    assert.doesNotMatch(view.html(),/forbidden|外部记录|同意发送给 DeepSeek/);
+  }
+});
+
+test("plan lookup distinguishes empty from failed and stays private", async () => {
+  let count=0;
+  const opts={pathname:"/applications", role:"student", lastPlan: async () => {
+    if (count++) throw Error("offline"); return null;
+  }};
+  const empty=await assistant.answerAssistant("我该先学什么",opts);
+  assert.match(empty.text,/还没有/);
+  assert.equal(empty.actions[0].href,"/recommendations?plan=1");
+  const failed=await assistant.answerAssistant("我的学习计划",opts);
+  assert.match(failed.text,/暂时查不到/);
+  assert.equal(failed.askDeepSeek,undefined);
+  for(const role of ["enterprise","admin",undefined]) {
+    await assistant.answerAssistant("我的职业规划",{...opts,role});
+  }
+  assert.equal(count,2);
+});
+
 test("closing falls back from a hidden opener or a rejected focus", () => {
   for (const mode of ["hidden", "rejected"]) {
     const view = palette("/jobs");
@@ -459,9 +527,10 @@ test("report replies use saved evidence, follow the source and stay open across 
 
   assert.match(
     view.html(),
-    /1 项项目里有依据，1 项待补充（含简历提过，项目佐证不足），另有 1 项未覆盖或需复核/,
+    /1 项有项目依据，1 项待补充，另有 1 项未覆盖或需复核/,
   );
   assert.match(view.html(), /接口异常路径/);
+  assert.match(view.html(), /简历提过这项，项目材料里还缺证明/);
   assert.doesNotMatch(view.html(), /读取中/);
   view.follow("/reports/saved-report#requirement-pending");
   assert.deepEqual(view.calls, ["#requirement-pending"]);
@@ -616,7 +685,8 @@ test("a short question stays a question until the user explicitly chooses naviga
   view.enter();
   await new Promise(setImmediate);
   assert.deepEqual(view.calls, []);
-  assert.match(view.html(), /href="\/reports"/);
+  assert.match(view.html(), /还没有可查看的报告/);
+  assert.match(view.html(), /href="\/jobs"/);
   view.type("草稿");
   const switchTo = (label) => view.render().find(node =>
     node.type === "button" && node.props.children === label).props.onClick();

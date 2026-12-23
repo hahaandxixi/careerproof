@@ -549,18 +549,43 @@ async def test_hr_receives_only_submitted_team_scores(jobs_db, tmp_path, monkeyp
         )
         confirmed = await _act_ok(student, mid, invited["version"], "confirm")
         await _set_slot_start(factory, aid, _slot(-1))
+        finished = await _act_ok(reviewer, mid, confirmed["version"], "finish_interview")
         draft = await _act_ok(
-            reviewer, mid, confirmed["version"], "score", scores=[70], submit=False
+            reviewer, mid, finished["version"], "score", scores=[70], submit=False,
+            ratingNote="技术侧草稿",
         )
         assert draft["ratings"]["technical"]["scores"] == [70]
-        assert (await _requests(hr))[0]["scores"] is None
+        hidden = (await _requests(hr))[0]
+        assert hidden["scores"] is None
+        masked = hidden["ratings"]["technical"]
+        assert masked["interviewFinished"] is True and masked["status"] == "pending"
+        assert masked["scores"] is None and masked["note"] == "" and "actorId" not in masked
         assert (await _recruitment_items(hr))[0]["rounds"][0]["scores"] is None
         final = [71]
-        await _act_ok(reviewer, mid, draft["version"], "score", scores=final, submit=True)
-        assert (await _requests(hr))[0]["ratings"]["technical"]["scores"] == final
+        signed = await _act_ok(
+            reviewer, mid, draft["version"], "score", scores=final, submit=True,
+            ratingNote="技术侧正式评语",
+        )
+        assert signed["ratings"]["technical"]["scores"] == final
+        assert (await _requests(hr))[0]["ratings"]["technical"] == masked
+        detail = await hr.get(f"{API}/interview-requests/{mid}")
+        assert detail.status_code == 200 and detail.json()["data"]["ratings"]["technical"] == masked
         round_one = (await _recruitment_items(hr))[0]["rounds"][0]
-        assert round_one["ratings"]["technical"]["scores"] == final
-        assert round_one["status"] != "submitted"
-        assert "scores" not in (await _requests(student))[0]
+        assert round_one["ratings"]["technical"] == masked
+        assert round_one["status"] != "submitted" and round_one["scores"] is None
+        hr_finished = await _act_ok(hr, mid, signed["version"], "finish_interview")
+        assert hr_finished["ratings"]["technical"] == masked
+        done = await _act_ok(
+            hr, mid, hr_finished["version"], "score", levels=["良好"] * 4, submit=True,
+        )
+        assert done["status"] == "completed"
+        assert done["ratings"]["technical"]["scores"] == final
+        assert done["ratings"]["technical"]["note"] == "技术侧正式评语"
+        assert (await _requests(reviewer))[0]["ratings"] == done["ratings"]
+        assert (await _requests(hr))[0]["ratings"] == done["ratings"]
+        completed = (await _recruitment_items(hr))[0]["rounds"][0]
+        assert completed["status"] == "submitted" and completed["ratings"] == done["ratings"]
+        public, = await _requests(student)
+        assert {"scores", "ratings", "interviewFinished"}.isdisjoint(public)
     finally:
         await close(reviewer, student, outsider, *([hr] if hr else []))

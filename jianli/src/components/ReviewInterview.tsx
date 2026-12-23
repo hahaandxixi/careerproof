@@ -15,7 +15,7 @@ import {
   type RequestState,
   type StaffMember,
 } from "@/lib/scheduling";
-import { interviewName, completedCount, completedLabel } from "@/lib/interview-rounds";
+import { interviewLocked, interviewName, completedCount, completedLabel } from "@/lib/interview-rounds";
 import styles from "./ReviewInterview.module.css";
 
 export type RequestDialogDraft = {
@@ -778,6 +778,7 @@ export default function ReviewInterview({
   }
 
   function submitScores(request: MeetingRequest, submit: boolean) {
+    if (request.ratings) return;
     const parsed = parseScoreValues(request.id, submit);
     if (!parsed.scores) {
       setScoreError(parsed.error);
@@ -1127,7 +1128,13 @@ export default function ReviewInterview({
         {showScoreSection && (
           <section className={styles.scoreBox} aria-label="面试评分">
             <h5 className={styles.scoreTitle}>面试评分</h5>
-            {request.status === "completed" ? (
+            {request.ratings ? (
+              <a className="action-link" href={`/jobs/${encodeURIComponent(application.jobId)}/applications?applicationId=${encodeURIComponent(application.id)}#technical-score`}>
+                {request.status === "completed" ? "查看本轮评分" : request.ratings.technical.status === "submitted"
+                  ? "已提交，查看进度" : !canScore ? "查看面试安排"
+                  : request.ratings.technical.interviewFinished ? "填写技术评分" : "去完成面试"}
+              </a>
+            ) : request.status === "completed" ? (
               hasServerScores ? (
                 <div className={styles.readOnlyScores} aria-label="已提交评分">
                   {SCORE_METRICS.map((label, index) => (
@@ -1199,7 +1206,7 @@ export default function ReviewInterview({
           </dl>
         </details>
 
-        {active && (
+        {active && !interviewLocked(request.ratings) && (
           <details className={styles.secondaryBlock}>
             <summary>{secondarySummary}</summary>
             <div className={styles.actions}>

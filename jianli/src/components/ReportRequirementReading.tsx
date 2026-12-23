@@ -4,7 +4,7 @@ import { evidenceWorkspace } from "@/lib/evidence-workspace";
 import { reportMaterialSource } from "@/lib/report-reader";
 import { adoptedReportExplanation, applicantAiReview, workspaceStatusLabel, type WorkspaceFilter } from "@/lib/report-workspace";
 import { compactSourceLabel, sourceLocationId, sourceRelativePath } from "@/lib/source-label";
-import { distinctReportSources, sourceLimit, unsentRuleSources } from "@/lib/source-limits";
+import { distinctReportSources, historicalScopeOnly, sourceLimit, unsentRuleSources } from "@/lib/source-limits";
 import { applicantBrief, testRecordMatch, plainRequirementTitle } from "@/lib/applicant-brief";
 import EvidenceLink from "./EvidenceLink";
 import ReportAiExplanation from "./ReportAiExplanation";
@@ -81,6 +81,7 @@ export default function ReportRequirementReading({ report, item, canOpenMaterial
   const number = report.items.findIndex(entry => entry.requirementId === item.requirementId) + 1;
   const check = canOpenMaterial ? applicantAiReview(report, item) : null;
   const brief = canOpenMaterial ? applicantBrief(report, item) : null;
+  const limited = check === "adopted" && (unsentRuleSources(item).length > 0 || historicalScopeOnly(item));
   const title = item.requirementTitle || item.skill;
   const plainTitle = plainRequirementTitle(title);
 
@@ -112,6 +113,10 @@ export default function ReportRequirementReading({ report, item, canOpenMaterial
     {check === "blocked" && <p className="text-sm leading-6 text-amber-900">AI 解释未通过核验，以下是站内判断。</p>}
     {check === "noSource" && !brief && <p className="text-sm leading-6 text-slate-600">没有可供 AI 核对的片段，可补充项目证明。</p>}
     {check === "unavailable" && report.aiFallbackUsed && <p className="text-sm leading-6 text-slate-600">未获得可用的 AI 解释，以下采用站内判断。</p>}
+    {check && (check === "local" || check === "unavailable") && !report.aiFallbackUsed && item.aiStatus && !["validated", "not_used", "not_requested", "rules_only", "skipped"].includes(item.aiStatus) &&
+      <p className="text-sm leading-6 text-amber-900">本项未采用 AI 解释。</p>}
+    {canOpenMaterial && item.evidenceList.some(source => source.contextComplete === false) &&
+      <p className="text-sm leading-6 text-amber-900">部分片段不完整，请打开原文核对。</p>}
     <RequirementScope report={report} item={item} applicant={canOpenMaterial} />
     <RequirementActionPanel
       report={report} item={item}
@@ -119,10 +124,10 @@ export default function ReportRequirementReading({ report, item, canOpenMaterial
       narrowReading={narrowReading}
       brief={brief}
       detailLabel={check === "adopted"
-        ? "查看 AI 解读" + (unsentRuleSources(item).length ? "（只分析了部分材料）" : "")
+        ? "查看 AI 解读" + (limited ? "（只分析了部分材料）" : "")
         : "查看判断依据"}
       explanationVisible={canOpenMaterial ? check === "adopted" : !!adoptedReportExplanation(report, item)}
-      explanationPanel={check !== "blocked" && <ReportAiExplanation report={report} item={item} applicant={canOpenMaterial} showAdditionalSources={!canOpenMaterial} />}
+      explanationPanel={check !== "blocked" && <ReportAiExplanation report={report} item={item} applicant={canOpenMaterial} showAdditionalSources={!canOpenMaterial} scopeInSummary={!!brief && limited} />}
       sourceLinks={blocked ? <div className="report-source-links requirement-source-context">
         {item.evidenceList.map((source, index) => {
           const id = sourceLocationId(item.requirementId, source, index);

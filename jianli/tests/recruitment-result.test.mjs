@@ -167,7 +167,7 @@ test("结果留言限 500 字，明确核对返回内容；反馈认领只送版
   await assert.rejects(send({message}),api.RecruitmentRefreshError);
 });
 
-test("HR 评分仅在面试开始且双方尚未提交时，提供同一投递的未出席处理入口", () => {
+test("HR 评分仅在面试开始且双方尚未确认完成时，提供同一投递的未出席处理入口", () => {
   const pending={status:"pending"};
   const meeting={id:"m",status:"confirmed",startsAt:at,applicationId:entry.applicationId,
     ratings:{hr:pending,technical:pending}};
@@ -180,7 +180,9 @@ test("HR 评分仅在面试开始且双方尚未提交时，提供同一投递�
   }).default;
   const body=()=>renderToStaticMarkup(React.createElement(view,{entry:{...entry,teamReview:true},step:"score",busy:false}));
   assert.match(body(),/href="\/recruitment\?applicationId=private-application#schedule".*未出席/);
-  for (const extra of [{startsAt:"2099-01-01"},{ratings:{hr:pending,technical:{status:"submitted"}}},{ratings:{technical:pending,hr:{status:"submitted"}}}]) {
+  const finished = { ...pending, interviewFinished: true };
+  for (const extra of [{startsAt:"2099-01-01"},{ratings:{hr:pending,technical:{status:"submitted"}}},{ratings:{technical:pending,hr:{status:"submitted"}}},
+    {ratings:{hr:finished,technical:pending}},{ratings:{hr:pending,technical:finished}}]) {
     current={...meeting,...extra};
     assert.doesNotMatch(body(),/未出席/);
   }

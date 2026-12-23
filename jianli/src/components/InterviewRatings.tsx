@@ -150,16 +150,17 @@ export function useStarted(startsAt?: string | null) {
 export function RatingResults({ ratings, compact = false, previous }: {
   ratings: TeamRatings; compact?: boolean; previous?: TeamRatings | null;
 }) {
+  if (ratings.technical.status !== "submitted" || ratings.hr.status !== "submitted") return null;
+  const compare = previous?.technical.status === "submitted" && previous.hr.status === "submitted";
   return <div className={styles.pair} data-compact={compact}>
     {(["technical", "hr"] as const).map(role => {
       const card = ratings[role];
-      const earlier = previous?.[role];
+      const earlier = compare ? previous[role] : null;
       return <section key={role} aria-label={titles[role] + "评分"}>
         <div className={styles.heading}><strong>{titles[role]} · {role === "technical" ? "岗位要求" : "软性能力"}</strong>
-          {card.status === "submitted" && <span>{earlier ? "上轮 → 本轮" :
-            role === "technical" ? "面试分 / 100" : card.levels ? "面试评价" : "历史评分 / 100"}</span>}
+          <span>{earlier ? "上轮 → 本轮" :
+            role === "technical" ? "面试分 / 100" : card.levels ? "面试评价" : "历史评分 / 100"}</span>
         </div>
-        {card.status !== "submitted" ? <p>待提交</p> : <>
           <dl>{card.axes.map((axis, i) => {
             const value = card.levels?.[i] ?? card.scores?.[i];
             const before = earlier?.levels?.[i] ?? earlier?.scores?.[i];
@@ -170,7 +171,6 @@ export function RatingResults({ ratings, compact = false, previous }: {
             </div>;
           })}</dl>
           {card.note && !compact && <p className={styles.note}>{card.note}</p>}
-        </>}
       </section>;
     })}
   </div>;
@@ -186,7 +186,7 @@ export type RatingBuffer = [RatingEdit | null, Dispatch<SetStateAction<RatingEdi
 
 function mayRate(row: MeetingRequest, side: Side, viewer?: string) {
   const owner = side === "hr" ? row.assigneeHrId : row.interviewerId;
-  return (!viewer || owner === viewer) && (!row.status || row.status === "invited" || row.status === "confirmed")
+  return !!viewer && owner === viewer && (row.status === "invited" || row.status === "confirmed")
     && !!(row.ratings?.[side] || (side === "technical" && row.scores));
 }
 
@@ -243,6 +243,8 @@ export default function InterviewRatings({ meeting, side, busy, onSaved, onEvide
   const [confirmVersion, setConfirmVersion] = useState<number | null>(null);
   const confirming = confirmVersion !== null && confirmVersion === meeting.version;
   const writing = useRef(false);
+  const [finishing, setFinishing] = useState(false);
+  const [finishProblem, setFinishProblem] = useState("");
   const saving = edit?.state === "saving";
   const checking = edit?.state === "checking";
   const conflict = edit && !saving && !checking && edit.base !== base;
@@ -259,10 +261,46 @@ export default function InterviewRatings({ meeting, side, busy, onSaved, onEvide
   if (!allowed) return <p role="alert">本轮已结束或负责人已变更，请返回任务列表核对。</p>;
   if (card.status === "submitted") return <div className={styles.editor}>
     <strong>{titles[side]}已提交{interviewName(meeting.roundNumber)}评分</strong>
-    {meeting.ratings![peer].status !== "submitted" && <p>等待{titles[peer]}评分</p>}
-    <RatingResults ratings={meeting.ratings!} />
+    {meeting.ratings![peer].status === "submitted" ? <RatingResults ratings={meeting.ratings!} />
+      : <p>等待{titles[peer]}评分。双方提交后可查看彼此的评分和评语。</p>}
   </div>;
-  if (!started) return <p className={styles.muted}>面试后可填写{titles[side]}评分。</p>;
+  if (!started) return <p className={styles.muted}>面试尚未开始。{!historical && "到预约时间后，面试结束时请点「完成面试」。"}</p>;
+  if (!historical && !card.interviewFinished) {
+    async function finish() {
+      if (busy || finishing || writing.current) return;
+      writing.current = true;
+      setFinishing(true);
+      setFinishProblem("");
+      try {
+        const updated = await actRequest(meeting.id, { action: "finish_interview", version: meeting.version });
+        if (updated?.ratings?.[side].interviewFinished && updated.version > meeting.version &&
+            mayRate(updated, side, viewer) && ratingSource(updated, side, viewer, updated.ratings[side]) === source) {
+          onSaved();
+          return;
+        }
+        setFinishProblem("未能确认面试状态，请核对最新记录后再操作。");
+        onRecheck(false);
+      } catch (reason) {
+        const lost = accessLost(reason);
+        if (lost) setDenied(true);
+        setFinishProblem("暂未确认面试已完成，请核对最新记录后再操作。");
+        onRecheck(lost);
+      } finally {
+        writing.current = false;
+        setFinishing(false);
+      }
+    }
+    return <section className={styles.editor} aria-label={titles[side] + "确认面试结束"}>
+      <h3>{interviewName(meeting.roundNumber)}结束了吗？</h3>
+      <p>完成后{card.status === "draft" ? "可继续编辑已保存的草稿" : "可填写你的评分"}，还需单独提交。</p>
+      {!meeting.ratings![peer].interviewFinished && <p className={styles.muted}>完成后无法改期、取消或标记未出席。</p>}
+      {finishProblem && <p role="alert" className={styles.error}>{finishProblem}</p>}
+      <div className={styles.actions}>
+        <button type="button" className="btn" disabled={busy || finishing}
+          onClick={() => void finish()}>{finishing ? "正在确认…" : "完成面试"}</button>
+      </div>
+    </section>;
+  }
   const locked = !!(busy || saving || checking || conflict);
   const canSubmit = (hr ? values.length === hrLabels.length : values.length > 0) && !missing && invalid < 0;
   function change(next: { values: string[]; note: string }) {
@@ -346,7 +384,7 @@ export default function InterviewRatings({ meeting, side, busy, onSaved, onEvide
       {edit.submit ? "评分未提交，已重新读取本轮。请核对后再次提交。" :
         <>{edit.state === "retry" ? "评分未保存，已重新读取本轮。" : "本轮有更新。"}本页输入已保留，请核对后再保存或提交。</>}
     </p>}
-    {confirming && <p role="status">提交后不能修改。另一方可以查看，求职者看不到评分和评语。</p>}
+    {confirming && <p role="status">提交后不能修改。双方提交后才能互看评分和评语，求职者看不到这些内容。</p>}
     <div className={styles.actions}>
       {side === "technical" && progress}
       {saved && <span role="status" className={styles.saved}>草稿已保存</span>}

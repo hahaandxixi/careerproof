@@ -538,7 +538,7 @@ test("default recommendations entry selects the latest ready owned versions by d
   assert.equal(matched.props.result, apiResult);
   assert.equal(matched.props.jobsContext, "q=Python");
   const rendered = walk(tree);
-  const plan = rendered.find(node => node.props.children === "需要学习计划？");
+  const plan = rendered.find(node => node.props.children === "查看职业规划");
   assert.ok(rendered.indexOf(plan) > rendered.indexOf(matched));
   const planUrl = new URL(plan.props.href, "https://test.invalid");
   assert.equal(planUrl.pathname, "/recommendations");

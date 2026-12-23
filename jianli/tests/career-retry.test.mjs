@@ -1110,8 +1110,8 @@ test("schema failures have one accurate notice and an explicit non-prefetched pr
       hash: "#plan-citation-J1-E1", getAnalysisTask: async () => finished });
     const rows = f.visibleNodes(f.render());
     const notices = rows.filter(n => n.type === "p" && typeof n.props.children === "string" &&
-      /完整的学习计划|没有可用的 AI|未生成可用|站内匹配的岗位/.test(n.props.children));
-    assert.deepEqual(notices.map(n => n.props.children), ["AI 没有按要求给出完整的学习计划。", "下方仅列出站内匹配的岗位。"]);
+      /完整的职业规划|没有可用的 AI|未生成可用|站内匹配的岗位/.test(n.props.children));
+    assert.deepEqual(notices.map(n => n.props.children), ["这次没有生成完整的职业规划。", "下方仅列出站内匹配的岗位。"]);
     assert.ok(rows.some(n => n.props?.children === "如需重新生成，请返回材料选择，再次确认发送范围。"));
     const link = rows.find(n => n.props?.children === "查看上次有效规划");
     assert.equal(link.type, "a");
@@ -1201,7 +1201,7 @@ test("invalid and self-referential history IDs do not create links",async()=>{
     const f = await openStoredPlan({ ...failedPlan, planId: previousPlanId === returnId ? returnId : previousId,
       previousPlanId, recommendations: [] });
     const text = f.visibleNodes(f.render()).map(n => n.props?.children).filter(value => typeof value === "string").join(" ");
-    assert.match(text, /AI 没有按要求给出完整的学习计划。 本次也没有匹配的岗位。/);
+    assert.match(text, /这次没有生成完整的职业规划。 本次也没有匹配的岗位。/);
     assert.doesNotMatch(text, /下方仅显示|查看上次有效规划|当前没有可推荐|上次保存的规划/);
     assert.match(text, /已保存的规划/);
     assert.equal(f.calls().createCalls, 0);
@@ -1228,7 +1228,7 @@ test("show only why and what to study, including for a partial plan", async () =
     const rows=f.visibleNodes(f.render());
     const header=rows.find(n=>n.type==="header"&&f.nodes(n).some(child=>child.props?.children==="建议方向"));
     const text=JSON.stringify(header);
-    for (const line of ["第二家公司","为什么适合",row.reason,"下一步学什么",row.nextTask])assert.ok(text.includes(line),line);
+    for (const line of ["第二家公司","为什么适合",row.reason,"优先学什么",row.nextTask])assert.ok(text.includes(line),line);
     assert.equal(text.includes(focusedPlan.aiPlan.comparison),!partial);
     assert.doesNotMatch(text,/准备什么|怎么检查|缺少样例/);
   }
@@ -1259,7 +1259,7 @@ test("missing, ambiguous or unvalidated focus never chooses the first job instea
     const f = await openStoredPlan({ ...focusedPlan, ...change });
     const rows = f.visibleNodes(f.render());
     assert.ok(!rows.some(n => n.props?.children === "建议方向"));
-    assert.ok(!rows.some(n => n.props?.["aria-label"] === "下一步学什么"));
+    assert.ok(!rows.some(n => n.props?.["aria-label"] === "优先学什么"));
     if (change.aiStatus || change.aiModel || change.aiFallbackUsed || change.aiPlan === null) {
       assert.ok(!rows.some(n => n.props?.children === "一份查询样例"));
     }

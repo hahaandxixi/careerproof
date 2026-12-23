@@ -160,10 +160,11 @@ function currentRequest(rows: MeetingRequest[]): MeetingRequest | null {
 }
 
 // No materials or internal comments are rendered on the shared queue.
-function interviewHint(request: MeetingRequest | null, now: number): {
+function interviewHint(request: MeetingRequest | null, now: number, userId: string): {
   label: string;
   detail: string;
   action: string | null;
+  rating?: boolean;
 } {
   if (!request) {
     return { label: "待核验", detail: "", action: "核验证据" };
@@ -177,13 +178,19 @@ function interviewHint(request: MeetingRequest | null, now: number): {
       return { label: "待补充时间", detail: "HR 请求补充可约时间。", action: "补充可约时间" };
     case "invited":
     case "confirmed": {
+      if (request.ratings && request.interviewerId !== userId) {
+        return { label: "待面试官处理", detail: "由本轮面试官确认并评分。", action: null };
+      }
       if (request.ratings?.technical.status === "submitted") {
         return { label: "待 HR 评分", detail: "技术分已提交。", action: null };
       }
       const startsAt = timestamp(request.startsAt);
-      return startsAt > 0 && startsAt <= now
-        ? { label: ratingStage(request.ratings), detail: "面试结束后填写评分。", action: "填写评分" }
-        : { label: "已邀请", detail: formatTime(request.startsAt) || "面试时间待安排", action: null };
+      if (!(startsAt > 0 && startsAt <= now)) {
+        return { label: "已邀请", detail: formatTime(request.startsAt) || "面试时间待安排", action: null };
+      }
+      return request.ratings && !request.ratings.technical.interviewFinished
+        ? { label: "待确认面试结束", detail: "", action: "去完成面试", rating: true }
+        : { label: ratingStage(request.ratings), detail: "", action: "填写评分", rating: true };
     }
     case "reschedule":
       return { label: "待改期", detail: "等待 HR 按新时间重新发出邀请。", action: null };
@@ -453,7 +460,7 @@ export default function ReviewQueue({
     available: pending.filter(ticket => ticket.state === "available"),
     mine: mineTickets,
     rating: progress && progress !== "error" ? mineTickets.filter(ticket =>
-      interviewHint(progress.get(ticket.applicationId)?.request ?? null, now).action === "填写评分"
+      interviewHint(progress.get(ticket.applicationId)?.request ?? null, now, userId).rating
     ) : [],
   };
   const visible = groups[tab];
@@ -761,7 +768,7 @@ export default function ReviewQueue({
               </thead>
               {visible.map((ticket, index) => {
                 const state = progress && progress !== "error" ? progress.get(ticket.applicationId) : null;
-                const hint = state ? interviewHint(state.request, Date.now()) : null;
+                const hint = state ? interviewHint(state.request, now, userId) : null;
                 const open = mine && transferId === ticket.applicationId && peers.length > 0;
                 return (
                   <tbody key={ticket.applicationId}>
@@ -802,7 +809,7 @@ export default function ReviewQueue({
                         ) : (
                           <div className={styles.actions}>
                             {hint?.action && (
-                              <a className="btn btn-compact" href={ticketHref(ticket, hint.action === "填写评分")}>{hint.action}</a>
+                              <a className="btn btn-compact" href={ticketHref(ticket, hint.rating)}>{hint.action}</a>
                             )}
                             {!hint?.action && <a className="btn-secondary btn-compact" href={ticketHref(ticket)}>查看投递</a>}
                             {peers.length > 0 && <button

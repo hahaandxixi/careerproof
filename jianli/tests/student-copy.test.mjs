@@ -67,10 +67,10 @@ test("assistant links to project proof and report without stale pre-choice advic
     pathname: "/reports/report-1", role: "student", readReport,
     searchSources: async () => { throw new Error("not expected"); },
   });
-  assert.match(answer.text, /2 项要求中，1 项项目里有依据，1 项待补充（含简历提过，项目佐证不足）/);
-  assert.match(answer.text, /「补充项目证明」/);
+  assert.match(answer.text, /2 项要求中，1 项有项目依据，1 项待补充/);
+  assert.match(answer.text, /先看「数据库」/);
   assert.equal(answer.actions?.[0]?.actionLabel, "去补充证明");
-  assert.equal(answer.actions?.[0]?.href, "/reports/report-1#report-supplement");
+  assert.equal(answer.actions?.[0]?.href, "/reports/report-1#supplement-req-1");
   assert.equal(answer.actions?.[1]?.label, "优先补充项");
   assert.equal(answer.actions?.[1]?.href, "/reports/report-1#requirement-req-1");
 

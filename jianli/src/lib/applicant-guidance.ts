@@ -32,6 +32,32 @@ export function specificAdvice(value?: string | null, ...shown: (string | null |
   return !!text && !genericAdvice.has(text) && !shown.some(other => normalizeAdvice(other) === text);
 }
 
+/** Deduplicate complete sentences only. Leave the cited AI text and saved files untouched. */
+export function additionalReportText(value: string | null | undefined, ...shown: (string | null | undefined)[]) {
+  if (!value?.trim()) return "";
+  const sentences = (text: string) => text.split(/(?<=[。！？\n])/);
+  const key = (text: string) => text.trim()
+    .replace(/^(?:当前缺口|下一步|补证建议|改进建议)[：:]\s*/, "")
+    .replace(/^(?:请|建议)(?=补充|补交|提供|提交|上传|核对)/, "")
+    .replace(/\s+/g, " ").replace(/\s*[。！!]+$/, "");
+  const seen = new Set(shown.flatMap(text => text
+    ? sentences(text.replace(/\bR\d+-E\d+\b/g, "")).map(key) : []));
+  const kept = sentences(value).filter(sentence => {
+    const id = key(sentence);
+    if (!id || seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
+  return kept.join("").trim();
+}
+
+/** “缺少 X” adds nothing if the next line already says “补充 X”. Keep qualifications. */
+export function repeatsRequestedMaterial(gap: string, next?: string | null) {
+  const needed = gap.trim().match(/^(?:还|仍)?缺少([^，。！？；\n]+)[。]?$/)?.[1];
+  const requested = next?.trim().match(/^(?:请|建议)?(?:补充|补交|提供|提交|上传)([^，。！？；\n]+)[。]?$/)?.[1];
+  return !!needed && needed.trim() === requested?.trim();
+}
+
 export function applicantGuidance(value: string) {
   const text = value.trim().replace(fileId, (_, separator) => separator ? "" : "相关材料");
   if (text.startsWith("本项静态引用：")) return "";

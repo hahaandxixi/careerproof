@@ -12,7 +12,9 @@ import ReportNarrative from "./ReportNarrative";
 type SourceOpenDetail = { requirementId?: string; locationId?: string };
 
 /** Project the accepted, saved explanation; never infer a new model result. */
-export default function ReportAiExplanation({ report, item, applicant = false, showAdditionalSources = true }: { report: MatchReport; item: ReportItem; applicant?: boolean; showAdditionalSources?: boolean }) {
+export default function ReportAiExplanation({ report, item, applicant = false, showAdditionalSources = true, scopeInSummary = false }: {
+  report: MatchReport; item: ReportItem; applicant?: boolean; showAdditionalSources?: boolean; scopeInSummary?: boolean;
+}) {
   const [openSource, setOpenSource] = useState("");
   useEffect(() => {
     const onOpen = (event: Event) => {
@@ -47,12 +49,14 @@ export default function ReportAiExplanation({ report, item, applicant = false, s
   return <section aria-label={`${item.skill}的AI证据解释`}>
     <h4 className="font-semibold text-brand-ink">{applicant && report.aiProvider === "deepseek" ? "DeepSeek 对原文的说明" : "AI 解释"}</h4>
     {unsent.length>0 && <details className="mt-3 text-sm">
-      <summary className="cursor-pointer text-amber-900">本次 AI 只分析了部分来源</summary>
+      <summary className="cursor-pointer text-amber-900">{scopeInSummary ? `查看未分析的 ${unsent.length} 处来源` : "本次 AI 只分析了部分来源"}</summary>
       <p className="mt-2">以下片段没有发给 AI。请结合原文再判断这项要求是否有依据。</p>
       {renderUnsent(unsent.slice(0,3))}
       {unsent.length>3 && <details><summary className="disclosure">查看其余 {unsent.length - 3} 条未分析来源</summary>{renderUnsent(unsent.slice(3))}</details>}
     </details>}
-    {historicalScopeOnly(item)&&<p className="mt-3 text-sm text-amber-900">旧记录仅保存了分析范围提示，具体缺口原文无法恢复。请核对来源及现有建议，不据此断言整个项目缺失。</p>}
+    {historicalScopeOnly(item)&&<p className="mt-3 text-sm text-amber-900">{applicant
+      ? "旧报告没有保留具体缺少哪些材料，请结合原文核对。"
+      : "旧记录仅保存了分析范围提示，具体缺口原文无法恢复。请核对来源及现有建议，不据此断言整个项目缺失。"}</p>}
     <p className="mt-2 whitespace-pre-wrap break-words text-base leading-7 text-slate-900"><ReportNarrative text={explanation} item={item} report={report} sourceLabels={labels}/></p>
     {showAdditionalSources && additional.length > 0 && <section className="mt-3 flex flex-wrap gap-2" aria-label={additional.every(({citationId})=>item.aiCitationIds.includes(citationId)) ? "其他解释来源" : "其他来源"}>
       {additional.map(({ citationId,index }) => {

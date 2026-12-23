@@ -629,7 +629,7 @@ async def test_finite_model_failure_preserves_screen_and_safe_diagnostics(
     )).status_code == 200
 
 
-async def test_creator_cache_and_task_reads_are_isolated_within_same_enterprise(case):
+async def test_legacy_handoff_grants_hr_materials_but_no_technical_prompt_access(case):
     await seed_legacy_consent(case.factory, case.application_id)
     coworker = AsyncClient(transport=ASGITransport(app=case.app), base_url="http://test")
     try:
@@ -651,22 +651,23 @@ async def test_creator_cache_and_task_reads_are_isolated_within_same_enterprise(
         })
         assert handed.status_code == 200, handed.text
         first = await case.start()
-        assert (await coworker.get(case.path)).json()["data"] is None
+        assert (await coworker.get(base)).status_code == 200
+        assert (await coworker.get(case.path)).status_code == 404
         assert (await coworker.get(f"{case.path}/{first['taskId']}")).status_code == 404
         assert (await coworker.get(
             f"/api/v1/analysis-tasks/{first['taskId']}"
         )).status_code == 404
-        second = await case.start(coworker)
-        assert second["taskId"] != first["taskId"] and not second["reused"]
-        repeated = await case.start(coworker)
-        assert repeated["taskId"] == second["taskId"] and repeated["reused"]
-        assert (await case.hr.get(f"{case.path}/{second['taskId']}")).status_code == 404
+        denied = await coworker.post(case.path, json={"externalAiConsent": True})
+        assert denied.status_code == 404
+        repeated = await case.start()
+        assert repeated["taskId"] == first["taskId"] and repeated["reused"]
         revoked = await case.hr.put(f"{base}/handoff", json={
             "version": handed.json()["data"]["workflowVersion"], "transferred": False,
         })
         assert revoked.status_code == 200
-        assert (await coworker.get(f"{case.path}/{second['taskId']}")).status_code == 404
-        assert (await coworker.get(f"/api/v1/analysis-tasks/{second['taskId']}")).status_code == 404
+        assert (await coworker.get(base)).status_code == 404
+        assert (await coworker.get(f"{case.path}/{first['taskId']}")).status_code == 404
+        assert (await coworker.get(f"/api/v1/analysis-tasks/{first['taskId']}")).status_code == 404
     finally:
         await coworker.aclose()
 

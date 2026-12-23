@@ -401,7 +401,7 @@ export function RecommendationsEntry({ explicitSelection = false, fromUpload = f
       </div>
     </div>
     {contents}
-    <p className={styles.entryNote}><Link className="action-link" href={planHref}>需要学习计划？</Link></p>
+    <p className={styles.entryNote}><Link className="action-link" href={planHref}>查看职业规划</Link></p>
   </section>;
 }
 

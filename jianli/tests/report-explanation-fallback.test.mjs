@@ -63,6 +63,57 @@ const repaired = {
     source: "ai_suggestion", evidenceGap: retained.aiInformationGap, citationIds: retained.aiCitationIds}],
 };
 
+function readEntry(entry, reportPatch = {}) {
+  return renderToStaticMarkup(React.createElement(Reading, {
+    report: { ...repaired, ...reportPatch, items: [entry] }, item: entry, canOpenMaterial: true, filter: "all",
+  }));
+}
+
+test("a cited sentence appears once and a distinct condition or action survives", () => {
+  const entry = { ...retained, aiTaskPlan: null,
+    aiExplanation: "R1-E1 已保存接口回复。缺少异常输出。",
+    aiInformationGap: "缺少异常输出。还要核对重复提交。",
+  };
+  const before = JSON.stringify(entry);
+  const html = readEntry(entry);
+  assert.equal(html.split("缺少异常输出").length - 1, 1);
+  assert.match(html, /href="#citation-R1-E1".*还要核对重复提交。.*补交接口返回记录/s);
+  assert.equal(JSON.stringify(entry), before);
+  const same = readEntry({ ...entry, aiInformationGap: "缺少接口返回记录。" });
+  assert.match(same, /下一步.*补交接口返回记录/s);
+  assert.doesNotMatch(same, /当前缺口|缺少接口返回记录/);
+  const scoped = readEntry({ ...entry, aiInformationGap: "缺少失败时的接口返回记录。" });
+  assert.match(scoped, /缺少失败时的接口返回记录。.*补交接口返回记录/s);
+});
+
+test("student steps stay folded and distinct without hiding the actual saved plan or copy action", () => {
+  const html = renderToStaticMarkup(React.createElement(RequirementSupplementTarget, { report: repaired, item: retained }));
+  assert.equal(html.split(retained.aiSuggestion).length - 1, 1);
+  assert.equal(html.split(retained.aiTaskPlan.deliverable).length - 1, 1);
+  assert.match(html, /<details class="supplement-reading__notes"><summary[^>]*>查看详细步骤<\/summary>.*执行两种请求.*保留状态码/s);
+  assert.doesNotMatch(html, /<details[^>]+open|报告补充说明/);
+  const noPlan = { ...retained, aiTaskPlan: null, aiTaskPlanWarning: "原步骤需要复查", aiInformationGap: "缺少接口返回记录。" };
+  const without = renderToStaticMarkup(React.createElement(RequirementSupplementTarget, {
+    report: { ...repaired, items: [noPlan], actionPlan: [{ ...repaired.actionPlan[0], evidenceGap: noPlan.aiInformationGap }] }, item: noPlan,
+  }));
+  assert.match(without, /原步骤需要复查.*复制补证建议/s);
+  assert.doesNotMatch(without, /<details/);
+});
+
+test("partial scope is visible before expanding, and a blocked explanation gives a single notice", () => {
+  const cited = { ...source, evidenceType: "pytest_test", explanation: "存在测试断言" };
+  const unsent = { ...source, citationId: null, lineStart: 11, lineEnd: 12, contextComplete: false };
+  const entry = { ...retained, evidenceList: [cited, unsent] };
+  const html = readEntry(entry, { materials: [{ ...report.materials[0], materialRole: "portfolio" }] });
+  assert.match(html, /部分片段不完整.*查看 AI 解读（只分析了部分材料）.*查看未分析的 1 处来源.*href="#rule-source-/s);
+  assert.doesNotMatch(html, /本次 AI 只分析了部分来源/);
+  const blocked = readEntry({ ...entry, aiStatus: "fallback" }, {
+    aiFallbackUsed: false, guardAudit: { interceptions: [{ requirementId: item.requirementId, action: "blocked_fallback" }] },
+  });
+  assert.match(blocked, /AI 解释未通过核验/);
+  assert.doesNotMatch(blocked, /本项未采用 AI 解释|模型解释占位/);
+});
+
 test("saved AI attribution keeps a retained citation distinct from a failed requirement", () => {
   const bad = { ...retained, requirementId: "other", aiStatus: "fallback", aiExplanation: "不得采信这段" };
   const value = { ...repaired, items: [retained, bad] };

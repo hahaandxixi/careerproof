@@ -46,7 +46,7 @@ export default function MaterialPreview({ id, reportReturnHref }: { id: string; 
         {owner && reportReturnHref?.startsWith("/portfolio?") && <Suspense fallback={null}>
           <ProjectPreviewIdentity ownerId={owner} versionId={id} />
         </Suspense>}
-        {supportsSingleFileVisualPanel(files) && <VisualEvidencePanel versionId={id} />}
+        {supportsSingleFileVisualPanel(files) && <VisualEvidencePanel key={id} versionId={id} />}
       </>} />
   </div>;
 }

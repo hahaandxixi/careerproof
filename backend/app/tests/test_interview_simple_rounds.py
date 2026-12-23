@@ -86,6 +86,7 @@ async def test_invited_without_confirm_start_gate_and_two_round_preservation(
             reviewer, request_id, version, "score", scores=[80, 80, 80, 80], submit=False
         )
         assert no_invite.status_code == 409 and "邀请" in no_invite.json()["message"]
+        assert (await _act(reviewer, request_id, version, "finish_interview")).status_code == 409
 
         invited = await _act_ok(
             hr, request_id, version, "invite",
@@ -133,6 +134,8 @@ async def test_invited_without_confirm_start_gate_and_two_round_preservation(
         assert "scores" not in public and ENTERPRISE_ONLY.isdisjoint(public)
 
         for client, data in ((reviewer, {"scores": [80]}), (hr, {"levels": ["正常"] * 4})):
+            early_finish = await _act(client, request_id, version, "finish_interview")
+            assert early_finish.status_code == 409 and "开始" in early_finish.json()["message"]
             early = await _act(client, request_id, version, "score", **data, submit=False)
             assert early.status_code == 409 and "开始" in early.json()["message"]
         assert (
@@ -147,6 +150,14 @@ async def test_invited_without_confirm_start_gate_and_two_round_preservation(
         assert [axis["base"] for axis in cards["hr"]["axes"]] == [None] * 4
         for role in ("technical", "hr"):
             assert cards[role]["scores"] is None
+            assert cards[role]["interviewFinished"] is False
+        tech_finished = await _act_ok(reviewer, request_id, version, "finish_interview")
+        assert tech_finished["ratings"]["technical"]["interviewFinished"] is True
+        assert tech_finished["ratings"]["hr"]["interviewFinished"] is False
+        hr_finished = await _act_ok(hr, request_id, tech_finished["version"], "finish_interview")
+        version = hr_finished["version"]
+        assert hr_finished["status"] == "invited" and hr_finished["confirmedAt"] is None
+        assert all(r["interviewFinished"] for r in hr_finished["ratings"].values())
         for client, marks in ((reviewer, [None]), (hr, [None] * 4), (hr, [0, 60, None, 100])):
             blank = await _act(client, request_id, version, "score", scores=marks, submit=True)
             assert blank.status_code == 422
@@ -189,6 +200,8 @@ async def test_invited_without_confirm_start_gate_and_two_round_preservation(
             reviewer, request_id, draft["version"], "score", scores=final1, submit=True
         )
         assert submitted["status"] == "invited" and submitted["confirmedAt"] is None
+        assert submitted["ratings"]["technical"]["scores"] == final1
+        assert submitted["ratings"]["technical"]["status"] == "submitted"
         version = submitted["version"]
         assert (
             await _act(reviewer, request_id, version, "score", scores=final1, submit=True)
@@ -238,14 +251,18 @@ async def test_invited_without_confirm_start_gate_and_two_round_preservation(
                        levels=["优秀"] * 4, submit=False)
         ).status_code == 409
         await _set_slot_start(factory, aid, datetime.now(UTC) - timedelta(minutes=1), number=2)
+        assert not any(card["interviewFinished"] for card in invited2["ratings"].values())
+        finished2 = await _act_ok(hr, second["id"], invited2["version"], "finish_interview")
         draft2 = await _act_ok(
-            hr, second["id"], invited2["version"], "score",
+            hr, second["id"], finished2["version"], "score",
             levels=["优秀", None, None, "良好"], submit=False, ratingNote="HR 草稿",
         )
         assert draft2["ratings"]["hr"]["levels"] == ["优秀", None, None, "良好"]
         reloaded = next(r for r in await _requests(hr) if r["roundNumber"] == 2)
         assert reloaded["ratings"]["hr"] == draft2["ratings"]["hr"]
         visible = next(r for r in await _requests(reviewer) if r["roundNumber"] == 2)
+        assert visible["ratings"]["hr"]["status"] == "pending"
+        assert visible["ratings"]["hr"]["interviewFinished"] is True
         assert visible["ratings"]["hr"]["scores"] is None
         assert "levels" not in visible["ratings"]["hr"]
         assert visible["ratings"]["hr"]["note"] == ""
@@ -254,9 +271,15 @@ async def test_invited_without_confirm_start_gate_and_two_round_preservation(
         one = await _act_ok(hr, second["id"], draft2["version"], "score",
                             levels=soft2, submit=True)
         assert one["status"] == "invited"
+        assert one["ratings"]["hr"]["status"] == "submitted"
+        assert one["ratings"]["hr"]["levels"] == soft2
+        hidden = next(r for r in await _requests(reviewer) if r["roundNumber"] == 2)
+        assert hidden["ratings"]["hr"] == visible["ratings"]["hr"]
         await _check_stage(hr, aid, "rate")
+        tech2 = await _act_ok(reviewer, second["id"], one["version"], "finish_interview")
+        assert tech2["ratings"]["hr"] == hidden["ratings"]["hr"]
         submitted2 = await _act_ok(
-            reviewer, second["id"], one["version"], "score", scores=final2, submit=True
+            reviewer, second["id"], tech2["version"], "score", scores=final2, submit=True
         )
         assert submitted2["status"] == "completed" and submitted2["confirmedAt"] is None
         hr_rows = {row["roundNumber"]: row for row in await _requests(hr)}
@@ -271,6 +294,7 @@ async def test_invited_without_confirm_start_gate_and_two_round_preservation(
             assert r["ratings"]["technical"]["scores"] == tech
             assert r["ratings"]["hr"]["levels"] == soft
             assert r["ratings"]["hr"]["scores"] is None
+            assert all(card["interviewFinished"] for card in r["ratings"].values())
             assert hr_rows[r["roundNumber"]]["ratings"] == r["ratings"]
             assert "actorId" not in r["ratings"]["hr"]
 

@@ -823,6 +823,27 @@ test("cancel requires confirmation and sends a versioned cancel action", async (
   h.unmount();
 });
 
+test("双人评分从旧面试详情进入专属评分页，不能在旧四项表单提前打分或取消", async () => {
+  const h = fixture({
+    application: baseApplication({ id: "app-team", workflowVersion: 5 }),
+    request: async path => {
+      if (path === "/interview-requests?applicationId=app-team") {
+        return [sampleRequest({
+          id: "req-team", applicationId: "app-team", status: "confirmed", startsAt: "2020-01-01T00:00:00.000Z",
+          ratings: { technical: { status: "draft" }, hr: { status: "pending", interviewFinished: true } },
+        })];
+      }
+      throw new Error(`unexpected request ${path}`);
+    },
+  });
+  const tree = await h.settle();
+  assert.match(h.text(tree), /去完成面试/);
+  assert.ok(h.nodes(tree).some(node => node.type === "a" && node.props.href.endsWith("?applicationId=app-team#technical-score")));
+  assert.doesNotMatch(h.text(tree), /改期 \/ 取消约面|保存草稿|提交评分/);
+  assert.ok(!h.nodes(tree).some(node => node.type === "input" && node.props.type === "number"));
+  h.unmount();
+});
+
 test("scoring waits for the start time and validates four metrics before draft or submit", async () => {
   const future = fixture({
     application: baseApplication({ id: "app-future", workflowVersion: 5 }),

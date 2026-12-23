@@ -40,12 +40,12 @@ function fixture({writeError,readError,search="",hash="",differentStatus=false,m
  hooks.useLayoutEffect=hooks.useEffect;
  const report={id:"r",items:["a","b"].map(requirementId=>({requirementId,requirementTitle:requirementId,verdict:differentStatus && requirementId==="b"?"gap":"supported",evidenceId:"e",evidenceList:[],confirmationStatus:"pending",reviewerNote:"saved note"})),materials,analysisMode:"rules",actionPlan:[],aiToolCalls:[]};
  const api={getReport:async()=>{reads++;if(reads===2&&readError)throw readError;return report;},reviewEvidence:async(...args)=>{writes++;if(writeError)throw writeError;return args;},listProjects:async()=>[],listResumes:async()=>[]};
- const stub=()=>null;const radarProps=[],workspaceProps=[];const Radar=props=>{radarProps.push(props);return null;};const Workspace=props=>{workspaceProps.push(props);return React.createElement(React.Fragment,null,props.overview,props.children);};const modules={"./ReportRequirementHeatmap":{__esModule:true,default:Radar},"@/lib/evidence-anchor":{navigateEvidenceFragment:()=>{}},"next/navigation":{useSearchParams:()=>new URLSearchParams()},"@/lib/evidence-workspace":evidenceWorkspace,"@/lib/source-label":sourceLabels,"@/lib/demo-display-identity.js":demoPresentation,react:hooks,"react/jsx-runtime":jsx,"next/link":{__esModule:true,default:stub},"@/lib/api/client":{api,errorMessage:e=>e.message},"@/lib/report-review-session":{createReportReviewSession,initialReportReviewState},"./AuthProvider":{useAuth:()=>({user:{id:account,role}})},"./AccessGate":{__esModule:true,default:stub,ErrorNotice:stub},"@/lib/analysis-status":{sourceContextVerified:()=>true},"@/lib/report-display":{reportAiRatedCount:()=>0},"@/lib/agent-evidence":{agentProcessSummary:()=>""},"@/lib/report-workspace":workspace,"@/lib/material-report-link":materialReportLinks,"@/lib/heatmap-cell.js":{heatmapCellClass:()=>""},"@/lib/report-reader":reportReader};
+ const stub=()=>null;const radarProps=[],workspaceProps=[];const Radar=props=>{radarProps.push(props);return null;};const Workspace=props=>{workspaceProps.push(props);return React.createElement(React.Fragment,null,props.overview,props.children);};const modules={"./ReportRequirementHeatmap":{__esModule:true,default:Radar},"@/lib/evidence-anchor":{navigateEvidenceFragment:()=>{}},"next/navigation":{useSearchParams:()=>new URLSearchParams(search)},"@/lib/evidence-workspace":evidenceWorkspace,"@/lib/source-label":sourceLabels,"@/lib/demo-display-identity.js":demoPresentation,react:hooks,"react/jsx-runtime":jsx,"next/link":{__esModule:true,default:stub},"@/lib/api/client":{api,errorMessage:e=>e.message},"@/lib/report-review-session":{createReportReviewSession,initialReportReviewState},"./AuthProvider":{useAuth:()=>({user:{id:account,role}})},"./AccessGate":{__esModule:true,default:stub,ErrorNotice:stub},"@/lib/analysis-status":{sourceContextVerified:()=>true},"@/lib/report-display":{reportAiRatedCount:()=>0},"@/lib/agent-evidence":{agentProcessSummary:()=>""},"@/lib/report-workspace":workspace,"@/lib/material-report-link":materialReportLinks,"@/lib/heatmap-cell.js":{heatmapCellClass:()=>""},"@/lib/report-reader":reportReader};
  modules["@/lib/report-navigation"]=reportNavigation;
  modules["@/lib/matching-funnel"]={matchedReport:()=>{}};
  modules["@/lib/report-timestamp"]=reportTimestampModule;
  modules["@/lib/report-follow-up"]={followUpCopyText:()=>""};
- for(const name of ["SourceCoverage","EvidenceAnchorRestore","ReportComparisonPanel","McpAccessPanel","ReportSupplementUpload","ReportAgentEvidence","ReportEvidenceTimeline","ReportExplanation","ReportRequirementReading","ReportSections","ReportPaperHeader","ReportFollowUpActions","PracticeEntry","ReportCareerAdvice"])modules[`./${name}`]={__esModule:true,default:stub};
+ for(const name of ["SourceCoverage","EvidenceAnchorRestore","ReportComparisonPanel","McpAccessPanel","ReportSupplementUpload","ReportAgentEvidence","ReportEvidenceTimeline","ReportExplanation","ReportRequirementReading","ReportSections","ReportPaperHeader","ReportFollowUpActions","PracticeEntry"])modules[`./${name}`]={__esModule:true,default:stub};
  modules["./ApplicationSubmit"]={useReportDelivery:()=>({}),ReportAuthorization:stub};
  modules["./EvidenceLink"]=evidenceLinkModule.exports;
  modules["./ProjectFileReader"]={__esModule:true,default:({id})=>React.createElement("div",{"data-project-version":id})};
@@ -147,6 +147,16 @@ test("hash navigation switches the reader and radar together and preserves selec
   }
  } finally { h.dispose(); }
 });
+test("legacy career links open the report supplement without loading a separate plan", async () => {
+ const h=fixture({differentStatus:true,search:"?careerPlan=old-plan&careerJob=job",hash:"#supplement-b"});
+ try {
+  const tree=nodes(await h.settle());
+  assert.equal(tree.find(n=>n.props?.userId==="owner" && n.props.items).props.target.requirementId,"b");
+  assert.ok(!tree.some(n=>n.props?.planId==="old-plan"));
+  assert.equal(h.writes,0);
+ } finally {h.dispose();}
+});
+
 test("supplement navigation targets only the named guide and upload hint without writes", async () => {
  const h=fixture({differentStatus:true,hash:"#supplement-b"});
  try {

@@ -45,7 +45,21 @@ async def test_simultaneous_scorecards_never_overwrite_each_other(
             startsAt=_slot(3).isoformat(), location="会议室 303",
         )
         await _set_slot_start(factory, aid, datetime.now(UTC) - timedelta(minutes=5))
-        version = invited["version"]
+        with monkeypatch.context() as scoped:
+            finished, outdated = await _race(
+                scoped, factory,
+                lambda: _act(reviewer, request, invited["version"], "finish_interview"),
+                lambda: _act(hr, request, invited["version"], "finish_interview"),
+                table="enterprises",
+            )
+        assert finished.status_code == 200, finished.text
+        assert outdated.status_code == 409, outdated.text
+        row = finished.json()["data"]
+        assert row["ratings"]["technical"]["interviewFinished"] is True
+        assert row["ratings"]["hr"]["interviewFinished"] is False
+        both = await _act_ok(hr, request, row["version"], "finish_interview")
+        assert all(card["interviewFinished"] for card in both["ratings"].values())
+        version = both["version"]
         winning, stale = await _race(
             monkeypatch, factory,
             lambda: _act(reviewer, request, version, "score", scores=[81], submit=True),
@@ -55,6 +69,8 @@ async def test_simultaneous_scorecards_never_overwrite_each_other(
         assert winning.status_code == 200, winning.text
         assert stale.status_code == 409, stale.text
         first = winning.json()["data"]
+        assert first["ratings"]["technical"]["scores"] == [81]
+        assert first["ratings"]["technical"]["status"] == "submitted"
         assert first["ratings"]["hr"]["status"] == "pending"
         done = await _act_ok(
             hr, request, first["version"], "score", levels=["正常"] * 4, submit=True,

@@ -295,20 +295,22 @@ function SkillContextRecords({ reports, contexts, skillKey, filter, restoredKey,
   const choose = (key: string) => setChoices(previous => ({ ...previous, [skillKey]: key }));
   const origin = skillOrigin(active, filter, pages, tableRow ? "table" : fromOverview ? "overview" : "");
   return <>
-    {!!tableRow?.pending.length && <div className={styles.supplementChoices}>
-      <h3>补充 {tableRow.skill.name} 材料</h3>
+    {tableRow?.pending.length === 1 && active.key === tableRow.pending[0].key &&
+      <Link className={styles.reportLink} {...supplementLink(active)}>补充 {tableRow.skill.name} 材料 ↗</Link>}
+    {tableRow && tableRow.pending.length > 1 && <div className={styles.supplementChoices}>
+      <h3>选择要补充的要求</h3>
       {tableRow.pending.map(context => <Link key={context.key} {...supplementLink(context)}
         aria-current={context.key === active.key ? "location" : undefined}>
         <span>{labels.get(context.jobId)} · {plainRequirementTitle(context.item.requirementTitle)}</span><strong>去补充 ↗</strong>
       </Link>)}
     </div>}
-    <div className={styles.drawerJobs} aria-label="按岗位查看记录">
+    {groups.length > 1 && <div className={styles.drawerJobs} aria-label="按岗位查看记录">
       {groups.map(group => <button key={group.jobId} type="button" className="btn-secondary btn-compact"
         aria-pressed={active.jobId === group.jobId} onClick={() => choose(group.contexts[0].key)}>
         {labels.get(group.jobId)}
         {tableRow && <small> · {formatSupport(tableRow.jobs.find(job => job.jobId === group.jobId)?.score)}</small>}
       </button>)}
-    </div>
+    </div>}
     {history.length > 0 && <details key={active.jobId} className={styles.history}>
       <summary>同岗位其他记录（{history.length}）</summary>
       <ul>{history.map(context => <li key={context.key}>
@@ -334,16 +336,6 @@ function revealEvidenceAction(action: HTMLElement) {
   const headerBottom = document.querySelector(".site-header")?.getBoundingClientRect().bottom ?? 0;
   if (bounds.top < headerBottom) window.scrollBy(0, bounds.top - headerBottom - 4);
   else if (bounds.bottom > window.innerHeight) window.scrollBy(0, bounds.bottom - window.innerHeight + 4);
-}
-
-function focusEvidenceAction(action: HTMLElement) {
-  // The card hides its secondary button until :focus-within or :hover.
-  // A report deep link has no hovered card or previously focused element.
-  if (getComputedStyle(action).visibility === "hidden") {
-    action.closest(`.${styles.skillCard}`)?.querySelector<HTMLButtonElement>(`.${styles.skillCardSelect}`)?.focus({ preventScroll: true });
-  }
-  action.focus({ preventScroll: true });
-  revealEvidenceAction(action);
 }
 
 function reportLoadStatus({ total, busy, listError }: PanoramaState, loaded: number, listChanged: boolean) {
@@ -414,24 +406,19 @@ export function SkillPanoramaView({ comparisonOrigin, state, selected, filter = 
       window.scrollTo({ top: returnY.current, behavior: "instant" });
       returnY.current = undefined;
     }
-    focusEvidenceAction(action);
+    action.focus({ preventScroll: true });
+    revealEvidenceAction(action);
   };
   const failed = Object.keys(state.failures).length;
   const listChanged = !state.hasMore && state.total !== null && state.summaries.length !== state.total && !state.blocked;
   const empty = !state.busy && !state.listError && state.total === 0 && !listChanged;
   const loadStatus = reportLoadStatus(state, reports.length, listChanged);
   const canLoadMore = state.hasMore && state.total !== null && !state.listError && !state.blocked;
-  // A skill stays visible when any saved record matches; its own card keeps every
+  // A skill stays visible when any saved record matches; its row keeps every
   // original status, so the same skill can match more than one filter.
   const assessed = landscape.skills.filter(hasAssessedRecord);
   const visibleSkills = assessed.filter(value => filterSkillContexts(value.contexts, filter).length > 0);
   const selectedSkill = visibleSkills.find(value => value.key === selected);
-  const evidenceButton = (key: string, name: string) => (
-    <button type="button" className={styles.cardEvidence} aria-haspopup="dialog" aria-controls="skill-evidence-drawer"
-      id={`skill-evidence-${encodeURIComponent(key)}`} aria-label={`查看依据：${name}`} onClick={() => openEvidence(key)}>
-      查看依据 <span aria-hidden="true">→</span>
-    </button>
-  );
   const unclassifiedMatched = filterSkillContexts(landscape.unclassified, filter).length;
   const groups = PANORAMA_CATEGORIES
     .map(category => ({ category, skills: visibleSkills.filter(value => value.category === category) }))
@@ -467,8 +454,7 @@ export function SkillPanoramaView({ comparisonOrigin, state, selected, filter = 
     <JobSkillComparison jobs={landscape.currentReports} skills={landscape.skills} unclassified={landscape.unclassified}
       origin={comparisonOrigin} pages={pages} />
     <details className={styles.statistics} open={!!restoredKey && !restoredInTable || filter !== "all" || !landscape.currentReports.length}>
-      <summary>详细统计与筛选</summary>
-      {complete && progress}
+      <summary>按原报告筛选{complete && <span>{reports.length} 份报告{reports.length > landscape.currentReports.length && " · 含历史记录"}</span>}</summary>
       <div className={styles.layout}>
       <section className={styles.canvas} aria-label="技能记录统计" aria-busy={state.busy}>
         <div className={styles.statusToolbar}>
@@ -488,44 +474,43 @@ export function SkillPanoramaView({ comparisonOrigin, state, selected, filter = 
         </div>
         <SkillRecordScope skill={selectedSkill} />
       </section>
-      <section className={styles.cards} aria-label="技能分组全景">
+      <section className={styles.records} aria-label="按技能分组的报告记录">
         {groups.map(group => {
-          return <section className={styles.group} key={group.category} aria-label={group.category} data-multiple={group.skills.length > 1 || undefined}>
+          return <section className={styles.group} key={group.category} aria-label={group.category}>
             <div className={styles.groupHeading}><h3>{group.category}</h3></div>
             <div className={styles.skills}>{group.skills.map(value => {
               const measure = skillRecordMeasure(value);
-              const selectedCard = selected === value.key;
+              const id = "skill-evidence-" + encodeURIComponent(value.key);
               const aliases = [...new Set(value.contexts.map(({ item }) => skillDisplayName(item.skill))
                 .filter(name => name.toLowerCase() !== value.name.toLowerCase()))];
-              const jobs = value.jobMeasure.jobs;
+              const jobs = skillJobCount(value.contexts);
               const presentStatuses = PANORAMA_STATUSES.filter(status => value.counts[status] > 0);
-              return <div key={value.key} className={styles.skillCard} data-selected={selectedCard || undefined}>
-                <button type="button" className={styles.skillCardSelect} aria-pressed={selectedCard} onClick={() => onSelect(value.key)}>
-                  <span className={styles.skillCardBody}>
+              return <button key={value.key} type="button" className={styles.record} data-selected={selected === value.key || undefined}
+                  id={id} aria-haspopup="dialog" aria-controls="skill-evidence-drawer" aria-label={`查看依据：${value.name}`}
+                  aria-describedby={`counts-${id} scope-${id}`} onClick={() => openEvidence(value.key)}>
+                  <span className={styles.identity}>
                     <span className={styles.skillName}>{value.name}</span>
                     {aliases.length > 0 && <span className={styles.originalSkill}>也称 {aliases.join("、")}</span>}
-                    {jobs > 1 && <span className={styles.skillScope}>当前涉及 {jobs} 个岗位</span>}
-                    {!jobs && <span className={styles.skillScope}>仅历史报告</span>}
-                    <span className={styles.statusCounts} role="img" aria-label={presentStatuses.map(status => `${PANORAMA_STATUS_LABELS[status]} ${value.counts[status]}/${measure.total} 条`).join(" · ")}>
-                      {presentStatuses.map(status => <span key={status} aria-hidden="true">
-                        <i className={styles.metricDot} data-status={status} /><strong>{value.counts[status]}</strong> {shortStatusLabels[status]}
-                      </span>)}
-                    </span>
+                    {value.jobMeasure.jobs !== jobs && <span className={styles.skillScope}>{value.jobMeasure.jobs ? `当前涉及 ${value.jobMeasure.jobs} 个岗位` : "仅历史报告"}</span>}
                   </span>
-                  <span className={styles.skillFooter}>
-                    <span>{value.jobMeasure?.omitted ? "含历史 · " : ""}{measure.total} 项要求 · {skillJobCount(value.contexts)} 个岗位</span>
+                  <span id={"counts-" + id} className={styles.statusCounts} role="img" aria-label={presentStatuses.map(status => `${PANORAMA_STATUS_LABELS[status]} ${value.counts[status]}/${measure.total} 条`).join(" · ")}>
+                    {presentStatuses.map(status => <span key={status} aria-hidden="true">
+                      <i className={styles.metricDot} data-status={status} /><strong>{value.counts[status]}</strong> {shortStatusLabels[status]}
+                    </span>)}
+                  </span>
+                  <span id={"scope-" + id} className={styles.skillFooter}>
+                    <span>{measure.total} 项要求 · {jobs} 个岗位</span>
                     {measure.review > 0 && <span className={styles.reviewMark}>需复核 {measure.review} 条</span>}
                   </span>
-                </button>
-                {evidenceButton(value.key, value.name)}
-              </div>;
+                  <span className={styles.read} aria-hidden="true">查看依据 →</span>
+              </button>;
             })}</div>
           </section>;
         })}
-        {!!unclassifiedMatched && <div className={styles.unclassified}>
-          <button type="button" aria-pressed={selected === ""} onClick={() => onSelect("")}>未标注技能的要求 <strong>{unclassifiedMatched}</strong></button>
-          {evidenceButton("", "未标注技能的要求")}
-        </div>}
+        {!!unclassifiedMatched && <button type="button" className={styles.unclassified} id="skill-evidence-"
+          aria-haspopup="dialog" aria-controls="skill-evidence-drawer" data-selected={selected === "" || undefined} onClick={() => openEvidence("")}>
+          <span>未标注技能的要求 <strong>{unclassifiedMatched}</strong></span><span className={styles.read}>查看依据 →</span>
+        </button>}
         {!landscape.contextCount && !state.busy && <p className={styles.noRecords}>这几份报告里还没有技能或岗位要求。</p>}
         {!!landscape.contextCount && !visibleSkills.length && !unclassifiedMatched && <p className={styles.noRecords}>
           {filter === "all" ? <>已读取报告中暂无已核对技能。<Link href="/reports" className="btn-secondary btn-compact">查看原报告</Link></>

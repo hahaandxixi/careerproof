@@ -46,7 +46,7 @@ export function careerPlanFailureMessage(status: string): string {
     usage_budget: "当前 AI 使用额度不足，未调用模型。",
     model_output_truncated: "模型输出达到长度上限，规划未完整返回。",
     model_json_invalid: "这次无法读出 AI 返回的规划。",
-    model_output_schema_invalid: "AI 没有按要求给出完整的学习计划。",
+    model_output_schema_invalid: "这次没有生成完整的职业规划。",
     task_plan_evidence_gap_conflict: "AI 建议提交运行记录，但没有说明对应的代码或测试。请先核对项目原文。",
     visible_code_fact_conflict: "AI 对缺少哪些材料的判断与代码原文不符，已隐藏这次建议。",
     change_fact_conflict: "AI 对变化的说明与已保存的岗位或材料不符，已隐藏这次建议。",

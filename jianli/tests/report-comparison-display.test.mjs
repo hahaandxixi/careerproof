@@ -308,7 +308,7 @@ test("selecting a screening status opens technical verification for its requirem
   assert.equal(screening.props["data-pair-view"], "screening");
   const table = find(screening, node => node.type?.name === "ScreeningTable");
   const status = find(table.type(table.props), node =>
-    node.type === "button" && node.props["aria-label"] === "B · 候选人乙 · 实现报名接口 · 未找到支持依据 · 判读依据（技术核验）");
+    node.type === "button" && node.props["aria-label"] === "B · 候选人乙 · 实现报名接口 · 未找到支持依据 · 判读依据（材料与依据）");
   assert.ok(status);
   assert.equal(status.props.disabled, false);
   status.props.onClick();

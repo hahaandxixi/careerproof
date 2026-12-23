@@ -29,13 +29,13 @@ function screeningBrief(row: EvidenceCountRow, bucket: EvidenceBucket, applicati
   const dimension = application?.dimensions.find(item => item.requirementId === row.requirementId);
   const label = bucketLabels[bucket];
   switch (bucket) {
-    case "supported": return { label, reason: "报告记录了相关证据，是否覆盖整项要求仍需核对。", question: "中途遇到异常时，你怎么确认后续步骤还能正常完成？" };
-    case "claimed": return { label, reason: "简历提到了这项经历，项目材料还缺少对应证据。", question: "能用一个实际例子，讲讲你当时是怎么做的吗？" };
+    case "supported": return { label, reason: "报告记录了相关证据，是否覆盖整项要求仍需核对。", question: "项目遇到意外时，你怎样和同事协调分工、跟进进度？" };
+    case "claimed": return { label, reason: "简历提到了这项经历，项目材料还缺少对应证据。", question: "能举个例子，讲讲你在团队里负责哪一部分吗？" };
     case "gap":
-      if (dimension?.verdict === "partial") return { label: "部分支持", reason: "现有材料只支持这项要求的一部分。", question: "材料里还没展示的部分，你会怎样验证结果？" };
-      if (dimension?.verdict === "gap") return { label: "证据不足", reason: "投递材料中的信息不足以确认这项要求。", question: "能提供一份作品或运行记录，说明这一步是怎么完成的吗？" };
-      return { label, reason: "需要补充材料才能核对这项要求。", question: "还有哪些材料可以说明你的做法？" };
-    case "unsupported": return { label: "未评估", reason: "报告规则暂不支持这项要求，需要人工核对。", question: "如果现场演示，你会怎样让别人核对结果？" };
+      if (dimension?.verdict === "partial") return { label: "部分支持", reason: "现有材料只支持这项要求的一部分。", question: "遇到不熟悉的任务时，你怎样学习，又向谁请教？" };
+      if (dimension?.verdict === "gap") return { label: "证据不足", reason: "投递材料中的信息不足以确认这项要求。", question: "遇到困难时，你是怎样和团队一起解决的？" };
+      return { label, reason: "需要补充材料才能核对这项要求。", question: "你在这项工作中做过哪些决定？" };
+    case "unsupported": return { label: "未评估", reason: "报告规则暂不支持这项要求，需要人工核对。", question: "你会怎样向不熟悉这个项目的同事介绍自己的贡献？" };
     case "rejected": return { label, reason: "候选人已驳回这项判断，需核对原报告。", question: "报告里哪一点与你的实际经历不符？" };
     case "corrected": return { label, reason: "候选人已标记修正，需核对原报告。", question: "你想修正报告里的哪一点？" };
     case "unrecorded": return { label, reason: "投递报告中没有可确认的本项判断。", question: "能用一次实际经历说明你的做法吗？" };
@@ -47,7 +47,7 @@ export function SingleReadingSwitch({ technical = false, busy, onScreen, onVerif
 }) {
   return <fieldset className="pair-reading-switch" aria-label="单人核验阶段">
     <button type="button" aria-pressed={!technical} disabled={busy} onClick={onScreen}>候选人概览</button>
-    <button type="button" aria-pressed={technical} disabled={busy} onClick={onVerify}>技术核验</button>
+    <button type="button" aria-pressed={technical} disabled={busy} onClick={onVerify}>材料与依据</button>
   </fieldset>;
 }
 

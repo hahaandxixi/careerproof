@@ -1,7 +1,8 @@
 import type { UserRole } from "./api/client";
-import type { Enterprise, MatchReport, ReportItem } from "./api/domain";
+import type { Enterprise, MatchReport, ReportItem, ReportSummary } from "./api/domain";
 import {
   displayFixtureText,
+  displayJobTitle,
   displayMaterialTitle,
 } from "./demo-display-identity.js";
 
@@ -320,6 +321,10 @@ export function assistantPage(pathname: string, role?: UserRole, access?: Access
   };
 }
 
+function savedComparison(reportId: string): AssistantCommand {
+  return {id: "evidence", group: "报告", label: "查看岗位对照", aliases: "", href: `/reports/${reportId}#report-matching`};
+}
+
 export async function answerAssistant(
   question: string,
   {
@@ -327,6 +332,8 @@ export async function answerAssistant(
     role,
     access,
     previousReportId,
+    lastPlan,
+    latestReport,
     readReport,
     searchSources,
   }: {
@@ -334,19 +341,16 @@ export async function answerAssistant(
     role?: UserRole;
     access?: Access;
     previousReportId?: string;
+    lastPlan: () => Promise<string | null>;
+    latestReport: (jobId?: string) => Promise<Pick<ReportSummary, "id" | "jobTitle" | "jobId"> | undefined>;
     readReport: (id: string) => Promise<ReportReading>;
     searchSources: (question: string, reportId: string, materials: MatchReport["materials"]) => Promise<AssistantReply>;
   },
 ): Promise<AssistantReply> {
-  const reportId =
-    role === "student"
-      ? (pathname.match(reportPath)?.[1] ?? previousReportId)
-      : undefined;
-  const commands = assistantCommands(
-    reportId ? `/reports/${reportId}` : pathname,
-    role,
-    access,
-  );
+  const currentReport = role === "student" ? pathname.match(reportPath)?.[1] : undefined;
+  const jobId = role === "student" ? pathname.match(/^\/jobs\/([0-9a-f-]{36})$/i)?.[1] : undefined;
+  let reportId = currentReport ?? (role === "student" && !jobId ? previousReportId : undefined);
+  const commands = assistantCommands(reportId ? `/reports/${reportId}` : pathname, role, access);
   const actions = (...ids: string[]) =>
     ids.flatMap((id) => commands.filter((command) => command.id === id));
 
@@ -376,7 +380,7 @@ export async function answerAssistant(
     .replace(/(?:要?怎么(?:样)?|怎样|如何|在哪[里儿]?|去哪里|哪里)/, "")
     .replace(/(?:呢|呀|啊)$/, "");
   const scheduling = /^(?:(?:安排|发起|申请|认领|处理|预约)(?:一次)?(?:面试|约面|约面请求)|约面|面试预约|约面待办|(?:给候选人)?(?:发送|发|发出)(?:面试)?邀请|面试邀请(?:发|发送))$/.test(operation);
-  const scoring = /^(?:(?:填写|提交|保存|修改|查看)?(?:面试|技术|HR)?(?:评分|打分)(?:草稿|保存|提交)?|给候选人打分|保存草稿|面试后打分)$/i.test(operation);
+  const scoring = /^(?:(?:填写|提交|保存|修改|查看)?(?:面试|技术|HR)?(?:评分|打分)(?:草稿|保存|提交)?|给候选人打分|保存草稿|面试后打分|完成面试|确认面试完成)$/i.test(operation);
   const results = /^(?:(?:确认|发|发送|写|填写|给候选人发|给求职者发)?(?:最终|面试|招聘|企业)?(?:结果|反馈|留言)(?:发|发送)?|结果与反馈|通知候选人)$/.test(operation);
   const archive = /^(?:(?:查看|查询|查找)?(?:已)?归档(?:记录|查询|投递|候选人)?|把候选人归档)$/.test(operation);
   const verify = /^(?:核对|核验|查看|看|认领)(?:候选人|投递)(?:的)?(?:证据|项目|原文|材料)?$/.test(operation);
@@ -390,7 +394,7 @@ export async function answerAssistant(
     }
     if (access === "reviewer") {
       if (scoring) return {
-        text: "从「待评分」打开你负责的面试。可以先保存草稿，检查各项分数后再提交技术评分。",
+        text: "在「待评分」打开本轮面试。面试结束后点「完成面试」，按岗位要求打分。可以先存草稿，双方提交后才能互看。",
         actions: actions("rating"),
       };
       if (scheduling) return {
@@ -416,7 +420,7 @@ export async function answerAssistant(
         actions: actions("schedule"),
       };
       if (scoring) return {
-        text: "在「面试评分」选择你负责的面试。先保存草稿，确认无误再提交。内部评分不会发给求职者。",
+        text: "在「面试评分」选择本轮面试。面试结束后点「完成面试」，评价沟通、应变、学习和责任感。可以先存草稿，双方提交后才能互看。",
         actions: actions("score"),
       };
       if (results) return {
@@ -456,7 +460,44 @@ export async function answerAssistant(
         actions: actions("mine"),
       };
   } else {
+    let savedTitle = "";
+    const resultRequest = operation
+      .replace(/^请?(?:帮我|给我)?(?:看一?下|查看|打开|看看|生成(?:一份)?|做一份|提供|找出|找)?(?:我的)?/, "");
+    const wantsGaps = /^(?:(?:最近|最新|上次|这份|我的)(?:的)?(?:报告)?|报告)?(?:的)?(?:补证(?:建议|内容|清单)|补充材料建议|缺口|(?:我)?还?(?:需要|应该|要|先|优先)?(?:补|补充|缺)(?:什么|哪些)(?:材料|证明|证据)?)$/.test(resultRequest);
     if (role === "student") {
+      if (/^(?:(?:上次|最新|有效|之前|已有)的?)?(?:AI)?(?:职业规划|职业方向|学习计划|学习优先级|(?:我)?适合什么(?:岗位|方向)|(?:我)?(?:该|应该)?(?:优先|先)学什么)(?:结果|建议)?$/i.test(resultRequest)) {
+        const plan = {id: "career", label: "职业规划", group: "求职", aliases: "", href: "/recommendations?plan=1"};
+        try {
+          const id = await lastPlan();
+          if (id) return {
+            text: "已保存一份有效的职业规划。点开可以看适合的方向、推荐理由和学习重点。",
+            actions: [{...plan, actionLabel: "查看上次有效规划", href: `/recommendations?returnPlan=${encodeURIComponent(id)}`}],
+          };
+          return {text: "还没有可查看的职业规划。选好材料并确认发送范围后，就能生成。", actions: [plan]};
+        } catch {
+          return {text: "暂时查不到上次的规划。请打开职业规划再试。", actions: [plan]};
+        }
+      }
+      const wantsReport = /^(?:(?:最近|最新|上次|这份|已有)的?)?(?:岗位|匹配|岗位匹配|求职)?报告(?:证据|结果)?$/.test(resultRequest);
+      const thisReport = resultRequest.startsWith("这份");
+      if ((wantsReport || wantsGaps) && (reportId || !thisReport)) {
+        const latest = /^(?:最近|最新|上次)/.test(resultRequest);
+        if (latest || !reportId || (wantsReport && !currentReport && !thisReport)) {
+          const saved = await latestReport(jobId);
+          if (!saved) return {
+            text: jobId ? "这个岗位还没有报告。选好材料后，可以在本页做岗位对照。" :
+              "还没有可查看的报告。先选一个岗位，用简历和项目做对照。",
+            actions: jobId ? actions("reports") : actions("jobs"),
+          };
+          reportId = saved.id;
+          savedTitle = `最近的「${displayJobTitle(saved.jobTitle, saved.jobId)}」报告`;
+        }
+        if (wantsReport && reportId) return {
+          text: `${savedTitle || "这份报告"}已保存，用的是当时选的材料。可以直接查看岗位要求和材料依据。`,
+          actions: [savedComparison(reportId), ...actions("reports")],
+          reportId,
+        };
+      }
       if (/^(?:补充?|补交|补传|上传补充)(?:项目)?(?:材料|证据|证明|证)$|^(?:项目)?材料补充?$/.test(operation)) return {
         text: "打开对应报告的「补充项目证明」，找到要补的技能，在这项要求旁上传材料。已投递的材料不会自动替换。",
         actions: actions(reportId ? "supplement" : "reports"),
@@ -482,7 +523,7 @@ export async function answerAssistant(
         actions: actions("interview"),
       };
     }
-    const asksGaps = /补证|怎么补|先补|缺口|缺.*(材料|证据)|补.*材料/.test(
+    const asksGaps = wantsGaps || /补证|怎么补|先补|缺口|缺.*(材料|证据)|补.*材料/.test(
       question,
     );
     const asksSources = /来源|原文|引用|材料版本/.test(question);
@@ -516,21 +557,19 @@ export async function answerAssistant(
       }
       const { supported, gaps, other } = reading;
       const total = supported.length + gaps.length + other.length;
-      const counts = `${total} 项要求中，${supported.length} 项项目里有依据，${gaps.length} 项待补充（含简历提过，项目佐证不足）${other.length ? `，另有 ${other.length} 项未覆盖或需复核` : ""}。`;
+      const counts = `${savedTitle ? savedTitle + "\n" : ""}${total} 项要求中，${supported.length} 项有项目依据，${gaps.length} 项待补充${other.length ? `，另有 ${other.length} 项未覆盖或需复核` : ""}。`;
       const first = gaps[0];
-      const priority = gaps
-        .slice(0, 3)
-        .map((item) => `「${displayFixtureText(item.requirementTitle)}」`)
-        .join("、");
+      const priority = first && displayFixtureText(first.skill || first.requirementTitle).replace(/[。！]$/, "");
       return {
         text: first
-          ? `${counts}\n按报告的优先顺序，先看${priority}。在「补充项目证明」可看还缺哪些证明和可补的材料。`
+          ? `${counts}\n先看「${priority}」。${first.verdict === "claimed_only" ? "简历提过这项，项目材料里还缺证明。" : ""}`
           : total
             ? `${counts}可以打开岗位对照逐项核对。`
             : "这份报告暂时没有逐项要求可供核对。",
         actions: first
           ? [
-              { ...actions("supplement")[0], actionLabel: "去补充证明" },
+              { id: "supplement", label: "补充项目证明", group: "报告", aliases: "", actionLabel: "去补充证明",
+                href: `/reports/${reportId}#supplement-${encodeURIComponent(first.requirementId)}` },
               {
                 id: `requirement-${first.requirementId}`,
                 label: "优先补充项",
@@ -540,7 +579,7 @@ export async function answerAssistant(
                 actionLabel: "查看这项要求",
               },
             ]
-          : actions("evidence"),
+          : [savedComparison(reportId)],
         reportId,
       };
     }

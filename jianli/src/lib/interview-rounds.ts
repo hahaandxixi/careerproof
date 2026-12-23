@@ -26,6 +26,12 @@ export function completedLabel(count: number) {
   return count > 0 ? `已完成 ${count} 轮` : null;
 }
 
+// A submitted card can predate the explicit finish action. An old draft cannot stand in for it.
+export function interviewLocked(ratings?: TeamRatings | null) {
+  return !!ratings && [ratings.technical, ratings.hr].some(card =>
+    card.interviewFinished === true || card.status === "submitted");
+}
+
 export function ratingStage(ratings?: TeamRatings | null) {
   if (ratings?.technical.status === "submitted") {
     return ratings.hr.status === "submitted" ? "已完成" : "待 HR 评分";

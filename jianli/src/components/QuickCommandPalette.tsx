@@ -343,6 +343,14 @@ export default function QuickCommandPalette({ membership }: { membership?: Assis
         role,
         access,
         previousReportId: thread.reportId,
+        lastPlan: () => api.lastValidCareerPlanId(),
+        async latestReport(jobId) {
+          const { items } = await api.listReports(1, 1, { scope: "product", view: "reports", jobId });
+          const report = items[0];
+          if (report && (report.candidateId !== user?.id || report.recordProvenance === "test_fixture" ||
+            (jobId && report.jobId !== jobId))) throw new Error("请刷新后核对当前账号和岗位");
+          return report;
+        },
         searchSources: (question, id, materials) => searchReportSources(question, id, materials, api),
         async readReport(reportId) {
           const report = await api.getReport(reportId);
