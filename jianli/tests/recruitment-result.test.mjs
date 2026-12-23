@@ -262,9 +262,9 @@ test("候选人详情跟随待反馈阶段，已发回复、已确认结果、�
   const item = { ...entry, stage: "feedback", teamReview: true, rounds: [submitted], replyKind: null };
   assert.match(render("preview", item), /href="#feedback">处理反馈/);
   assert.match(render("preview", { ...item, replyKind: "custom" }), /href="#feedback">确认最终结果/);
-  assert.match(render("preview", { ...item, finalResult: passed }), /href="#archive">核对归档/);
+  assert.match(render("preview", { ...item, finalResult: passed }), /href="\/recruitment\?applicationId=private-application#archive">核对归档/);
   for (const variant of [{ archived: true }, { stage: "arrange" }, { stage: "rate" }]) {
-    assert.doesNotMatch(render("preview", { ...item, ...variant }), /href="#(?:feedback|archive)"/);
+    assert.doesNotMatch(render("preview", { ...item, ...variant }), /href="[^"]*#(?:feedback|archive)"/);
   }
 });
 

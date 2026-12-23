@@ -17,7 +17,7 @@ from sqlalchemy import select, tuple_
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agents.contracts import overclaim_flags
+from app.agents.contracts import evidence_claim_flags
 from app.agents.evidence_workflow import _model_semaphore
 from app.agents.provider import (
     OpenAICompatibleProvider,
@@ -34,6 +34,7 @@ from app.models.analysis import AiUsageLog, AnalysisTask
 from app.models.enums import TaskStatus
 from app.models.identity import User
 from app.schemas.analysis import (
+    CareerAdvice,
     CareerPlanAnalysis,
     CareerPlanChange,
     CareerPlanRequest,
@@ -523,7 +524,7 @@ def validate_plan(
         raise CareerPlanContractError("unknown_focus_job")
     _reject_change_causality(analysis.comparison)
     _reject_change_fact_conflicts(analysis, changes or [])
-    if overclaim_flags(analysis.comparison):
+    if evidence_claim_flags(analysis.comparison):
         raise CareerPlanContractError("comparison_overclaim")
     by_id = {job.job_id: job for job in shortlist}
     if len(shortlist) == 1 and conflicts_with_visible_checks(
@@ -593,7 +594,7 @@ def validate_plan(
                     )
         _reject_change_causality(item.reason, item.key_gap, item.next_task, *task_texts)
         if any(
-            overclaim_flags(text)
+            evidence_claim_flags(text)
             for text in (item.reason, item.key_gap, item.next_task, *task_texts)
         ):
             raise CareerPlanContractError("advice_overclaim")
@@ -720,7 +721,11 @@ PLAN_PROMPT = (
     "acceptanceChecks写出可复查的输入、预期行为或文件位置，不预设结果已通过。"
     "requirements是岗位原文要求；ruleVerdict为unsupported或not_evaluated表示规则暂不能判断，"
     "不能说申请者缺乏能力或没有材料，应说明需要人工核对并提出对应的补证产物。"
-    "没有证据时直接说当前材料未展示，不推断没有能力。"
+    "缺少片段时只说当前材料还不能确认哪一步，不能推断项目没实现或求职者不会做。"
+    "写可见动作，不写候选人会什么、实现了什么、已通过或满足要求。"
+    "需要检查结果时用将来动作，如“对照两次提交后的记录条数”，不要预先声称验证成功。"
+    "每项先写一个可动手的任务，steps按先后顺序用短句，写出先检查或补哪段代码、"
+    "再怎样用具体输入核对结果。不要在多个字段反复概括岗位或照抄简历。"
     "不能推断录用概率、本人贡献、代码运行结果或测试通过。引用只能选本岗位 evidence.citationId，"
     "引用要支持reason中描述的可见事实；无证据时citationIds为空。"
     "每个岗位的citationPolicy明确引用契约：citationRequired为true时，"
@@ -744,7 +749,10 @@ PLAN_PROMPT = (
     '"advice":[{"jobId":"00000000-0000-0000-0000-000000000001","reason":"当前依据",'
     '"keyGap":"主要缺口","nextTask":"下一步","citationIds":[],"deliverable":"具体产物",'
     '"steps":["执行步骤"],"acceptanceChecks":["可观察验收条件"]}]}\n'
-    "advice须恰好覆盖给出的每个岗位。"
+    "最后逐项检查。comparison必须是非空短句。focusJobId逐字复制一个入选岗位的jobId。"
+    "advice按输入顺序逐个列出每个岗位且不重复，jobId原样复制，不能换成岗位名或序号。"
+    "reason、keyGap、nextTask和deliverable各写一个非空字符串，不给对象或空值。"
+    "citationIds只写本岗位的编号，最多3个。steps和acceptanceChecks分别为字符串数组。"
     "每项advice必须给出一项具体产物、1-4个执行步骤、1-4个可观察验收条件，"
     "每条最多200字。验收条件写需要提供什么记录，不宣称已通过；与本岗位缺口直接相关。"
 )
@@ -767,6 +775,67 @@ def parse_career_model_output(raw: dict) -> CareerPlanAnalysis:
             "taskPlan": {key: item[key] for key in task_fields},
         })
     return CareerPlanAnalysis.model_validate({**raw, "advice": items})
+
+
+def _check_advice(item: CareerAdvice, job: JobRecommendationView, changes) -> None:
+    if item.task_plan is None:
+        raise CareerPlanContractError("actionable_task_omitted")
+    # The neutral comparison is only used to run the existing per-job checks.
+    # It is never saved or presented as a model response.
+    validate_plan(CareerPlanAnalysis(
+        comparison="逐项核对", focus_job_id=job.job_id, advice=[item],
+    ), [job], changes)
+
+
+def _valid_rows(raw: dict, jobs: list[JobRecommendationView], changes) -> list[CareerAdvice]:
+    rows = raw.get("advice")
+    if not isinstance(rows, list):
+        return []
+    accepted = []
+    for job in jobs:
+        matches = [r for r in rows if isinstance(r, dict) and r.get("jobId") == str(job.job_id)]
+        if len(matches) != 1:
+            continue
+        try:
+            item = parse_career_model_output({
+                "comparison": "逐项核对", "focusJobId": str(job.job_id), "advice": matches,
+            }).advice[0]
+            _check_advice(item, job, changes)
+        except ValueError:
+            continue
+        accepted.append(item)
+    return accepted
+
+
+async def _recover_advice(provider, raw, jobs, changes, deadline) -> list[CareerAdvice]:
+    """One correction batch, restricted to unverified jobs and the original budget."""
+    accepted = _valid_rows(raw, jobs, changes)
+    done = {row.job_id for row in accepted}
+    missing = [job for job in jobs if job.job_id not in done]
+    usage = provider.combined_usage()
+    if not missing or not usage or not usage.input_tokens or not usage.output_tokens:
+        return accepted
+    remaining = settings.ai_per_report_output_token_limit - usage.output_tokens
+    inputs = settings.ai_per_report_input_token_limit - usage.input_tokens
+    if min(remaining, inputs) <= 0 or asyncio.get_running_loop().time() >= deadline:
+        return accepted
+    failed_ids = {job.job_id for job in missing}
+    data = _planning_input(missing, [c for c in changes if c.job_id in failed_ids])
+    try:
+        async with asyncio.timeout_at(deadline), _model_semaphore():
+            corrected = await provider.generate_bounded_json(
+                system=PLAN_PROMPT + "\n仅重写所列岗位。逐岗位核对引用编号，不推断能力或运行结果。"
+                "只写待做的动作，说明先检查哪段实现、用什么输入、应记录哪些输出。"
+                "保持规定的字段和数组格式，勿把字段放入子对象。",
+                data=data, max_tokens=min(2200, remaining), input_token_limit=inputs,
+                single_attempt=True,
+            )
+        if not provider.json_repair_count and provider.last_finish_reason != "length":
+            accepted.extend(_valid_rows(corrected, missing, changes))
+    except (ValueError, httpx.HTTPError, TimeoutError) as exc:
+        logger.warning("career_plan.correction_unavailable error=%s", type(exc).__name__)
+    by_id = {item.job_id: item for item in accepted}
+    return [by_id[job.job_id] for job in jobs if job.job_id in by_id]
 
 
 def _is_unsaved_async_plan(snapshot: dict, task_id: UUID) -> bool:
@@ -828,10 +897,11 @@ async def latest_plan(
     try:
         result = CareerPlanResult.model_validate(snapshot)
     except ValidationError:
-        if not isinstance(snapshot, dict) or not ("aiPlan" in snapshot or "ai_plan" in snapshot):
+        hidden = {"aiPlan", "ai_plan", "partialAdvice", "partial_advice"}
+        if not isinstance(snapshot, dict) or not hidden.intersection(snapshot):
             raise
         safe_snapshot = {
-            key: value for key, value in snapshot.items() if key not in {"aiPlan", "ai_plan"}
+            key: value for key, value in snapshot.items() if key not in hidden
         }
         result = CareerPlanResult.model_validate(safe_snapshot)
         invalid_saved_ai = True
@@ -847,10 +917,24 @@ async def latest_plan(
             )
         except ValueError:
             invalid_saved_ai = True
+    if result.partial_advice:
+        eligible = {job.job_id: job for job in diverse_shortlist(result.recommendations)}
+        counts = Counter(item.job_id for item in result.partial_advice)
+        checked = []
+        if (result.ai_status == "partially_validated" and not result.ai_fallback_used
+                and result.ai_model and not result.ai_plan):
+            for item in result.partial_advice:
+                if counts[item.job_id] == 1 and item.job_id in eligible:
+                    with suppress(ValueError):
+                        _check_advice(item, eligible[item.job_id], result.changes)
+                        checked.append(item)
+        result.partial_advice = checked or None
+        invalid_saved_ai |= not checked
     if invalid_saved_ai:
         # Keep the saved snapshot intact. Older AI advice must pass the current
         # structure, evidence and attribution checks before it is shown again.
         result.ai_plan = None
+        result.partial_advice = None
         result.ai_fallback_used = True
         result.ai_status = "saved_plan_needs_recheck"
         result.ai_validation_issues = [recheck_issue] if recheck_issue else []
@@ -886,6 +970,14 @@ async def create_career_plan(
                    "error_type": type(error).__name__ if error else "not_called"}
         if isinstance(error, httpx.HTTPStatusError):
             context["http_status"] = error.response.status_code
+        if isinstance(error, ValidationError):
+            allowed = {
+                "jobId", "comparison", "focusJobId", "advice", "reason", "keyGap", "nextTask",
+                "taskPlan", "deliverable", "steps", "acceptanceChecks", "citationIds",
+            }
+            issue = error.errors(include_input=False)[0]
+            fields = [key for key in issue["loc"] if key in allowed]
+            context["invalid_field"] = ".".join(fields) or "-"
         if isinstance(error, json.JSONDecodeError):
             decode_error = error
         else:
@@ -904,12 +996,12 @@ async def create_career_plan(
         logger.warning(
             "career_plan.ai_stage_failure stage=%s reason=%s error_type=%s "
             "http_status=%s provider=%s external_ai_enabled=%s validation_code=%s "
-            "finish_reason=%s json_error_position=%s json_input_length=%s",
+            "finish_reason=%s json_error_position=%s json_input_length=%s invalid_field=%s",
             stage, status, context["error_type"], context.get("http_status", "-"),
             configured, settings.ai_external_enabled,
             error.category if isinstance(error, CareerPlanContractError) else "-",
             context["finish_reason"], context.get("json_error_position", "-"),
-            context.get("json_input_length", "-"), extra=context,
+            context.get("json_input_length", "-"), context.get("invalid_field", "-"), extra=context,
         )
 
     if shortlist:
@@ -934,16 +1026,40 @@ async def create_career_plan(
                     await session.commit()
                     stage = "model_request"
                     interrupted: BaseException | None = None
+                    deadline = (
+                        asyncio.get_running_loop().time() + settings.ai_workflow_timeout_seconds
+                    )
                     try:
                         async with (
                             _model_semaphore(),
-                            asyncio.timeout(settings.ai_workflow_timeout_seconds),
+                            asyncio.timeout_at(deadline),
                         ):
                             raw = await provider.generate_bounded_json(
                                 system=PLAN_PROMPT,
                                 data=_planning_input(shortlist, changes),
-                                max_tokens=1500,
+                                max_tokens=2200,
                             )
+                        if not provider.json_repair_count:
+                            try:
+                                stage = "output_schema"
+                                analysis = parse_career_model_output(raw)
+                                stage = "business_validation"
+                                validate_plan(analysis, shortlist, changes)
+                                if any(item.task_plan is None for item in analysis.advice):
+                                    raise CareerPlanContractError("actionable_task_omitted")
+                                response.ai_plan = analysis
+                                response.ai_status = "validated"
+                            except ValueError:
+                                if not isinstance(raw.get("advice"), list):
+                                    raise
+                                partial = await _recover_advice(
+                                    provider, raw, shortlist, changes, deadline,
+                                )
+                                if not partial:
+                                    raise
+                                response.partial_advice = partial
+                                response.ai_status = "partially_validated"
+                            response.ai_model = provider.model
                     except BaseException as exc:  # CancelledError is not Exception
                         if not isinstance(exc, Exception):
                             interrupted = exc
@@ -962,22 +1078,12 @@ async def create_career_plan(
                                 current_step="职业规划请求已取消",
                                 session_factory=async_session_factory,
                             )
-                    if provider.json_repair_count:
+                    if provider.json_repair_count and response.ai_model is None:
                         failure(
                             "model_output_truncated" if provider.last_finish_reason == "length"
                             else "model_json_invalid",
                             CareerPlanContractError("repaired_wire_json"),
                         )
-                    else:
-                        stage = "output_schema"
-                        analysis = parse_career_model_output(raw)
-                        stage = "business_validation"
-                        validate_plan(analysis, shortlist, changes)
-                        if any(item.task_plan is None for item in analysis.advice):
-                            raise CareerPlanContractError("actionable_task_omitted")
-                        response.ai_plan = analysis
-                        response.ai_model = provider.model
-                        response.ai_status = "validated"
         except CareerChangeAttributionConflict as exc:
             failure("change_attribution_conflict", exc)
             response.ai_validation_issues = [
@@ -1089,15 +1195,16 @@ async def create_career_plan(
         "version": PLAN_VERSION,
         "result": response.model_dump(mode="json", by_alias=True),
     }
-    if usage:
+    for sequence, billed in enumerate(provider.request_usages if usage else (), 1):
         session.add(
             AiUsageLog(
                 analysis_task_id=task.id,
                 model=provider.model,
-                input_tokens=usage.input_tokens,
-                output_tokens=usage.output_tokens,
-                cache_hit_tokens=usage.cache_hit_tokens,
-                latency_ms=usage.latency_ms,
+                request_seq=sequence,
+                input_tokens=billed.input_tokens,
+                output_tokens=billed.output_tokens,
+                cache_hit_tokens=billed.cache_hit_tokens,
+                latency_ms=billed.latency_ms,
                 unit_price_snapshot={"provider": provider.name, "priceVerified": False},
             )
         )

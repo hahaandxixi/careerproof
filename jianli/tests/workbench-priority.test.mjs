@@ -71,7 +71,7 @@ new Function("require", "module", "exports", code)(id => {
   return modules[id];
 }, componentModule, componentModule.exports);
 const ApplicantWorkbench = componentModule.exports.default;
-const { latestReadyMaterial, SupplementReminder } = componentModule.exports;
+const { SupplementReminder } = componentModule.exports;
 
 test("one reminder keeps a distinct, read-only entry per saved job report", () => {
   const gap = {
@@ -87,7 +87,7 @@ test("one reminder keeps a distinct, read-only entry per saved job report", () =
   assert.match(html, /href="\/reports\/b#supplement-second">岗位二/);
   assert.doesNotMatch(html, /<button|<input|<form/);
   assert.match(html, /补充请求/);
-  assert.match(html, /选一个岗位补充证明。每个岗位单独核对版本和授权，补充后不会自动分享。/);
+  assert.match(html, /选一个岗位补充。新材料不会自动分享给企业。/);
   const hash = "#workbench-gaps/b/second";
   const restored = renderToStaticMarkup(React.createElement(SupplementReminder, { gap, hash }));
   assert.match(restored, /<details open=""/);
@@ -140,7 +140,8 @@ test("legacy ?view opens tracking while the normal workbench keeps its section a
 test("no ready material uses one strong upload-and-match primary and keeps the privacy note", () => {
   const html = renderOverview({ materials: { total: 0, readyCount: 0, preview: [], resumeVersionId: "", projectVersionIds: [] } });
   assert.match(html, /class="primary" data-match-start="true" href="\/portfolio\?match=1">上传材料，查看匹配岗位/);
-  assert.match(html, /材料只对你可见。投递时，你可以选择企业能看哪些内容。/);
+  assert.match(html, /上传后不会发给企业。投递前会列出这份报告的全部授权内容。/);
+  assert.doesNotMatch(html, /选择企业能看哪些内容/);
   assert.doesNotMatch(html, /上传新材料/);
   assert.doesNotMatch(html, /https?:\/\//);
 });
@@ -175,16 +176,7 @@ test("matching preparation reserves a fixed-height skeleton and keeps report lin
   assert.equal(matchedJobsProps.length, 0);
 });
 
-test("the default ready material is the latest single owned version comparing real dates across resume and project", () => {
-  const olderResume = { kind: "resume", id: "resume-old", createdAt: "2026-12-01T08:00:00Z" };
-  const newerProject = { kind: "project", id: "project-new", createdAt: "2026-12-05T08:00:00Z" };
-  assert.equal(latestReadyMaterial([olderResume, newerProject]).id, "project-new");
-  assert.equal(latestReadyMaterial([newerProject, olderResume]).id, "project-new");
-  assert.equal(latestReadyMaterial([{ ...olderResume, createdAt: "invalid" }, newerProject]).id, "project-new");
-  assert.equal(latestReadyMaterial([olderResume, { ...newerProject, createdAt: undefined }]).id, "resume-old");
-  assert.equal(latestReadyMaterial([{ ...olderResume, createdAt: "" }, { ...newerProject, createdAt: "not-a-date" }]).id, "resume-old");
-  assert.equal(latestReadyMaterial([]), undefined);
-
+test("workbench preview and full recommendations share all preselected versions, preserving explicit results", () => {
   const readyProjects = {
     total: 2, readyCount: 2,
     preview: [
@@ -196,9 +188,16 @@ test("the default ready material is the latest single owned version comparing re
   const html = renderOverview({ materials: readyProjects, recommendation: null });
   assert.equal(uploadProps.length, 1);
   assert.equal(uploadProps[0].resume, "");
-  assert.deepEqual(uploadProps[0].projects, ["project-new"]);
-  assert.match(html, /href="\/recommendations\?[^"]*projectVersionId=project-new/);
-  assert.doesNotMatch(html, /projectVersionId=project-old/);
+  assert.deepEqual(uploadProps[0].projects, readyProjects.projectVersionIds);
+  assert.match(html, /href="\/recommendations\?[^"]*projectVersionId=project-old&amp;projectVersionId=project-new/);
+  const materials = { ...readyProjects, resumeVersionId: "latest-resume" };
+  assert.match(renderOverview({ materials }), /resumeVersionId=latest-resume&amp;projectVersionId=project-old&amp;projectVersionId=project-new/);
+  const recommendation = { materials: [readyProjects.preview[0]], recommendations: [] };
+  const explicit = renderOverview({ materials, recommendation });
+  assert.equal(uploadProps.length, 0);
+  assert.equal(matchedJobsProps[0].result, recommendation);
+  assert.match(explicit, /projectVersionId=project-old/);
+  assert.doesNotMatch(explicit, /resumeVersionId=latest-resume|projectVersionId=project-new/);
 });
 
 test("failure and processing-only states keep their existing guidance and retry", () => {

@@ -71,10 +71,12 @@ export default function JobAssignments({ showHeading = false }: { showHeading?: 
   }
 
   if (!company) return null;
+  const pending = jobs?.filter(job => !job.departmentId && job.status !== "closed").length ?? 0;
   return <section className={styles.sheet} id="job-assignments" aria-label="岗位分工">
     <div className={styles.top}>
       <div>
         {showHeading && <h2>岗位分工</h2>}
+        {pending > 0 && <strong className={styles.reminder} role="status">{pending} 个岗位未分配部门</strong>}
         <p>HR 和本部门核验人都到位后，已发布的岗位才能接收新投递。</p>
       </div>
       <button type="button" className="btn-secondary btn-compact" disabled={!!saving} onClick={() => void load()}>刷新岗位</button>
@@ -92,7 +94,9 @@ export default function JobAssignments({ showHeading = false }: { showHeading?: 
       return <form key={job.jobId} className={styles.job} data-dirty={dirty ? "true" : undefined}
         onSubmit={event => { event.preventDefault(); void submit(job, value); }}>
         <label htmlFor={id}>{job.title}</label>
-        <span id={id + "-status"} className={styles.status}>{job.departmentName ? `已分配给${job.departmentName}` : job.departmentId ? "已分配" : "待分工"}{dirty && " · 尚未保存"}</span>
+        <span id={id + "-status"} className={styles.status} data-pending={!job.departmentId && job.status !== "closed" || undefined}>
+          {job.departmentName ? `已分配给${job.departmentName}` : job.departmentId ? "已分配" : "未分配部门"}{dirty && " · 尚未保存"}
+        </span>
         <select className="field" id={id} aria-describedby={id + "-status"} disabled={!!saving || !groups.length} value={value}
           onChange={event => {
             const selected = event.target.value;

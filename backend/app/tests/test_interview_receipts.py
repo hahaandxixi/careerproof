@@ -192,6 +192,8 @@ async def test_closing_just_this_round_keeps_consent_and_hr_can_finish(meeting, 
     })
     assert closed.status_code == 200, closed.text
     assert closed.json()["data"]["finalResult"]["kind"] == "closed_without_interview"
+    [ticket] = (await c.tech.get(f"{API}/workspace/reviews")).json()["data"]
+    assert ticket["completed"] and ticket["applicationId"] == c.aid
 
 
 async def test_unauthorized_actions_and_withdrawal_remain_blocked(meeting, jobs_db):
@@ -249,10 +251,15 @@ async def test_late_receipt_and_no_show_cannot_erase_submitted_score_or_previous
     data = {"version": ended["version"], "confirmed": True}
     invalid = await c.hr.post(c.result, json={**data, "kind": "closed_without_interview"})
     assert invalid.status_code == 409
+    queue = f"{API}/workspace/reviews"
+    [ticket] = (await c.tech.get(queue)).json()["data"]
+    assert ticket["applicationId"] == c.aid and not ticket.get("completed")
     decision = await c.tech.post(f"{API}/applications/{c.aid}/review-decision", json={
         **data, "kind": "passed",
     })
     assert decision.status_code == 200, decision.text
+    [ticket] = (await c.tech.get(queue)).json()["data"]
+    assert ticket["completed"] and ticket["applicationId"] == c.aid
     data["version"] = decision.json()["data"]["workflowVersion"]
     final = await c.hr.post(c.result, json={**data, "kind": "passed"})
     assert final.status_code == 200, final.text

@@ -211,20 +211,9 @@ function RequirementProof({ axis, item, references, report, scoring }: {
   return <div className={styles.proof} data-requirement={axis.requirementId}>
     <div className={styles.proofHead}>
       <h3>{axis.title}</h3>
-      <span className={styles.proofCount}>{references.length ? `已关联 ${references.length} 条授权证据` : "暂无授权片段"}</span>
+      {references.length > 0 && <span className={styles.proofCount}>{references.length} 处原文</span>}
     </div>
-    {!scoring && axis.base !== null && item && <details className={styles.formula}><summary>材料分依据</summary>
-      <p>材料支持度 {item.finalScore} ÷ 65 × 100，取整为 {axis.base} 分{item.verdict === "claimed_only" && " · 仅简历声明"}。不计入面试分。</p>
-    </details>}
-    {!references.length ? <p className={styles.noSource}>这项要求没有可查看的授权片段。</p> : <>
-      {references.length > 1 && <div className={styles.sourceList} role="group" aria-label="关联证据">
-        {references.map((source, i) => <button key={`${source.projectVersionId ?? ""}:${source.filePath}:${source.lineStart}:${i}`}
-          type="button" className={styles.sourceButton} aria-pressed={i === safeIndex}
-          onClick={() => setPicked({ identity, index: i })}>
-          <span className={styles.sourceFile}>{sourceFileName(source.filePath)}</span>
-          <span className={styles.sourceMeta}>第 {source.lineStart}–{source.lineEnd} 行{source.provenance === "reference" ? " · 参考资料" : ""}</span>
-        </button>)}
-      </div>}
+    {!references.length ? <p className={styles.noSource}>这项要求没有可查看的授权片段。请向候选人核实是否实现、代码在哪里。</p> : <>
       {active && <div className={styles.preview}>
         <div className={styles.previewHead} role="status" aria-live="polite">
           <strong>{sourceFileName(active.filePath)}</strong>
@@ -236,7 +225,18 @@ function RequirementProof({ axis, item, references, report, scoring }: {
         <EvidenceSnippet key={`${safeIndex}:${active.projectVersionId ?? ""}:${active.filePath}:${active.lineStart}`}
           evidence={active} materials={report.materials} showContextNote={false} theme="dark" />
       </div>}
+      {references.length > 1 && <div className={styles.sourceList} role="group" aria-label="关联证据">
+        {references.map((source, i) => <button key={`${source.projectVersionId ?? ""}:${source.filePath}:${source.lineStart}:${i}`}
+          type="button" className={styles.sourceButton} aria-pressed={i === safeIndex}
+          onClick={() => setPicked({ identity, index: i })}>
+          <span className={styles.sourceFile}>{sourceFileName(source.filePath)}</span>
+          <span className={styles.sourceMeta}>第 {source.lineStart}–{source.lineEnd} 行{source.provenance === "reference" ? " · 参考资料" : ""}</span>
+        </button>)}
+      </div>}
     </>}
+    {!scoring && axis.base !== null && item && <details className={styles.formula}><summary>材料分依据</summary>
+      <p>材料支持度 {item.finalScore} ÷ 65 × 100，取整为 {axis.base} 分{item.verdict === "claimed_only" && " · 仅简历声明"}。不计入面试分。</p>
+    </details>}
   </div>;
 }
 
@@ -257,15 +257,6 @@ export function MaterialEvidence({ axes, onChoose, application, report, chosen, 
       </li>)}</ul> : <p>本次未授权可查看的材料。</p>}
       <p>{application.canDownloadResume ? "可下载这版简历。" : "未授权下载简历。"}项目只展示本次授权的片段。</p>
     </details></div>
-    {!!links.length && <p>片段中提到的仓库　{links.map(name =>
-      <a className="action-link" key={name} target="_blank" rel="noreferrer" href={"https://github.com/" + name}>{name} ↗ </a>)}</p>}
-    {scoring && !!axes.length && <details className={styles.reference}>
-      <summary>材料参考分</summary>
-      <p>只反映投递时的材料，不计入面试分。</p>
-      <JobPortrait axes={axes} onChoose={onChoose} selectedId={axis?.requirementId} embedded />
-      {axis && item && axis.base !== null && <p>{axis.label} · {item.finalScore} ÷ 65 × 100，取整为 {axis.base} 分
-        {item.verdict === "claimed_only" && " · 仅简历声明"}</p>}
-    </details>}
     <div className={styles.correspondence}>
     {!!axes.length && <div className={styles.tabs} role="group" aria-label="按岗位要求核验">
       {axes.map(a => <button type="button" key={a.requirementId} title={a.title}
@@ -275,5 +266,14 @@ export function MaterialEvidence({ axes, onChoose, application, report, chosen, 
     {axis ? <RequirementProof key={`${axis.requirementId}:${signature}`} axis={axis} item={item}
       references={references} report={report} scoring={scoring} /> : <p className={styles.noSource}>暂无岗位要求。</p>}
     </div>
+    {!!links.length && <p>片段中提到的仓库　{links.map(name =>
+      <a className="action-link" key={name} target="_blank" rel="noreferrer" href={"https://github.com/" + name}>{name} ↗ </a>)}</p>}
+    {scoring && !!axes.length && <details className={styles.reference}>
+      <summary>材料参考分</summary>
+      <p>只反映投递时的材料，不计入面试分。</p>
+      <JobPortrait axes={axes} onChoose={onChoose} selectedId={axis?.requirementId} embedded />
+      {axis && item && axis.base !== null && <p>{axis.label} · {item.finalScore} ÷ 65 × 100，取整为 {axis.base} 分
+        {item.verdict === "claimed_only" && " · 仅简历声明"}</p>}
+    </details>}
   </section>;
 }

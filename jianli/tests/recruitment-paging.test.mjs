@@ -336,7 +336,7 @@ function createHarness(apiHandlers = {}) {
     return modules[key];
   }, mod, mod.exports);
 
-  const render = () => { cursor = 0; return mod.exports.MemberDesk({ userId: "hr-1" }); };
+  const render = () => { cursor = 0; return mod.exports.MemberDesk(mod.exports.default().props); };
   const settle = async () => {
     let tree;
     for (let i = 0; i < 12; i++) {
@@ -481,7 +481,7 @@ test("desk pages at 25, binds next-page polling and keeps pager and keyboard but
 
   let tree = await h.settle();
   assert.equal(h.calls.read.length, 1);
-  assert.deepEqual(h.calls.read[0].query, { page: 1, q: "", jobId: "" });
+  assert.deepEqual(h.calls.read[0].query, { mine: true, page: 1, q: "", jobId: "" });
   assert.equal(h.calls.read[0].userId, "hr-1");
   assert.match(text(tree), /共 30 份投递 · 第 1 \/ 2 页 · 本页记录 1–25/);
   assert.match(text(tree), /30 份投递/);
@@ -501,12 +501,12 @@ test("desk pages at 25, binds next-page polling and keeps pager and keyboard but
   assert.equal(h.watchers[0].options.timeoutMs, 3_000);
   const polled = await h.watchers[0].read(new AbortController().signal);
   assert.equal(polled.page, 1);
-  assert.deepEqual(h.calls.access.at(-1).query, { page: 1, q: "", jobId: "" });
+  assert.deepEqual(h.calls.access.at(-1).query, { mine: true, page: 1, q: "", jobId: "" });
 
   button(tree, "下一页").props.onClick();
   tree = await h.settle();
-  assert.deepEqual(h.calls.read.at(-1).query, { page: 2, q: "", jobId: "" });
-  assert.deepEqual(h.calls.access.at(-1).query, { page: 2, q: "", jobId: "" });
+  assert.deepEqual(h.calls.read.at(-1).query, { mine: true, page: 2, q: "", jobId: "" });
+  assert.deepEqual(h.calls.access.at(-1).query, { mine: true, page: 2, q: "", jobId: "" });
   assert.match(text(tree), /候选人26/);
   assert.doesNotMatch(text(tree), /候选人1(?:\D|$)/);
   assert.match(text(tree), /共 30 份投递 · 第 2 \/ 2 页 · 本页记录 26–30/);
@@ -518,7 +518,7 @@ test("desk pages at 25, binds next-page polling and keeps pager and keyboard but
     await h.watchers.at(-1).read(new AbortController().signal),
     { versions: { a26: 1, a27: 1, a28: 1, a29: 1, a30: 1 }, total: 30, page: 2, pageSize: 25 },
   );
-  assert.deepEqual(h.calls.access.at(-1).query, { page: 2, q: "", jobId: "" });
+  assert.deepEqual(h.calls.access.at(-1).query, { mine: true, page: 2, q: "", jobId: "" });
 });
 
 test("global search and job filters use server params, reset to page one and keep jobs global", async t => {
@@ -549,15 +549,15 @@ test("global search and job filters use server params, reset to page one and kee
   tree = await h.settle();
   env.runTimers(300);
   tree = await h.settle();
-  assert.deepEqual(h.calls.read.at(-1).query, { page: 1, q: "张", jobId: "" });
+  assert.deepEqual(h.calls.read.at(-1).query, { mine: true, page: 1, q: "张", jobId: "" });
   assert.match(text(tree), /李四/, "server results are displayed without client-side page filtering");
   assert.match(text(tree), /共 40 份投递 · 第 1 \/ 2 页/);
   await h.watchers.at(-1).read(new AbortController().signal);
-  assert.deepEqual(h.calls.access.at(-1).query, { page: 1, q: "张", jobId: "" });
+  assert.deepEqual(h.calls.access.at(-1).query, { mine: true, page: 1, q: "张", jobId: "" });
 
   select(tree).props.onChange({ target: { value: "job-2" } });
   tree = await h.settle();
-  assert.deepEqual(h.calls.read.at(-1).query, { page: 1, q: "张", jobId: "job-2" });
+  assert.deepEqual(h.calls.read.at(-1).query, { mine: true, page: 1, q: "张", jobId: "job-2" });
   assert.equal(select(tree).props.value, "job-2");
   const labels = flat(select(tree)).filter(node => node.type === "option").map(node => text(node));
   assert.deepEqual(labels, ["全部岗位", "研发工程师", "设计实习生"]);
@@ -568,7 +568,7 @@ test("global search and job filters use server params, reset to page one and kee
   };
   button(tree, "清除筛选").props.onClick();
   tree = await h.settle();
-  assert.deepEqual(h.calls.read.at(-1).query, { page: 1, q: "", jobId: "" });
+  assert.deepEqual(h.calls.read.at(-1).query, { mine: true, page: 1, q: "", jobId: "" });
   assert.equal(input(tree).props.value, "");
   assert.equal(select(tree).props.value, "");
 
@@ -579,7 +579,7 @@ test("global search and job filters use server params, reset to page one and kee
   input(tree).props.onKeyDown({ key: "Enter", preventDefault() { prevented = true; } });
   tree = await h.settle();
   assert.equal(prevented, true);
-  assert.deepEqual(h.calls.read.at(-1).query, { page: 1, q: "王", jobId: "" });
+  assert.deepEqual(h.calls.read.at(-1).query, { mine: true, page: 1, q: "王", jobId: "" });
   assert.match(text(tree), /王五/);
   assert.ok(!env.timerDelays().includes(300), "Enter applies search immediately without a pending debounce timer");
 });
@@ -624,7 +624,7 @@ test("poll mismatch conceals immediately, refreshes the same page and preserves 
   tree = await h.settle();
   assert.match(text(tree), /候选人1/);
   assert.equal(h.calls.read.length, readsWhileHidden + 1, "returning re-reads the current page only");
-  assert.deepEqual(h.calls.read.at(-1).query, { page: 1, q: "", jobId: "" });
+  assert.deepEqual(h.calls.read.at(-1).query, { mine: true, page: 1, q: "", jobId: "" });
 
   const changedGate = deferred();
   readImpl = () => changedGate.promise;
@@ -684,8 +684,8 @@ test("post-mutation refresh stays on the current page and filters; refresh error
   tree = await h.settle();
   button(tree, "下一页").props.onClick();
   tree = await h.settle();
-  assert.deepEqual(h.calls.read.at(-1).query, { page: 2, q: "张", jobId: "" });
-  assert.deepEqual(h.calls.access.at(-1).query, { page: 2, q: "张", jobId: "" });
+  assert.deepEqual(h.calls.read.at(-1).query, { mine: true, page: 2, q: "张", jobId: "" });
+  assert.deepEqual(h.calls.access.at(-1).query, { mine: true, page: 2, q: "张", jobId: "" });
   assert.equal(h.calls.update.length, 0);
 
   const beforeReads = h.calls.read.length;
@@ -697,7 +697,7 @@ test("post-mutation refresh stays on the current page and filters; refresh error
   assert.equal(h.calls.update[0].userId, "hr-1");
   assert.equal(h.calls.update[0].selected.applicationId, "a26");
   assert.deepEqual(h.calls.update[0].action, { kind: "view" });
-  assert.deepEqual(h.calls.update[0].query, { page: 2, q: "张", jobId: "" });
+  assert.deepEqual(h.calls.update[0].query, { mine: true, page: 2, q: "张", jobId: "" });
   assert.equal(h.calls.read.length, beforeReads, "view refresh applies the page result without an unpaged roster pull");
   assert.match(text(tree), /候选人已更新/);
   const panels = panelsNode(tree, h.Panels);
@@ -917,6 +917,7 @@ const completed = makeEntry(5, { archived: true, stage: "archived", teamReview: 
 
 test("候选人页按授权约面总数显示入口，跨页不漏计，访问轮询不重复读统计", async t => {
   const env = environment();
+  env.windowMock.location.search = "?team=1";
   const page = { ...pageResult([completed], { total: 26 }), visibleMaterialCount: 8 };
   let pendingSchedule = 3;
   const h = createHarness({
@@ -971,6 +972,7 @@ test("零约面、待核对、读取失败分别显示，过期响应不得覆�
 
 test("未归档反馈可从名单认领，已归档交接只保留约面历史", async t => {
   const env = environment();
+  env.windowMock.location.search = "?team=1";
   const row = { ...teamOnly, assignedHrName: "待认领", awaitingHrClaim: true };
   const page = pageResult([row, { ...row, applicationId: "a3", archived: false, stage: "feedback" }], { total: 2 });
   const h = createHarness({
@@ -982,7 +984,8 @@ test("未归档反馈可从名单认领，已归档交接只保留约面历史",
   assert.deepEqual(flat(tree).filter(n => n.type === "a" && text(n) === "查看约面历史").map(n => n.props.href),
     ["/recruitment?applicationId=a2#schedule"]);
   assert.equal(flat(tree).filter(n => n.type === "button" && text(n) === "认领反馈").length, 1);
-  assert.doesNotMatch(text(tree), /处理约面（|去约面待办认领|我负责/);
+  assert.doesNotMatch(text(tree), /处理约面（|去约面待办认领/);
+  assert.doesNotMatch(text(flat(tree).find(n => n.props?.["aria-label"] === "候选人名单")), /我负责/);
 });
 
 test("结果待办显示脱敏的待认领记录，防重提交，成功后再打开自己的详情", async t => {
@@ -1106,8 +1109,61 @@ test("待评分仅显示已到时间且本人未提交的面试，选中后再�
   assert.equal(h.calls.update.length, 0);
 });
 
+test("默认只读我负责，无任务时能切到团队认领，切回后名单和权限一起刷新", async t => {
+  const env = environment();
+  const claimable = { ...teamOnly, applicationId: "a4", archived: false, stage: "feedback", awaitingHrClaim: true };
+  const scoped = query => query.mine ? pageResult([], { total: 0 }) : pageResult([teamOnly, claimable], { total: 2 });
+  const h = createHarness({
+    workspace: { id: "org", role: "hr" },
+    read: async (_, query) => scoped(query), access: async (_, query) => accessFor(scoped(query)),
+  });
+  t.after(() => { h.unmount(); env.restore(); });
+  let tree = await h.settle();
+  assert.equal(h.calls.read[0].query.mine, true);
+  assert.equal(button(tree, "我负责").props["aria-pressed"], true);
+  assert.match(text(tree), /你还没有负责的投递/);
+  assert.doesNotMatch(text(tree), /何\*\*|程以宁/);
+  button(tree, "去团队进度查看待认领的投递").props.onClick();
+  tree = await h.settle();
+  assert.equal(h.calls.read.at(-1).query.mine, false);
+  assert.equal(button(tree, "团队进度").props["aria-pressed"], true);
+  assert.match(text(tree), /团队投递 2 份.*程以宁.*认领反馈/);
+  assert.equal(rosterButton(tree, "何**"), undefined);
+  button(tree, "我负责").props.onClick();
+  tree = await h.settle();
+  assert.doesNotMatch(text(tree), /何\*\*|程以宁|认领反馈/);
+  assert.deepEqual(h.calls.read.map(call => call.query.mine), [true, false, true]);
+  assert.deepEqual(h.calls.read.map(call => call.query), h.calls.access.map(call => call.query));
+  assert.equal(h.calls.update.length, 0);
+});
+
+test("归档查询在分页前限定本人已归档，搜索和清除筛选不带回其他状态", async t => {
+  const env = environment();
+  env.windowMock.location.hash = "#archive";
+  const scoped = query => query.q ? pageResult([], { total: 0 }) : pageResult([completed], { total: 1 });
+  const h = createHarness({
+    workspace: { id: "org", role: "hr" },
+    read: async (_, query) => scoped(query), access: async (_, query) => accessFor(scoped(query)),
+  });
+  t.after(() => { h.unmount(); env.restore(); });
+  let tree = await h.settle();
+  assert.match(text(tree), /已归档 1 份.*候选人5/);
+  assert.equal(button(tree, "清除筛选"), undefined);
+  input(tree).props.onChange({ target: { value: "不存在" } });
+  env.runTimers(300);
+  tree = await h.settle();
+  button(tree, "清除筛选").props.onClick();
+  tree = await h.settle();
+  assert.match(text(tree), /已归档 1 份.*候选人5/);
+  assert.deepEqual(h.calls.read.map(call => call.query.q), ["", "不存在", ""]);
+  assert.ok(h.calls.read.every(call => call.query.mine && call.query.stage === "archived"));
+  assert.deepEqual(h.calls.read.map(call => call.query), h.calls.access.map(call => call.query));
+  assert.equal(h.calls.update.length, 0);
+});
+
 test("团队进度行不可点击，本人负责的候选人仍能正常打开", async t => {
   const env = environment();
+  env.windowMock.location.search = "?team=1";
   const page = pageResult([teamOnly, makeEntry(1, { teamReview: true, archived: true }), makeEntry(3)], { total: 3 });
   const h = createHarness({
     workspace: { id: "org", role: "hr" },
@@ -1163,6 +1219,7 @@ for (const step of Object.keys(desk.recruitmentSteps)) {
 
 test("待认领保留进度和约面队列，认领后才可访问详情", async t => {
   const env = environment();
+  env.windowMock.location.search = "?team=1";
   const row = desk.displayEntry({ ...teamOnly, archived: false, assignedHrName: "待认领", awaitingHrClaim: true, stage: "arrange" });
   let page = pageResult([{ ...row, stage: "verify" }], { total: 1 });
   const harness = () => createHarness({
@@ -1174,7 +1231,8 @@ test("待认领保留进度和约面队列，认领后才可访问详情", async
   t.after(() => { h.unmount(); env.restore(); });
   let tree = await h.settle();
   assert.match(text(tree), /待技术部发起约面/);
-  assert.doesNotMatch(text(tree), /我负责|其他 HR 跟进|去约面待办认领/);
+  assert.doesNotMatch(text(tree), /其他 HR 跟进|去约面待办认领/);
+  assert.equal(button(tree, "团队进度").props["aria-pressed"], true);
   assert.equal(rosterButton(tree, "何**"), undefined);
   page = pageResult([{ ...row, version: 2 }], { total: 1 });
   h.watchers.at(-1).accept(accessFor(page));

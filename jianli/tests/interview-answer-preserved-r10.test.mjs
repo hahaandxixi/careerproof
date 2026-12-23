@@ -249,7 +249,7 @@ test("a turn the backend saved despite the lost response is read back without re
   assert.ok(!tree.some(node => node.type === "article"));
   const summary = tree.find(node => node.type === "section" && node.props["aria-label"] === "练习小结");
   assert.match(content(summary), /讲清了什么.*说明了检查位置/);
-  assert.match(content(summary), /其余 1 项.*说明了异常处理/);
+  assert.match(content(summary), /展开查看 1 项说明.*说明了异常处理/);
   assert.match(content(summary), /下一步.*你可以用测试验证边界/);
   nodes(summary).find(node => node.type === "button" && content(node).includes("空输入用例")).props.onClick();
   tree = view.render();

@@ -10,7 +10,7 @@ import { interviewHref, skillPracticeOrigin } from "@/lib/report-navigation";
 import { skillPracticeTarget } from "@/lib/skill-evidence";
 import {
   activePracticeView, canSubmit, consentItems, draftKey, locatePracticeAnswerQuote, locatePracticeOriginAnswerQuote, newClientToken, openTurn, practiceIssueSources, practiceStatusLabel, practiceTurnSources,
-  canRetryFeedback, generationPending, learnerText, practiceFeedbackPreview, practiceKnowledgeCaption, practiceQuestion,
+  canRetryFeedback, generationPending, learnerText, practiceFeedbackPreview, practiceKnowledgeCaption, practiceQuestion, practiceStrength,
   questionRetryNote, savedSubmission, tokenKey, turnLabel, turnNotice,
 } from "@/lib/interview-practice";
 import { useAuth } from "./AuthProvider";
@@ -457,7 +457,7 @@ function PracticeWorkspace({ id, userId, from }: { id: string; userId?: string; 
                 <button type="button" className="btn-quiet" disabled={!busyIdle} onClick={() => void load()}>读取保存状态</button>
               </div>}
 
-              {round.feedback && <PracticeFeedbackReview feedback={round.feedback} next={nextRound} />}
+              {round.feedback && <PracticeFeedbackReview feedback={round.feedback} next={nextRound} answer={round.answerText} />}
 
               {nextRound ? <button type="button" className={`btn ${styles.nextTurn}`} onClick={() => {
                 focusResumedAnswer.current = nextRound === current;
@@ -498,6 +498,7 @@ function PracticeWorkspace({ id, userId, from }: { id: string; userId?: string; 
       </ol>}
 
       {view === "summary" && session.summary && <PracticeSummaryReview summary={session.summary}
+        answers={session.turns.map(item => item.answerText).join("。")}
         selectedIssueId={selectedIssueId} onSelectIssue={setSelectedIssueId}
         quote={answerQuote} originQuote={originQuote} answerButtons={summaryAnswerButtons}
         onOpenAnswer={answerRound => setSelectedView({ answerRound })} />}
@@ -522,10 +523,10 @@ function PracticeWorkspace({ id, userId, from }: { id: string; userId?: string; 
   </div>;
 }
 
-function PracticeFeedbackReview({ feedback, next }: {
-  feedback: NonNullable<PracticeTurn["feedback"]>; next?: PracticeTurn;
+function PracticeFeedbackReview({ feedback, next, answer }: {
+  feedback: NonNullable<PracticeTurn["feedback"]>; next?: PracticeTurn; answer: string | null;
 }) {
-  const { strength, nextLabel, improvement } = practiceFeedbackPreview(feedback, next);
+  const { strength, nextLabel, improvement } = practiceFeedbackPreview(feedback, next, answer);
   const { covered, missing, inconsistent, conflictDetails, reviewSuggestion } = feedback;
   const complete = covered.length + missing.length + inconsistent.length > 0 || !!reviewSuggestion;
   const spoken = [strength, improvement && `${nextLabel}。${improvement}`].filter(Boolean).join(" ");
@@ -567,7 +568,7 @@ function PracticeFeedbackReview({ feedback, next }: {
         }) : keyedPracticeItems(inconsistent, line => line).map(({ item, key }) => <li key={key}>{learnerText(item)}</li>)}</ul>
       </div>}
       {!!reviewSuggestion && <div className={styles.suggestion}><h4>改进建议</h4>{learnerText(reviewSuggestion)}</div>}
-    </details> : <p className={styles.empty}>本轮点评没有保存诊断条目。</p>}
+    </details> : <p className={styles.empty}>本轮没有详细点评。</p>}
   </section>;
 }
 
@@ -582,8 +583,8 @@ function SavedPracticeAnswer({ answer, quote, failed }: { answer: string; quote:
   </details>;
 }
 
-function PracticeSummaryReview({ summary, selectedIssueId, onSelectIssue, quote, originQuote, answerButtons, onOpenAnswer }: {
-  summary: PracticeSummary; selectedIssueId: string | null; onSelectIssue(id: string | null): void;
+function PracticeSummaryReview({ summary, answers, selectedIssueId, onSelectIssue, quote, originQuote, answerButtons, onOpenAnswer }: {
+  summary: PracticeSummary; answers: string; selectedIssueId: string | null; onSelectIssue(id: string | null): void;
   quote: AnswerQuote | null; originQuote: AnswerQuote | null;
   answerButtons: RefObject<Map<number, HTMLButtonElement>>; onOpenAnswer(turnIndex: number): void;
 }) {
@@ -593,6 +594,8 @@ function PracticeSummaryReview({ summary, selectedIssueId, onSelectIssue, quote,
   }} onClick={() => onOpenAnswer(turnIndex)}>第 {turnIndex + 1} 轮原回答</button>;
   const issues = summary.issueTrail?.length ? summary.issueTrail : null;
   const covered = [...new Set(summary.covered.map(learnerText).filter(Boolean))];
+  const highlight = practiceStrength(covered, answers);
+  const remaining = covered.filter(point => point !== highlight);
   const nextStep = summary.nextStep?.trim() ? learnerText(summary.nextStep) : "";
   const legacyItems = [
     ...summary.remaining.map(text => ({ text, state: "missing", status: "仍待补" })),
@@ -603,10 +606,10 @@ function PracticeSummaryReview({ summary, selectedIssueId, onSelectIssue, quote,
     <header className={styles.summaryHeader}><h2>练习小结</h2><span>已回答 {summary.answeredTurns} 轮</span></header>
     {!!covered.length && <div className={styles.takeaway}>
       <h3>讲清了什么</h3>
-      <p>{covered[0]}</p>
-      {covered.length > 1 && <details className={styles.diagnosis}>
-        <summary>其余 {covered.length - 1} 项</summary>
-        <ul className={styles.summaryPoints}>{covered.slice(1).map(point => <li key={point}>{point}</li>)}</ul>
+      {highlight && <p>{highlight}</p>}
+      {remaining.length > 0 && <details className={styles.diagnosis}>
+        <summary>展开查看 {remaining.length} 项说明</summary>
+        <ul className={styles.summaryPoints}>{remaining.map(point => <li key={point}>{point}</li>)}</ul>
       </details>}
     </div>}
     {(issues?.length ?? legacyItems.length) > 0 ? <ul className={styles.issueTrail}>

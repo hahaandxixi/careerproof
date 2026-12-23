@@ -278,12 +278,12 @@ async def test_saved_plan_separates_job_details_edit_from_student_material_chang
             assert original_task.input_snapshot["result"] == first
 
 
-@pytest.mark.parametrize("model_claim,expected_status", [
-    ("补证使推荐档位提升。", "change_attribution_conflict"),
-    ("本轮只有材料变化，岗位没变。", "change_fact_conflict"),
+@pytest.mark.parametrize("model_claim", [
+    "补证使推荐档位提升。",
+    "本轮只有材料变化，岗位没变。",
 ])
 async def test_saved_plan_explains_simultaneous_job_edit_and_project_version_change(
-    model_claim, expected_status,
+    model_claim,
     matching_db, monkeypatch,  # noqa: F811
 ):
     from app.services import career_planning
@@ -371,9 +371,10 @@ async def test_saved_plan_explains_simultaneous_job_edit_and_project_version_cha
         assert "岗位名称" in change["detail"]
         assert "工作城市" in change["detail"]
         assert "补证导致" not in change["detail"]
-        assert second["aiStatus"] == expected_status
+        assert second["aiStatus"] == "partially_validated"
         assert second["aiPlan"] is None
-        assert model_claim in second["aiValidationIssues"][0]["rejectedClaim"]
+        assert second["partialAdvice"] and second["aiFallbackUsed"] is False
+        assert model_claim not in json.dumps(second, ensure_ascii=False)
         assert (await student.get("/api/v1/career-plans/latest")).json()["data"] == second
         async with factory() as session:
             original_task = await session.get(AnalysisTask, UUID(first["planId"]))
@@ -620,7 +621,7 @@ async def test_saved_plan_rechecks_ai_before_display_without_changing_snapshot(
             assert persisted.input_snapshot["result"] == original
 
 
-async def test_api_saves_rejected_model_claim_and_rule_candidates(matching_db, monkeypatch):  # noqa: F811
+async def test_api_omits_bad_comparison_and_keeps_valid_job(matching_db, monkeypatch):  # noqa: F811
     from app.services import career_planning
 
     async def handler(request):
@@ -662,11 +663,13 @@ async def test_api_saves_rejected_model_claim_and_rule_candidates(matching_db, m
         })
         assert response.status_code == 200, response.text
         saved = response.json()["data"]
-        assert saved["aiStatus"] == "change_attribution_conflict"
-        assert saved["aiFallbackUsed"] is True
+        assert saved["aiStatus"] == "partially_validated"
+        assert saved["aiFallbackUsed"] is False
         assert saved["aiPlan"] is None
         assert saved["recommendations"]
-        assert "补证使推荐档位提升" in saved["aiValidationIssues"][0]["rejectedClaim"]
+        assert len(saved["partialAdvice"]) == 1
+        assert saved["partialAdvice"][0]["jobId"] == saved["recommendations"][0]["jobId"]
+        assert "补证使推荐档位提升" not in json.dumps(saved, ensure_ascii=False)
         assert (await student.get("/api/v1/career-plans/latest")).json()["data"] == saved
         async with factory() as session:
             usage = list(await session.scalars(select(AiUsageLog)))

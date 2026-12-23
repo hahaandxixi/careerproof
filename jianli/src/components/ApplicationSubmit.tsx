@@ -30,6 +30,15 @@ function fixedMaterialLabel(material: NonNullable<SharingReport["materials"]>[nu
   return material.materialRole === "reference" || material.kind === "reference" ? "参考资料" : "项目证据";
 }
 
+function accessSummary(materials: MatchReport["materials"], canDownload: boolean) {
+  const content = materials.some(file => file.kind !== "resume") ? "完整报告、评分和引用片段" : "完整报告和评分";
+  return `负责本次投递的 HR 和核验人可查看${content}，${canDownload ? "只能下载简历原件" : "不能下载材料"}。`;
+}
+
+function withdrawalNotice(canDownload: boolean) {
+  return `撤回后企业不能再通过职证查看，未完成的面试安排会取消。${canDownload ? "已下载的副本无法收回。" : ""}再次投递需重新授权。`;
+}
+
 function materialTitle(material: MatchReport["materials"][number]) {
   const title = displayMaterialTitle(material.title?.trim() || "", material.id);
   if (!title || /[\\/]|[a-f0-9]{16}|[a-f0-9]{8}-[a-f0-9-]{25,}/i.test(title)
@@ -142,6 +151,7 @@ export function ReportAuthorization({ delivery, ...props }: SubmitProps & {
     <h2>{same ? "已投递 · 查看授权" : "该岗位已有投递"}</h2>
     <p>{displayOrganizationName(row.companyName)} · {displayJobTitle(row.jobTitle, row.jobId)}</p>
     {!same && <p>已投递的是另一份报告。当前材料没有替换原授权。</p>}
+    {verified && <p>{accessSummary(materials, row.canDownloadResume === true)}</p>}
     {verified && <ul className="consent-list">{materials.map(file =>
       <li key={file.id} className="consent-item">
         <strong className="consent-name">{materialTitle(file)} · {fixedMaterialVersion(file)}</strong>
@@ -149,9 +159,8 @@ export function ReportAuthorization({ delivery, ...props }: SubmitProps & {
           ? row.canDownloadResume ? "可下载原件，可能含联系方式" : "不可下载原件"
           : "仅看引用片段，不可下载"}</span>
       </li>)}</ul>}
-    {verified && <p>已共享本次固定版本的完整报告、全部材料与评分。</p>}
     {same && !verified && <p role="status">暂时无法核对投递版本，请到投递记录查看授权详情。</p>}
-    <p className="consent-risk">撤回后企业不能再查看，未完成的面试安排会取消，已下载的副本无法收回。撤回后如需再次投递，需要重新授权。</p>
+    <p className="consent-risk">{withdrawalNotice(row.canDownloadResume === true)}</p>
     <Link href={`${TRACKING_HREF}#application-${encodeURIComponent(row.id)}`} className="btn">查看投递记录</Link>
   </section>;
 }
@@ -172,6 +181,7 @@ export default function ApplicationSubmit({ report, active = true, blocked = fal
       && Number.isInteger(material.versionNumber) && material.versionNumber > 0)
     && materials.filter(material => material.kind === "resume").length <= 1
     && new Set(materials.map(material => material.id)).size === materials.length;
+  const canDownload = scopeValid && materials.some(file => file.kind === "resume");
   const [consentKey, setConsentKey] = useState<string | null>(null);
   const consent = active && scopeValid && consentKey === scopeKey;
   const [state, setState] = useState<ApplicationSubmitState>({ busy: false, notice: "", done: false, applicationId: "" });
@@ -239,7 +249,7 @@ export default function ApplicationSubmit({ report, active = true, blocked = fal
     <div>
       <h3>{recipient.status === "resolved" && recipient.companyName ? `${recipient.companyName} · ${title}` : title || "岗位名称未记录"}</h3>
       <p>{recipient.status === "resolved"
-        ? recipient.companyName ? "负责本次投递的 HR 和核验人可查看以下全部固定内容。" : "该岗位未记录接收企业。"
+        ? recipient.companyName ? scopeValid && accessSummary(materials, canDownload) : "该岗位未记录接收企业。"
         : recipient.status === "loading" ? "正在读取接收方…" : "接收方暂未核对"}</p>
     </div>
     {!!materials.length && <div className="consent-list" role="group" aria-label="本次授权内容">
@@ -247,7 +257,7 @@ export default function ApplicationSubmit({ report, active = true, blocked = fal
         const isResume = material.kind === "resume";
         return <div key={index} className="consent-item">
           <strong className="consent-name">{`${materialTitle(material)} · ${fixedMaterialVersion(material)}`}
-            {isResume ? <small>简历原件，可能含联系方式。</small> : <small>{fixedMaterialLabel(material)} · 仅供查阅引用</small>}
+            <small>{isResume ? "可能含联系方式" : fixedMaterialLabel(material)}</small>
           </strong>
           <span className="consent-permission">{isResume ? "查看报告后可下载简历原件" : "仅看引用片段，不可下载"}</span>
         </div>;
@@ -265,18 +275,17 @@ export default function ApplicationSubmit({ report, active = true, blocked = fal
         {reportTitle && reportTitle !== title && <p>报告中的岗位名称为「{reportTitle}」</p>}
         <p>{reportTimeKnown
           ? <>报告生成于 <time dateTime={reportTime}>{new Date(reportTime).toLocaleString("zh-CN")}</time></> : "生成时间未记录"}</p>
-        {scopeValid && <p>报告按本次确认的版本分享。只有报告中的简历原件可下载，可能含联系方式。</p>}
         <ConsentSourceList rows={consentRows(report)} />
       </details>
     </div>
-    <p className="consent-risk">可随时撤回。撤回后企业不能再通过职证查看，未完成的面试安排会取消，已下载的副本无法收回。撤回后如需再次投递，需要重新授权。</p>
+    <p className="consent-risk">可随时撤回。{withdrawalNotice(canDownload)}</p>
     {!recipientReady && recipient.status !== "loading" && (!jobUnavailable || state.done) && retryRecipient}
     {state.done ? <Link href={state.applicationId ? `/applications#application-${encodeURIComponent(state.applicationId)}` : TRACKING_HREF} className="btn inline-flex items-center gap-1.5">查看投递进度 <span aria-hidden="true">→</span></Link> : showUnknownReceipt ? null : jobUnavailable ? <>
       <p role="status" className="text-sm text-rose-700">{jobUnavailable}</p>
       {recipient.status !== "loading" && retryRecipient}
     </> : <>
       {!synchronized && <div role="status" className="flex flex-wrap items-center gap-2 text-sm text-amber-800"><p>请先同步最新核对记录，再确认投递。</p>{!blocked && onRefresh && <button type="button" className="btn-secondary" onClick={onRefresh}>重新读取报告</button>}</div>}
-      <label className="consent-agree"><input className="mt-1" type="checkbox" checked={consent} disabled={!scopeValid || state.busy || !synchronized || !recipientReady} onChange={event => { if (scopeValid && !state.busy && synchronized && recipientReady) setConsentKey(event.target.checked ? scopeKey : null); }} /><span>我同意向{recipient.status === "resolved" && recipient.companyName || "该企业"}分享以上内容（本次固定的完整报告、全部材料与评分）。</span></label>
+      <label className="consent-agree"><input className="mt-1" type="checkbox" checked={consent} disabled={!scopeValid || state.busy || !synchronized || !recipientReady} onChange={event => { if (scopeValid && !state.busy && synchronized && recipientReady) setConsentKey(event.target.checked ? scopeKey : null); }} /><span>我同意向{recipient.status === "resolved" && recipient.companyName || "该企业"}分享以上内容，授权范围包括全部列出的材料和报告评分。</span></label>
       <button type="button" className="btn consent-submit" disabled={!consent || state.busy || !synchronized || !recipientReady} onClick={() => { if (consent && !state.busy && synchronized && recipientReady) void session.submit(); }}>{state.busy ? "正在投递…" : "确认投递"}</button>
     </>}
     {state.notice && !state.jobClosed && <p role="status" className={state.done ? "text-sm text-brand-ink" : "text-sm text-rose-700"}>{state.notice}</p>}

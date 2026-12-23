@@ -42,6 +42,7 @@ function mount(name, exportName, props) {
     "next/navigation": { useRouter: () => ({ push: href => navigation.push(href) }) },
     "next/link": { __esModule: true, default: () => null },
     "@/lib/matching-funnel": { matchedJob() {} },
+    "@/lib/applicant-workbench": { workbenchMaterials: () => ({ resumeVersionId: "version", projectVersionIds: [] }) },
     "@/lib/demo-display-identity.js": identity,
     "@/lib/report-navigation": { interviewHref },
     "@/lib/api/client": { errorMessage: reason => reason?.message ?? String(reason), api: {

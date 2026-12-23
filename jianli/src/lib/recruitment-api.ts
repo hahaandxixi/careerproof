@@ -103,6 +103,7 @@ function pageQueryString(query: RecruitmentPageQuery, access: boolean) {
   const jobId = query.jobId?.trim();
   if (jobId) params.set("job_id", jobId);
   if (query.stage) params.set("stage", query.stage);
+  if (query.mine) params.set("mine", "true");
   if (query.applicationId) params.set("application_id", query.applicationId);
   return { search: params.toString(), page: query.page, pageSize };
 }

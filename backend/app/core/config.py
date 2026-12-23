@@ -99,7 +99,7 @@ class Settings(BaseSettings):
     # preflight, independently of provider-reported cumulative input tokens.
     # 40k admits the frozen five-requirement full-project prompt (~37.5k bytes).
     ai_per_report_input_token_limit: int = Field(default=40_000, ge=1000, le=100_000)
-    ai_per_report_output_token_limit: int = Field(default=4000, ge=200, le=10_000)
+    ai_per_report_output_token_limit: int = Field(default=6000, ge=200, le=10_000)
     ai_daily_report_limit: int = Field(default=20, ge=1, le=1000)
     ai_daily_input_token_limit: int = Field(default=200_000, ge=1000, le=10_000_000)
     ai_daily_output_token_limit: int = Field(default=40_000, ge=1000, le=2_000_000)

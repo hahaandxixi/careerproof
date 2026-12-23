@@ -29,7 +29,7 @@ export default function RecruitmentDeskResults({ entries: roster, selectedId, on
   const compareRows = comparisonRows(entries, new Set(primaryId ? [primaryId, ...selectedOthers] : [...selectedOthers]), roundNumber);
 
   if (!primary) return <p className={styles.empty} role="status">
-    本页没有你可查看的面试结果。<a href="#preview" className="action-link">查看团队进度</a>
+    本页没有你可查看的面试结果。<a href="/recruitment?team=1#preview" className="action-link">查看团队进度</a>
   </p>;
 
   function toggle(id: string) {

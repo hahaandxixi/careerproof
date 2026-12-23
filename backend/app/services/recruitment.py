@@ -261,7 +261,7 @@ class RecruitmentService:
 
     async def roster(
         self, actor, *, access_only=False, page=None, page_size=25, q=None, job_id=None,
-        application_id=None, stage: RecruitmentStage | None = None,
+        application_id=None, stage: RecruitmentStage | None = None, mine=False,
     ):
         allowed = memberships(actor.id, MembershipRole.HR)
         if (
@@ -274,6 +274,8 @@ class RecruitmentService:
         detailed = granted_to_hr(Job.enterprise_id, actor.id)
         owner = aliased(User)
         filters = list(authorized)
+        if mine:
+            filters.append(Application.assigned_hr_id == actor.id)
         keyword = (q or "").strip()
         if keyword:
             filters.append(

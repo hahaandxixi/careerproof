@@ -514,7 +514,9 @@ class EvidenceAnalysis(StrictModel):
     usage: ModelUsage = Field(default_factory=ModelUsage)
 
 
-def overclaim_flags(text: str, *, planned_execution: bool = False) -> list[str]:
+def overclaim_flags(
+    text: str, *, planned_execution: bool = False, check_implementation: bool = False,
+) -> list[str]:
     """Conservative lexical guard, NOT a semantic entailment metric."""
     # This exact rubric phrase describes relevance, not job fitness or ability.
     # Keep "满足岗位要求" and all other broad fitness claims subject to the guard.
@@ -538,6 +540,12 @@ def overclaim_flags(text: str, *, planned_execution: bool = False) -> list[str]:
         "ability_claim": r"(?:证明|表明|确认|可见).{0,12}(?:具备|拥有|掌握).{0,30}(?:能力|技能)|"
         r"(?:具备|拥有).{0,24}能力|熟练掌握|精通|胜任|满足.{0,25}(?:岗位|要求)",
         "negative_ability": r"不具备.{0,20}能力|没有.{0,20}能力|能力不足",
+        "implementation_denial": (
+            r"(?:未|没(?:有)?)(?:真正|实际|完整|正确)?(?:实现(?!异常|的?证据|的?依据)|开发|编写|接入|做)"
+            r"|(?:候选人|求职者|应聘者|本人|你)(?:还|仍|也|并)?"
+            r"(?:不会|不懂|不掌握|没掌握|未掌握|不具备)"
+            r"|(?:项目|系统|程序)(?:里|中)?(?:不存在|没有|缺少)(?:任何)?[^。，,]{0,12}(?:功能|逻辑|实现)"
+        ),
         "authorship_claim": (
             r"(?:候选人|本人|作者|求职者).{0,8}?"
             r"(?:编写了|完成了|实现了|开发了|负责|参与|主导|贡献了|独立完成)|"
@@ -565,6 +573,8 @@ def overclaim_flags(text: str, *, planned_execution: bool = False) -> list[str]:
             r"(?:proves?|demonstrates?).{0,30}(?:ability|competenc)|tests? passed"
         ),
     }
+    if not check_implementation:
+        del patterns['implementation_denial']
     flags = set()
     status_execution = re.compile(r"(?:已|已经)(?:执行|运行|测试|实测|验证|核验)")
     status_pending = r"(?:待|未|尚未)(?:执行|运行|测试|实测|验证|核验)"
@@ -728,6 +738,13 @@ def overclaim_flags(text: str, *, planned_execution: bool = False) -> list[str]:
                     and is_deployment_evidence_target(sentence, match)
                 )
                 conditional_clause = is_conditional_clause(sentence, match)
+                if label == "implementation_denial":
+                    # A conditional or a cited limitation is not a verdict about the project.
+                    uncertain |= bool(re.search(
+                        r"是否|不能断定|不表示|尚待确认|看不出|无法判断|没有证据表明"
+                        r"|(?:README|文档|注释|原文)\s*(?:中)?(?:明确)?(?:写着|写明|注明|标注|说明)",
+                        prefix, re.I,
+                    ))
                 if not (
                     uncertain or attributed or explicitly_rejected_claim
                     or future_condition or no_evidence_authorship
@@ -736,6 +753,12 @@ def overclaim_flags(text: str, *, planned_execution: bool = False) -> list[str]:
                 ):
                     flags.add(label)
     return sorted(flags)
+
+
+def evidence_claim_flags(text: str, *, planned_execution: bool = False) -> list[str]:
+    return overclaim_flags(
+        text, planned_execution=planned_execution, check_implementation=True,
+    )
 
 
 def _check_report_claim(text: str, citations: list[EvidenceCandidate]) -> None:
@@ -759,7 +782,7 @@ def validate_grounded_analysis(
 ) -> None:
     if internal_rating_reason(analysis.summary):
         raise ValueError("AI summary exposes implementation-only rating terminology")
-    if overclaim_flags(analysis.summary):
+    if evidence_claim_flags(analysis.summary):
         raise ValueError("AI summary contains an unsupported ability or execution claim")
     if (contexts and all(all_cited_functions_covered(context.evidence) for context in contexts)
             and missing_function_context_claim(analysis.summary)):
@@ -840,8 +863,8 @@ def validate_grounded_analysis(
         narrative = " ".join(value for value in (
             item.explanation, item.information_gap, item.suggestion,
         ) if value)
-        if overclaim_flags(narrative) or any(
-            overclaim_flags(value, planned_execution=True)
+        if evidence_claim_flags(narrative) or any(
+            evidence_claim_flags(value, planned_execution=True)
             for value in (
                 [item.task_plan.deliverable, *item.task_plan.steps] if item.task_plan else ()
             )
@@ -886,7 +909,7 @@ def validate_grounded_analysis(
                 raise ValueError(deployment_error)
             # Give the more specific deployment error priority for acceptance criteria.
             if any(
-                overclaim_flags(value, planned_execution=True)
+                evidence_claim_flags(value, planned_execution=True)
                 for value in item.task_plan.acceptance_checks
             ):
                 raise ValueError("AI analysis contains an unsupported ability or execution claim")
@@ -974,7 +997,7 @@ def validate_grounded_analysis(
                     required = {"relevance": 1, "operation": 2, "task": 3}[decision.criterion]
                     if cap is None or cap < required:
                         raise ValueError("AI criterion citations cannot support this evidence tier")
-                if overclaim_flags(decision.reason):
+                if evidence_claim_flags(decision.reason):
                     raise ValueError("AI rating criterion overclaims")
                 check_cited_facts(
                     decision.reason,
@@ -990,7 +1013,7 @@ def validate_grounded_analysis(
                 context.rating_ceiling is None or rating.level > context.rating_ceiling
             ):
                 raise ValueError("AI rating exceeds evidence ceiling")
-            if overclaim_flags(rating.reason):
+            if evidence_claim_flags(rating.reason):
                 raise ValueError("AI rating reason overclaims")
         if verifier is not None:
             try:

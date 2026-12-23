@@ -16,10 +16,11 @@ from app.models.enums import MembershipRole, UserRole
 from app.models.identity import EnterpriseDepartment as Department
 from app.models.identity import EnterpriseMembership as Member
 from app.models.identity import StudentProfile, User
-from app.models.recruitment import Application, Job
+from app.models.recruitment import Application, ApplicationEvent, Job
 from app.schemas.common import APIModel, ApiResponse, success
 from app.services.application_scope import department_jobs, full_report_clause, iso_utc
 from app.services.meeting_team import assign_review
+from app.services.recruitment_result import FINAL_RESULT_EVENT
 from app.services.workspace import lock_enterprise, require_workspace
 from app.tools.fixture_provenance import fixture_job_ids, retired_demo_job_ids
 
@@ -66,11 +67,12 @@ def _tickets(eid, uid, *columns):
     )
 
 
-def _ticket(aid, jid, title, name, created, version, assignee, candidate=None):
+def _ticket(aid, jid, title, name, created, version, assignee, candidate=None, completed=False):
     return {
         "applicationId": str(aid), "jobId": str(jid), "jobTitle": title,
         "departmentName": name, "submittedAt": iso_utc(created), "version": version,
         "state": "mine" if assignee else "available",
+        **({"completed": True} if completed else {}),
         **({"candidateName": candidate} if assignee and candidate else {}),
     }
 
@@ -97,16 +99,26 @@ async def reviews(
         .scalar_subquery()
     )
     candidate = case((shared, name))
+    # Both scores may be in while the reviewer still owes a recommendation.
+    # A cancelled interview can instead be closed by HR without a recommendation.
+    completed = or_(
+        Application.review_decision.is_not(None),
+        select(ApplicationEvent.id).where(
+            ApplicationEvent.application_id == Application.id,
+            ApplicationEvent.event_type == FINAL_RESULT_EVENT,
+        ).exists(),
+    )
     tickets = _tickets(
         eid, user.id, Application.id, Job.id, Job.title, Department.name, Application.created_at,
-        Application.version, Application.assigned_reviewer_id, candidate,
+        Application.version, Application.assigned_reviewer_id, candidate, completed,
     )
     if job_id is not None:
         # The detail rail is a name-only directory for this reviewer's own assignments.
         tickets = tickets.where(Job.id == job_id, Application.assigned_reviewer_id == user.id)
     else:
         tickets = tickets.where(or_(
-            Application.assigned_reviewer_id.is_(None), Application.assigned_reviewer_id == user.id,
+            and_(Application.assigned_reviewer_id.is_(None), ~completed),
+            Application.assigned_reviewer_id == user.id,
         ))
     rows = await session.execute(tickets.order_by(Application.created_at.desc(), Application.id))
     return success([_ticket(*row) for row in rows])

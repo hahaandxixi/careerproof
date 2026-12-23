@@ -45,24 +45,26 @@ export function careerPlanFailureMessage(status: string): string {
     daily_output_token_limit: "今日 AI 输出额度不足，未调用模型。",
     usage_budget: "当前 AI 使用额度不足，未调用模型。",
     model_output_truncated: "模型输出达到长度上限，规划未完整返回。",
-    model_json_invalid: "模型未返回可读取的 JSON 规划。",
-    model_output_schema_invalid: "模型规划缺少必要字段或结构不符合要求。",
-    task_plan_evidence_gap_conflict: "AI 建议中的运行记录缺少明确的实现依据。请查看原因，核对相应代码或测试文件。",
+    model_json_invalid: "这次无法读出 AI 返回的规划。",
+    model_output_schema_invalid: "AI 没有按要求给出完整的学习计划。",
+    task_plan_evidence_gap_conflict: "AI 建议提交运行记录，但没有说明对应的代码或测试。请先核对项目原文。",
+    visible_code_fact_conflict: "AI 对缺少哪些材料的判断与代码原文不符，已隐藏这次建议。",
+    change_fact_conflict: "AI 对变化的说明与已保存的岗位或材料不符，已隐藏这次建议。",
+    change_attribution_conflict: "无法确认推荐变化由补充材料引起，已隐藏这次建议。",
+    model_business_validation_failed: "AI 建议没有通过核对，请先查看岗位要求和项目原文。",
     saved_plan_needs_recheck: "这份历史规划的 AI 建议暂不可用，可继续核对已保存的岗位与材料。",
   };
   if (messages[status]) return messages[status];
-  if (["change_attribution_conflict", "change_fact_conflict", "visible_code_fact_conflict", "model_business_validation_failed"].includes(status)) {
-    return "本次 AI 建议暂不可用，可继续核对下方岗位与材料。";
-  }
   return "本次未生成可用的 AI 规划。";
 }
 
 export function careerPlanRecommendations(
-  result: Pick<CareerPlanResult, "recommendations" | "aiPlan" | "aiValidationIssues">,
+  result: Pick<CareerPlanResult, "recommendations" | "aiPlan" | "partialAdvice" | "aiValidationIssues">,
   expanded: boolean,
 ): JobRecommendation[] {
   if (expanded) return result.recommendations;
   const comparedIds = new Set(result.aiPlan?.advice.map(advice => advice.jobId) ?? []);
+  for (const advice of result.partialAdvice ?? []) comparedIds.add(advice.jobId);
   if (result.aiPlan?.focusJobId) comparedIds.add(result.aiPlan.focusJobId);
   const hasComparedCandidate = result.recommendations.some(item => comparedIds.has(item.jobId));
   if (!hasComparedCandidate) result.recommendations.slice(0, 3).forEach(item => comparedIds.add(item.jobId));

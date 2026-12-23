@@ -40,6 +40,7 @@ function palette(
   startPath,
   {
     initialRole = "student",
+    membership,
     status = initialRole ? "authenticated" : "unauthenticated",
     error = "",
     readReport = () => assert.fail("Unexpected report read"),
@@ -169,7 +170,7 @@ function palette(
   function render() {
     cursor = 0;
     effects = [];
-    const tree = mod.exports.default();
+    const tree = mod.exports.default({ membership });
     for (const effect of effects) effect();
     return nodes(tree);
   }
@@ -234,6 +235,7 @@ function palette(
       user = { id, role };
       status = "authenticated";
     },
+    selectIdentity: next => { membership = next; },
   };
 }
 
@@ -246,6 +248,7 @@ test("outside report detail, report search terms lead to a single report list op
     "reports",
     "applications",
     "messages",
+    "tracking",
     "skills",
     "interview",
     "demo",
@@ -293,6 +296,7 @@ test("on a report, all five in-page commands preserve distinct destinations", ()
 test("enterprise and admin commands and prompts stay role-scoped", async () => {
   const enterprise = palette("/jobs/target-job/applications", {
     initialRole: "enterprise",
+    membership: { id: "a", role: "hr" },
   });
   enterprise.open();
   assert.match(enterprise.html(), /企业核验助手/);
@@ -307,11 +311,84 @@ test("enterprise and admin commands and prompts stay role-scoped", async () => {
     "mine",
     "new",
     "applications",
+    "schedule",
+    "score",
+    "results",
+    "archive",
   ]);
 
   const admin = palette("/reports/saved-report", { initialRole: "admin" });
   admin.key("k", { ctrlKey: true });
   assert.deepEqual(admin.options(), ["jobs", "manage", "reports"]);
+});
+
+test("verified enterprise duties and unanswered confirmations cannot cross workspace changes", async () => {
+  const view = palette("/", { initialRole: "enterprise" });
+  view.open();
+  const ask = async query => { view.type(query); view.enter(); await new Promise(setImmediate); };
+  await ask("怎么保存评分草稿？");
+  assert.match(view.html(), /先确认企业身份/);
+  assert.doesNotMatch(view.html(), /href="\/recruitment|同意发送给/);
+  view.selectIdentity({ id: "a", role: "hr" });
+  view.render();
+  await ask("怎么给候选人发面试邀请？");
+  await ask("怎么保存评分草稿？");
+  await ask("如何发送结果？");
+  await ask("如何归档？");
+  for (const route of ["?queue=all#schedule", "#score", "#results", "#archive"]) {
+    assert.ok(view.html().includes(`href="/recruitment${route}"`));
+  }
+  assert.doesNotMatch(view.html(), /同意发送给/);
+  await ask("给候选人小周的评分是几分，应该录用吗？");
+  assert.match(view.html(), /同意发送给 DeepSeek/);
+  view.selectIdentity({ id: "b", role: "hr" });
+  view.render();
+  assert.doesNotMatch(view.html(), /小周|同意发送给|预览并发送/);
+  view.selectIdentity({ id: "b", role: "reviewer" });
+  view.render();
+  await ask("如何核对候选人的证据？");
+  await ask("如何发起约面？");
+  await ask("怎么保存评分草稿？");
+  await ask("如何发送反馈？");
+  assert.match(view.html(), /href="\/#mine"/);
+  assert.match(view.html(), /href="\/#rating"/);
+  assert.match(view.html(), /由 HR 负责/);
+  assert.doesNotMatch(view.html(), /href="\/recruitment|同意发送给/);
+  view.type("/");
+  assert.deepEqual(view.options(), ["review", "mine-review", "rating", "mine", "jobs"]);
+  view.selectIdentity({ id: "b", role: "owner" });
+  view.render();
+  assert.deepEqual(view.options(), ["team", "invite", "jobs"]);
+  view.render().find(n => n.props.children === "问助手").props.onClick();
+  view.type("怎么邀请成员？");
+  view.enter();
+  await new Promise(setImmediate);
+  assert.match(view.html(), /href="\/hr-team#invite"/);
+  assert.doesNotMatch(view.html(), /href="\/recruitment|同意发送给|href="\/#rating"/);
+});
+
+test("common applicant actions stay local while specific results and complex advice await consent", async () => {
+  const options = { pathname: "/reports/r", role: "student",
+    readReport: () => assert.fail("must not read a report for navigation"),
+    searchSources: () => assert.fail("must not inspect files for navigation") };
+  for (const [question, href] of [
+    ["怎么补材料？", "/reports/r#report-supplement"],
+    ["如何授权投递？", "/reports/r#report-sharing"],
+    ["在哪里看面试结果？", "/applications?tab=tracking"],
+    ["面试邀请怎么回复？", "/applications?tab=tracking"],
+    ["如何申请改期？", "/applications?tab=tracking"],
+    ["怎么撤回投递？", "/applications?tab=tracking"],
+    ["怎么开始模拟面试？", "/interview"],
+  ]) {
+    const reply = await assistant.answerAssistant(question, options);
+    assert.equal(reply.askDeepSeek, undefined, question);
+    assert.equal(reply.actions?.[0].href, href, question);
+  }
+  for (const question of ["我的面试结果是什么？", "我上次模拟面试有哪些亮点？", "怎么根据岗位报告规划研究生阶段的学习？"]) {
+    const reply = await assistant.answerAssistant(question, options);
+    assert.equal(reply.askDeepSeek, true, question);
+    assert.equal(reply.actions, undefined);
+  }
 });
 
 test("closing falls back from a hidden opener or a rejected focus", () => {
@@ -445,7 +522,7 @@ test("a previous account's pending report never enters the new conversation", as
   assert.match(view.html(), /读取中/);
   view.signIn("another-user", "enterprise");
   view.go("/jobs/mine");
-  assert.match(view.html(), /企业核验助手/);
+  assert.match(view.html(), /企业助手/);
   finishRead({ materials: [], items: [] });
   await new Promise(setImmediate);
   assert.doesNotMatch(view.html(), /读取中|逐项要求|这份报告还缺/);

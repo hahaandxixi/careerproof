@@ -9,6 +9,7 @@ import { api, errorMessage, type ResumeHistory, type ProjectHistory } from "@/li
 import { CATEGORY_LABELS, EMPLOYMENT_LABELS, type JobDetail } from "@/lib/api/domain";
 import { applicationNextAction, applicationStatusText } from "@/lib/application-display";
 import { bindJobApplicationStatusLifecycle, createJobApplicationStatusSession, type JobApplicationStatusState } from "@/lib/job-application-status";
+import { workbenchMaterials } from "@/lib/applicant-workbench";
 import { resolveInitialMaterialSelection, unavailableRequestedMaterials } from "@/lib/recommendation-selection";
 import { matchTaskHref } from "@/lib/task-navigation";
 import { useAuth } from "./AuthProvider";
@@ -160,6 +161,14 @@ export function JobApplicationStatusNotice({ state, onRetry }: { state: JobAppli
   if (state.kind === "error") return <p role="alert" className="mt-3 text-xs leading-6 text-rose-700">本岗位投递状态读取失败：{state.message}。这不影响生成报告。<button type="button" className="btn-secondary btn-compact ml-1" onClick={onRetry}>重试读取</button></p>;
   if (state.kind === "unknown") return null;
   const anchor = `/applications#application-${encodeURIComponent(state.application.id)}`;
+  if (state.kind === "active" && state.application.result) {
+    const result = { passed: "面试通过", declined: "面试未通过", closed_without_interview: "本次招聘已结束，未安排面试" };
+    return <div className="mt-3 rounded-xl border border-brand-line bg-brand-surface p-3 text-sm text-brand-ink">
+      <p className="font-semibold">{result[state.application.result]}</p>
+      <p className="mt-1 text-xs leading-6">生成新报告不会替换之前的投递。</p>
+      <Link className="btn-secondary mt-2" href={anchor}>查看招聘结果 →</Link>
+    </div>;
+  }
   if (state.kind === "withdrawn") return <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs leading-6 text-slate-600"><p>本岗位此前的投递{applicationStatusText(state.application.status)}。这里只说明该条撤回记录；其他投递可在求职工作台查看。生成新报告不受影响；再次分享仍须从报告页确认授权。</p><Link className="btn-secondary mt-2" href={anchor}>查看该条撤回记录 →</Link></div>;
   return <div className="mt-3 rounded-xl border border-brand-line bg-brand-surface p-3 text-sm text-brand-ink"><p className="font-semibold">本岗位已有进行中的投递：{applicationStatusText(state.application.status)}</p><p className="mt-1 text-xs leading-6">下一步：{applicationNextAction(state.application.status)}生成新报告不会替换该投递。</p><Link className="btn-secondary mt-2" href={anchor}>查看本岗位投递状态 →</Link></div>;
 }
@@ -214,12 +223,14 @@ function MatchForm({
       if (!current) return;
       setResumes(r); setProjects(p);
       if (!materialsInitialized.current) {
-        const selection = resolveInitialMaterialSelection(
-          r.flatMap(value => value.versions).filter(version => version.status === "completed").map(version => version.id),
-          p.flatMap(value => value.versions).filter(version => version.status === "completed").map(version => version.id),
-          initialResumeVersionId,
-          initialProjectVersionIds,
-        );
+        const selection = !initialResumeVersionId && !initialProjectVersionIds.length
+          ? workbenchMaterials(r, p)
+          : resolveInitialMaterialSelection(
+            r.filter(row => !row.isArchived).flatMap(row => row.versions).filter(v => v.status === "completed").map(v => v.id),
+            p.filter(row => !row.isArchived).flatMap(row => row.versions).filter(v => v.status === "completed").map(v => v.id),
+            initialResumeVersionId,
+            initialProjectVersionIds,
+          );
         setResumeVersionId(selection.resumeVersionId);
         setProjectVersionIds(selection.projectVersionIds);
         matchedJob(job.id, [selection.resumeVersionId, ...selection.projectVersionIds]);
@@ -252,7 +263,7 @@ function MatchForm({
     finally { submitting.current = false; if (mounted.current) setBusy(false); }
   }
   return <section ref={matchSection} tabIndex={-1} id="job-match" className="match-form-area" aria-labelledby="match-title">
-    <header><h2 id="match-title">选择匹配材料</h2><p>报告仅你可见，投递时再确认。</p></header>
+    <header><h2 id="match-title">选择匹配材料</h2><p>简历必选，项目可以取消。生成报告不会自动投递。</p></header>
     <JobApplicationStatusNotice state={applicationStatus} onRetry={() => void statusSession.refresh(job.id)} />
     {error && <ErrorNotice message={error} retry={() => setRevision(value => value + 1)} />}
     {loading ? <p role="status">正在读取材料…</p> : <form className="match-form-sheet" onSubmit={submit}>

@@ -21,17 +21,6 @@ const reportOrigin = `/applications#${WORKBENCH_REPORTS}`;
 const recommendationOrigin = `/applications#${WORKBENCH_RECOMMENDATIONS}`;
 const reportDate = new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit" });
 
-/** The single latest ready material, comparing only real timestamps across resumes and projects. */
-export function latestReadyMaterial<T extends { kind: string; id: string; createdAt?: string | null }>(materials: readonly T[] | undefined) {
-  let best: { item: T; at: number | null } | undefined;
-  for (const item of materials ?? []) {
-    const parsed = item.createdAt ? Date.parse(item.createdAt) : Number.NaN;
-    const at = Number.isFinite(parsed) ? parsed : null;
-    if (!best || (at !== null && (best.at === null || at > best.at))) best = { item, at };
-  }
-  return best?.item;
-}
-
 const PRIORITY_RESULT_TEXT: Record<string, string> = {
   passed: "面试通过", declined: "面试未通过", closed_without_interview: "未面试结束",
 };
@@ -118,8 +107,10 @@ export function WorkbenchPriorities() {
   }, []);
   if (failed) return <p role="status" className={styles.meta}>邀请与反馈暂未同步。<Link className={styles.textLink} href="/applications?tab=tracking">查看投递记录</Link></p>;
   if (!rows.length) return null;
-  return <section className={styles.panel} data-workbench-priorities aria-labelledby="workbench-priority-title">
-    <header className={styles.panelHead}><h2 id="workbench-priority-title">面试邀请与企业反馈</h2></header>
+  const invitations = rows.filter(row => row.group === "invitation").length;
+  const title = invitations === 0 ? "最近的企业反馈" : invitations === rows.length ? "面试邀请" : "面试邀请与企业反馈";
+  return <section className={styles.panel} data-workbench-priorities data-invitations={invitations || undefined} aria-labelledby="workbench-priority-title">
+    <header className={styles.panelHead}><h2 id="workbench-priority-title">{title}</h2></header>
     <ul className={styles.rows}>{rows.map((row, i) => {
       const title = displayJobTitle(row.jobTitle, row.jobId);
       const company = displayJobCompany(row.companyName, row.jobId);
@@ -129,18 +120,11 @@ export function WorkbenchPriorities() {
           <h3 title={title}>{title}</h3>
           <p className={styles.meta}>{row.note} · {priorityDate(row.at)}（北京时间） · {company}</p>
         </div>
-        <Link className={i ? styles.secondary : styles.primary} href={`/applications#application-${row.id}`}
+        <Link className={i === 0 && row.group === "invitation" ? styles.primary : styles.secondary} href={`/applications#application-${row.id}`}
           aria-label={`${label} · ${title}`}>{label}</Link>
       </li>;
     })}</ul>
   </section>;
-}
-
-function selectionFromMaterial(material: { kind: string; id: string } | undefined) {
-  if (!material) return undefined;
-  return material.kind === "resume"
-    ? { resumeVersionId: material.id, projectVersionIds: [] as string[] }
-    : { resumeVersionId: "", projectVersionIds: [material.id] };
 }
 
 function subscribeToHash(update: () => void) {
@@ -203,7 +187,7 @@ export function SupplementReminder({ gap, hash = "" }: { gap: WorkbenchGap; hash
       <details open={targets.some(target => hash === `#${reminderId(target)}`)}>
         <summary>{skill}{title.includes("接口") && !skill.includes("接口") ? " 接口" : ""}证明 · 涉及 {targets.length} 个岗位</summary>
         <p className={styles.meta}>{title}{hint && ` · ${hint}`}</p>
-        <p className={styles.meta}>选一个岗位补充证明。每个岗位单独核对版本和授权，补充后不会自动分享。</p>
+        <p className={styles.meta}>选一个岗位补充。新材料不会自动分享给企业。</p>
         {targets.map(target => <Link key={reminderId(target)} {...supplementLink(target, hash)}>
           {displayJobTitle(target.jobTitle, target.jobId)} <span aria-hidden="true">→</span>
         </Link>)}
@@ -328,24 +312,17 @@ function Overview({ hash }: { hash: string }) {
   const recommendationResult = summary.recommendation;
   const readyMaterials = summary.materials;
   const usedMaterials = recommendationResult?.materials;
-  const resumeId = usedMaterials?.find(item => item.kind === "resume")?.id ?? readyMaterials?.resumeVersionId;
-  const projectIds = usedMaterials?.filter(item => item.kind === "project").map(item => item.id) ?? readyMaterials?.projectVersionIds ?? [];
-  const defaultMaterial = latestReadyMaterial(readyMaterials?.preview);
-  const defaultSelection = selectionFromMaterial(defaultMaterial);
-  const recommendationSelection = usedMaterials?.length ? {
-    resumeVersionId: usedMaterials.find(item => item.kind === "resume")?.id ?? "",
-    projectVersionIds: usedMaterials.filter(item => item.kind === "project").map(item => item.id),
-  } : defaultSelection ?? { resumeVersionId: resumeId ?? "", projectVersionIds: projectIds };
+  const resumeId = usedMaterials?.length ? usedMaterials.find(item => item.kind === "resume")?.id : readyMaterials?.resumeVersionId;
+  const projectIds = usedMaterials?.length ? usedMaterials.filter(item => item.kind === "project").map(item => item.id)
+    : readyMaterials?.projectVersionIds ?? [];
   const recommendationQuery = new URLSearchParams({ from: recommendationOrigin });
-  if (recommendationSelection.resumeVersionId) recommendationQuery.set("resumeVersionId", recommendationSelection.resumeVersionId);
-  recommendationSelection.projectVersionIds.forEach(id => recommendationQuery.append("projectVersionId", id));
+  if (resumeId) recommendationQuery.set("resumeVersionId", resumeId);
+  projectIds.forEach(id => recommendationQuery.append("projectVersionId", id));
   const recommendationsHref = `/recommendations?${recommendationQuery}`;
   const hasReadyMaterial = (readyMaterials?.readyCount ?? readyMaterials?.preview.length ?? 0) > 0;
   const noMaterials = readyMaterials?.total === 0 && !summary.materialsError;
   const showHistory = !noMaterials || !!reports.value?.length || !!reports.error || !!overview.error;
-  const projectOnly = readyMaterials && !resumeId && readyMaterials.projectVersionIds.length > 0;
-  const previewProjectIds = defaultSelection && !defaultSelection.resumeVersionId && defaultSelection.projectVersionIds.length
-    ? defaultSelection.projectVersionIds : projectIds;
+  const projectOnly = !recommendationResult && !resumeId && projectIds.length > 0;
   const matchingPending = !noMaterials && !summary.materialsError && !summary.recommendationError
     && !projectOnly && recommendationResult === undefined;
 
@@ -353,12 +330,11 @@ function Overview({ hash }: { hash: string }) {
     {noMaterials ? <header className={styles.start} id={WORKBENCH_RECOMMENDATIONS}>
       <p className={styles.kicker}>求职工作台</p>
       <h1>从一份简历或项目开始</h1>
-      <p className={styles.intro}>上传后直接看匹配岗位，选中一个再看具体要求。</p>
       <div className={styles.actions}>
         <Link className={styles.primary} data-match-start="true" href="/portfolio?match=1">上传材料，查看匹配岗位<span aria-hidden="true">→</span></Link>
         <Link className={styles.textLink} href="/jobs">先看所有岗位</Link>
       </div>
-      <p className={styles.privacy}>材料只对你可见。投递时，你可以选择企业能看哪些内容。</p>
+      <p className={styles.privacy}>上传后不会发给企业。投递前会列出这份报告的全部授权内容。</p>
     </header> : <header className={styles.masthead}>
       <span className={styles.mastheadGrid} aria-hidden="true" />
       <h1>求职工作台</h1>
@@ -382,7 +358,7 @@ function Overview({ hash }: { hash: string }) {
           </header>
           <div className={styles.matchSlot} data-workbench-preview>
           {summary.materialsError ? <WorkbenchMessage error={summary.materialsError} retry={retryMaterials}>材料暂时无法读取。</WorkbenchMessage>
-            : projectOnly ? <MatchesForUpload key={previewProjectIds.join(",")} resume="" projects={previewProjectIds} compact pending={<MatchingSkeleton />} />
+            : projectOnly ? <MatchesForUpload key={projectIds.join(",")} resume="" projects={projectIds} compact pending={<MatchingSkeleton />} />
             : matchingPending ? <MatchingSkeleton />
             : recommendationResult ? <MatchedJobs key={recommendationResult.materials.map(m => m.id).join(",")} result={recommendationResult} compact />
             : recommendationResult === null ? <p className={styles.message}>材料还不能用于匹配，<Link className="action-link" href="/portfolio">查看处理进度</Link>。</p>
@@ -406,6 +382,13 @@ function Overview({ hash }: { hash: string }) {
       </div>
 
       <div className={styles.column}>
+        {(!!gaps?.length || !!overview.error) && <section className={styles.panel} id={WORKBENCH_GAPS} aria-labelledby="workbench-gap-title">
+          <header className={styles.panelHead}><h2 id="workbench-gap-title">还需补充的材料</h2></header>
+          {gaps?.length ? <ul className={styles.rows}>{gaps.map(gap =>
+            <SupplementReminder gap={gap} hash={hash} key={`${gap.reportId}:${gap.requirementId}`} />)}</ul>
+            : <WorkbenchMessage error={overview.error} retry={overview.retry}>暂时无法读取补充建议。</WorkbenchMessage>}
+        </section>}
+
         {!noMaterials && <section className={styles.panel} aria-labelledby="workbench-material-title">
           <header className={styles.panelHead}>
             <h2 id="workbench-material-title">我的材料</h2>
@@ -425,12 +408,6 @@ function Overview({ hash }: { hash: string }) {
             : <WorkbenchMessage pending={!summary.materialsError} error={summary.materialsError} retry={retryMaterials}>正在读取材料…</WorkbenchMessage>}
         </section>}
 
-        {(!!gaps?.length || !!overview.error) && <section className={styles.panel} id={WORKBENCH_GAPS} aria-labelledby="workbench-gap-title">
-          <header className={styles.panelHead}><h2 id="workbench-gap-title">还需补充的材料</h2></header>
-          {gaps?.length ? <ul className={styles.rows}>{gaps.map(gap =>
-            <SupplementReminder gap={gap} hash={hash} key={`${gap.reportId}:${gap.requirementId}`} />)}</ul> : gaps ? <WorkbenchMessage>暂时没有需要补充的材料。</WorkbenchMessage>
-            : <WorkbenchMessage pending={!overview.error} error={overview.error} retry={overview.retry}>正在查找还需补充的材料…</WorkbenchMessage>}
-        </section>}
       </div>
     </div>}
   </div>;

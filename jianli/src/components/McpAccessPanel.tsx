@@ -244,9 +244,9 @@ export default function McpAccessPanel({ reportId }: { reportId: string }) {
       <span className="mcp-console-telemetry">
         <span className="mcp-status-pill" data-mcp-pill={consoleState}>
           {consoleState === "active"
-            ? "200 只读授权生效"
+            ? "已授权只读"
             : consoleState === "revoked-401"
-              ? "401 已断权拦截"
+              ? "已撤销"
               : "未授权"}
         </span>
       </span>
@@ -254,18 +254,18 @@ export default function McpAccessPanel({ reportId }: { reportId: string }) {
     <div className="mcp-console-body">
       <div className="mcp-telemetry-strip" data-tabular>
         <div className="mcp-telemetry-metric">
-          <span className="mcp-telemetry-label">凭证时效</span>
+          <span className="mcp-telemetry-label">有效时间</span>
           <strong className="mcp-telemetry-value">
             {consoleState === "active"
               ? `${countdown?.text ?? "10:00"}（至 ${new Date(grant!.expiresAt).toLocaleTimeString("zh-CN")}）`
               : consoleState === "revoked-401"
                 ? `00:00 · 已于 ${revokedAudit?.revokedAt} 撤销`
-                : "10:00（按需签发）"}
+                : "授权后 10 分钟"}
           </strong>
         </div>
         <div className="mcp-telemetry-metric mcp-telemetry-quota">
           <div className="mcp-quota-head">
-            <span className="mcp-telemetry-label">调用配额</span>
+            <span className="mcp-telemetry-label">已用次数</span>
             <strong className="mcp-telemetry-value">
               {displayCalls} / {MCP_CALL_LIMIT} 次{consoleState === "revoked-401" ? " · 配额已锁定" : ""}
             </strong>
@@ -275,16 +275,15 @@ export default function McpAccessPanel({ reportId }: { reportId: string }) {
           </div>
         </div>
         <div className="mcp-telemetry-metric">
-          <span className="mcp-telemetry-label">数据边界</span>
-          <strong className="mcp-telemetry-value">只读快照 · 已脱敏 / 截断保护</strong>
+          <span className="mcp-telemetry-label">可读内容</span>
+          <strong className="mcp-telemetry-value">所选报告的摘要和依据</strong>
         </div>
       </div>
 
-      <p className="mcp-console-desc">允许你选择的 MCP 客户端检索本报告证据、读取摘要和比较已授权报告。客户端可能把内容发送给其模型服务；自动脱敏不能保证清除全部隐私。请先检查材料，选择可信客户端。</p>
+      <p className="mcp-console-desc">外部工具只能读取你授权的报告，不能修改。工具可能将内容发给它使用的模型。系统可能漏掉隐私信息，请先检查材料，只授权给可信工具。</p>
 
-      <section className="space-y-2" aria-label="可用只读 MCP 工具">
-        <p className="mcp-section-heading">可用的只读 MCP 工具</p>
-        <p className="mcp-console-muted">以下工具只读取已授权报告快照，不能上传、修改、复核或访问其他报告。</p>
+      <details className="space-y-2">
+        <summary className="mcp-raw-summary">查看工具名称和参数</summary>
         <ul className="grid gap-2.5 sm:grid-cols-3">
           {MCP_READONLY_TOOLS.map(item => <li key={item.name} className="mcp-tool-card">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -296,14 +295,14 @@ export default function McpAccessPanel({ reportId }: { reportId: string }) {
             <p className="mcp-tool-args">参数：{item.argsHint}</p>
           </li>)}
         </ul>
-      </section>
+      </details>
 
       {consoleState === "revoked-401" && revokedAudit && (
-        <section className="mcp-revoked-panel" role="status" aria-label="授权已撤销断权状态">
+        <section className="mcp-revoked-panel" role="status" aria-label="授权已撤销">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="space-y-1">
-              <p className="mcp-revoked-headline">401 已断权拦截 · 授权 {revokedAudit.grantId.slice(0, 8)}… 已失效</p>
-              <p className="mcp-console-muted">服务端已吊销该临时凭证，内存中的有效会话已锁定。可直接向后端重放原凭证核验 HTTP 401 阻断，或重新签发。</p>
+              <p className="mcp-revoked-headline">授权 {revokedAudit.grantId.slice(0, 8)}… 已失效</p>
+              <p className="mcp-console-muted">外部工具不能再用这个凭证读取报告。你可以验证撤销结果，或重新授权。</p>
             </div>
             <div className="flex flex-wrap gap-2">
               <button
@@ -312,14 +311,14 @@ export default function McpAccessPanel({ reportId }: { reportId: string }) {
                 disabled={revokedAudit.retesting}
                 onClick={() => void retestRevokedToken()}
               >
-                {revokedAudit.retesting ? "核验 401 中…" : "复测已撤凭证（验证 401）"}
+                {revokedAudit.retesting ? "正在验证…" : "验证撤销结果"}
               </button>
               <button
                 type="button"
                 className="mcp-btn-secondary"
                 onClick={() => setRevokedAudit(null)}
               >
-                清除断权回执
+                清除验证记录
               </button>
             </div>
           </div>
@@ -375,10 +374,12 @@ export default function McpAccessPanel({ reportId }: { reportId: string }) {
             </div>}
             {tool === "compare_reports" && <p className="mcp-console-muted">{compareReady ? `将只读比较上一份同岗位报告（${previousReportId}）与当前报告。` : "比较工具需要先在授权时勾选“同时授权上一份同岗位报告”。"}</p>}
 
+            <details>
+            <summary className="mcp-raw-summary">查看请求参数和隐私处理方式</summary>
             <div className="mcp-jsonrpc-grid">
               <div className="mcp-jsonrpc-box mcp-jsonrpc-request">
                 <div className="mcp-jsonrpc-head">
-                  <span>JSON-RPC 请求载荷</span>
+                  <span>JSON-RPC 请求内容</span>
                   <span className="mcp-readonly-badge">只读方法</span>
                 </div>
                 <pre className="mcp-json-block">{requestPreview}</pre>
@@ -388,12 +389,13 @@ export default function McpAccessPanel({ reportId }: { reportId: string }) {
                   <span>安全约束状态</span>
                   <span className="mcp-protect-badge">已脱敏 / 截断保护</span>
                 </div>
-                <p className="mcp-console-muted p-2">只读快照授权作用域严格限定于当前授权 ID；单条文本超长截断至 1000 字符并过滤敏感凭据模式。</p>
+                <p className="mcp-console-muted p-2">只读取本次授权的报告，每条文本最多 1000 字。系统会隐藏识别到的密钥等敏感内容。</p>
               </div>
             </div>
+            </details>
 
             <div className="flex flex-wrap gap-2">
-              <button type="button" className="mcp-btn-primary" disabled={invoking || atLimit || (tool === "search_evidence" && !keyword.trim()) || (tool === "compare_reports" && !compareReady)} onClick={() => void runInvoke()}>{invoking ? "读取中…" : "执行只读试调"}</button>
+              <button type="button" className="mcp-btn-primary" disabled={invoking || atLimit || (tool === "search_evidence" && !keyword.trim()) || (tool === "compare_reports" && !compareReady)} onClick={() => void runInvoke()}>{invoking ? "读取中…" : "试读报告"}</button>
               <button type="button" className="mcp-btn-secondary" onClick={() => void copyClientConfig()}>复制客户端配置模板</button>
             </div>
             {atLimit && <p role="status" className="mcp-warn-text">本页已达到 {MCP_CALL_LIMIT} 次试调上限；请撤销后重新生成授权。</p>}

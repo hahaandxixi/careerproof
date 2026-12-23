@@ -219,7 +219,7 @@ function matchFormFixture(){
   "next/navigation":{useRouter:()=>({push:value=>navigated.push(value)})},
   "@/lib/api/client":{errorMessage:String,api:new Proxy({async createMatch(payload){sent.push(payload);return{taskId:"new-analysis"};}},{get(target,key){if(key in target)return target[key];return()=>{throw Error(`unexpected API ${String(key)}`);};}})},
   "@/lib/api/domain":{},"@/lib/application-display":{},
-  "@/lib/matching-funnel":{matchedJob(){}},
+  "@/lib/matching-funnel":{matchedJob(){}},"@/lib/applicant-workbench":{},
   "@/lib/job-application-status":{createJobApplicationStatusSession:()=>({})},
   "@/lib/recommendation-selection":{},"@/lib/task-navigation":taskNavigation,"./AuthProvider":{},"./AccessGate":{__esModule:true,default:()=>null,ErrorNotice:()=>null},
   "./PublicMatchExample":{__esModule:true,default:()=>null},"./ProjectVersionPicker":{__esModule:true,default:ProjectPicker},"./ResumeVersionPicker":{__esModule:true,default:ResumePicker},"./ScenarioMaterials":{__esModule:true,default:()=>null},

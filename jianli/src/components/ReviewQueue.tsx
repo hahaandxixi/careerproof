@@ -123,7 +123,7 @@ function sameDepartmentPeers(
 // The API already scopes the batch to this reviewer. Keep only progress for
 // their visible applications, including any previous rounds of each one.
 function progressByApplication(tickets: ReviewTicket[], rows: MeetingRequest[]) {
-  const jobs = new Map(tickets.filter(ticket => ticket.state === "mine")
+  const jobs = new Map(tickets.filter(ticket => ticket.state === "mine" && !ticket.completed)
     .map(ticket => [ticket.applicationId, ticket.jobId]));
   const grouped = new Map<string, MeetingRequest[]>();
   for (const row of rows) {
@@ -445,10 +445,12 @@ export default function ReviewQueue({
       window.removeEventListener("popstate", syncTab);
     };
   }, []);
-  const mineTickets = (tickets ?? []).filter(ticket => ticket.state === "mine");
+  const pending = (tickets ?? []).filter(ticket => !ticket.completed);
+  const completed = (tickets ?? []).filter(ticket => ticket.completed && ticket.state === "mine");
+  const mineTickets = pending.filter(ticket => ticket.state === "mine");
   const now = Date.now();
   const groups = {
-    available: (tickets ?? []).filter(ticket => ticket.state === "available"),
+    available: pending.filter(ticket => ticket.state === "available"),
     mine: mineTickets,
     rating: progress && progress !== "error" ? mineTickets.filter(ticket =>
       interviewHint(progress.get(ticket.applicationId)?.request ?? null, now).action === "填写评分"
@@ -457,7 +459,7 @@ export default function ReviewQueue({
   const visible = groups[tab];
 
   useEffect(() => {
-    if (!active || !tickets?.some(ticket => ticket.state === "mine")) {
+    if (!active || !tickets?.some(ticket => ticket.state === "mine" && !ticket.completed)) {
       setProgress(null);
       return;
     }
@@ -649,7 +651,7 @@ export default function ReviewQueue({
           <p className={styles.jobSummary}>
             {job ? <>{job.departmentName || "用人部门"} · {jobStatus[job.status] || "已分配"}</>
               : <>{workspace.name} · {workspace.departmentName || "用人部门"}</>}
-            {tickets && <> · 当前可处理 {tickets.length} 条投递</>}
+            {tickets && <> · 当前可处理 {pending.length} 条投递</>}
           </p>
         </div>
         <div className={styles.tools}>
@@ -716,7 +718,7 @@ export default function ReviewQueue({
           <p role="status" className={styles.empty}>正在读取待办…</p>
         )}
         {tickets && !visible.length && (
-          jobId && !tickets.length ? (
+          jobId && !pending.length ? (
             <div className={styles.empty}>
               <h2 className="section-title">这个岗位暂无待处理投递</h2>
               <p role="status">{EMPTY_REVIEWS}</p>
@@ -880,6 +882,14 @@ export default function ReviewQueue({
           </div>
         )}
       </div>
+      {completed.length > 0 && <details className={styles.completed}>
+        <summary>已完成核验 · {completed.length} 份</summary>
+        <ul>{completed.map(ticket => <li key={ticket.applicationId}>
+          <a className="action-link" href={ticketHref(ticket)}>
+            {ticket.candidateName?.trim() || "候选人"} · {ticket.jobTitle}
+          </a>
+        </li>)}</ul>
+      </details>}
     </section>
   );
 }

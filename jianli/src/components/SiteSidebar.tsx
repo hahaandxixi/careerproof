@@ -5,6 +5,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { readWorkspace } from "@/lib/workspace";
 import { api, type CurrentUser } from "@/lib/api/client";
+import type { AssistantMembership } from "@/lib/bubble-assistant";
 import { currentSiteHref, enterpriseAccess, siteNavigation, type SiteGroup, type SiteLink } from "@/lib/site-navigation";
 import { useAuth } from "./AuthProvider";
 import SiteHeader from "./SiteHeader";
@@ -29,7 +30,7 @@ function subscribeToHash(update: () => void) {
 // Bind the result to this exact session read. A tab switch, failed refresh or
 // account change must never carry the previous user's HR links into the next one.
 function useMembership(subject: CurrentUser | null) {
-  const [result, setResult] = useState<{ subject: CurrentUser; company?: string; access?: ReturnType<typeof enterpriseAccess> }>();
+  const [result, setResult] = useState<{ subject: CurrentUser; company?: string; access?: ReturnType<typeof enterpriseAccess>; identity?: AssistantMembership }>();
   useEffect(() => {
     if (!subject) return;
     let active = true;
@@ -37,7 +38,8 @@ function useMembership(subject: CurrentUser | null) {
       const saved = readWorkspace(subject.id);
       const selected = rows.find(row => row.id === saved?.id && row.role === saved.role)
         ?? (rows.length === 1 ? rows[0] : undefined);
-      if (active) setResult({ subject, access: enterpriseAccess(selected ? [selected] : []), company: selected?.name });
+      if (active) setResult({ subject, access: enterpriseAccess(selected ? [selected] : []), company: selected?.name,
+        identity: selected && { id: selected.id, role: selected.role } });
     }, () => {
       if (active) setResult({ subject });
     });
@@ -167,7 +169,7 @@ export default function SiteSidebar({ children }: { children: ReactNode }) {
       <Suspense fallback={null}><Navigation key={account?.id} groups={sidebar.groups} access={membership?.access} /></Suspense>
     </aside>}
     <div className={styles.content}>
-      <SiteHeader compactLinks={compactLinks} workspaceTools={sidebar ? <div className={styles.tools}>
+      <SiteHeader membership={membership?.identity} compactLinks={compactLinks} workspaceTools={sidebar ? <div className={styles.tools}>
         <button type="button" onClick={() => setCollapsed(value => !value)} aria-controls="site-navigation"
           aria-label={collapsed ? "展开侧栏" : "收起侧栏"} aria-expanded={!collapsed}>
           <svg aria-hidden="true" focusable="false" width="20" height="20" viewBox="0 0 24 24"

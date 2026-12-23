@@ -103,6 +103,7 @@ export function displayEntry(entry: RecruitmentEntry): RecruitmentEntry {
 export const recruitmentPageSize = 25;
 
 export interface RecruitmentPageQuery {
+  mine?: boolean;
   stage?: RecruitmentStage;
   page: number;
   pageSize?: number;
@@ -112,6 +113,7 @@ export interface RecruitmentPageQuery {
 }
 
 export interface RecruitmentViewQuery {
+  mine?: boolean;
   stage?: RecruitmentStage;
   applicationId?: string;
   page: number;
@@ -130,6 +132,7 @@ export function recruitmentContext(value: unknown) {
     page: Number.isInteger(page) && page > 0 && page <= 1_000_000 ? page : 1,
     q: typeof saved.q === "string" ? saved.q.slice(0, 200) : "",
     jobId: typeof saved.jobId === "string" ? saved.jobId : "",
+    ...(typeof saved.mine === "boolean" ? { mine: saved.mine } : {}),
     ...(stage ? { stage } : {}),
   };
   const tops: Partial<Record<RecruitmentStep, number>> = {};

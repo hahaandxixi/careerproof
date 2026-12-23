@@ -78,7 +78,9 @@ export default function MatchMaterialSelect({ resumes, projects, resumeVersionId
     </summary>
     <div className="rec-columns">
       <section aria-label="简历版本">
-        <div className="rec-tools"><h3>简历版本</h3></div>
+        <div className="rec-tools"><h3>简历版本</h3>
+          {selectedResume && <button type="button" aria-label="取消选用简历" disabled={disabled} onClick={() => onChange({ resumeVersionId: "", projectVersionIds })}>取消选用简历</button>}
+        </div>
         {resumeOptions.length ? <ul className="rec-list" aria-label="可选简历版本">
           {resumeOptions.map(option => {
             const checked = option.id === resumeVersionId;
@@ -97,12 +99,12 @@ export default function MatchMaterialSelect({ resumes, projects, resumeVersionId
         </ul> : <p className="rec-empty">还没有解析完成的简历。<Link className="underline" href="/portfolio">去上传简历</Link></p>}
       </section>
       <section aria-label="项目版本">
-        <div className="rec-tools"><h3>项目版本</h3><span>{selectedCount} / 10</span></div>
+        <div className="rec-tools"><h3>项目版本</h3><span>已选 {selectedCount} 个，最多 5 个</span></div>
         {projectOptions.length ? <ul className="rec-list" aria-label="可选项目版本">
           {projectOptions.map(option => {
             const checked = projectVersionIds.includes(option.id);
             const action = `${checked ? "取消" : "选用"}第 ${option.versionNumber} 版`;
-            const full = !checked && selectedCount >= 10;
+            const full = !checked && selectedCount >= 5;
             return <li key={option.id}>
               <span className="rec-name" title={`${option.name} 第 ${option.versionNumber} 版`}>
                 {option.name}{!option.listed ? "（历史链接）" : ""}
@@ -110,7 +112,7 @@ export default function MatchMaterialSelect({ resumes, projects, resumeVersionId
               <button type="button" className="rec-version" aria-pressed={checked}
                 disabled={disabled || full}
                 aria-label={`${action} · ${option.name}`}
-                title={full ? "最多选择 10 个项目版本，先取消一个再添加。" : `${option.name} 第 ${option.versionNumber} 版`}
+                title={full ? "最多选择 5 个项目版本，先取消一个再添加。" : `${option.name} 第 ${option.versionNumber} 版`}
                 onClick={() => onChange({
                   resumeVersionId,
                   projectVersionIds: toggleMaterialVersion(projectVersionIds, option.id, !checked),

@@ -79,7 +79,7 @@ test("the desktop launcher and fixed dialog share a corner and only the narrow l
 
 test("窄屏助手在吸顶账户栏内保留 44px 触控区，真实快捷提示避开两行导航", () => {
   const source = readFileSync(new URL("../src/components/SiteHeader.tsx", import.meta.url), "utf8");
-  assert.match(source, /<div className=\{styles\.account\}>\s*<QuickCommandPalette\s*\/>/);
+  assert.match(source, /<div className=\{styles\.account\}>\s*<QuickCommandPalette membership=\{membership\}\s*\/>/);
   const bubble = narrowRule(header, 840, launcher);
   assert.equal(bubble.position, "relative");
   assert.equal(bubble.inset, "auto");

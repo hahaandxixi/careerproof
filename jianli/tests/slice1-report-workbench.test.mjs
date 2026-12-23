@@ -142,6 +142,8 @@ test("code keeps its light reference surface and pulse while the MCP disclosure 
   assert.match(console, /border:[^;{}]*var\(--border-hairline\)/);
   assert.match(css, /\.mcp-protocol-console\[open\]\s*>\s*\.mcp-console-summary::after/);
   assert.ok(mcpComponent.includes('revoked-401'));
-  assert.ok(mcpComponent.includes("401 已断权拦截"));
-  assert.ok(mcpComponent.includes("复测已撤凭证（验证 401）"));
+  assert.ok(mcpComponent.includes("验证撤销结果"));
+  assert.ok(mcpComponent.includes("HTTP {revokedAudit.retestStatus}"));
+  assert.match(mcpComponent, /<details className="space-y-2">\s*<summary[^>]*>查看工具名称和参数<\/summary>[^]*?item.argsHint[^]*?<\/details>/);
+  assert.match(mcpComponent, /<details>\s*<summary[^>]*>查看请求参数和隐私处理方式<\/summary>[^]*?requestPreview[^]*?<\/details>/);
 });

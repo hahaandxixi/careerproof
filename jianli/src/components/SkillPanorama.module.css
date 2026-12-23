@@ -227,8 +227,12 @@
   border-radius: 4px; color: var(--ink-secondary); text-overflow: ellipsis; white-space: nowrap; overflow: hidden;
 }
 /* The native button targets the whole row. The separate supplement action is above its hit area. */
-.rowAction::after { content: ""; position: absolute; inset: 0; z-index: 1; cursor: pointer; }
-.rowAction:focus-visible::after { outline: 2px solid var(--accent-primary); outline-offset: -2px; }
+.rowEvidence::after { content: ""; position: absolute; inset: 0; z-index: 1; cursor: pointer; }
+.rowEvidence:focus-visible::after { outline: 2px solid var(--accent-primary); outline-offset: -2px; }
+.skillJump {
+  position: relative; z-index: 2; padding-block: 5px; color: var(--accent-primary);
+  text-decoration: underline; text-underline-offset: 4px;
+}
 .barCell { display: grid; align-items: center; grid-template-columns: minmax(0, 1fr) var(--status-width); }
 .barStatus { padding-inline-start: 12px; }
 .barCell small { grid-column: 1 / -1; color: var(--ink-muted); font-size: 12px; margin-top: 3px; }
@@ -261,7 +265,9 @@
   border: 1px solid color-mix(in srgb, var(--text) 56%, var(--wash));
 }
 .rowSupplement:is(:hover, :focus-visible) { color: var(--bg-surface); background: var(--text); }
-.supportScope { margin: 0; font-size: 12px; line-height: 1.65; padding-block: 11px 16px; color: var(--ink-muted); }
+.supportScope { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; line-height: 1.65; padding-block: 11px 16px; color: var(--ink-muted); }
+.supportScope summary { color: var(--accent-primary); cursor: pointer; }
+.supportScope details[open] { flex-basis: 100%; }
 .supplementChoices { padding-block: 12px; }
 .supplementChoices h3 { font-size: 15px; font-weight: 650; }
 .supplementChoices a {

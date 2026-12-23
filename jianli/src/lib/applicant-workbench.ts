@@ -26,7 +26,7 @@ export function workbenchMaterials(resumes: ResumeHistory[], projects: ProjectHi
     readyCount: ready.length,
     preview,
     resumeVersionId: resume?.id ?? "",
-    projectVersionIds: readyProjects.slice(0, 10).map(version => version.id),
+    projectVersionIds: readyProjects.filter(version => version.materialRole !== "reference").slice(0, 5).map(version => version.id),
   };
 }
 

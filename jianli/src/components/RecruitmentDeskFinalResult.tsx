@@ -46,7 +46,7 @@ function ResultChoice({ entry, busy, act }: Props) {
     if (next === "score") {
       const hrDone = entry.rounds.at(-1)?.ratings?.hr.status === "submitted";
       return hrDone ? <p className={styles.muted}>已提交 HR 评分，等待技术部评分。</p>
-        : <p className={styles.muted}>请先<a className="action-link" href="#score">提交待处理的面试评分</a>。</p>;
+        : <p className={styles.muted}>请先<a className="action-link" href={`/recruitment?applicationId=${encodeURIComponent(entry.applicationId)}#score`}>提交待处理的面试评分</a>。</p>;
     }
     if (entry.teamReview && next === "schedule") return <p className={styles.muted}>等待技术部核验材料并提交意见或发起约面。</p>;
     if (entry.teamReview && next === "feedback" && !entry.reviewDecision) {

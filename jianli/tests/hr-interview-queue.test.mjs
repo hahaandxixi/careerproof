@@ -500,11 +500,35 @@ test("双评 · 同一人另一页修改草稿时并列核对，采用服务器�
   await first.click("保存草稿");
   const conflict = await second.click("保存草稿");
   assert.match(text(conflict), /本人草稿已在其他页面修改.*另一页已保存/);
+  assert.match(text(conflict), /采用最新草稿会替换上方内容。保留本页输入后，需再点一次保存。/);
   second.verify(conflict, "此页本地");
   assert.ok(buttonByText(conflict, "提交评分").props.disabled);
   second.verify(await second.click("采用最新草稿"), "另一页已保存");
   assert.equal(second.writes, 1);
 });
+
+for (const side of ["technical", "hr"]) {
+  test("双评 · " + side + " 选择保留本页输入只解除冲突，再次保存才更新本人草稿", async t => {
+    const { mount, row } = ratingPair(t);
+    const first = mount(side), second = mount(side);
+    await first.fill("另一页已保存");
+    await second.fill("本页修订");
+    await first.click("保存草稿");
+    const conflict = await second.click("保存草稿");
+    second.verify(conflict, "本页修订");
+    assert.ok(buttonByText(conflict, "保存草稿").props.disabled);
+    const kept = await second.click("保留本页输入");
+    second.verify(kept, "本页修订");
+    assert.equal(second.writes, 1);
+    assert.equal(row.ratings[side].note, "另一页已保存");
+    assert.doesNotMatch(text(kept), /草稿已保存/);
+    const saved = await second.click("保存草稿");
+    assert.match(text(saved), /草稿已保存/);
+    assert.equal(row.ratings[side].note, "本页修订");
+    assert.equal(row.ratings[side].status, "draft");
+    assert.equal(second.writes, 2);
+  });
+}
 
 test("双评 · 未知保存结果先回读，已到达的草稿不重发", async t => {
   const { mount } = ratingPair(t);
@@ -623,10 +647,16 @@ test("负责的岗位只列出该岗可处理记录，零投递和分工变化�
   tree = await refresh();
   assert.match(text(tree), /当前可处理 2 条投递.*部门待办 1.*我负责的 1.*认领后显示姓名/);
   assert.doesNotMatch(text(tree), /未认领姓名|其他岗位/);
+  tickets.at(-1).completed = true;
+  tree = await refresh();
+  assert.match(text(tree), /当前可处理 1 条投递.*部门待办 1.*我负责的 0.*待评分 0/);
+  assert.match(text(tree), /已完成核验 · 1 份.*本人投递/);
+  assert.doesNotMatch(text(tree), /未认领姓名|其他岗位/);
+  assert.ok(flat(tree).some(node => node.props?.href === "/jobs/chosen/applications?applicationId=b#application-b"));
   jobs = [{ ...job, enterpriseId: "different" }];
   tree = await refresh();
   assert.match(text(tree), /当前分工中没有这个岗位/);
-  assert.doesNotMatch(text(tree), /数据开发|认领并继续|暂无待处理投递/);
+  assert.doesNotMatch(text(tree), /数据开发|认领并继续|暂无待处理投递|本人投递|已完成核验/);
 });
 
 test("同岗位待办逐行展示，面试进度按本人的投递和岗位匹配，撤权后清空", async t => {
@@ -696,11 +726,19 @@ test("同岗位待办逐行展示，面试进度按本人的投递和岗位匹�
   assert.doesNotMatch(text(rows(tree)[0]), /本部门同事/);
   assert.match(text(rows(tree)[1]), /本部门同事/);
   assert.doesNotMatch(text(tree), /其他部门/);
+  tickets[2].completed = true;
+  for (const timer of env.intervals.values()) timer.fn();
+  tree = await h.settle();
+  assert.match(text(tree), /当前可处理 3 条投递.*部门待办 2.*我负责的 1.*待评分 0/);
+  assert.equal(rows(tree).length, 1);
+  assert.doesNotMatch(text(rows(tree)), /填写评分/);
+  assert.ok(flat(tree).some(node => node.type === "summary" && text(node) === "已完成核验 · 1 份"));
   revoked = true;
   for (const timer of env.intervals.values()) timer.fn();
   tree = await h.settle();
   assert.match(text(tree), /当前授权已失效/);
   assert.equal(rows(tree).length, 0);
+  assert.doesNotMatch(text(tree), /已完成核验/);
 });
 
 function createAssignmentHarness({ user }, handlers = {}) {
@@ -1829,6 +1867,7 @@ test("job assignments load enterprise jobs, assign only departments and save ver
   assert.match(loadedText, /暂停接收新投递，请管理员邀请本部门核验人/);
   assert.match(loadedText, /后端工程师/);
   assert.match(loadedText, /前端工程师/);
+  assert.match(loadedText, /1 个岗位未分配部门/);
   assert.doesNotMatch(loadedText, /别家企业岗位/);
   assert.equal(selectBySuffix(tree, "-job-other-department"), undefined);
   assert.equal(selectBySuffix(tree, "-job-1-reviewer"), undefined);
@@ -1876,6 +1915,7 @@ test("job assignments load enterprise jobs, assign only departments and save ver
   assert.deepEqual(h.calls.assignJob[1], ["job-2", {
     version: 4, departmentId: "dep-3", hrId: "hr-2",
   }]);
+  assert.doesNotMatch(text(tree), /个岗位未分配部门/);
   assert.match(text(tree), /已保存「前端工程师」的分工。/);
   assert.equal(selectBySuffix(tree, "-job-2-department").props.value, "dep-3");
 

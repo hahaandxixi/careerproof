@@ -56,11 +56,12 @@ async def recruitment(
     job_id: UUID | None = Query(default=None),
     application_id: UUID | None = Query(default=None),
     stage: RecruitmentStage | None = None,
+    mine: bool = False,
 ):
     response.headers["Cache-Control"] = "private, no-store"
     return success(await RecruitmentService(session).roster(
         user, access_only=scope == "access", page=page, page_size=page_size,
-        q=q, job_id=job_id, application_id=application_id, stage=stage,
+        q=q, job_id=job_id, application_id=application_id, stage=stage, mine=mine,
     ))
 
 

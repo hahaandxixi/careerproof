@@ -78,7 +78,8 @@ async def test_saved_real_conflict_is_rejected_persisted_and_owner_scoped(
     record = {}
     await run_case(record, (copy.deepcopy(FROZEN_DRAFT), SOURCE_RECORD_SHA256))
     plan = record["plan"]
-    assert len(requests) == 1  # no hidden retry or corrective model generation
+    assert len(requests) == 2  # one invalid job, one bounded correction
+    assert all("_local_single_attempt" not in body for body in requests)
     assert plan["aiStatus"] == "visible_code_fact_conflict"
     assert plan["aiFallbackUsed"] and plan["aiPlan"] is None
     assert plan["recommendations"] and record["planSourcesExact"]
@@ -96,7 +97,9 @@ async def test_saved_real_conflict_is_rejected_persisted_and_owner_scoped(
     assert set(issues[0]["citationIds"]).issubset(
         {e["citationId"] for e in plan["recommendations"][0]["evidence"]}
     )
-    assert len(record["usage"]) == 1  # persisted synthetic usage, not billed usage
+    assert len(record["usage"]) == 2  # persisted synthetic usage, not billed usage
+    assert sum(row["inputTokens"] for row in record["usage"]) == 40
+    assert sum(row["outputTokens"] for row in record["usage"]) == 20
     assert FROZEN_PLAN["focusJobId"] == "__synthetic_job__"
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://synthetic"

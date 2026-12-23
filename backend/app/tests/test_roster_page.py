@@ -181,6 +181,17 @@ async def _exercise_roster(jobs_db, tmp_path, monkeypatch):
         ]
         assert len(ordered) == 5
 
+        # Claim ownership must be applied before pagination in both endpoints.
+        owned = [rows[i]["id"] for i in (4, 2, 0)]
+        for index, expected in enumerate(owned, 1):
+            query = f"mine=true&page={index}&page_size=1"
+            mine = await _page(hr, "/recruitment", query)
+            access = await _page(hr, "/recruitment", f"{query}&scope=access")
+            assert mine["total"] == mine["visibleMaterialCount"] == access["total"] == 3
+            ids = [item["applicationId"] for item in mine["items"]]
+            assert ids == list(access["versions"]) == [expected]
+        assert (await _page(hr, "/recruitment", "mine=true&page=1&q=销售"))["total"] == 0
+
         # Without page the legacy envelope is unchanged and page_size is ignored.
         legacy = await _page(hr, "/recruitment", "")
         assert set(legacy) == {"items"}
