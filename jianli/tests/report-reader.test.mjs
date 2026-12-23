@@ -1227,6 +1227,8 @@ test("gaps retain their order and stay out of the student masthead", () => {
   assert.equal(gaps[0].requirementId, "tests");
   assert.equal(gaps.some(entry => entry.requirementId === "disputed"), false);
   assert.doesNotMatch(header({student:true}), /建议先补充|href="#requirement-|报告信息/);
+  assert.match(header({student:true}), /href="#report-sharing">核对投递材料/);
+  assert.doesNotMatch(header({student:true,shared:true}), /#report-sharing|查看授权/);
   assert.doesNotMatch(header({}), /建议先补充|href="#requirement-/);
   assert.equal(JSON.stringify(report), before);
 });

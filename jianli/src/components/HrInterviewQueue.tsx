@@ -57,7 +57,7 @@ function statusLabel(request: MeetingRequest, started: boolean) {
   }
   if (request.status === "reschedule" && request.suggestedAt) return "候选人申请改期";
   if (started && (request.status === "invited" || request.status === "confirmed") && request.ratings) {
-    if (!request.ratings.hr.interviewFinished && request.ratings.hr.status !== "submitted") return "待确认面试结束";
+    if (!request.ratings.hr.interviewFinished && request.ratings.hr.status !== "submitted") return "待确认结束";
     return ratingStage(request.ratings);
   }
   return STATUS_LABELS[request.status] ?? request.status;

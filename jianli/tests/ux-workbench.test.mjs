@@ -1,3 +1,4 @@
+import { RESULT_LABELS } from "../src/lib/application-display.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -65,6 +66,7 @@ test("workbenchPriorities puts invitations and pending actions ahead of feedback
       default: () => React.createElement("div"),
       MatchedJobs: () => React.createElement("div"),
     },
+    "@/lib/application-display": { RESULT_LABELS },
     "./ApplicantWorkbench.module.css": {
       __esModule: true,
       default: new Proxy({}, { get: (_target, key) => String(key) }),
@@ -115,7 +117,7 @@ test("applicationTimeline tracks real invitations and feedback in order and keep
     "@/lib/notification-session": { applicationAnchorId: () => null },
     "@/lib/application-list-session": { createApplicationListSession: () => ({}) },
     "@/lib/refresh-gate": { createRefreshGate: () => ({ trigger() {}, reset() {} }) },
-    "@/lib/application-display": { applicationNextAction: () => "", applicationStatusText: () => "" },
+    "@/lib/application-display": { RESULT_LABELS, applicationNextAction: () => "", applicationStatusText: () => "" },
     "./AccessGate": { __esModule: true, default: ({ children }) => children },
     "./ApplicationReply": { __esModule: true, default: () => React.createElement("div") },
     "./CandidateMeeting": { __esModule: true, default: () => React.createElement("div") },

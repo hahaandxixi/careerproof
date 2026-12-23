@@ -8,7 +8,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, errorMessage, type ResumeHistory, type ProjectHistory } from "@/lib/api/client";
 import { CATEGORY_LABELS, EMPLOYMENT_LABELS, type JobDetail } from "@/lib/api/domain";
-import { applicationNextAction, applicationStatusText } from "@/lib/application-display";
+import { applicationNextAction, applicationStatusText, RESULT_LABELS } from "@/lib/application-display";
 import { bindJobApplicationStatusLifecycle, createJobApplicationStatusSession, type JobApplicationStatusState } from "@/lib/job-application-status";
 import { workbenchMaterials } from "@/lib/applicant-workbench";
 import { resolveInitialMaterialSelection, unavailableRequestedMaterials } from "@/lib/recommendation-selection";
@@ -163,9 +163,8 @@ export function JobApplicationStatusNotice({ state, onRetry }: { state: JobAppli
   if (state.kind === "unknown") return null;
   const anchor = `/applications#application-${encodeURIComponent(state.application.id)}`;
   if (state.kind === "active" && state.application.result) {
-    const result = { passed: "面试通过", declined: "面试未通过", closed_without_interview: "本次招聘已结束，未安排面试" };
     return <div className="mt-3 rounded-xl border border-brand-line bg-brand-surface p-3 text-sm text-brand-ink">
-      <p className="font-semibold">{result[state.application.result]}</p>
+      <p className="font-semibold">{RESULT_LABELS[state.application.result]}</p>
       <p className="mt-1 text-xs leading-6">生成新报告不会替换之前的投递。</p>
       <Link className="btn-secondary mt-2" href={anchor}>查看招聘结果 →</Link>
     </div>;

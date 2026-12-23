@@ -732,6 +732,15 @@ test("负责的岗位只列出该岗可处理记录，零投递和分工变化�
   tree = await refresh();
   assert.match(text(tree), /当前可处理 2 条投递.*部门待办 1.*我负责的 1.*认领后显示姓名/);
   assert.doesNotMatch(text(tree), /未认领姓名|其他岗位/);
+  const [available] = tickets.splice(1, 1);
+  tree = await refresh();
+  assert.equal(buttonByText(tree, "我负责的 1").props["aria-selected"], true);
+  assert.match(text(tree), /本人投递/);
+  buttonByText(tree, "部门待办 0").props.onClick();
+  tree = await refresh();
+  assert.equal(buttonByText(tree, "部门待办 0").props["aria-selected"], true);
+  assert.doesNotMatch(text(tree), /本人投递/);
+  tickets.splice(1, 0, available);
   tickets.at(-1).completed = true;
   tree = await refresh();
   assert.match(text(tree), /当前可处理 1 条投递.*部门待办 1.*我负责的 0.*待评分 0/);
@@ -747,6 +756,7 @@ test("负责的岗位只列出该岗可处理记录，零投递和分工变化�
 test("同岗位待办逐行展示，面试进度按本人的投递和岗位匹配，撤权后清空", async t => {
   const env = environment();
   const vm = makeVm();
+  let finished = false;
   const submittedAt = "2026-12-20T02:45:03Z";
   const tickets = Array.from({ length: 4 }, (_, index) => ({
     applicationId: "a0000000-1234-4321-abcd-00000000000" + index,
@@ -772,7 +782,7 @@ test("同岗位待办逐行展示，面试进度按本人的投递和岗位匹�
           { ...tickets[2], roundNumber: 1, status: "completed" },
           { ...tickets[3], roundNumber: 1, status: "needs_update" },
           { ...tickets[2], roundNumber: 2, status: "invited", startsAt: "2020-01-01T08:00:00Z",
-            interviewerId: "reviewer", ratings: { technical: { status: "pending" }, hr: { status: "pending" } } },
+            interviewerId: "reviewer", ratings: { technical: { status: "pending", interviewFinished: finished }, hr: { status: "pending" } } },
           { ...tickets[2], jobId: "other-job", roundNumber: 3, status: "completed" },
         ];
       },
@@ -794,7 +804,7 @@ test("同岗位待办逐行展示，面试进度按本人的投递和岗位匹�
   assert.equal(flat(tree).filter(node => node.type === "button" && text(node) === "认领并继续").length, 2);
   assert.doesNotMatch(text(tree), /上一项|下一项|不应出现|a0000000-1234/);
   assert.deepEqual(reads, [[]]);
-  assert.match(text(tree), /部门待办 2.*我负责的 2.*待评分 1/);
+  assert.match(text(tree), /部门待办 2.*我负责的 2.*待评分 0/);
   buttonByText(tree, "我负责的 2").props.onClick();
   tree = await h.settle();
   assert.equal(pageTitle(tree), "核验工作区");
@@ -803,7 +813,7 @@ test("同岗位待办逐行展示，面试进度按本人的投递和岗位匹�
   assert.equal(flat(tree).filter(node => node.props?.role === "tab" && node.props["aria-selected"]).length, 1);
   assert.deepEqual(reads, [[]], "多行进度只读一次");
   const [first, second] = rows(tree);
-  assert.match(text(first), /二面 · 待确认面试结束.*已完成 1 轮.*去完成面试/);
+  assert.match(text(first), /二面 · 待确认结束.*已完成 1 轮.*去完成面试/);
   assert.ok(flat(first).some(node => node.type === "a" && node.props.href.endsWith("#technical-score")));
   assert.doesNotMatch(text(first), /三面|补充可约时间/);
   assert.match(text(second), /一面 · HR 需要更多时段.*补充可约时间/);
@@ -813,6 +823,10 @@ test("同岗位待办逐行展示，面试进度按本人的投递和岗位匹�
   assert.doesNotMatch(text(rows(tree)[0]), /本部门同事/);
   assert.match(text(rows(tree)[1]), /本部门同事/);
   assert.doesNotMatch(text(tree), /其他部门/);
+  finished = true;
+  for (const timer of env.intervals.values()) timer.fn();
+  tree = await h.settle();
+  assert.match(text(tree), /待评分 1.*二面 · 待评分.*填写评分/);
   tickets[2].completed = true;
   for (const timer of env.intervals.values()) timer.fn();
   tree = await h.settle();

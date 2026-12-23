@@ -62,7 +62,7 @@ export default function TechnicalReview({ application, report, disabled, onRefre
   const waiting = current?.ratings?.technical.status === "submitted";
   const needsFinish = scoring && current?.ratings && !waiting && !current.ratings.technical.interviewFinished;
   const state = application.finalResult ? "已结束" : application.reviewDecision ? "待 HR 反馈" : scoring && current
-    ? needsFinish ? "待确认面试结束" : ratingStage(current.ratings)
+    ? needsFinish ? "待确认结束" : ratingStage(current.ratings)
     : current?.startsAt ? "已安排面试" : current ? "已转交 HR"
     : completedLabel(completedCount(completed)) ?? (application.transferredToHr ? "已转交 HR" : "待核验");
   const ready = !!rows;

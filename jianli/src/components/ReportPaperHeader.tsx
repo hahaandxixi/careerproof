@@ -50,7 +50,7 @@ export default function ReportPaperHeader({ report, backHref = "/reports", backL
     </div>
     <div className="job-report-title">
       {title}
-      <a className="btn" href="#report-sharing">{shared ? "查看授权" : "核对投递材料"} →</a>
+      {!shared && <a className="btn" href="#report-sharing">核对投递材料 →</a>}
     </div>
   </header>;
 

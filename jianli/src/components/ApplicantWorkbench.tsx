@@ -8,6 +8,7 @@ import type { ReportSummary, VerdictCounts } from "@/lib/api/domain";
 import { workbenchEvidenceDistribution } from "@/lib/applicant-workbench";
 import { applicantGuidance, specificAdvice } from "@/lib/applicant-guidance";
 import { displayFixtureText, displayJobCompany, displayJobTitle, displayMaterialTitle } from "@/lib/demo-display-identity.js";
+import { RESULT_LABELS } from "@/lib/application-display";
 import { isApplicationTracking } from "@/lib/notification-session";
 import { reportVersionHref, WORKBENCH_GAPS, WORKBENCH_RECOMMENDATIONS, WORKBENCH_REPORTS } from "@/lib/report-navigation";
 import AccessGate from "./AccessGate";
@@ -20,10 +21,6 @@ import styles from "./ApplicantWorkbench.module.css";
 const reportOrigin = `/applications#${WORKBENCH_REPORTS}`;
 const recommendationOrigin = `/applications#${WORKBENCH_RECOMMENDATIONS}`;
 const reportDate = new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit" });
-
-const PRIORITY_RESULT_TEXT: Record<string, string> = {
-  passed: "面试通过", declined: "面试未通过", closed_without_interview: "未面试结束",
-};
 
 export type WorkbenchPriority = {
   key: string;
@@ -41,7 +38,7 @@ type PrioritySource = {
   id: string; jobId: string; jobTitle: string; companyName: string; reportId: string; status: string;
   replyText?: string | null;
   replyKind?: string | null;
-  finalResult?: { kind: string; at: string } | null;
+  finalResult?: { kind: keyof typeof RESULT_LABELS; at: string } | null;
   appointments?: readonly { roundNumber: number; startsAt: string; status: string }[] | null;
   events?: readonly { type: string; at: string }[] | null;
 };
@@ -63,7 +60,7 @@ export function workbenchPriorities(items: readonly PrioritySource[] | undefined
     const at = item.finalResult?.at ?? repliedAt;
     if (at && Number.isFinite(Date.parse(at)) && (item.finalResult || item.replyText?.trim())) {
       rows.push({ ...common, key: "feedback:" + item.id, group: "feedback", at,
-        note: item.finalResult ? PRIORITY_RESULT_TEXT[item.finalResult.kind] ?? "招聘结果" : "企业回复" });
+        note: item.finalResult ? RESULT_LABELS[item.finalResult.kind] ?? "招聘结果" : "企业回复" });
     }
   }
   return rows.sort((a, b) => {

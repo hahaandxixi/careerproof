@@ -38,7 +38,7 @@ export function applicationReplyInfo(item: { replyKind?: string | null; events?:
 }
 
 export const RESULT_LABELS = {
-  passed: "面试通过", declined: "面试未通过", closed_without_interview: "未面试结束",
+  passed: "面试通过", declined: "面试未通过", closed_without_interview: "未进入面试 · 已结束",
 } as const;
 
 export function latestApplicationAction<T extends {

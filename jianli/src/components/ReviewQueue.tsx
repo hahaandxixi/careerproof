@@ -164,7 +164,7 @@ function interviewHint(request: MeetingRequest | null, now: number, userId: stri
   label: string;
   detail: string;
   action: string | null;
-  rating?: boolean;
+  scoreStep?: "finish" | "rate";
 } {
   if (!request) {
     return { label: "待核验", detail: "", action: "核验证据" };
@@ -189,8 +189,8 @@ function interviewHint(request: MeetingRequest | null, now: number, userId: stri
         return { label: "已邀请", detail: formatTime(request.startsAt) || "面试时间待安排", action: null };
       }
       return request.ratings && !request.ratings.technical.interviewFinished
-        ? { label: "待确认面试结束", detail: "", action: "去完成面试", rating: true }
-        : { label: ratingStage(request.ratings), detail: "", action: "填写评分", rating: true };
+        ? { label: "待确认结束", detail: "", action: "去完成面试", scoreStep: "finish" }
+        : { label: ratingStage(request.ratings), detail: "", action: "填写评分", scoreStep: "rate" };
     }
     case "reschedule":
       return { label: "待 HR 改期并重发邀请", detail: "", action: null };
@@ -205,9 +205,9 @@ function interviewHint(request: MeetingRequest | null, now: number, userId: stri
   }
 }
 
-function queueTab(): Tab {
+function queueTab(): Tab | null {
   const hash = window.location.hash;
-  return hash === "#rating" ? "rating" : hash === "#mine" ? "mine" : "available";
+  return hash === "#rating" ? "rating" : hash === "#mine" ? "mine" : hash === "#available" ? "available" : null;
 }
 
 export default function ReviewQueue({
@@ -225,7 +225,7 @@ export default function ReviewQueue({
   const [job, setJob] = useState<Assignment>();
   const [tickets, setTickets] = useState<ReviewTicket[] | null>(null);
   const [staffList, setStaffList] = useState<StaffMember[]>([]);
-  const [tab, setTab] = useState<Tab>("available");
+  const [chosenTab, setTab] = useState<Tab | null>(null);
   const [checking, setChecking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState("");
@@ -460,9 +460,12 @@ export default function ReviewQueue({
     available: pending.filter(ticket => ticket.state === "available"),
     mine: mineTickets,
     rating: progress && progress !== "error" ? mineTickets.filter(ticket =>
-      interviewHint(progress.get(ticket.applicationId)?.request ?? null, now, userId).rating
+      interviewHint(progress.get(ticket.applicationId)?.request ?? null, now, userId).scoreStep === "rate"
     ) : [],
   };
+  // Only an unselected landing page follows the available work. A chosen
+  // tab, including an empty department queue, survives refresh and Back.
+  const tab = chosenTab ?? (!groups.available.length && mineTickets.length ? "mine" : "available");
   const visible = groups[tab];
 
   useEffect(() => {
@@ -608,8 +611,8 @@ export default function ReviewQueue({
     : peers[0]?.userId ?? "";
 
   function selectTab(next: Tab) {
-    if (next === tab) return;
-    window.location.hash = next === "available" ? "" : next;
+    if (next === chosenTab) return;
+    window.location.hash = next;
     setTab(next);
     setTransferId("");
     setTargetId("");
@@ -809,7 +812,7 @@ export default function ReviewQueue({
                         ) : (
                           <div className={styles.actions}>
                             {hint?.action && (
-                              <a className="btn btn-compact" href={ticketHref(ticket, hint.rating)}>{hint.action}</a>
+                              <a className="btn btn-compact" href={ticketHref(ticket, !!hint.scoreStep)}>{hint.action}</a>
                             )}
                             {!hint?.action && <a className="btn-secondary btn-compact" href={ticketHref(ticket)}>查看投递</a>}
                             {peers.length > 0 && <button

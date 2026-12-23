@@ -307,17 +307,17 @@ test("服务端标记预约尚未开始时，已有分数也不能确认结果",
   assert.doesNotMatch(render("feedback", future), /type="radio"|确认并发送站内结果/);
 });
 
-test("没有轮次和全部取消仅能明确选择未面试结束，不能从早期回复推断", () => {
+test("没有轮次和全部取消仅能明确选择未进入面试 · 已结束，不能从早期回复推断", () => {
   for (const rounds of [[], [cancelled]]) {
     const item = { ...entry, rounds, replyKind: "declined", replyText: "请关注后续岗位" };
     assert.deepEqual(desk.finalResultOptions(item), ["closed_without_interview"]);
     assert.equal(desk.readyToArchive(item), false);
     const html = render("feedback", item);
-    assert.match(html, /未面试结束/);
+    assert.match(html, /未进入面试 · 已结束/);
     assert.match(html, /暂不推进/);
     assert.match(html, /请关注后续岗位/);
     assert.doesNotMatch(html, /面试通过|面试未通过|checked=""|private-|确认并发送站内结果/);
-    assert.match(render("archive", item), /确认未面试结束/);
+    assert.match(render("archive", item), /确认不再安排面试/);
     assert.match(render("feedback", item, true), /<fieldset disabled=""/);
   }
 });
@@ -326,7 +326,7 @@ test("有完整正式评分才展示通过和未通过，待办、草稿和坏�
   const item = { ...entry, rounds: [submitted, cancelled] };
   assert.deepEqual(desk.finalResultOptions(item), ["passed", "declined"]);
   assert.match(render("feedback", item), /面试通过.*面试未通过/s);
-  assert.doesNotMatch(render("feedback", item), /未面试结束|checked=""/);
+  assert.doesNotMatch(render("feedback", item), /未进入面试 · 已结束|checked=""/);
   for (const status of ["pending", "draft", "unknown", "submitted"]) {
     const blocked = { ...item, rounds: [submitted, { ...submitted, roundNumber: 2, status, scores: null }] };
     assert.deepEqual(desk.finalResultOptions(blocked), []);
@@ -341,7 +341,7 @@ test("确认后只读显示真实时间，不能继续预约和回复，未面�
   assert.deepEqual(desk.finalResultOptions(item), []);
   assert.equal(desk.editableRound(item), null);
   assert.equal(desk.readyToArchive(item), true);
-  assert.match(render("feedback", item), /最终结果 · 未面试结束/);
+  assert.match(render("feedback", item), /最终结果 · 未进入面试 · 已结束/);
   assert.ok(render("feedback", item).includes(at));
   for (const step of ["feedback", "score", "schedule"]) {
     assert.doesNotMatch(render(step, item), /type="radio"|预约第一轮|保存预约|预览回复|提交评分|textarea/);
@@ -477,11 +477,16 @@ test("双方交齐才累计轮数，区分一面待评、单方已交、二面�
   assert.equal(rosterProgress([first], start - 1), "一面 · 待面试");
   assert.equal(rosterProgress([first], start), "一面 · 待评分");
   const preview = rounds => render("preview", { ...entry, teamReview: true, rounds });
+  assert.match(preview([first]), /一面 · 待确认结束/);
+  assert.equal(rosterProgress([{ ...first, ratings: null }], start, true), "一面 · 待确认结束");
+  assert.equal(rosterProgress([{ ...first, ratings: null }], start - 1, true), "一面 · 待面试");
+  first.ratings.hr.interviewFinished = true;
   assert.match(preview([first]), /一面 · 待评分/);
   for (const [tech, hr, expected] of [
     ["draft", "draft", "待评分"], ["submitted", "draft", "待 HR 评分"], ["pending", "submitted", "待技术部评分"],
   ]) {
     const round = { ...first, status: "draft", ratings: ratings(tech, hr) };
+    round.ratings.hr.interviewFinished = true;
     assert.equal(rosterProgress([round], start), "一面 · " + expected);
     const html = preview([round]);
     assert.ok(html.includes("一面 · " + expected));
