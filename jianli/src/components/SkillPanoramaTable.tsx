@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { applicantRequirementLabel } from "@/lib/report-workspace";
+import { plainRequirementTitle } from "@/lib/applicant-brief";
 import { SKILL_MATERIAL_LABELS, type skillMaterialRows, type SkillContext } from "@/lib/skill-panorama";
 import styles from "./SkillPanorama.module.css";
 
@@ -22,9 +23,9 @@ function diagnosis({ contexts, status, pending, review }: Row) {
     const gap = item.evidenceLevelGap?.trim();
     if (gap && gap.length <= 32) return gap;
     if (item.verdict === "claimed_only") return "简历提过，项目里还需补充例子";
-    return applicantRequirementLabel(item) + " · " + item.requirementTitle;
+    return applicantRequirementLabel(item) + " · " + plainRequirementTitle(item.requirementTitle);
   }
-  return contexts.length - review > 1 ? contexts.length + " 条要求均有材料依据" : "材料支持 · " + item.requirementTitle;
+  return contexts.length - review > 1 ? contexts.length + " 条要求均有材料依据" : "材料支持 · " + plainRequirementTitle(item.requirementTitle);
 }
 
 function SupportBar({ row }: { row: Row }) {

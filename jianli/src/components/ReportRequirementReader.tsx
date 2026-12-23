@@ -3,6 +3,7 @@
 import { Children, createContext, useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import type { MatchReport, ReportItem } from "@/lib/api/domain";
 import { navigateEvidenceFragment } from "@/lib/evidence-anchor";
+import { plainRequirementTitle } from "@/lib/applicant-brief";
 import { initialReportRequirement, reportAnchorId, reportEntryRequirement, requirementForReportAnchor } from "@/lib/report-reader";
 import { effectiveReportStatus, evidenceWorkspace, nextReportGap, reportStatusTone } from "@/lib/evidence-workspace";
 import { applicantAiReview, applicantRequirementLabel, COMPLETE_REQUIREMENT_LIST, filterForRequirement, initialWorkspaceFilter, requirementEntries, workspaceRequirements, workspaceStatusLabel, type WorkspaceFilter } from "@/lib/report-workspace";
@@ -378,7 +379,7 @@ export default function ReportRequirementReader({
                   onPointerEnter={() => onHighlight(id)} onPointerLeave={() => onHighlight(null)}
                   onFocus={() => onHighlight(id)} onBlur={() => onHighlight(null)}>
                   <strong>{skill}{bonusIds?.has(id) && <small>加分项</small>}</strong>
-                  <span>{skill !== item.requirementTitle && item.requirementTitle}{blocked && <small data-ai-blocked>AI 解释未通过核验</small>}</span>
+                  <span>{skill !== item.requirementTitle && plainRequirementTitle(item.requirementTitle)}{blocked && <small data-ai-blocked>AI 解释未通过核验</small>}</span>
                   <span data-verdict={effectiveReportStatus(item)}>{applicantRequirementLabel(item)}</span>
                   <span aria-hidden="true">›</span>
                 </button>

@@ -124,7 +124,8 @@ def match_candidate(
         retrieved_evidence = [
             evidence
             for evidence in retrieve_requirement_candidates(
-                requirement.title, requirement.skill, files
+                requirement.title, requirement.skill, files,
+                primary=detected_evidence[0] if detected_evidence else None,
             )
             if (evidence.file_path, evidence.line_start, evidence.line_end)
             not in detected_keys | semantic_keys

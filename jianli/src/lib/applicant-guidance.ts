@@ -16,6 +16,8 @@ export function missingMaterialGuidance(gap: string, title: string, hasAdvice: b
   if (normalizeAdvice(gap) !== missingMaterial) return gap;
   const missing = "现有材料中还没找到这项要求的依据。";
   if (hasAdvice || /禁止|不|无需|避免|禁用|关闭|取消/.test(title)) return missing;
+  const update = /缓存([\p{Script=Han}\w]{1,16})[，,]\s*说明缓存(?:过期|失效)和更新方式/u.exec(title);
+  if (update) return `建议补上读取${update[1]}的代码，并说明旧数据过期后，程序怎样取得新数据。`;
   const task = /(缓存|查询|读取|加载)\s*([\p{Script=Han}\w]{1,16}?)\s*[，,、]?\s*(?:并且?|以及|和)?(?:处理|验证|应对)\s*\1(失效|过期|超时|失败)/u.exec(title);
   if (!task) return missing;
   const [, operation, subject, condition] = task;

@@ -11,8 +11,25 @@ export function sourceLimit(report: Pick<MatchReport, "materials" | "evidenceCon
   return null;
 }
 
+// Different detectors can point to exactly the same saved lines. Keep the
+// original index for links and prefer the actual citation over an uncited hit.
+export function distinctReportSources(item: ReportItem, cited: readonly string[] = []) {
+  const groups = new Map<string, {source: ReportEvidence; index: number}>();
+  const priority = (source: ReportEvidence) => !source.citationId ? 0 : cited.includes(source.citationId) ? 2 : 1;
+  item.evidenceList.forEach((source, index) => {
+    // A missing path or version in an old report cannot establish identity.
+    const key = source.filePath && source.projectVersionId && source.snippet
+      ? JSON.stringify([source.projectVersionId, source.projectFileId, source.filePath, source.provenance,
+        source.lineStart, source.lineEnd, source.contentHash, source.snippet])
+      : String(index);
+    const previous = groups.get(key);
+    if (!previous || priority(source) > priority(previous.source)) groups.set(key, {source, index});
+  });
+  return Array.from(groups.values());
+}
+
 export function unsentRuleSources(item: ReportItem) {
-  return item.evidenceList.map((source,index)=>({source,index})).filter(({source})=>!source.citationId);
+  return distinctReportSources(item).filter(({source})=>!source.citationId);
 }
 
 export function readableSoleReportSource(report: MatchReport, item: ReportItem): ReportEvidence | undefined {

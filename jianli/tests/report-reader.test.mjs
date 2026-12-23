@@ -57,6 +57,54 @@ const { default: Heatmap } = await load("components/ReportRequirementHeatmap.tsx
 const { default: AiExplanation } = await load("components/ReportAiExplanation.tsx");
 const { default: SourcePanel } = await load("components/ReportSourcePanel.tsx");
 const { default: PaperHeader } = await load("components/ReportPaperHeader.tsx");
+const { applicantBrief, plainRequirementTitle, testRecordMatch } = await load("lib/applicant-brief.ts");
+const { distinctReportSources, unsentRuleSources } = await load("lib/source-limits.ts");
+
+test("applicant SQL summary uses recorded facts without claiming a test passed or changing the original", () => {
+  const report = { evidenceContextVersion: "source-context-v8", materials: [{ id: "p1", kind: "project", materialRole: "portfolio" }] };
+  const source = { filePath: "p1/save.py", projectVersionId: "p1", projectFileId: "a", lineStart: 1, lineEnd: 2, snippet: "save()", evidenceType: "sql_query",
+    explanation: "找到参数化写入、同表查询、写入字段的非空联合唯一约束。按源码核对，未执行数据库操作。" };
+  const schema = { ...source, evidenceType: "sql_schema", lineStart: 5, lineEnd: 7, explanation: "找到对应表的定义。" };
+  const item = { verdict: "partial", requirementTitle: "保存记录，并对重复报名设置唯一约束。", evidenceList: [source, schema] };
+  const original = structuredClone(item);
+  const brief = applicantBrief(report, item);
+  assert.match(plainRequirementTitle(item.requirementTitle), /防止重复报名/);
+  assert.match(brief.finding, /保存和查询/);
+  assert.match(brief.question, /两次/);
+  assert.doesNotMatch(JSON.stringify(brief), /UNIQUE|INSERT|约束|测试通过|运行成功|未通过/);
+  assert.deepEqual(item, original);
+  for (const changed of [{provenance:"reference"}, {projectVersionId:"other"}, {snippet:""},
+    {explanation:"找到参数化写入。缺少对应表的查询与对应写入字段的非空联合唯一约束。"}]) {
+    assert.equal(applicantBrief(report, {...item, evidenceList:[{...source,...changed},schema]}), null);
+  }
+  for (const confirmationStatus of ["rejected","corrected"]) {
+    assert.equal(applicantBrief(report, {...item, confirmationStatus}), null);
+  }
+});
+
+test("repeated hits preserve the actual citation index, versions, provenance and unsent text", () => {
+  const first = {projectVersionId:"v1", projectFileId:"a", filePath:"save.py", lineStart:5, lineEnd:7,
+    evidenceType:"retrieved_context", provenance:"portfolio", snippet:"def save(): pass"};
+  const item = {evidenceList:[first, {...first, citationId:"R1-E1",evidenceType:"sql_query"},
+    {...first,projectVersionId:"v2"}, {...first,provenance:"reference"}, {...first,snippet:"def save(): return 1"}]};
+  assert.deepEqual(distinctReportSources(item, ["R1-E1"]).map(e=>e.index), [1,2,3,4]);
+  assert.deepEqual(unsentRuleSources(item).map(e=>e.index), [2,3,4]);
+  assert.equal(item.evidenceList.length,5);
+});
+
+test("a test shortcut goes to the exact repeat submission, never a different version or a reference", () => {
+  const source = { projectVersionId:"v1", projectFileId:"f", filePath:"notes.md", lineStart:1, lineEnd:4, snippet:"5 passed" };
+  const example = {...source, lineStart:7, lineEnd:10, snippet:"再次提交返回冲突。查询结果仍是一条。"};
+  const item = { requirementId:"unique", requirementTitle:"防止重复报名", verdict:"partial", skill:"SQL",
+    evidenceList:[source,{...example,projectVersionId:"v2"}, {...example,provenance:"reference"}, example], aiCitationIds:[] };
+  const report = { items:[item], evidenceContextVersion:"source-context-v8", analysisMode:"rules",
+    materials:["v1","v2"].map((id,i)=>({kind:"project",id,materialRole:"portfolio",versionNumber:i+1,title:"活动报名"})) };
+  assert.equal(testRecordMatch(report,item,source),"summary");
+  assert.equal(testRecordMatch(report,item,example),"specific");
+  assert.equal(testRecordMatch(report,item,item.evidenceList[2]),null);
+  const html=renderToStaticMarkup(React.createElement(RequirementReading,{report,item,canOpenMaterial:true,filter:"all",origin:""}));
+  assert.match(html,/href="#report-materials\/unique\/4"[^>]*>查看测试记录/);
+});
 
 test("student masthead contains the job and return link without a hidden report summary", () => {
   const report = {
@@ -720,6 +768,7 @@ async function mountApplicantReport(t, suffix = "") {
     "@/lib/applicant-guidance": guidance,
     "@/lib/report-follow-up": await load("lib/report-follow-up.ts"), "@/lib/source-label": await load("lib/source-label.ts"),
     "@/lib/source-limits": await load("lib/source-limits.ts"),
+    "@/lib/applicant-brief": await load("lib/applicant-brief.ts"),
     "@/lib/material-report-link": await load("lib/material-report-link.ts"),
     "@/lib/skill-radar": radarLabels, "@/lib/support-index.js": await load("lib/support-index.js"),
     "./AuthProvider": { useAuth: () => ({ user: { id: "owner", role: "student" } }) },
@@ -1229,6 +1278,7 @@ function navigationFixture(hash = "", search = "", props = {}) {
     } },
     "@/lib/verdict-display.js": verdicts,
     "@/lib/report-workspace": workspace,
+    "@/lib/applicant-brief": { plainRequirementTitle },
     "@/lib/evidence-workspace": evidenceWorkspace,
     "@/lib/skill-radar": radarLabels,
   };
