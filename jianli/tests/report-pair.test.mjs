@@ -104,3 +104,26 @@ test('return recovery rejects a scoped-looking pair whose fresh report belongs t
   assert.match(h.state.error, /不一致/);
   assert.equal(h.state.targetId, 'b');
 });
+
+test("history only compares the selected pair when explicitly opened, never substitutes an invalid base", async () => {
+  const h = fixture({}, "c");
+  await h.session.loadMore(undefined, true);
+  assert.equal(h.compareCalls, 1);
+  assert.deepEqual([h.state.value.base.id, h.state.value.current.id], ["c", "b"]);
+  for (const other of [{ jobId: "another" }, { candidateId: "other" }, { recordProvenance: "test_fixture" }]) {
+    const rejected = fixture({ getReport: async id => report(id, other) }, "unknown");
+    await rejected.session.loadMore(undefined, true);
+    assert.equal(rejected.compareCalls, 0);
+    assert.match(rejected.state.error, /无法读取/);
+  }
+});
+
+test("Back restores only a distinct visible pair without requesting comparison again", async () => {
+  for (const [baseId, targetId, valid] of [["c", "a", true], ["c", "c", false], ["other", "a", false]]) {
+    const h = fixture();
+    await h.session.loadMore({ baseId, targetId });
+    assert.deepEqual([h.state.baseId, h.state.targetId], valid ? ["c", "a"] : ["a", "b"]);
+    assert.equal(h.compareCalls, 0);
+    assert.equal(h.listCalls, 1);
+  }
+});

@@ -800,7 +800,6 @@ main.site-frame:has(.report-desk) { padding-top: 10px; }
 /* Open report reading flow: headline/actions, context line, compact detail. */
 .report-workspace { width: 100%; max-width: 1260px; margin-inline: auto; }
 .report-search-field { flex: 1 1 320px; }
-.report-history-toggle { display: inline-flex; min-height: 38px; align-items: center; gap: 7px; padding: 0 0 0 14px; border-left: 1px solid var(--ink-line); font-size: 13px; white-space: nowrap; }
 .report-workspace .workspace-list { box-shadow: none; }
 .report-workspace .workspace-list > .report-record + .report-record { border-top: 1px solid var(--ink-line); }
 .report-record { display: block; padding: 14px 0; }
@@ -946,7 +945,6 @@ main.site-frame:has(.report-desk) { padding-top: 10px; }
   background: var(--paper-bg);
 }
 .report-workspace .report-searchbar, .application-workspace .application-toolbar { padding: 10px; border: 1px solid var(--ink-line); background: var(--brand-surface); }
-.report-history-toggle { border-left-color: var(--ink-line); color: var(--ink-secondary); }
 .report-workspace .workspace-list { padding: 0 16px; border: 1px solid var(--ink-line); border-radius: 2px; background: var(--paper-bg); }
 .report-workspace .workspace-list > .report-record + .report-record { border-top-color: var(--ink-line); }
 .report-workspace .report-record:hover { background: var(--brand-surface); }

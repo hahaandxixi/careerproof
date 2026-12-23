@@ -245,7 +245,7 @@ async function reportListModules() {
     "@/lib/api/domain": {},
     "@/lib/report-navigation": {
       readReportListState: () => ({ q: "", jobId: "", candidateId: "", page: 1, includeHistory: false }),
-      reportGroupEntries: () => new Set(),
+      ...await import("../src/lib/report-navigation.ts"),
       reportListHref: () => "/reports",
       reportListQuery: () => ({ toString: () => "" }),
       reportVersionHref: (id, origin) => `/reports/${id}${origin ? `?${origin}` : ""}`,
@@ -255,6 +255,7 @@ async function reportListModules() {
     "./ListPagination": { __esModule: true, default: () => null },
     "./ReportMaterialVersions": { reportMaterialCount: materials => materials?.length ? `本次材料 ${materials.length} 份` : "材料版本未记录" },
     "./WorkbenchTabs": { __esModule: true, default: () => null },
+    "./ReportVersionHistory": { __esModule: true, default: () => null },
     "./ReportList.module.css": { __esModule: true, default: {} },
     "./IdentityName": { __esModule: true, default: () => null },
     "@/lib/demo-display-identity.js": demoDisplay,

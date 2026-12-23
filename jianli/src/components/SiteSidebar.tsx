@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Fragment, Suspense, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { readWorkspace } from "@/lib/workspace";
 import { api, type CurrentUser } from "@/lib/api/client";
 import type { AssistantMembership } from "@/lib/bubble-assistant";
@@ -126,16 +126,22 @@ function SidebarGroup({ title, icon, active, defaultOpen, children }: {
 function Navigation({ groups, access }: { groups: SiteGroup[]; access?: ReturnType<typeof enterpriseAccess> }) {
   const path = usePathname();
   const query = useSearchParams();
+  const reportTipId = useId();
   const hash = useSyncExternalStore(subscribeToHash, () => window.location.hash, () => "");
   const current = currentSiteHref(path, query, hash, access);
   return <nav className={styles.navigation} aria-label="主导航" id="site-navigation">
     {groups.map(({ title, links, expandWhenActive }) => {
       const items = links.map(({ href, label, icon }) => {
-        const props = { href, title: label, className: styles.link, "aria-current": current === href ? "page" as const : undefined };
+        const tip = label === "我的报告" ? reportTipId : undefined;
+        const props = { href, title: tip ? undefined : label, className: styles.link, "aria-describedby": tip,
+          "aria-current": current === href ? "page" as const : undefined };
         const content = <><SidebarIcon icon={icon} /><span>{label}</span></>;
         // Native fragments drive the recruitment page's hashchange / Back cycle.
-        return href.includes("#") || (href === path && !!hash) ? <a key={href} {...props}>{content}</a>
-          : <Link key={href} {...props} prefetch={false}>{content}</Link>;
+        return <Fragment key={href}>
+          {href.includes("#") || (href === path && !!hash) ? <a {...props}>{content}</a>
+            : <Link {...props} prefetch={false}>{content}</Link>}
+          {tip && <span id={tip} role="tooltip" className={styles.reportTip}>我的职业匹配报告</span>}
+        </Fragment>;
       });
       const first = links[0];
       const active = links.some(link => link.href === current);

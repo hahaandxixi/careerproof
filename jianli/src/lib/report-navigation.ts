@@ -1,6 +1,6 @@
 import type { ComparisonFilter } from "./report-comparison-display";
 
-type ReportListState = { q: string; jobId: string; page: number; includeHistory: boolean; candidateId?: string; cardFocus?: string };
+type ReportListState = { q: string; jobId: string; page: number; includeHistory: boolean; candidateId?: string; cardFocus?: string; versions?: string };
 
 export type ReportComparisonSelection = { filter: ComparisonFilter; requirementId: string; side: "A" | "B" };
 type ReportComparisonScope = { ownerId: string; candidateId: string; jobId: string; reportId: string };
@@ -43,8 +43,10 @@ export function readReportListState(params: Pick<URLSearchParams, "get">): Repor
   const page = Number(params.get("page"));
   const candidateId = params.get("candidateId");
   const cardFocus = reportCardFocusId(params.get("focus"));
+  const versions = params.get("versions");
   return {
     ...(cardFocus ? { cardFocus } : {}),
+    ...(isReportNavigationId(versions) ? { versions } : {}),
     q: (params.get("q") ?? "").trim().slice(0, 200),
     jobId: /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(jobId) ? jobId : "",
     ...(candidateId && /^[\w-]{1,200}$/.test(candidateId) ? { candidateId } : {}),
@@ -62,6 +64,7 @@ export function reportListQuery(state: ReportListState) {
   }
   if (state.page > 1) params.set("page", String(state.page));
   if (state.includeHistory) params.set("history", "1");
+  if (isReportNavigationId(state.versions)) params.set("versions", state.versions);
   if (state.cardFocus) params.set("focus", state.cardFocus);
   return params;
 }
@@ -183,6 +186,38 @@ export function reportBackLink(origin: string) {
 export function reportVersionHref(id: string, origin?: string | null, hash = "") {
   const query = reportReturnOrigin(origin);
   return `/reports/${id}${query ? "?" + new URLSearchParams({ from: query }) : ""}${hash}`;
+}
+
+// The browser restores the original entry on Back. The breadcrumb creates a
+// new entry, so keep its last focus and offset in memory for that route too.
+type ReportVisit = { focus: string; y: number; list: string; pair?: { baseId: string; targetId: string } };
+let lastVisit: ReportVisit | undefined;
+
+export function reportCardLink(id: string, action: "title" | "open" | "compare", origin?: string, baseId?: string) {
+  const focus = `report-card-${action}-${id}`;
+  const from = new URLSearchParams(origin);
+  from.set("focus", focus);
+  const url = new URL(reportVersionHref(id, from.toString()), "https://careerproof.invalid");
+  if (action === "compare" && baseId) {
+    url.searchParams.set("compareBase", baseId);
+    url.hash = "report-comparison";
+  }
+  return {
+    id: focus, href: url.pathname + url.search + url.hash,
+    onNavigate() {
+      const pair = action === "compare" && baseId ? { baseId, targetId: id } : undefined;
+      lastVisit = { focus, y: window.scrollY, list: location.pathname + location.search, pair };
+      history.replaceState({ ...history.state, reportVisit: lastVisit }, "");
+    },
+  };
+}
+
+export function readReportVisit() {
+  const anchor = reportCardFocusId(location.hash.slice(1));
+  const visit: ReportVisit | undefined = history.state?.reportVisit ??
+    (anchor && anchor === lastVisit?.focus ? lastVisit : undefined);
+  if (visit?.list === location.pathname + location.search && reportCardFocusId(visit.focus)) return visit;
+  return anchor ? { focus: anchor, y: undefined, pair: undefined } : undefined;
 }
 
 export function reportGroupEntries(rows: readonly { id: string; jobId: string; candidateId: string }[]) {

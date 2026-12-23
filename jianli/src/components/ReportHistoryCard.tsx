@@ -4,7 +4,7 @@ import Link from "next/link";
 import { evidenceDistribution } from "@/lib/applicant-workbench";
 import type { ReportSummary, VerdictCounts } from "@/lib/api/domain";
 import { displayJobTitle } from "@/lib/demo-display-identity.js";
-import { reportVersionHref } from "@/lib/report-navigation";
+import { reportCardLink } from "@/lib/report-navigation";
 import IdentityName from "./IdentityName";
 import { reportMaterialCount } from "./ReportMaterialVersions";
 import styles from "./ReportList.module.css";
@@ -35,18 +35,10 @@ export function ReportVerdictDistribution({ counts }: { counts: VerdictCounts })
   </div>;
 }
 
-export function ReportHistoryCard({ report, onSameJob, origin, own = false }: { report: ReportSummary; onSameJob?: (jobId: string, candidateId: string) => void; origin?: string; own?: boolean }) {
-  function cardLink(action: "title" | "compare") {
-    const id = `report-card-${action}-${report.id}`;
-    const from = new URLSearchParams(origin);
-    from.set("focus", id);
-    return {
-      id, href: reportVersionHref(report.id, from.toString(), action === "compare" ? "#report-comparison" : ""),
-      onNavigate: () => history.replaceState({ ...history.state, reportCardFocus: id }, ""),
-    };
-  }
-  // The row's single primary target: returning from the report restores focus here.
-  const view = cardLink("title");
+export function ReportHistoryCard({ report, onToggle, expanded, origin, own = false }: {
+  report: ReportSummary; onToggle?: () => void; expanded?: boolean; origin?: string; own?: boolean;
+}) {
+  const view = reportCardLink(report.id, "title", origin);
   const title = displayJobTitle(report.jobTitle, report.jobId);
   return <article className={styles.card}>
     <svg aria-hidden="true" focusable="false" className={styles.icon} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
@@ -62,9 +54,14 @@ export function ReportHistoryCard({ report, onSameJob, origin, own = false }: { 
     <p className={styles.meta}>{!own && <><IdentityName name={report.candidateName} identityId={report.candidateId}/>{" · "}</>}<time dateTime={report.createdAt}>{new Date(report.createdAt).toLocaleString("zh-CN")}</time>{" · "}{reportMaterialCount(report.materials)}</p>
     {report.verdictCounts && report.verdictCounts.total > 0 ? <ReportVerdictDistribution counts={report.verdictCounts} />
       : <p className={`${styles.noEvidence} report-verdict-counts`}>暂无逐项证据</p>}
-    {onSameJob && <button type="button" className={styles.sameJob} onClick={() => onSameJob(report.jobId, report.candidateId)}>同岗位共{report.jobReportCount !== undefined ? ` ${report.jobReportCount} ` : ""}份报告</button>}
     <div className={styles.actions}>
-      {report.jobReportCount !== undefined && report.jobReportCount > 1 && <Link className="btn-ghost" {...cardLink("compare")}>版本对比</Link>}
+      {onToggle && <button type="button" className={styles.sameJob} aria-expanded={!!expanded}
+        aria-controls={`versions-${report.id}`} id={`version-toggle-${report.id}`} onClick={onToggle}>
+        {expanded ? "收起历史" : `版本历史 · ${report.jobReportCount} 份`}
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="m4 6 4 4 4-4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </button>}
       <span className={styles.cardHint} aria-hidden="true">点击查看详情</span>
       <svg className={styles.chevron} aria-hidden="true" focusable="false" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
         <path d="m7 4 6 6-6 6" />

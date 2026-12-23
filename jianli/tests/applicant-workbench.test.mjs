@@ -218,11 +218,24 @@ test("工作台换行时仅约束装饰下划线，保留标签焦点、滑动�
   assert.equal(declarations(media("(forced-colors: active)"), ".tabIndicator::before").get("background"), "Highlight");
 });
 
+test("匹配岗位连续列表只过渡底色和标题颜色，行、分隔线及按钮不移动", () => {
+  const jobs = parse(readFileSync(new URL("../src/components/MatchedJobs.module.css", import.meta.url), "utf8"));
+  assert.equal(declarations(jobs, ".list li").get("overflow"), "visible");
+  assert.equal(declarations(jobs, ".result .list li").get("transition"), "background-color 160ms ease");
+  assert.equal(declarations(jobs, ".result .list h3").get("transition"), "color 160ms ease");
+  const active = ".result .list li:is(:hover, :focus-within)";
+  assert.deepEqual([...declarations(jobs, active)], [["background-color", "var(--brand-surface)"]]);
+  assert.deepEqual([...declarations(jobs, active + " h3")], [["color", "var(--brand-hover)"]]);
+  jobs.walkDecls(/^(transform|translate|scale|box-shadow)$/, decl => assert.fail(decl.toString()));
+  const reduced = jobs.nodes.find(node => node.type === "atrule" && node.params === "(prefers-reduced-motion: reduce)");
+  for (const selector of [".result .list li", ".result .list h3"]) {
+    assert.equal(declarations(reduced, selector).get("transition"), "none");
+  }
+});
+
 test("workbench cards and actionable rows lift with the shared two-layer hover shadow without clipping", () => {
   const css = workbenchStyles;
   assert.equal(declarations(css, ".panel").get("overflow"), "visible");
-  const jobs = parse(readFileSync(new URL("../src/components/MatchedJobs.module.css", import.meta.url), "utf8"));
-  assert.equal(declarations(jobs, ".list li").get("overflow"), "visible");
   for (const selector of [".reportRow", ".materialRow", ".gapRow"]) {
     assert.notEqual(declarations(css, selector).get("overflow"), "hidden");
   }
@@ -234,8 +247,6 @@ test("workbench cards and actionable rows lift with the shared two-layer hover s
     assert.equal(declarations(css, hover).get("box-shadow"), "var(--surface-hover-shadow)");
     assert.equal(declarations(css, selector).get("transition"), "var(--surface-hover-transition)");
   }
-  assert.equal(declarations(jobs, ".list li:hover").get("box-shadow"), "var(--surface-hover-shadow)");
-  assert.equal(declarations(jobs, ".list li:focus-within").get("transform"), "translateY(-3px)");
   const reduced = css.nodes.find(node => node.type === "atrule" && node.params === "(prefers-reduced-motion: reduce)");
   assert.ok(reduced);
   for (const selector of [".panel:is(:hover, :focus-within)", ".reportRow:is(:hover, :focus-within)", ".materialRow:is(:hover, :focus-within)", ".gapRow:is(:hover, :focus-within)"]) {
