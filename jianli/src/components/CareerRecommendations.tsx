@@ -34,14 +34,14 @@ async function readTaskPlan(taskId: string) {
 }
 
 const validationHint = (status: string) => status === "change_attribution_conflict"
-  ? "对比只能确认变化同时发生，不能证明补证导致推荐档位变化。"
+  ? "请分别核对岗位和材料的变化。"
   : status === "change_fact_conflict"
     ? "这段 AI 说明与已保存的材料或岗位变化冲突，请以下方逐项变化为准。"
     : status === "task_plan_evidence_gap_conflict"
       ? "可在下方查看岗位要求，确认文件里能找到对应实现，再对照运行记录。"
       : status === "saved_plan_needs_recheck"
-        ? "请核对下方规则候选、逐项变化和可定位引用；历史 AI 建议不会自动恢复。"
-        : "这是有限的表述检查；请核对已展示的操作与尚未核验的运行、覆盖范围。";
+        ? "请核对下方岗位和原文，历史 AI 建议不会自动恢复。"
+        : "请对照原文，确认代码做了什么、实际运行结果如何。";
 const EMPTY_PROJECT_IDS: string[] = [];
 const UNAVAILABLE_SELECTION = "链接中的部分材料版本不可用或不属于当前账号，请重新选择并核对版本。";
 
@@ -561,12 +561,18 @@ function CareerPlanWorkspace({ initialResumeVersionId, initialProjectVersionIds,
     ? careerComparisonText(result.aiPlan.comparison, result.recommendations) : "";
   const compareRequirements = new Set(visibleRecommendations.map(item => item.jobTitle)).size > 1 &&
     visibleRecommendations.some(item => item.requirements?.length);
-  const acceptedPlan = result?.aiStatus === "validated" && result.aiModel?.trim() && result.aiFallbackUsed === false
-    ? result.aiPlan : null;
+  const previousLearning = failed && result?.previousLearningPlan;
+  const partial = result?.aiStatus === "partially_validated" && result.partialAdvice?.length
+    && result.aiModel?.trim() && result.aiFallbackUsed === false ? result.partialAdvice : null;
+  const acceptedPlan = partial ? { focusJobId: partial[0].jobId, advice: partial }
+    : result?.aiStatus === "validated" && result.aiModel?.trim() && result.aiFallbackUsed === false
+      ? result.aiPlan : null;
   const focusId = acceptedPlan?.focusJobId;
   const focused = focusId && acceptedPlan.advice.filter(entry => entry.jobId === focusId).length === 1
     ? visibleRecommendations.filter(job => job.jobId === focusId) : [];
   const focusJob = focused.length === 1 ? focused[0] : undefined;
+  const focusAdvice = focusJob && acceptedPlan?.advice.find(item => item.jobId === focusJob.jobId);
+  const focusSteps = focusAdvice?.taskPlan?.steps?.filter(step => step.trim()) ?? [];
   const comparisonLabel = acceptedPlan
     ? resultKind === "history" ? "AI 解释 · 已保存的比较说明" : "AI 解释 · 完整比较说明"
     : "完整比较说明";
@@ -607,10 +613,10 @@ function CareerPlanWorkspace({ initialResumeVersionId, initialProjectVersionIds,
 
   const planning = <form className={styles.planning} hidden={!!result} onSubmit={submit}>
     <div className={styles.planHead}><h2>AI 职业规划</h2>
-      <p className={styles.meta}>对照不同岗位，看看先练什么、要交付什么、如何验收。</p>
+      <p className={styles.meta}>先练什么、怎么做、怎样检查结果。</p>
     </div>
     <fieldset disabled={loading || busy || historyLoading}>
-      <div className="rec-consent"><label className="material-consent"><input type="checkbox" checked={externalAiConsent} onChange={event => setExternalAiConsent(event.target.checked)} /><span>同意将岗位要求和相关材料片段发给 AI</span></label>
+      <div className="rec-consent"><label className="material-consent"><input type="checkbox" checked={externalAiConsent} onChange={event => setExternalAiConsent(event.target.checked)} /><span>同意将岗位要求和相关材料片段发给 AI。未通过检查的岗位最多再问一次，可能增加费用。</span></label>
         <button type="button" className="rec-help" aria-label="查看发送给 AI 的内容" popoverTarget="rec-ai-scope">?</button>
         <p className="rec-pop" id="rec-ai-scope" popover="auto">最多选 3 个岗位，将岗位要求、还缺哪些证明，以及每个岗位最多 3 条必要材料片段发给当前使用的 AI。AI 暂时用不了时，只显示按规则筛出的岗位。规划只保存在你的账号里。</p>
       </div>
@@ -638,32 +644,33 @@ function CareerPlanWorkspace({ initialResumeVersionId, initialProjectVersionIds,
     const activeEvidence = readingCitation ? item.evidence.filter(evidence => evidence.citationId === readingCitation) : [];
     const advice = acceptedPlan?.advice.find(entry => entry.jobId === item.jobId);
     const deliverable = advice?.taskPlan?.deliverable?.trim();
-    const steps = advice?.taskPlan?.steps?.filter(step => step.trim()) ?? [];
+    const steps = advice === focusAdvice ? [] : advice?.taskPlan?.steps?.filter(step => step.trim()) ?? [];
     const checks = advice?.taskPlan?.acceptanceChecks?.filter(check => check.trim()) ?? [];
-    const hasNext = !!(advice?.nextTask || deliverable || steps.length || checks.length);
+    const task = advice !== focusAdvice && advice?.nextTask;
+    const hasDetails = advice?.reason || advice?.keyGap || deliverable || steps.length || checks.length;
     return <>
       <p className={styles.meta}>{item.assessedCount
-        ? `按规则匹配 · 已核对 ${item.assessedCount}/${item.requirementCount} 项要求`
-        : "规则尚未核对任何要求，请人工核对"}</p>
+        ? `站内匹配 · 已核对 ${item.assessedCount}/${item.requirementCount} 项要求`
+        : "尚未核对岗位要求，请查看原文"}</p>
       {advice ? <div data-plan-advice className="space-y-1 text-sm leading-6">
-        {advice.reason && <p><strong>AI 建议</strong> · <span>{careerComparisonText(advice.reason, result.recommendations)}</span></p>}
-        {(advice.keyGap || hasNext) && <details>
-          <summary className="disclosure">{advice.keyGap && hasNext ? "还需说明与下一步" : advice.keyGap ? "还需说明" : "下一步"}</summary>
+        {task && <p><strong>下一步</strong>　<span>{careerComparisonText(task, result.recommendations)}</span></p>}
+        {!!hasDetails && <details>
+          <summary className="disclosure">查看 AI 建议详情</summary>
+          {advice.reason && <p>{careerComparisonText(advice.reason, result.recommendations)}</p>}
           {advice.keyGap && <p>{careerComparisonText(advice.keyGap, result.recommendations)}</p>}
-          {advice.nextTask && <p>{careerComparisonText(advice.nextTask, result.recommendations)}</p>}
           {(deliverable || !!steps.length || !!checks.length) && <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1">
-            {deliverable && <><dt className="font-medium">产物</dt><dd>{careerComparisonText(deliverable, result.recommendations)}</dd></>}
+            {deliverable && <><dt className="font-medium">准备什么</dt><dd>{careerComparisonText(deliverable, result.recommendations)}</dd></>}
             {!!steps.length && <><dt className="font-medium">步骤</dt><dd><ol className="list-decimal pl-5">
               {steps.map((step, index) => <li key={index}>{careerComparisonText(step, result.recommendations)}</li>)}
             </ol></dd></>}
-            {!!checks.length && <><dt className="font-medium">验收条件</dt><dd><ul className="list-disc pl-5">
+            {!!checks.length && <><dt className="font-medium">怎么检查</dt><dd><ul className="list-disc pl-5">
               {checks.map((check, index) => <li key={index}>{careerComparisonText(check, result.recommendations)}</li>)}
             </ul></dd></>}
           </dl>}
         </details>}
-      </div> : !failed && <p className={styles.meta}>规则候选，未提供规划建议。</p>}
+      </div> : !failed && <p className={styles.meta}>仅作岗位参考，暂无学习建议。</p>}
       {!!item.evidence.length && <div className="career-citation-links" data-recommendation-citations>
-        <span>可定位引用</span>
+        <span>查看原文</span>
         {item.evidence.map((evidence, index) => {
           const citationId = evidence.citationId ?? "";
           const direct = !!(evidence.projectFileId && evidence.projectVersionId);
@@ -728,27 +735,32 @@ function CareerPlanWorkspace({ initialResumeVersionId, initialProjectVersionIds,
             <p className="text-sm text-slate-600">{resultKind === "history"
               ? historyRequest?.planId || historyRequest?.taskId ? "已保存的规划" : "上次保存的规划"
               : result.planId ? "本次规划" : "本次候选岗位（未保存）"}</p>
-            <h2 ref={savedPlanHeading} tabIndex={-1} className="scroll-mt-24 text-2xl font-semibold">{result.primaryDirection ? CATEGORY_LABELS[result.primaryDirection] ?? result.primaryDirection : "当前材料不足以确定方向"}</h2>
+            <h2 ref={savedPlanHeading} tabIndex={-1} className="scroll-mt-24 text-2xl font-semibold">{result.primaryDirection ? CATEGORY_LABELS[result.primaryDirection] ?? result.primaryDirection : "暂未确定职业方向"}</h2>
             {focusJob && <>
-              <p className="mt-2 text-base text-brand-ink"><strong>AI 建议先看</strong>　{focusJob.companyName} · {focusJob.jobTitle}</p>
+              <p className="mt-2 text-base text-brand-ink"><strong>{partial ? "先看这项建议" : "AI 建议先看"}</strong>　{focusJob.companyName} · {focusJob.jobTitle}</p>
+              {partial && <p className={styles.meta}>已核对 {partial.length} 个岗位的学习建议。其他内容未通过检查，已隐藏。</p>}
+              {focusAdvice && (focusAdvice.nextTask || focusSteps.length > 0) && <section aria-label="学习顺序" className="mt-4 space-y-2 leading-7">
+                {focusAdvice.nextTask && <h3 className="text-lg font-semibold">{careerComparisonText(focusAdvice.nextTask, result.recommendations)}</h3>}
+                {focusSteps.length > 0 && <ol className="list-decimal space-y-1 pl-6 marker:font-semibold marker:text-brand-hover">
+                  {focusSteps.map((step, index) => <li key={index}>{careerComparisonText(step, result.recommendations)}</li>)}
+                </ol>}
+              </section>}
               {comparisonDetails}
             </>}
             {savedMaterials && <p className={styles.meta}>{savedMaterials}</p>}
           </div>
           <div className="flex flex-wrap gap-2">
-            <button type="button" className="btn-ghost" disabled={!!incoming && loading} onClick={returnToRecommendations}>返回推荐岗位</button>
+            <button type="button" className="btn-ghost" disabled={!!incoming && loading} onClick={returnToRecommendations}>返回材料选择</button>
           </div>
         </div>
       </header>
       {failed && <section className="panel space-y-2 text-sm text-amber-800">
         <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-1">
-          {invalidFormat ? <p className="font-medium text-amber-900">{result.recommendations.length
-            ? "AI 规划未通过格式检查，下方仅显示规则候选。无需重填材料。"
-            : "AI 规划未通过格式检查，本次没有规则候选。无需重填材料。"}</p> : <div className="space-y-1">
-            <p className="font-medium text-amber-900">{result.recommendations.length ? "以下仅为规则候选，没有可用的 AI 规划建议。" : "未生成可用的 AI 规划建议。"}</p>
-            <p>{careerPlanFailureMessage(result.aiStatus)}</p>
+          <div className="space-y-1">
+            <p className="font-medium text-amber-900">{careerPlanFailureMessage(result.aiStatus)}</p>
+            {invalidFormat && <p>{result.recommendations.length ? "下方仅列出站内匹配的岗位。" : "本次也没有匹配的岗位。"}</p>}
             {!result.planId && <p className="text-xs">本次未保存职业规划，上次保存的规划保持不变。</p>}
-          </div>}
+          </div>
           {/* The current workspace can still be keyed to a previously opened plan. */}
           {previousQuery && <a ref={previousPlanLink} href={`/recommendations?${previousQuery}`}
             className="shrink-0 py-1 font-medium text-brand-hover underline underline-offset-4"
@@ -759,20 +771,31 @@ function CareerPlanWorkspace({ initialResumeVersionId, initialProjectVersionIds,
               history.replaceState({ ...history.state, previousPlanReturn }, "", evidenceHref(""));
             }}>查看前一份规划</a>}
         </div>
+        {!careerPlanConfigurationBlocked(result.aiStatus) && <p>如需重新生成，请返回材料选择，再次确认发送范围。</p>}
         {!!result.aiValidationIssues?.length && <details className="space-y-2">
           <summary className="cursor-pointer font-medium">查看原因</summary>
           {result.aiValidationIssues.map((issue, index) => <div key={index} className="space-y-2 rounded-lg border border-amber-200 p-3">
             <p>{issue.reason}</p>
-            <blockquote className="border-l-2 border-amber-300 pl-3">被拒绝的表述：{issue.rejectedClaim}</blockquote>
             <div>{issue.citationIds.map(id => <a key={id} className="mr-3 underline" href={evidenceHref(id)} onClick={event => openEvidence(event, id)}>核对引用 {id}</a>)}</div>
             <p className="text-xs">{validationHint(result.aiStatus)}</p>
           </div>)}
         </details>}
       </section>}
+      {previousLearning && <section className="panel space-y-3 leading-7" aria-label="上次通过核对的学习计划">
+        <h3 className="text-lg font-semibold">上次通过核对的学习计划</h3>
+        <p className={styles.meta}>
+          <time dateTime={previousLearning.savedAt}>{new Date(previousLearning.savedAt).toLocaleDateString("zh-CN")}</time>
+          {" · "}{displayFixtureText(previousLearning.jobTitle)}　沿用当时的材料，未按这次的材料重新判断。
+        </p>
+        <p className="text-sm">{previousLearning.materials.map(m => displayFixtureText(m.title) + " 第 " + m.versionNumber + " 版").join("、") || "当时未记录材料版本"}</p>
+        <p className="font-semibold">{displayFixtureText(previousLearning.nextTask)}</p>
+        <ol className="list-decimal space-y-1 pl-6">{previousLearning.steps.map((step, index) => <li key={index}>{displayFixtureText(step)}</li>)}</ol>
+        <Link className="action-link" href={"/recommendations?plan=1&returnPlan=" + encodeURIComponent(previousLearning.planId)}>查看当时的计划和依据 →</Link>
+      </section>}
       {!invalidFormat && !result.recommendations.length && <div className="panel text-sm text-slate-500">当前没有可推荐的已发布岗位。</div>}
       {visiblePlan && visibleRecommendations.length > 0 && <RecommendationResults
         plan={visiblePlan} planOrigin={planOrigin} planCitations={planCitations} />}
-      {result.recommendations.length > careerPlanRecommendations(result, false).length && <button type="button" className="rounded-xl border border-slate-200 px-4 py-3 text-sm text-brand-hover" aria-expanded={expandedCandidates} onClick={() => setExpandedCandidates(value => !value)}>{expandedCandidates ? "收起其他候选，只看重点岗位" : `展开其余 ${result.recommendations.length - visibleRecommendations.length} 个规则候选`}</button>}
+      {result.recommendations.length > careerPlanRecommendations(result, false).length && <button type="button" className={styles.textButton} aria-expanded={expandedCandidates} onClick={() => setExpandedCandidates(value => !value)}>{expandedCandidates ? "收起其他岗位" : `查看其余 ${result.recommendations.length - visibleRecommendations.length} 个岗位`}</button>}
 
       {(compareRequirements || (!focusJob && comparison)) && <section className="career-saved-advice" aria-label="岗位方向比较">
         <h3 className="text-lg font-semibold">岗位方向比较</h3>

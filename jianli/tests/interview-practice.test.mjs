@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  learnerText, practiceQuestion, practiceFeedbackPreview,
+  learnerText, practiceQuestion, practiceFeedbackPreview, practiceStrength,
   PRACTICE_DRAFT_PREFIX, activePracticeView, canRetryFeedback, canSubmit, consentItems, draftKey, issueBasisId, locatePracticeAnswerQuote, locatePracticeOriginAnswerQuote, newClientToken, openTurn,
   feedbackStatusLabel, practiceIssueSources, practiceKnowledgeCaption, practiceStatusLabel, practiceTurnSources, selectedPracticeTurn, questionRetryNote, savedSubmission, summaryLine, tokenKey, turnLabel, turnNotice, visibleSummaryNextStep,
 } from "../src/lib/interview-practice.ts";
@@ -13,6 +13,19 @@ test("practice views separate context without losing conditions or splitting mul
   for (const prompt of ["如果扣减成功、写入失败，怎样回滚？", "如何校验？怎样测试？", "版本为 1.5。订单处理异常。"]) {
     assert.deepEqual(practiceQuestion(prompt), { context: "", prompt });
   }
+});
+
+test("practice highlights skip literal answer echoes without rewriting advice or hiding a follow-up", () => {
+  const answer = "先查订单号。我用 UNIQUE 防止重复预约。";
+  const feedback = { covered: ["你提到“我用 UNIQUE 防止重复预约”。", "先查订单号。"], missing: [], inconsistent: [] };
+  const before = structuredClone(feedback);
+  const next = { kind: "follow_up", question: "那两个人同时提交时会怎样？" };
+  assert.deepEqual(practiceFeedbackPreview(feedback, next, answer), {
+    strength: "", nextLabel: "拓展练习", improvement: next.question,
+  });
+  assert.equal(practiceStrength([...feedback.covered, "你解释了如何处理冲突。"], answer), "你解释了如何处理冲突。");
+  assert.equal(practiceStrength(["你说“先查订单号”，但也考虑到写入时的冲突。"], answer), "你说“先查订单号”，但也考虑到写入时的冲突。");
+  assert.deepEqual(feedback, before);
 });
 
 test("feedback uses the recorded follow-up, prioritizes a conflict, and never invents a strength", () => {

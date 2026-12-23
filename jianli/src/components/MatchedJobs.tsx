@@ -213,8 +213,9 @@ function EmptyMaterialState({ resumes, projects, explicitSelection }: {
   </p>;
 }
 
-export function RecommendationsEntry({ explicitSelection = false, initialResumeVersionId = "", initialProjectVersionIds = EMPTY_PROJECT_IDS, jobsContext = "", workbenchOrigin = "" }: {
+export function RecommendationsEntry({ explicitSelection = false, fromUpload = false, initialResumeVersionId = "", initialProjectVersionIds = EMPTY_PROJECT_IDS, jobsContext = "", workbenchOrigin = "" }: {
   explicitSelection?: boolean;
+  fromUpload?: boolean;
   initialResumeVersionId?: string;
   initialProjectVersionIds?: string[];
   jobsContext?: string;
@@ -254,7 +255,17 @@ export function RecommendationsEntry({ explicitSelection = false, initialResumeV
           .flatMap(project => project.versions.filter(version => version.status === "completed").map(version => version.id));
         const next = resolveInitialMaterialSelection(completedResumes, completedProjects, initialResume, initialProjects);
         const missing = unavailableRequestedMaterials(next, initialResume, initialProjects);
-        setSelection(next);
+        if (fromUpload && !missing.length && next.projectVersionIds.length <= 1) {
+          const defaults = workbenchMaterials(resumeRows, projectRows);
+          const uploaded = projectRows.find(row => row.versions.some(v => v.id === next.projectVersionIds[0]));
+          const extra = defaults.projectVersionIds.filter(id => !uploaded?.versions.some(v => v.id === id));
+          setSelection({
+            resumeVersionId: next.resumeVersionId || defaults.resumeVersionId,
+            projectVersionIds: [...next.projectVersionIds, ...extra].slice(0, 5),
+          });
+        } else {
+          setSelection(next);
+        }
         if (missing.length) setNotice(UNAVAILABLE_SELECTION);
       } else {
         const latest = workbenchMaterials(resumeRows, projectRows);
@@ -267,7 +278,7 @@ export function RecommendationsEntry({ explicitSelection = false, initialResumeV
       setLoadingMaterials(false);
     });
     return () => controller.abort();
-  }, [revision, initialKey]);
+  }, [revision, initialKey, fromUpload]);
 
   useEffect(() => {
     if (!selection) return;
@@ -328,9 +339,10 @@ export function RecommendationsEntry({ explicitSelection = false, initialResumeV
     if (typeof window !== "undefined") {
       try {
         const query = new URLSearchParams(window.location.search);
+        query.delete("match");
         query.delete("resumeVersionId");
         query.delete("projectVersionId");
-        if (next.resumeVersionId) query.set("resumeVersionId", next.resumeVersionId);
+        if (next.resumeVersionId || !next.projectVersionIds.length) query.set("resumeVersionId", next.resumeVersionId);
         next.projectVersionIds.slice(0, 10).forEach(id => query.append("projectVersionId", id));
         window.history.replaceState(window.history.state, "", `/recommendations${query.size ? `?${query}` : ""}${window.location.hash}`);
       } catch {
@@ -397,6 +409,7 @@ export type MatchesForUploadProps = {
   pending?: ReactNode;
   auto?: boolean;
   explicitSelection?: boolean;
+  fromUpload?: boolean;
   resume?: string;
   projects?: string[];
   compact?: boolean;
@@ -408,6 +421,7 @@ export default function MatchesForUpload({
   pending,
   auto = false,
   explicitSelection = false,
+  fromUpload = false,
   resume = "",
   projects = EMPTY_PROJECT_IDS,
   compact = false,
@@ -415,7 +429,7 @@ export default function MatchesForUpload({
   workbenchOrigin = "",
 }: MatchesForUploadProps) {
   if (auto) {
-    return <RecommendationsEntry explicitSelection={explicitSelection} initialResumeVersionId={resume}
+    return <RecommendationsEntry fromUpload={fromUpload} explicitSelection={explicitSelection} initialResumeVersionId={resume}
       initialProjectVersionIds={projects} jobsContext={jobsContext} workbenchOrigin={workbenchOrigin} />;
   }
   return <UploadMatches resume={resume} projects={projects} compact={compact} pending={pending} />;

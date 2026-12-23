@@ -71,6 +71,30 @@ async def handoff(c):
     return item["workflowVersion"]
 
 
+async def test_review_completion_preserves_own_history_until_hr_archives(
+    jobs_db, tmp_path, monkeypatch
+):
+    async with reviewed(jobs_db, tmp_path, monkeypatch, two=False) as c:
+        queue = f"{API}/workspace/reviews"
+        rail = f"{queue}?jobId={c.job['id']}"
+        [active] = (await c.tech.get(queue)).json()["data"]
+        assert active["state"] == "mine" and not active.get("completed")
+        version = await handoff(c)
+        [finished] = (await c.tech.get(queue)).json()["data"]
+        assert finished == {**active, "completed": True, "version": version}
+        assert (await c.tech.get(rail)).json()["data"] == [finished]
+        assert (await c.tech.get(c.path)).status_code == 200
+        assert (await c.hr.get(queue)).status_code == 403
+        result = await c.hr.post(c.result, json=decision(version))
+        assert result.status_code == 200, result.text
+        [sent] = (await c.tech.get(queue)).json()["data"]
+        assert sent["completed"] and sent["version"] == result.json()["data"]["version"]
+        archived = await c.hr.post(c.path + "/archive", json={"version": sent["version"]})
+        assert archived.status_code == 200, archived.text
+        assert (await c.tech.get(queue)).json()["data"] == []
+        assert (await c.tech.get(rail)).json()["data"] == []
+
+
 @pytest.mark.parametrize("state", ["pending", "unassigned", "sent"])
 async def test_new_department_only_inherits_published_results(
     jobs_db, tmp_path, monkeypatch, state

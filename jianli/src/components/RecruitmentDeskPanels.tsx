@@ -197,7 +197,7 @@ function Preview({ entry, application, busy, act }: PanelProps) {
           查看授权报告
         </button>}
         {feedback && (entry.finalResult
-          ? <a className="btn" href="#archive">核对归档</a>
+          ? <a className="btn" href={`/recruitment?applicationId=${encodeURIComponent(entry.applicationId)}#archive`}>核对归档</a>
           : <a className="btn" href="#feedback">{entry.replyKind ? "确认最终结果" : "处理反馈"}</a>)}
         <ScheduleLink entry={entry} now={now} />
         {!feedback && entry.rounds.some(round => round.status === "submitted") && <a className="action-link" href={`/recruitment?applicationId=${encodeURIComponent(entry.applicationId)}#results`}>面试结果</a>}
@@ -248,7 +248,7 @@ function Schedule({ entry, busy, act }: PanelProps) {
         {error && <p role="alert" className={styles.warning}>{error}</p>}
         <div className={styles.actions}>
           <button className="btn" type="submit" disabled={busy}>{existing ? "更新预约" : "保存预约"}</button>
-          {existing && <a href="#score" className="btn-secondary">填写评分</a>}
+          {existing && <a href={`/recruitment?applicationId=${encodeURIComponent(entry.applicationId)}#score`} className="btn-secondary">填写评分</a>}
         </div>
       </form>
       {!!entry.rounds.length && <RoundHistory entry={entry} />}
@@ -354,7 +354,7 @@ function Score({ entry, busy, act }: PanelProps) {
         : hr ? <HrReviewResult review={hr} /> : scores ? <RatingList scores={scores} /> : <p className={styles.muted}>本轮暂无完整评分。</p>}
       {round.status === "submitted" && (
         <div className={styles.actions}>
-          <a className="btn" href="#results">查看面试结果</a>
+          <a className="btn" href={`/recruitment?applicationId=${encodeURIComponent(entry.applicationId)}#results`}>查看面试结果</a>
           <ScheduleLink entry={entry} />
         </div>
       )}
@@ -527,7 +527,7 @@ function HrScores({ entry, busy, onUpdated, buffer }: PanelProps) {
         : !past.rounds.length && <p className={styles.muted}>尚无面试安排，请等待用人部门转交。</p>}
     {past.rounds.length > 0 && <RoundHistory entry={past} showScores />}
     {!current && completedCount(past.rounds) > 0 && <div className={styles.actions}>
-      <a className="btn-secondary" href="#results">查看结果与反馈</a>
+      <a className="btn-secondary" href={`/recruitment?applicationId=${encodeURIComponent(entry.applicationId)}#results`}>查看结果与反馈</a>
     </div>}
   </>;
 }

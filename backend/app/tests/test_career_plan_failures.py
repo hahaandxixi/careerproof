@@ -10,9 +10,10 @@ import pytest
 
 from app.agents.provider import DeepSeekProvider
 from app.core.config import settings
-from app.models.analysis import AnalysisTask
+from app.models.analysis import AiUsageLog, AnalysisTask
 from app.schemas.analysis import CareerPlanRequest
 from app.services import career_planning
+from app.services.career_planning import latest_plan as read_saved_plan
 from app.tests.test_career_change_attribution import JOB, OLD_VERSION, result
 
 
@@ -88,6 +89,73 @@ def answer():
                         "citationIds": []}]}
 
 
+@pytest.mark.parametrize("second", ["valid", "invalid", "timeout", "exhausted"])
+async def test_correction_only_sends_failed_job_and_keeps_accepted(planning, monkeypatch, second):
+    session, request, user = planning
+    source = result()
+    other = uuid4()
+    source.recommendations.append(source.recommendations[0].model_copy(
+        update={"job_id": other, "job_title": "另一岗位"}
+    ))
+
+    async def recommend(*_):
+        return source
+
+    calls = []
+
+    def handler(r):
+        wire = json.loads(r.content)
+        data = json.loads(wire["messages"][1]["content"])
+        calls.append([j["jobId"] for j in data["jobs"]])
+        response = answer()
+        bad = dict(response["advice"][0], jobId=str(other), reason="候选人没做校验。")
+        if len(calls) == 1:
+            response["advice"].append(bad)
+        else:
+            assert str(JOB) not in wire["messages"][1]["content"]
+            assert "没做校验" not in wire["messages"][1]["content"]
+            if second == "timeout":
+                raise httpx.ReadTimeout("test")
+            if second == "valid":
+                bad["reason"] = "当前片段还不能确认，请对照查询代码。"
+            response["advice"] = [bad, dict(answer()["advice"][0], nextTask="不能覆盖原建议")]
+        return httpx.Response(200, json={
+            "choices": [{"message": {"content": json.dumps(response)}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 40, "completion_tokens": 20},
+        })
+
+    provider = DeepSeekProvider(
+        api_key="synthetic-key", base_url="https://api.deepseek.com", model="deepseek-flash",
+        timeout_seconds=1, max_attempts=2, transport=httpx.MockTransport(handler),
+    )
+    monkeypatch.setattr(career_planning, "recommend_jobs", recommend)
+    monkeypatch.setattr(career_planning, "get_ai_provider", lambda: provider)
+    monkeypatch.setattr(settings, "ai_external_enabled", True)
+    monkeypatch.setattr(settings, "ai_provider", "deepseek")
+    if second == "exhausted":
+        monkeypatch.setattr(settings, "ai_per_report_output_token_limit", 20)
+    plan = await career_planning.create_career_plan(session, request, user)
+    assert calls == [[str(JOB), str(other)]] + ([] if second == "exhausted" else [[str(other)]])
+    assert plan.ai_status == "partially_validated"
+    assert not plan.ai_plan and not plan.ai_fallback_used
+    assert plan.partial_advice[0].next_task == answer()["advice"][0]["nextTask"]
+    assert len(plan.partial_advice) == (2 if second == "valid" else 1)
+    rows = [row for row in session.rows if isinstance(row, AiUsageLog)]
+    assert sum(row.input_tokens for row in rows) == plan.ai_usage["input_tokens"]
+    assert "没做校验" not in plan.model_dump_json()
+    snapshot = plan.model_dump(mode="json", by_alias=True)
+
+    async def read(*_):
+        return snapshot
+
+    monkeypatch.setattr(career_planning, "_read_plan_snapshot", read)
+    restored = await read_saved_plan(session, user)
+    assert restored.partial_advice == plan.partial_advice
+    snapshot["partialAdvice"][0]["citationIds"] = ["not-allowed"]
+    restored = await read_saved_plan(session, user)
+    assert all(item.job_id != JOB for item in restored.partial_advice or [])
+
+
 @pytest.mark.parametrize("fault,expected,stage", [
     ("timeout", "model_timeout", "model_request"),
     ("network", "model_network_error", "model_request"),
@@ -122,7 +190,7 @@ async def test_real_provider_failure_stage_is_safe_and_specific(
     async def handler(request):
         requests.append(request)
         wire = json.loads(request.content)
-        assert wire["max_tokens"] == 1500, "no speculative budget increase"
+        assert wire["max_tokens"] == 2200
         assert wire["response_format"] == {"type": "json_object"}
         system = wire["messages"][0]["content"]
         example_marker = "JSON格式示例（示例值须替换，岗位编号和引用编号来自输入）：\n"
@@ -189,7 +257,13 @@ async def test_real_provider_failure_stage_is_safe_and_specific(
     session, request, user = planning
     with caplog.at_level(logging.WARNING, logger=career_planning.__name__):
         response = await career_planning.create_career_plan(session, request, user)
-    assert len(requests) == 1
+    retryable = {"missing-task", "wrong-task-type", "mixed-task",
+                 "citation", "duplicate-citation"}
+    assert len(requests) == (2 if fault in retryable else 1)
+    if fault in retryable:
+        assert response.ai_usage["input_tokens"] == 40
+        assert response.ai_usage["output_tokens"] == 20
+        assert "_local_" not in requests[1].content.decode()
     assert response.ai_status == expected
     assert response.plan_id and response.recommendations
     assert bool(response.ai_plan) == (fault == "valid")

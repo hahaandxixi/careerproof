@@ -122,7 +122,8 @@ test('the exact job shows every fixed material and only the resume is downloadab
   assert.match(text(tree),/绑定企业 · 同名岗位/);
   assert.match(text(tree),/简历 · 第 2 版/);
   assert.match(text(tree),/简历 · 第 2 版.*联系方式.*查看报告后可下载简历原件/);
-  assert.match(text(tree),/项目 · 第 5 版.*仅供查阅引用.*仅看引用片段，不可下载/);
+  assert.match(text(tree),/项目 · 第 5 版.*项目证据.*仅看引用片段，不可下载/);
+  assert.match(text(tree),/负责本次投递的 HR 和核验人可查看完整报告、评分和引用片段，只能下载简历原件/);
   assert.match(text(tree),/匹配报告及综合评分.*全部报告评分.*可查看/);
   assert.equal(nodes(tree).filter(n=>n.type==='button'&&n.props?.['aria-pressed']!==undefined).length,0);
   assert.equal(nodes(tree).filter(n=>n.type==='input'&&n.props.type==='checkbox').length,1);
@@ -130,6 +131,13 @@ test('the exact job shows every fixed material and only the resume is downloadab
   assert.equal(text(tree).match(/同名岗位/g).length, 1);
   assert.doesNotMatch(text(tree),/可下载项目|报告第 3 版/);
   assert.equal(h.calls.length,0);
+});
+
+test("project-only consent does not promise resume downloads or warn about copies that cannot exist", async () => {
+  const h = mount({ noResume: true });
+  const shown = text(await h.settle());
+  assert.match(shown, /负责本次投递的 HR 和核验人可查看完整报告、评分和引用片段，不能下载材料/);
+  assert.doesNotMatch(shown, /简历原件|联系方式|已下载的副本/);
 });
 
 test("a published job waiting for its team retains matching but cannot collect consent", async () => {
@@ -335,7 +343,7 @@ test('no material switches or partial choices remain; one explicit consent cover
   assert.equal(checkbox(tree).props.checked, false);
   assert.equal(checkbox(tree).props.disabled, false);
   assert.match(text(tree), /简历 · 第 2 版.*联系方式.*查看报告后可下载简历原件/);
-  assert.match(text(tree), /项目 · 第 5 版.*仅供查阅引用.*仅看引用片段，不可下载/);
+  assert.match(text(tree), /项目 · 第 5 版.*项目证据.*仅看引用片段，不可下载/);
   assert.match(text(tree), /匹配报告及综合评分.*全部报告评分.*可查看/);
   assert.match(text(tree), /负责本次投递的 HR 和核验人可查看/);
   assert.match(text(tree), /投递后内容固定/);
@@ -398,7 +406,7 @@ test('delivered receipt shows the complete fixed materials and never reports a p
   assert.match(shown, /已投递 · 查看授权/);
   assert.match(shown, /简历 · 第 2 版.*可下载原件，可能含联系方式/);
   assert.match(shown, /项目 · 第 5 版.*仅看引用片段，不可下载/);
-  assert.match(shown, /已共享本次固定版本的完整报告、全部材料与评分/);
+  assert.match(shown, /负责本次投递的 HR 和核验人可查看完整报告、评分和引用片段，只能下载简历原件/);
   assert.match(shown, /重新授权/);
   assert.doesNotMatch(shown, /未共享|部分授权|不共享/);
   assert.ok(nodes(tree).some(n => n.props?.href === `${TRACKING_HREF}#application-a1`));

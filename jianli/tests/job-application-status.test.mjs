@@ -219,3 +219,11 @@ test("hidden mount waits until visible and cleanup rejects late response", async
   cleanup();pending.resolve([record()]);for(let i=0;i<5;i++)await Promise.resolve();
   assert.deepEqual(f.published,[{kind:"loading"}]);
 });
+
+test("completed notices retain only the public decision and exclude comments", () => {
+  const state = resolveJobApplicationStatus([record({ status: "viewed",
+    finalResult: { kind: "passed", message: "仅在详情展示" },
+  })], "job-1");
+  assert.equal(state.application.result, "passed");
+  assert.ok(!JSON.stringify(state).includes("仅在详情展示"));
+});

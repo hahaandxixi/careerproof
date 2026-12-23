@@ -119,6 +119,7 @@ function matchFormFixture({ defer = false, taskId = "new-analysis" } = {}) {
     },
     "@/lib/api/domain": {},
     "@/lib/matching-funnel": { matchedJob() {} },
+    "@/lib/applicant-workbench": { workbenchMaterials: () => ({ resumeVersionId: "version", projectVersionIds: [] }) },
     "@/lib/application-display": {},
     "@/lib/job-application-status": { createJobApplicationStatusSession: () => ({ refresh() {} }) },
     "@/lib/recommendation-selection": {},

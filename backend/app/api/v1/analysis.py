@@ -32,14 +32,15 @@ from app.schemas.analysis import (
     MatchReportView,
     TaskAccepted,
 )
+from app.schemas.career_history import CareerPlanView
 from app.schemas.common import ApiResponse, PaginatedData, success
 from app.schemas.report_comparison import ReportComparison
 from app.services.analysis import AnalysisService, execute_match_task, format_sse_event
+from app.services.career_history import read_career_plan
 from app.services.career_planning import (
     create_career_plan,
     create_career_plan_task,
     execute_career_plan_task,
-    latest_plan,
 )
 from app.services.portfolio import retry_material_task
 from app.services.recommendations import recommend_jobs
@@ -118,21 +119,21 @@ async def create_career_plan_async(
     return success(TaskAccepted(task_id=task.id, status=task.status), message="accepted")
 
 
-@router.get("/career-plans/latest", response_model=ApiResponse[CareerPlanResult | None])
+@router.get("/career-plans/latest", response_model=ApiResponse[CareerPlanView | None])
 async def latest_career_plan_endpoint(
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
-) -> ApiResponse[CareerPlanResult | None]:
-    return success(await latest_plan(session, current_user))
+) -> ApiResponse[CareerPlanView | None]:
+    return success(await read_career_plan(session, current_user))
 
 
-@router.get("/career-plans/{plan_id}", response_model=ApiResponse[CareerPlanResult])
+@router.get("/career-plans/{plan_id}", response_model=ApiResponse[CareerPlanView])
 async def career_plan_endpoint(
     plan_id: UUID,
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
-) -> ApiResponse[CareerPlanResult]:
-    result = await latest_plan(session, current_user, plan_id)
+) -> ApiResponse[CareerPlanView]:
+    result = await read_career_plan(session, current_user, plan_id)
     if result is None:
         raise AppError("未找到职业规划", code=4040, status_code=404)
     return success(result)

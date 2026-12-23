@@ -238,6 +238,10 @@ test("compact material selector lists only ready owned versions and changes one 
   assert.ok(labels.includes("选用第 4 版 · 项目甲"));
   assert.ok(!labels.includes("选用第 3 版 · 项目甲"));
   assert.ok(!labels.some(label => label.includes("旧样例项目")));
+  nodes.find(node => node.props["aria-label"] === "取消选用简历").props.onClick();
+  assert.deepEqual(changes.at(-1), { resumeVersionId: "", projectVersionIds: ["p1v2", "p1v1"] });
+  const full = walk(Select({ ...props, projectVersionIds: ["p1v1", "a", "b", "c", "d"] }));
+  assert.equal(full.find(node => node.props["aria-label"] === "选用第 4 版 · 项目甲").props.disabled, true);
 
   const html = renderToStaticMarkup(React.createElement(Select, props));
   assert.match(html, /我的简历 第 3 版/);

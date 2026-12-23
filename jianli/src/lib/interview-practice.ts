@@ -23,13 +23,24 @@ function firstSentence(text: string) {
   return lead && sentence.length > 50 ? lead + "。" : sentence;
 }
 
-export function practiceFeedbackPreview(feedback: NonNullable<PracticeTurn["feedback"]>, next?: PracticeTurn) {
-  const strengths = feedback.covered.map(firstSentence).filter(Boolean);
+/** Keep literal restatements in the full review, not the spoken or visible highlight. */
+export function practiceStrength(covered: string[], answer?: string | null) {
+  const compact = (text: string) => text.replace(/\s+/g, "");
+  const original = compact(answer ?? "");
+  const points = covered.map(firstSentence).filter(point => {
+    const quote = compact(point).replace(/^你(?:提到|指出|说|回答)(?:了|过)?[：:]?/, "")
+      .replace(/^[“「"‘]|[。！？’”」"]+$/g, "");
+    return quote && !original.includes(quote);
+  });
+  return points.find(point => point.length <= 50) ?? points[0] ?? "";
+}
+
+export function practiceFeedbackPreview(feedback: NonNullable<PracticeTurn["feedback"]>, next?: PracticeTurn, answer?: string | null) {
   const conflict = feedback.conflictDetails?.[0]?.reason || feedback.inconsistent[0];
   const followUp = next?.kind === "follow_up" ? practiceQuestion(next.question).prompt : "";
   const question = followUp.match(/^[^。！？\n]+？(?=\s*请)/)?.[0] ?? followUp;
   return {
-    strength: strengths.find(point => point.length <= 50) ?? strengths[0] ?? "",
+    strength: practiceStrength(feedback.covered, answer),
     nextLabel: conflict ? "先核对这一点" : followUp ? (feedback.missing.length ? "再想一步" : "拓展练习") : "可以再补充",
     improvement: conflict ? firstSentence(conflict) : question || firstSentence(feedback.missing[0] || feedback.reviewSuggestion || ""),
   };

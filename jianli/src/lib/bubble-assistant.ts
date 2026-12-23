@@ -1,9 +1,12 @@
 import type { UserRole } from "./api/client";
-import type { MatchReport, ReportItem } from "./api/domain";
+import type { Enterprise, MatchReport, ReportItem } from "./api/domain";
 import {
   displayFixtureText,
   displayMaterialTitle,
 } from "./demo-display-identity.js";
+
+export type AssistantMembership = Pick<Enterprise, "id" | "role">;
+type Access = AssistantMembership["role"];
 
 export type AssistantCommand = {
   id: string;
@@ -39,10 +42,13 @@ export function isAssistantGuest(role?: UserRole) {
   return role !== "student" && role !== "enterprise" && role !== "admin";
 }
 
-export function assistantNoMatch(query: string, role?: UserRole) {
+export function assistantNoMatch(query: string, role?: UserRole, access?: Access) {
+  if (role === "enterprise") {
+    if (!access) return "请先确认企业身份，再查找工作入口。";
+    return `当前身份没有匹配的入口。试试 /${access === "owner" ? "成员" : access === "reviewer" ? "核验" : "候选人"}。`;
+  }
   if (personalPage.test(query)) {
     if (isAssistantGuest(role)) return `${personalLoginHint}输入 /示例 可先看公开示例。`;
-    if (role === "enterprise") return "企业账号没有这个求职者端入口。输入 /岗位 可查看岗位管理。";
   }
   return "没有匹配的入口。试试 /岗位，或切到「问助手」。";
 }
@@ -50,6 +56,7 @@ export function assistantNoMatch(query: string, role?: UserRole) {
 export function assistantCommands(
   pathname: string,
   role?: UserRole,
+  access?: Access,
 ): AssistantCommand[] {
   const report = pathname.match(reportPath)?.[1];
   const jobs = {
@@ -92,7 +99,23 @@ export function assistantCommands(
       },
       { ...demo, label: "示例材料库", group: "公开" },
     ];
-  if (role === "enterprise")
+  if (role === "enterprise") {
+    if (access === "owner") return [
+      { id: "team", label: "团队成员与分工", group: "管理", href: "/hr-team", aliases: "部门 岗位分工 权限" },
+      { id: "invite", label: "成员邀请", group: "管理", href: "/hr-team#invite", aliases: "加入码 邀请成员" },
+      jobs,
+    ];
+    if (access === "reviewer") return [
+      { id: "review", label: "核验工作区", group: "技术核验", href: "/", aliases: "部门待办 认领 候选人" },
+      { id: "mine-review", label: "我负责的", group: "技术核验", href: "/#mine", aliases: "约面 查看材料" },
+      { id: "rating", label: "待评分", group: "技术核验", href: "/#rating", aliases: "面试评分 打分 评分草稿" },
+      { ...managedJobs, label: "负责的岗位", aliases: "岗位投递" },
+      jobs,
+    ];
+    if (access !== "hr") return [
+      { id: "workspace", label: "确认企业身份", group: "企业", href: "/?switch=1", aliases: "切换身份 企业空间" },
+      jobs,
+    ];
     return [
       jobs,
       managedJobs,
@@ -110,7 +133,12 @@ export function assistantCommands(
         href: "/jobs/mine",
         aliases: "候选人 投递 筛选 核验",
       },
+      { id: "schedule", label: "面试预约", group: "招聘", href: "/recruitment?queue=all#schedule", aliases: "约面 认领 发邀请" },
+      { id: "score", label: "面试评分", group: "招聘", href: "/recruitment#score", aliases: "打分 评分草稿" },
+      { id: "results", label: "结果与反馈", group: "招聘", href: "/recruitment#results", aliases: "反馈 留言 发结果" },
+      { id: "archive", label: "归档查询", group: "招聘", href: "/recruitment#archive", aliases: "已归档" },
     ];
+  }
   if (role === "admin")
     return [
       jobs,
@@ -155,6 +183,7 @@ export function assistantCommands(
       href: "/applications?messages=1",
       aliases: "通知中心 通知 消息 未读",
     },
+    { id: "tracking", label: "投递记录", group: "投递", href: "/applications?tab=tracking", aliases: "面试邀请 改期 回执 结果 反馈 撤回" },
     {
       id: "skills",
       label: "技能全景",
@@ -224,7 +253,7 @@ export function matchingCommands(commands: AssistantCommand[], query: string) {
   );
 }
 
-export function assistantPage(pathname: string, role?: UserRole) {
+export function assistantPage(pathname: string, role?: UserRole, access?: Access) {
   if (isAssistantGuest(role))
     return {
       title: "职证助手",
@@ -232,17 +261,33 @@ export function assistantPage(pathname: string, role?: UserRole) {
       prompts: ["企业如何管理岗位？", "去哪里找岗位？", "怎么看公开示例？"],
       placeholder: "问公开岗位、示例或登录入口",
     };
+  if (role === "enterprise" && access === "owner") return {
+    title: "企业管理助手",
+    greeting: "我可以带你邀请成员、分配部门和岗位。",
+    prompts: ["如何邀请成员？", "怎么分配岗位？"],
+    placeholder: "问成员、部门或岗位分工",
+  };
+  if (role === "enterprise" && access === "reviewer") return {
+    title: "技术核验助手",
+    greeting: "我可以带你认领候选人、看项目原文或填写评分。",
+    prompts: ["如何核对候选人的证据？", "如何发起约面？", "怎么保存评分草稿？"],
+    placeholder: "问核验、约面或评分",
+  };
+  if (role === "enterprise" && access !== "hr") return {
+    title: "企业助手",
+    greeting: "先确认你在哪家企业、负责哪项工作。",
+    prompts: ["确认企业身份"],
+    placeholder: "问企业身份或公开岗位",
+  };
   if (role === "enterprise")
     return {
       title: "企业核验助手",
       greeting: applicationBoardPath.test(pathname)
         ? "正在看这个岗位的投递吗？我可以带你查候选人证据或做双人对照。"
-        : "我可以带你找到在招岗位、授权投递和候选人对照入口。",
-      prompts: [
-        "如何核对候选人的证据？",
-        "如何做双人对照？",
-        "查看我的在招岗位",
-      ],
+        : "我可以带你安排面试、填写评分、发送结果。",
+      prompts: applicationBoardPath.test(pathname)
+        ? ["如何核对候选人的证据？", "如何做双人对照？", "查看我的在招岗位"]
+        : ["如何安排面试？", "怎么保存评分草稿？", "如何发送结果？"],
       placeholder: "问岗位、候选人或核验流程",
     };
   if (role === "admin")
@@ -280,12 +325,14 @@ export async function answerAssistant(
   {
     pathname,
     role,
+    access,
     previousReportId,
     readReport,
     searchSources,
   }: {
     pathname: string;
     role?: UserRole;
+    access?: Access;
     previousReportId?: string;
     readReport: (id: string) => Promise<ReportReading>;
     searchSources: (question: string, reportId: string, materials: MatchReport["materials"]) => Promise<AssistantReply>;
@@ -298,6 +345,7 @@ export async function answerAssistant(
   const commands = assistantCommands(
     reportId ? `/reports/${reportId}` : pathname,
     role,
+    access,
   );
   const actions = (...ids: string[]) =>
     ids.flatMap((id) => commands.filter((command) => command.id === id));
@@ -321,8 +369,72 @@ export async function answerAssistant(
     };
   }
 
+  // Match whole navigation requests only. An extra name, outcome or code question
+  // must not turn a personal or technical question into a generic how-to.
+  const operation = question.trim().replace(/[？?！!。]+$/u, "").replace(/\s+/g, "")
+    .replace(/^(?:请问|请告诉我|麻烦问一下)/, "").replace(/^(?:我想|我要|我该|我(?=怎|如何|在哪))/, "")
+    .replace(/(?:要?怎么(?:样)?|怎样|如何|在哪[里儿]?|去哪里|哪里)/, "")
+    .replace(/(?:呢|呀|啊)$/, "");
+  const scheduling = /^(?:(?:安排|发起|申请|认领|处理|预约)(?:一次)?(?:面试|约面|约面请求)|约面|面试预约|约面待办|(?:给候选人)?(?:发送|发|发出)(?:面试)?邀请|面试邀请(?:发|发送))$/.test(operation);
+  const scoring = /^(?:(?:填写|提交|保存|修改|查看)?(?:面试|技术|HR)?(?:评分|打分)(?:草稿|保存|提交)?|给候选人打分|保存草稿|面试后打分)$/i.test(operation);
+  const results = /^(?:(?:确认|发|发送|写|填写|给候选人发|给求职者发)?(?:最终|面试|招聘|企业)?(?:结果|反馈|留言)(?:发|发送)?|结果与反馈|通知候选人)$/.test(operation);
+  const archive = /^(?:(?:查看|查询|查找)?(?:已)?归档(?:记录|查询|投递|候选人)?|把候选人归档)$/.test(operation);
+  const verify = /^(?:核对|核验|查看|看|认领)(?:候选人|投递)(?:的)?(?:证据|项目|原文|材料)?$/.test(operation);
+  const compare = /^(?:做|进行|打开|查看)?(?:双人|a\/b)对照$/i.test(operation);
   if (role === "enterprise") {
-    if (/候选人|核对|核验|双人|a\/b|对照/i.test(question)) {
+    if (access === "owner") {
+      if (/^(?:邀请成员|添加成员|创建加入码|成员邀请|邀请HR|邀请技术部)$/i.test(operation))
+        return { text: "打开「成员邀请」，先邀请 HR。邀请用人部门同事时，核对部门后再发送加入码。", actions: actions("invite") };
+      if (/^(?:岗位分工|分配岗位|分配部门|给岗位分配部门|岗位分配)$/.test(operation))
+        return { text: "在「团队成员与分工」找到岗位，选择负责核验的部门，点「保存分工」。", actions: actions("team") };
+    }
+    if (access === "reviewer") {
+      if (scoring) return {
+        text: "从「待评分」打开你负责的面试。可以先保存草稿，检查各项分数后再提交技术评分。",
+        actions: actions("rating"),
+      };
+      if (scheduling) return {
+        text: "在「我负责的」打开已认领的投递，核对项目后向 HR 提交约面请求。由 HR 向候选人发邀请。",
+        actions: actions("mine-review"),
+      };
+      if (verify) return {
+        text: "先在「部门待办」认领，再从「我负责的」打开投递。点有材料依据的技能，查看对应原文。",
+        actions: actions("review", "mine-review"),
+      };
+    }
+    if (access === "hr") {
+      if (/^(?:发布|新建|创建)(?:新)?岗位$/.test(operation)) return {
+        text: "在「岗位列表」点「发布新岗位」。填好岗位信息和要求，发布后再核对部门分工。",
+        actions: actions("new"),
+      };
+      if (/^(?:认领候选人|认领投递|认领反馈)$/.test(operation)) return {
+        text: "用人部门发起的约面可在「面试预约」认领。需要直接回复的投递，在「结果与反馈」查看待认领反馈。",
+        actions: actions("schedule", "results"),
+      };
+      if (scheduling) return {
+        text: "在「面试预约」查看用人部门的请求。待认领的先认领，核对时间和地点，再确认发送邀请。",
+        actions: actions("schedule"),
+      };
+      if (scoring) return {
+        text: "在「面试评分」选择你负责的面试。先保存草稿，确认无误再提交。内部评分不会发给求职者。",
+        actions: actions("score"),
+      };
+      if (results) return {
+        text: "在「结果与反馈」选择你负责的投递，核对结果和选填留言，点「预览并发送结果」。只发送结果和留言，发出后不能修改。",
+        actions: actions("results"),
+      };
+      if (archive) return {
+        text: "在「结果与反馈」核对已发送的结果，再确认归档。已归档的投递可在「归档查询」查看。",
+        actions: actions("archive", "results"),
+      };
+    }
+    if (access !== "hr" && (scheduling || scoring || results || archive || verify || compare || operation === "发布岗位")) {
+      if (!access) return { text: "请先确认企业身份，再查看你能处理的任务。", actions: actions("workspace") };
+      return access === "owner"
+        ? { text: "请由负责招聘的同事处理。企业管理员可在「团队成员与分工」核对分工。", actions: actions("team") }
+        : { text: "这项操作由 HR 负责。你可以在核验工作区查看自己的任务。", actions: actions("review") };
+    }
+    if (access === "hr" && (verify || compare)) {
       const onBoard = applicationBoardPath.test(pathname);
       const entry = onBoard
         ? {
@@ -332,24 +444,51 @@ export async function answerAssistant(
           }
         : actions("applications")[0];
       return {
-        text: /双人|a\/b|对照/i.test(question)
-          ? "在同一岗位的候选人总览选中两位已授权的候选人，再点「双人对照」。按相同的岗位要求逐项比对，点证据可查看报告依据。"
-          : "先在岗位投递打开「候选人总览」，按岗位要求查看哪些人材料里有依据。需要细看时，进入「单人核对」或选两位做对照，再打开对应原文。",
+        text: compare
+          ? "在同一岗位的投递中选择两位已授权的候选人，再点「双人对照」。需要两份你有权查看的材料。"
+          : "从岗位列表点「查看投递」，打开你负责的候选人，按要求核对原文。团队进度不能代替材料授权。",
         actions: [entry],
       };
     }
-    if (/在招|我的岗位|已发布.*岗位/.test(question))
+    if (access === "hr" && /^(?:查看|看)?(?:我的)?(?:在招|已发布的?)?岗位$/.test(operation))
       return {
-        text: "在「岗位管理」可以查看你已发布的岗位。打开对应岗位的投递记录，就能看已授权的报告。",
+        text: "在「岗位列表」打开对应岗位，点「查看投递」。只有你有权查看的投递才能打开授权材料。",
         actions: actions("mine"),
       };
   } else {
+    if (role === "student") {
+      if (/^(?:补充?|补交|补传|上传补充)(?:项目)?(?:材料|证据|证明|证)$|^(?:项目)?材料补充?$/.test(operation)) return {
+        text: "打开对应报告的「补充项目证明」，找到要补的技能，在这项要求旁上传材料。已投递的材料不会自动替换。",
+        actions: actions(reportId ? "supplement" : "reports"),
+      };
+      if (/^(?:授权投递|投递授权|投递(?:简历|岗位)?|授权(?:给企业)?|查看授权|申请岗位|投简历)$/.test(operation)) return {
+        text: "打开目标岗位的报告，点「投递授权」。先核对企业、全部材料和下载范围，确认后再投递。已投递的报告可点「查看授权」。",
+        actions: actions(reportId ? "sharing" : "reports"),
+      };
+      if (/^(?:撤回|取消)(?:投递|授权|投递授权)$|^投递撤回$/.test(operation)) return {
+        text: "在「投递记录」打开对应岗位，查看撤回提示后再确认。未完成的面试会取消，已下载的副本无法收回。",
+        actions: actions("tracking"),
+      };
+      if (/^(?:(?:回|回复|答复|回应|接受|拒绝|确认|查看|处理)(?:企业)?(?:面试|约面)(?:邀请|安排)?|(?:面试|约面)(?:邀请)?(?:回|回复|答复|改期|申请改期|确认)|申请(?:面试)?改期|确认参加|放弃面试|改期|回执)$/.test(operation)) return {
+        text: "在「投递记录」打开对应邀请，可确认参加、申请改期或放弃面试。放弃只取消本轮，投递仍保留。",
+        actions: actions("tracking"),
+      };
+      if (/^(?:看|查看|查|查询|找)?(?:企业|招聘|面试|投递|求职)?(?:反馈|结果|进度|记录|留言|回复)(?:看|查看|查|查询)?$/.test(operation) || operation === "查看我的投递记录") return {
+        text: "打开「投递记录」，选择对应岗位。企业发来的邀请、结果和留言都可以在这里查看。",
+        actions: actions("tracking"),
+      };
+      if (/^(?:开始|做|练习|参加|进入|打开|继续|查看)?(?:AI)?(?:模拟面试|面试练习|练习|练习记录|面试点评|练习结果|模拟面试结果)(?:开始|练习)?$/i.test(operation)) return {
+        text: "在「模拟面试」选岗位和要求，点「开始练习」，确认发送范围后再出题。已完成的点评在「我的练习」里，练习不会发给企业。",
+        actions: actions("interview"),
+      };
+    }
     const asksGaps = /补证|怎么补|先补|缺口|缺.*(材料|证据)|补.*材料/.test(
       question,
     );
     const asksSources = /来源|原文|引用|材料版本/.test(question);
-    const asksForPassage = /为什么|为何|会怎样|会怎么|会如何|会发生|会.{0,12}吗|断言|用例|哪[一几]行|哪[段条份].*(?:代码|依据|记录)|状态码|报错|怎么处理|如何处理|返回|运行记录|跑(?:过|了|通)|\btest_\w+/i.test(question);
-    if (role === "student" && reportPath.test(pathname) && reportId && asksForPassage && !asksGaps) {
+    const explicitLine = /哪[一几]?行|哪[段条份].*(?:代码|依据|记录)|第\s*\d+\s*行/.test(question);
+    const asksForPassage = /为什么|为何|会怎样|会怎么|会如何|会发生|会.{0,12}吗|断言|用例|状态码|报错|怎么处理|如何处理|返回|运行记录|跑(?:过|了|通)|\btest_\w+/i.test(question);
+    if (role === "student" && reportPath.test(pathname) && reportId && (explicitLine || (asksForPassage && !asksGaps))) {
       const { materials } = await readReport(reportId);
       return searchSources(question, reportId, materials);
     }
@@ -407,8 +546,7 @@ export async function answerAssistant(
     }
     if (
       role !== "admin" &&
-      /上传|添加材料/.test(question) &&
-      /简历|项目|材料/.test(question)
+      /^(?:上传|添加)(?:简历和项目|简历|项目|材料)$/.test(operation)
     )
       return {
         text: "打开「我的材料」，点「添加材料」，再选「上传简历」或「上传项目」。材料处理完成后，就可以从岗位页选用它做对照。",
@@ -416,13 +554,13 @@ export async function answerAssistant(
       };
     if (
       role !== "admin" &&
-      /做.*岗位对照|怎样.*对照|怎么.*生成报告/.test(question)
+      /^(?:用材料)?(?:做岗位对照|生成(?:岗位|匹配)?报告)$/.test(operation)
     )
       return {
         text: "材料处理完成后，从「发现岗位」打开目标岗位，选择已上传的简历和项目做对照。生成的结果会保存在「我的报告」。",
         actions: actions("jobs", "reports"),
       };
-    if (/怎么.*报告|如何.*报告|报告.*证据/.test(question))
+    if (/^(?:看|查看|打开)?(?:我的|岗位|匹配)?报告(?:证据)?$/.test(operation))
       return {
         text: "打开报告后，点「岗位对照」里的要求卡可以查看判断和原文。需要核对报告使用的版本时，打开「材料来源」。",
         actions: actions(reportId ? "evidence" : "reports"),

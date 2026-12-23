@@ -4,6 +4,9 @@
 .top { display: flex; align-items: center; justify-content: space-between; gap: .75rem; margin-bottom: .75rem; }
 .top h2 { font-size: 1.2rem; font-weight: 650; }
 .status { color: var(--ink-secondary); font-size: 14px; }
+.reminder, .status[data-pending] { color: var(--sem-guardrail-fg); font-weight: 650; }
+.status[data-pending] { background: var(--sem-guardrail-bg); border-radius: 6px; padding: 3px 8px; }
+.top > button { flex-shrink: 0; }
 .job[data-dirty] .status { color: var(--tone-amber-ink); }
 .job { display: flex; flex-wrap: wrap; gap: .65rem 1rem; align-items: center; border-top: 1px solid var(--ink-line); padding: 1rem 0; }
 .job:last-child { padding-bottom: 0; }

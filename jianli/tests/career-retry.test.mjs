@@ -178,7 +178,7 @@ test("an unselected saved plan returns to available workbench materials or the p
     const workbenchSelection = { resumeVersionId, projectVersionIds:["project-v3"] };
     const f = fixture({ historyResult: planResult("saved"), query: "?returnPlan=saved", workbenchSelection });
     for (let i = 0; i < 4; i++) { f.render(); await f.settle(); }
-    f.nodes(f.render()).find(n => n.props?.children === "返回推荐岗位").props.onClick();
+    f.nodes(f.render()).find(n => n.props?.children === "返回材料选择").props.onClick();
     assert.equal(planProps(f), undefined);
     assert.deepEqual(selectedMaterials(f), workbenchSelection);
     assert.equal(f.get(f.render(), "input").props.checked, false);
@@ -201,7 +201,7 @@ test("explicit history never applies a pending selection, even after opening a s
   citation.props.onClick({ button: 0, preventDefault() {}, currentTarget: { href: citation.props.href } });
   f.render(); await f.settle();
   assert.equal(f.window.location.hash, "#plan-citation-J1-E1");
-  button("返回推荐岗位").props.onClick();
+  button("返回材料选择").props.onClick();
   const focus = mock.fn();
   button("查看上次保存的规划").props.ref.current = { focus };
   await f.settle();
@@ -220,7 +220,7 @@ test("a direct completed task returns to material selection and drops the task h
   const f = fixture({ query: "?returnTask=" + returnId, getAnalysisTask: async () => finished,
     historyResult: planResult(null), workbenchSelection });
   for (let i = 0; i < 4; i++) { f.render(); await f.settle(); }
-  f.nodes(f.render()).find(n => n.props?.children === "返回推荐岗位").props.onClick();
+  f.nodes(f.render()).find(n => n.props?.children === "返回材料选择").props.onClick();
   assert.equal(planProps(f), undefined);
   assert.deepEqual(selectedMaterials(f), workbenchSelection);
   const url = new URL(f.historyWrites.at(-1));
@@ -276,7 +276,7 @@ test("a ten-version swap requires fresh consent, and jobs only appear once the s
   assert.deepEqual(f.requestedPlanIds, [returnId]);
   assert.equal(planProps(f).plan.planId, "saved");
   assert.ok(!f.visibleNodes(f.render()).some(n => n.type === "form" || n.type === f.ProjectPicker));
-  f.nodes(f.render()).find(n => n.props?.children === "返回推荐岗位").props.onClick();
+  f.nodes(f.render()).find(n => n.props?.children === "返回材料选择").props.onClick();
   assert.equal(planProps(f), undefined);
   assert.deepEqual(selectedMaterials(f), { ...workbenchSelection, projectVersionIds: changed });
   assert.equal(f.get(f.render(), "input").props.checked, false);
@@ -300,7 +300,7 @@ test("saved history keeps its own materials and returns to the draft, opener, UR
   assert.deepEqual(planProps(f).plan.materials.map(m => m.id), ["other-resume", "fixed-version"]);
   assert.equal(f.window.scrollY, 0);
   assert.ok(!f.visibleNodes(f.render()).some(n => n.type === f.ProjectPicker || n.type === "form"));
-  f.nodes(f.render()).find(n => n.props?.children === "返回推荐岗位").props.onClick();
+  f.nodes(f.render()).find(n => n.props?.children === "返回材料选择").props.onClick();
   const focus = mock.fn();
   f.get(f.render(), "button").props.ref.current = { focus };
   await f.settle();
@@ -325,7 +325,7 @@ test("retrying a failed history read returns to the editor and scroll position a
   f.get(f.render(), f.ErrorNotice).props.retry();
   f.render(); await f.settle();
   f.window.scrollY = 0;
-  f.nodes(f.render()).find(n => n.props?.children === "返回推荐岗位").props.onClick();
+  f.nodes(f.render()).find(n => n.props?.children === "返回材料选择").props.onClick();
   f.render(); await f.settle();
   assert.equal(planProps(f), undefined);
   assert.deepEqual(selectedMaterials(f).projectVersionIds, ["p1"]);
@@ -478,7 +478,7 @@ test("the saved-plan action precedes material selection and opens history only o
  assert.ok(!f.visibleNodes(tree).some(n=>n.type==="button"&&n.props.children==="查看上次保存的规划"));
  assert.ok(nodes.findIndex(n=>n.type==="form")<nodes.findIndex(n=>n.props?.["data-plan-id"]==="saved"));
  assert.equal(nodes.find(n=>n.props?.id==="career-material-form").props.hidden,true);
- nodes.find(n=>n.type==="button"&&n.props.children==="返回推荐岗位").props.onClick();
+ nodes.find(n=>n.type==="button"&&n.props.children==="返回材料选择").props.onClick();
  tree=f.render();
  assert.equal(f.nodes(tree).find(n=>n.props?.id==="career-material-form").props.hidden,false);
  assert.deepEqual(f.calls(),{createCalls:0,listCalls:1,historyCalls:1});
@@ -612,7 +612,7 @@ test("both saved file links restore the exact citation and original draft, edito
     assert.equal(scrollIntoView.mock.calls.length, focus.mock.calls.length);
     assert.ok(f.nodes(f.render()).some(n => n.props?.id === "plan-citation-J1-E1"));
   }
-  button(f, f.render(), "返回推荐岗位").onClick();
+  button(f, f.render(), "返回材料选择").onClick();
   const opener = mock.fn();
   button(f, f.render(), "查看上次保存的规划").ref.current = { focus: opener };
   await f.settle();
@@ -715,7 +715,7 @@ test("a different saved plan, job or source never restores a prior draft, and re
       fileReturn: { incoming: { ...initial, ...change } }, workbenchSelection });
     for (let i = 0; i < 5; i++) { f.render(); await f.settle(); }
     assert.equal(planProps(f).planOrigin.planId, "saved");
-    f.nodes(f.render()).find(n => n.props?.children === "返回推荐岗位").props.onClick();
+    f.nodes(f.render()).find(n => n.props?.children === "返回材料选择").props.onClick();
     const nodes = f.nodes(f.render());
     assert.equal(planProps(f), undefined);
     if (change.draft) {
@@ -795,7 +795,7 @@ test("returning to a job restores only available result versions when initial pa
     const f = fixture({query:`?returnTask=${returnId}&resumeVersionId=resume-v2&projectVersionId=project-v3`,
       hash:"#plan-job-job1", getAnalysisTask:async()=>finished, historyResult});
     for(let i=0;i<5;i++){f.render();await f.settle();}
-    f.nodes(f.render()).find(n=>n.props?.children==="返回推荐岗位").props.onClick();
+    f.nodes(f.render()).find(n=>n.props?.children==="返回材料选择").props.onClick();
     const rows = f.visibleNodes(f.render());
     assert.equal(rows.find(n=>n.type===f.ResumePicker).props.selectedId,"resume-v2");
     assert.deepEqual(rows.find(n=>n.type===f.ProjectPicker).props.selectedIds,missing?[]:["project-v3"]);
@@ -1034,10 +1034,10 @@ test("saved advice and expandable rule candidates retain plan order, tiers and o
  const tree=f.render();
  assert.deepEqual(planProps(f).plan.recommendations.map(n => n.jobId), ["high1"]);
  assert.ok(f.nodes(tree).some(n => n.props?.children === "可定位输入校验。"));
- f.nodes(tree).find(n => n.props?.children === "展开其余 3 个规则候选").props.onClick();
+ f.nodes(tree).find(n => n.props?.children === "查看其余 3 个岗位").props.onClick();
  const rows = planProps(f).plan.recommendations;
  assert.deepEqual(rows.map(n => [n.jobId,n.priority]), historyResult.recommendations.map(n => [n.jobId,n.priority]));
- assert.equal(f.nodes(f.render()).filter(n => n.props?.children === "规则候选，未提供规划建议。").length, 3);
+ assert.equal(f.nodes(f.render()).filter(n => n.props?.children === "仅作岗位参考，暂无学习建议。").length, 3);
  assert.equal(f.nodes(f.render()).filter(n => n.type?.testName === "results").length, 1);
  const comparison=f.nodes(tree).find(n=>n.props?.["aria-label"]==="岗位方向比较");
  assert.ok(f.nodes(comparison).some(n=>n.type==="summary"&&n.props.children==="AI 解释 · 已保存的比较说明"));
@@ -1102,8 +1102,9 @@ test("schema failures have one accurate notice and an explicit non-prefetched pr
       hash: "#plan-citation-J1-E1", getAnalysisTask: async () => finished });
     const rows = f.visibleNodes(f.render());
     const notices = rows.filter(n => n.type === "p" && typeof n.props.children === "string" &&
-      /格式检查|没有可用的 AI|未生成可用|无需重填/.test(n.props.children));
-    assert.deepEqual(notices.map(n => n.props.children), ["AI 规划未通过格式检查，下方仅显示规则候选。无需重填材料。"]);
+      /完整的学习计划|没有可用的 AI|未生成可用|站内匹配的岗位/.test(n.props.children));
+    assert.deepEqual(notices.map(n => n.props.children), ["AI 没有按要求给出完整的学习计划。", "下方仅列出站内匹配的岗位。"]);
+    assert.ok(rows.some(n => n.props?.children === "如需重新生成，请返回材料选择，再次确认发送范围。"));
     const link = rows.find(n => n.props?.children === "查看前一份规划");
     assert.equal(link.type, "a");
     assert.equal(link.props.prefetch, undefined);
@@ -1175,7 +1176,7 @@ test("opening the previous plan again from the latest failure gets a native docu
   const old = { ...planningResult, planId: previousId };
   const f = await openStoredPlan(failedPlan, { query: "?returnPlan=" + previousId, readCareerPlan: () => old });
   assert.equal(planProps(f).planOrigin.planId, previousId);
-  f.nodes(f.render()).find(n => n.props?.children === "返回推荐岗位").props.onClick();
+  f.nodes(f.render()).find(n => n.props?.children === "返回材料选择").props.onClick();
   f.nodes(f.render()).find(n => n.props?.children === "查看上次保存的规划").props.onClick();
   f.render(); await f.settle();
   assert.equal(planProps(f).planOrigin.planId, returnId);
@@ -1193,7 +1194,7 @@ test("no candidates or invalid previous handle do not offer a list, an unrelated
     const f = await openStoredPlan({ ...failedPlan, planId: previousPlanId === returnId ? returnId : previousId,
       previousPlanId, recommendations: [] });
     const text = f.visibleNodes(f.render()).map(n => n.props?.children).filter(value => typeof value === "string").join(" ");
-    assert.match(text, /AI 规划未通过格式检查，本次没有规则候选。无需重填材料。/);
+    assert.match(text, /AI 没有按要求给出完整的学习计划。 本次也没有匹配的岗位。/);
     assert.doesNotMatch(text, /下方仅显示|查看前一份规划|当前没有可推荐|上次保存的规划/);
     assert.match(text, /已保存的规划/);
     assert.equal(f.calls().createCalls, 0);
@@ -1211,6 +1212,27 @@ const focusedPlan = {
   ] },
 };
 
+test("only checked jobs show steps and no invented AI comparison after a partial review", async () => {
+  const f = await openStoredPlan({ ...focusedPlan, aiStatus: "partially_validated",
+    aiPlan: null, partialAdvice: [focusedPlan.aiPlan.advice[1]] });
+  const rows = f.visibleNodes(f.render());
+  const action = rows.find(n => n.props?.["aria-label"] === "学习顺序");
+  assert.equal(f.get(action, "h3").props.children, "补充样例。");
+  assert.ok(!rows.some(n => n.props?.children === "AI 建议先看"));
+  assert.ok(!rows.some(n => n.props?.children === "其他建议"));
+});
+
+test("history is dated and separate from failed current recommendations", async () => {
+  const f = await openStoredPlan({ ...focusedPlan, aiStatus: "model_business_validation_failed",
+    aiFallbackUsed: true, aiPlan: null, previousLearningPlan: {
+      savedAt: "2026-12-22T07:00:00Z", planId: "previous", jobTitle: "旧岗位", nextTask: "上次任务",
+      materials: [{ title: "原项目", versionNumber: 2 }], steps: ["手动核对"],
+    } });
+  const older = f.visibleNodes(f.render()).find(n => n.props?.["aria-label"] === "上次通过核对的学习计划");
+  assert.equal(f.get(older, "time").props.dateTime, "2026-12-22T07:00:00Z");
+  assert.ok(f.nodes(older).some(n => n.props?.children === "原项目 第 2 版"));
+});
+
 test("a verified focus identifies the exact employer and discloses one comparison plus the saved work steps", async () => {
   const f = await openStoredPlan(focusedPlan);
   const rows = f.visibleNodes(f.render());
@@ -1219,14 +1241,20 @@ test("a verified focus identifies the exact employer and discloses one compariso
   assert.equal(text.slice(1).join(""), "　第二家公司 · 数据处理");
   assert.equal(rows.filter(n => n.props?.children === focusedPlan.aiPlan.comparison).length, 1);
   assert.equal(f.get(header, "details").props.open, undefined);
+  const action = f.nodes(header).find(n => n.props?.["aria-label"] === "学习顺序");
+  assert.equal(f.get(action, "h3").props.children, "补充样例。");
+  assert.deepEqual(f.nodes(action).filter(n => n.type === "li").map(n => n.props.children), ["准备输入", "写查询"]);
+  for (const line of ["补充样例。", "准备输入", "写查询"]) {
+    assert.equal(rows.filter(n => n.props?.children === line).length, 1);
+  }
   const jobs = rows.filter(n => n.type === "article");
   assert.ok(!f.nodes(jobs[0]).some(n => n.type === "dl"));
   const advice = f.nodes(jobs[1]).find(n => n.props?.["data-plan-advice"]);
   const details = f.get(advice, "details");
   assert.equal(details.props.open, undefined);
-  assert.equal(f.get(details, "summary").props.children, "还需说明与下一步");
+  assert.equal(f.get(details, "summary").props.children, "查看 AI 建议详情");
   assert.deepEqual(f.nodes(details).filter(n => ["p", "dt", "dd", "li"].includes(n.type) && typeof n.props.children === "string")
-    .map(n => n.props.children), ["缺少样例。", "补充样例。", "产物", "一份查询样例", "步骤", "准备输入", "写查询", "验收条件", "结果一致", "保留记录"]);
+    .map(n => n.props.children), ["用项目说明查询能力。", "缺少样例。", "准备什么", "一份查询样例", "怎么检查", "结果一致", "保留记录"]);
   assert.deepEqual(f.calls(), { createCalls: 0, listCalls: 1, historyCalls: 1 });
 });
 
@@ -1240,6 +1268,7 @@ test("missing, ambiguous or unvalidated focus never chooses the first job instea
     const f = await openStoredPlan({ ...focusedPlan, ...change });
     const rows = f.visibleNodes(f.render());
     assert.ok(!rows.some(n => n.props?.children === "AI 建议先看"));
+    assert.ok(!rows.some(n => n.props?.["aria-label"] === "学习顺序"));
     if (change.aiStatus || change.aiModel || change.aiFallbackUsed || change.aiPlan === null) {
       assert.ok(!rows.some(n => n.props?.children === "一份查询样例"));
     }
@@ -1254,12 +1283,14 @@ for (const aiStatus of ["model_timeout", "model_output_schema_invalid", "change_
     const f = fixture({ historyResult, query: "?returnPlan=saved" });
     f.render(); await f.settle(); f.render(); await f.settle();
     const tree = f.render();
-    assert.ok(f.nodes(f.get(tree, "article")).some(n => n.props?.children === "按规则匹配 · 已核对 2/5 项要求"));
+    assert.ok(f.nodes(f.get(tree, "article")).some(n => n.props?.children === "站内匹配 · 已核对 2/5 项要求"));
     const text = f.visibleNodes(tree).map(n => n.props?.children).filter(value => typeof value === "string").join(" ");
     assert.doesNotMatch(text, /值得选择|AI 解释 ·|合成比较文本/);
-    if (aiStatus === "model_output_schema_invalid") assert.match(text, /无需重填材料/);
-    else assert.ok(text.includes(careerPlanFailureMessage(aiStatus)));
-    if (aiStatus === "change_fact_conflict") assert.match(text, /与岗位记录不符/);
+    assert.ok(text.includes(careerPlanFailureMessage(aiStatus)));
+    if (aiStatus === "change_fact_conflict") {
+      assert.match(text, /与岗位记录不符/);
+      assert.doesNotMatch(text, /合成冲突/);
+    }
   });
 }
 
@@ -1275,7 +1306,7 @@ test("only validated model comparisons carry an AI label, and saved comparisons 
     f.render(); await f.settle(); f.render(); await f.settle();
     const tree = f.render();
     assert.ok(f.nodes(tree).some(n => n.type === "summary" && n.props.children === label));
-    for (const text of ["AI 建议", "合成原因", "合成待补充", "合成建议"]) {
+    for (const text of ["查看 AI 建议详情", "合成原因", "合成待补充", "合成建议"]) {
       assert.equal(f.nodes(tree).some(n => n.props?.children === text), status === "validated" && !!model);
     }
     assert.equal(f.calls().createCalls, 0);
@@ -1291,7 +1322,7 @@ test("unassessed requirements do not read as a successful match", async () => {
   const f = fixture({ historyResult, query: "?returnPlan=saved" });
   f.render(); await f.settle(); f.render(); await f.settle();
   const card = f.get(f.render(), "article");
-  assert.ok(f.nodes(card).some(n => n.props?.children === "规则尚未核对任何要求，请人工核对"));
+  assert.ok(f.nodes(card).some(n => n.props?.children === "尚未核对岗位要求，请查看原文"));
 });
 
 test("requirement rows group by skill without collapsing different or repeated requirements", () => {

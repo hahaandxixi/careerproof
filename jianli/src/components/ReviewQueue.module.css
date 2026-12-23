@@ -65,6 +65,9 @@
 }
 .back:hover { text-decoration: underline; }
 .jobSummary { margin: 8px 0 0; color: var(--workbench-muted); }
+.completed { margin-top: 16px; }
+.completed summary { cursor: pointer; color: var(--ink-nav); font-weight: 650; padding-block: 8px; }
+.completed li { padding-block: 6px; }
 .count { font-variant-numeric: tabular-nums; margin-left: 3px; }
 .empty h2 { color: var(--ink-primary); margin-bottom: 8px; }
 @container reviewqueue (max-width: 390px) {

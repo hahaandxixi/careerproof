@@ -33,10 +33,12 @@ DEEPSEEK_MAX_ATTEMPTS=2
 | 配置 | 默认值 |
 | --- | ---: |
 | `AI_PER_REPORT_INPUT_TOKEN_LIMIT` | 40,000 保守预检单位（完整请求UTF-8字节加安全余量） |
-| `AI_PER_REPORT_OUTPUT_TOKEN_LIMIT` | 4,000 Tokens |
+| `AI_PER_REPORT_OUTPUT_TOKEN_LIMIT` | 6,000 Tokens |
 | `AI_DAILY_REPORT_LIMIT` | 20 |
 | `AI_DAILY_INPUT_TOKEN_LIMIT` | 200,000 Tokens |
 | `AI_DAILY_OUTPUT_TOKEN_LIMIT` | 40,000 Tokens |
+
+职业规划每次请求最多输出 2,200 Tokens。用户同意后，系统逐个岗位核对材料引用和建议。只将未通过的岗位合并再问一次，仍有问题就隐藏。两次请求共用原有的单份预算、每日额度和时间限制。没有本次可用的建议时，仅向本人展示上次通过核对的计划，标注日期和当时的材料版本。重新生成需要再次确认。
 
 保守输入预检不是供应商精确 Token 统计。规划、分析、修正与物理重试需要按所属链的实际账目计量；模型已经产生用量后，输出不合法或报告保存失败不能据此抹去用量。可信收据与账目、在途预留、未知结果分别显示；没有可信收据不能把 unknown 计为零。核验与主匹配的持久账目/共用预算签收见任务清单，不能推及所有其他 AI 链。
 

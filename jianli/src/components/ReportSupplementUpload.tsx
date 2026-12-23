@@ -25,8 +25,9 @@ function statusText(status: string) {
   return "解析中";
 }
 
-export default function ReportSupplementUpload({ report, items, userId, target }: {
+export default function ReportSupplementUpload({ report, items, userId, target, renderItem }: {
   report: MatchReport; items: ReportItem[]; userId: string; target?: ReportItem;
+  renderItem(item: ReportItem, upload: React.ReactNode): React.ReactNode;
 }) {
   const [drafts, setDrafts] = useState<Upload[]>([]);
   const [saved, setSaved] = useState<SavedSupplement[]>([]);
@@ -38,6 +39,7 @@ export default function ReportSupplementUpload({ report, items, userId, target }
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
   const picker = useRef<HTMLInputElement>(null);
+  const pickedFor = useRef<ReportItem | undefined>(undefined);
 
   useEffect(() => {
     let live = true;
@@ -63,9 +65,30 @@ export default function ReportSupplementUpload({ report, items, userId, target }
   const ids = supplementSelection(report.materials.filter(m => m.kind === "project").map(m => m.id), saved, projects);
   const ready = saved.some(file => file.status === "completed");
   const pending = saved.some(file => statusText(file.status) === "解析中");
-  const labels = new Map(report.items.map(item => [item.requirementId, item.skill || item.requirementTitle]));
+  const skillCounts = new Map<string, number>();
+  for (const { skill } of items) if (skill) skillCounts.set(skill, (skillCounts.get(skill) ?? 0) + 1);
+  const labels = new Map(report.items.map(item => [item.requirementId,
+    item.skill && (skillCounts.get(item.skill) ?? 0) > 1
+      ? `${item.skill} · ${item.requirementTitle}` : item.skill || item.requirementTitle]));
+
+  function choose(item?: ReportItem) {
+    pickedFor.current = item;
+    picker.current?.click();
+  }
+  function requirement(item: ReportItem) {
+    return renderItem(item, <button type="button" className="btn-secondary btn-compact" disabled={busy}
+      aria-label={`上传证明 · ${labels.get(item.requirementId)}`} onClick={() => choose(item)}>上传证明</button>);
+  }
 
   function pick(files: File[]) {
+    if (!files.length) return;
+    const focus = pickedFor.current ?? target ?? (items.length === 1 ? items[0] : undefined);
+    if (pickedFor.current) {
+      const batch = picker.current?.closest("section");
+      batch?.focus({ preventScroll: true });
+      batch?.scrollIntoView({ block: "start" });
+    }
+    pickedFor.current = undefined;
     setNotice("");
     if (files.length + drafts.length > 10) { setProblem("每批最多选 10 份文件。"); return; }
     const accepted: Upload[] = [];
@@ -77,8 +100,6 @@ export default function ReportSupplementUpload({ report, items, userId, target }
           row.file.lastModified === file.lastModified && row.file.size === file.size)) {
         errors.push(`${file.name} 已选，可直接勾选多个证明项。`); continue;
       }
-      const focus = items.find(item => window.location.hash === "#supplement-" + item.requirementId)
-        ?? (items.length === 1 ? items[0] : undefined);
       accepted.push({ file, attempt: newProjectAttempt(titleFor(file), ""),
         requirements: focus ? [focus.requirementId] : [] });
     }
@@ -137,17 +158,18 @@ export default function ReportSupplementUpload({ report, items, userId, target }
     }
   }
 
-  return <section className={styles.box} aria-label="统一上传补充证明" id="supplement-upload">
+  return <>
+  <section className={styles.box} aria-label="统一上传补充证明" id="supplement-upload" tabIndex={-1}>
     <header className={styles.row}>
-      <div><h3>上传补充证明</h3>
-        {target && <p className={styles.target} role="status">当前要求 · {target.skill || target.requirementTitle}</p>}
-        <p>每份文件可勾选多项要求。原报告与投递不变。</p>
+      <div><h3>{drafts.length ? "确认文件和对应要求" : "批量上传"}</h3>
+        {target && !drafts.length && <p className={styles.target} role="status">当前要求 · {labels.get(target.requirementId)}</p>}
+        <p>一份文件可对应多项要求。原报告与投递不变。</p>
       </div>
       <input type="file" ref={picker} multiple accept={MATERIAL_ACCEPT.project} hidden
         aria-label="选择补充证明文件" disabled={busy}
         onChange={event => { pick(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
-      <button type="button" className={drafts.length || ready ? "btn-secondary" : "btn"} disabled={busy}
-        onClick={() => picker.current?.click()}>{drafts.length ? "继续添加" : "选择文件"}</button>
+      <button type="button" className="btn-secondary" disabled={busy}
+        onClick={() => choose()}>{drafts.length ? "继续添加" : "选择文件"}</button>
     </header>
     <small>{MATERIAL_CONSTRAINTS.project}</small>
     {drafts.map(({ file, requirements, attempt, versionId, error, uploading }, index) =>
@@ -194,7 +216,13 @@ export default function ReportSupplementUpload({ report, items, userId, target }
     {ready && !readError && !pending && !drafts.length && (ids.length <= 10
       ? <Link className="btn" href={reportJobHref(report, undefined, undefined, ids)}>核对材料并重新匹配</Link>
       : <Link className="action-link" href={reportJobHref(report)}>项目超过 10 份，前往岗位选择本次材料</Link>)}
-  </section>;
+  </section>
+  {items.slice(0, 3).map(requirement)}
+  {items.length > 3 && <details>
+    <summary className="disclosure">其余 {items.length - 3} 项要求</summary>
+    {items.slice(3).map(requirement)}
+  </details>}
+  </>;
 }
 
 function Proof({ row, labels }: { row: SavedSupplement; labels: Map<string, string> }) {

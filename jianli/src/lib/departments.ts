@@ -25,6 +25,7 @@ export type ReviewTicket = {
   submittedAt: string;
   version: number;
   state: "available" | "mine";
+  completed?: boolean;
 };
 
 function post<T>(url: string, data: object) {

@@ -12,6 +12,7 @@ import { errorMessage } from "@/lib/api/client";
 import { identityLabel } from "@/lib/demo-display-identity.js";
 import { currentSiteHref, studentCompactMore, studentCompactPrimary } from "@/lib/site-navigation";
 import QuickCommandPalette from "./QuickCommandPalette";
+import type { AssistantMembership } from "@/lib/bubble-assistant";
 import styles from "./SiteHeader.module.css";
 
 const discoveryLink: readonly [string, string] = ["/jobs", "岗位发现"];
@@ -48,9 +49,10 @@ function useLocationSuffix() {
   return useSyncExternalStore(subscribeToLocation, () => window.location.search + window.location.hash, () => "");
 }
 
-export default function SiteHeader({ workspaceTools, compactLinks = [] }: {
+export default function SiteHeader({ workspaceTools, compactLinks = [], membership }: {
   workspaceTools?: ReactNode;
   compactLinks?: AccountMoreLink[];
+  membership?: AssistantMembership;
 } = {}) {
   const { user, status, logout, reload } = useAuth();
   const router = useRouter();
@@ -135,7 +137,7 @@ export default function SiteHeader({ workspaceTools, compactLinks = [] }: {
         </nav>
       </>}
       <div className={styles.account}>
-        <QuickCommandPalette />
+        <QuickCommandPalette membership={membership} />
         {status === "loading" ? <span className={styles.sessionStatus} role="status">确认会话中…</span> :
           status === "error" ? <button onClick={() => void reload()} className={`min-h-11 ${styles.connection}`}>连接异常 · 重试</button> :
           user?.role === "student" ? <NotificationLink render={count => <StudentAccountMenu name={user.displayName} identityId={user.id} unreadCount={count} busy={busy} moreLinks={moreLinks} onLogout={() => void handleLogout()} />} /> :

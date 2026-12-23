@@ -10,8 +10,8 @@ import { CopySupplementAdvice } from "./ReportFollowUpActions";
 import SupplementPlanDetails from "./SupplementPlanDetails";
 
 /** Keep individual advice linkable. File selection belongs to the whole report. */
-export function RequirementSupplementTarget({ report, item, targeted = false }: {
-  report: MatchReport; item: ReportItem; targeted?: boolean;
+export function RequirementSupplementTarget({ report, item, targeted = false, upload }: {
+  report: MatchReport; item: ReportItem; targeted?: boolean; upload?: React.ReactNode;
 }) {
   const guidance = followUpGuidance(report, item, true);
   const { gap, action, plan, text } = guidance;
@@ -26,7 +26,10 @@ export function RequirementSupplementTarget({ report, item, targeted = false }: 
   const copyText = followUpCopyText(report, item, guidance);
   return <section id={`supplement-${item.requirementId}`} aria-current={targeted ? "location" : undefined} className="supplement-reading space-y-3 border-t border-brand-line py-5 scroll-mt-24">
     <div className="supplement-reading__head min-w-0">
-      <h3 className="break-words text-lg font-semibold">{item.skill || "岗位要求"} · {status}{targeted && <span className="supplement-reading__current">当前要求</span>}</h3>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="min-w-0 break-words text-lg font-semibold">{item.skill || "岗位要求"} · {status}{targeted && <span className="supplement-reading__current">当前要求</span>}</h3>
+        {upload}
+      </div>
       <p className="mt-1 break-words text-sm leading-6 text-slate-700">{plainRequirementTitle(item.requirementTitle)}</p>
       {brief?.action ? <p className="mt-1 break-words text-sm leading-6 text-slate-800"><strong>怎么补</strong> · {brief.action}</p>
         : step && <p className="mt-1 break-words text-sm leading-6 text-slate-800"><strong>{label}</strong> · {step}</p>}
@@ -34,7 +37,7 @@ export function RequirementSupplementTarget({ report, item, targeted = false }: 
     {(plan || text?.advice || text?.gap || item.aiTaskPlanWarning || (brief?.action && step)) && <div className="supplement-reading__body space-y-3">
       {item.aiTaskPlanWarning && <p role="alert" className="supplement-reading__warning text-sm leading-6 text-amber-900">{item.aiTaskPlanWarning}</p>}
       <details>
-        <summary className="disclosure">查看指南</summary>
+        <summary className="disclosure">查看详细步骤</summary>
         {brief?.action && step && !plan && <p>{step}</p>}
       {(plan || text?.advice) &&
       <div className="supplement-reading__heading">

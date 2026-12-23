@@ -53,7 +53,7 @@ export default async function RecommendationsPage({ searchParams }: {
   return <AccessGate roles={["student"]}>
     {backLink}
     <MatchesForUpload key={JSON.stringify([resume, projects, explicitSelection, jobsContext, workbenchOrigin])} auto
-      explicitSelection={explicitSelection} resume={resume} projects={projects}
+      explicitSelection={explicitSelection} fromUpload={query.match === "1"} resume={resume} projects={projects}
       jobsContext={jobsContext} workbenchOrigin={workbenchOrigin} />
   </AccessGate>;
 }

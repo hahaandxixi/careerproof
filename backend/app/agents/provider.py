@@ -568,22 +568,23 @@ def evidence_analysis_messages(
         "满足评级判据或提高材料分数；对用户只说第三方参考材料。"
         "代码未执行，测试和本人贡献均待核验。核对分工，勿断言作者。不生成代码、命令或API用法。"
         + plan_guide
-        + "不重复索取完整源码，人工核对后保存。未实现先补可定位的实现，再测，不能只交日志。"
-        "共用账号作者不明须另补具名证明或分工确认，历史不足以认定，标待核验。"
+        + "未见不等于未实现或不会做。"
+        "勿重索源码。先定位实现再测，不能只交日志，核对后保存。"
+        "共用账号补具名分工证明，历史不足标待核验。"
         "缓存或写路径说明失效机制和期望。未定义先补实现，缓存须实测写入回读相等及失效未命中。"
-        "参考代码不可当本人代码。缺分工附件、环境、表或发布记录时先补齐或实际采集再复盘。"
-        "gap或claimed_only项的计划应显式对应要求标题各要素，或写明不覆盖理由。"
+        "先补齐缺少的分工、环境、表或发布记录。"
+        "gap或claimed_only计划逐点回应要求或说明遗漏理由。"
         "上下限各测相等与越界。保序用两个命中项先大后小的乱序编号，沿用原序。"
-        "分开测各输入校验，一次仅错一项，区分合法空结果和具体异常。"
+        "一次仅错一项，区分合法空结果和具体异常。"
         "看不到判断条件时注明待核对，不猜测返回值。"
-        "评级说明有据操作及未知环节，不只说受限，不暴露内部字段。源码完整不自动提高评级。"
-        "每项information_gap写未核实的运行、实现范围或本人贡献并给建议。"
-        "面向求职者，用日常中文短句。explanation先说代码能做什么，"
-        "information_gap说还看不出什么，suggestion给一个具体做法。"
-        "用业务动作解释术语，不堆函数名、数据库语句、错误码或变量名。"
-        "语气用‘代码中写了…’‘测试代码预期…’‘请对照…’，保留规定的引用编号。"
-        "输出文本仅供核对，看到日志也不要写已提供、已有测试记录或通过结论，"
-        "只写‘请核对记录与这版代码是否相符’。分工只能写‘分工待确认’，不要假定是谁写的。"
+        "说明可见操作和未知，不露内部字段，源码完整不自动升级。"
+        ""
+        "面向求职者，用日常中文短句。explanation说代码做什么，"
+        "information_gap写待确认项，suggestion给具体做法。"
+        "用业务动作，少写技术名词和代码。"
+        "保留引用编号。"
+        "有日志也不写已有记录或测试通过，"
+        "只写‘请核对记录与这版代码是否相符’。分工写‘分工待确认’。"
         "仅snippet可见行为算事实，函数名、注解、依赖不足为据。"
         "字数上限为summary 180、explanation 160、information_gap和suggestion各100、"
         "rating.reason 120、每条criterion.reason 80。"
@@ -599,20 +600,20 @@ def evidence_analysis_messages(
         "reason:string}]},task_plan:" + task_plan_format + "}]}。"
         "每条按顺序写同级字段confidence、rating、task_plan，前两者不得入task_plan。"
         "rating是实践材料证据初评，非人的能力等级。"
-        "按rating_rubric逐项判断，三个criterion各一次，满足项须引用该项citation_ids证据。"
+        "按rating_rubric逐项判断，三个criterion各一次，成立须引用。"
         "relevance是相关线索，operation是实质操作，task是完整任务实现；"
         "各criterion只按自己定义判断：缺完整任务其他操作只使task为false，"
         "不能据此把已经明确展示的实质操作判为operation=false。"
         "criterion.reason用存在证据或缺少证据表述，避免使用满足岗位要求或不满足岗位要求。"
-        "后项成立须前项成立；level等于连续成立项数，"
+        "level为从首项连续成立的项数，"
         "无成立项为null（仅relevance=true时level=1）。"
         "逐项先查rating_ceiling：上限null时三判据均false且level=null，"
-        "上限为1时operation和task必须为false，上限为2时task必须为false；各判据按自己引用判断；"
+        "上限为1时operation和task必须为false，上限为2时task必须为false；各判据独立举证；"
         "每项先选直接支持该操作的个人源码编号，再补相关测试。"
-        "对操作和任务的每个肯定判断，判据自身的citation_ids必须包含相应实现，"
-        "不能只引日志、说明或retrieved_context。判据理由各用一句短话，不重复正文。"
-        "仅检索线索即使可见函数体也不能支持operation或task；上限仅是限制，不是答案，"
-        "须审查空实现、矛盾与片段是否支撑要求。"
+        "肯定操作或任务须在该判据的citation_ids引用实现，"
+        "不可只引日志、说明或retrieved_context。理由各一句。"
+        "仅检索线索即使可见函数体也不能支持operation或task；上限非答案，"
+        "检查空实现、矛盾和相关性。"
         + repair_instruction
         + "\n\n"
         + evidence_policy()
@@ -887,7 +888,8 @@ class OpenAICompatibleProvider:
         self, client: httpx.AsyncClient, request: dict, started: float
     ) -> tuple[dict, int]:
         last_error: Exception | None = None
-        for attempt in range(1, self._max_attempts + 1):
+        attempts = 1 if request.pop("_local_single_attempt", False) else self._max_attempts
+        for attempt in range(1, attempts + 1):
             response = None
             observer = self.durable_observer
             # This stays outside the retry catch: failed durable admission
@@ -940,7 +942,7 @@ class OpenAICompatibleProvider:
                     "provider_timeout" if isinstance(exc, httpx.TimeoutException)
                     else "provider_network",
                 )
-            if attempt < self._max_attempts:
+            if attempt < attempts:
                 delay = self._retry_delay(response, attempt)
                 await self._notify(
                     f"模型暂时不可用，{delay:g}秒后进行第{attempt + 1}次有限重试"
@@ -1010,6 +1012,8 @@ class OpenAICompatibleProvider:
         system: str,
         data: dict,
         max_tokens: int = 1400,
+        input_token_limit: int | None = None,
+        single_attempt: bool = False,
     ) -> dict:
         """One bounded structured call for auxiliary AI workflows."""
         request = {
@@ -1025,6 +1029,12 @@ class OpenAICompatibleProvider:
                 },
             ],
         }
+        if single_attempt:
+            request["_local_single_attempt"] = True
+        if input_token_limit is not None:
+            request["_local_input_token_limit"] = min(
+                input_token_limit, settings.ai_per_report_input_token_limit
+            )
         payload, latency_ms = await self._completion(request)
         self._capture_usage(payload, latency_ms)
         return self._message_content(payload)

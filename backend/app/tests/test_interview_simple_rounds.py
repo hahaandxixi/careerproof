@@ -326,6 +326,12 @@ async def test_invited_without_confirm_start_gate_and_two_round_preservation(
             _use_scope(colleague, job, "hr")
             progress, = await _recruitment_items(colleague)
             assert progress["managedByAnotherHr"] and not progress["awaitingHrClaim"]
+            query = f"{API}/recruitment?mine=true&page=1&stage=archived"
+            mine = (await hr.get(query)).json()["data"]
+            assert mine["total"] == 1 and mine["items"][0]["applicationId"] == str(aid)
+            other = (await colleague.get(query)).json()["data"]
+            assert other["total"] == 0 and other["items"] == []
+            assert not (await colleague.get(query + "&scope=access")).json()["data"]["versions"]
             assert progress["name"] != opened["candidateName"] and progress["assignedHrName"]
             assert progress["stage"] == "archived" and not progress["candidateId"]
             assert progress["rounds"] == [] and "finalResult" not in progress

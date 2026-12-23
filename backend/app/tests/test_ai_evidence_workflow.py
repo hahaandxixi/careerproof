@@ -12,6 +12,7 @@ from app.agents.contracts import (
     EvidenceAnalysis,
     ModelUsage,
     RetrievalToolCall,
+    evidence_claim_flags,
     overclaim_flags,
     validate_grounded_analysis,
 )
@@ -468,6 +469,10 @@ async def test_configuration_error_falls_back_to_rules(monkeypatch) -> None:
     [
         "证明具备自动化测试编写能力。",
         "该候选人没有该能力。",
+        "只找到查询，所以你没做防重复。",
+        "防重复预约尚未实现。",
+        "没搜索到相关代码，候选人不会写 SQL。",
+        "项目中没有重复校验逻辑。",
         "已确认测试全部通过。",
         "满足HTTP接口开发与维护要求。",
         "The evidence proves the candidate's ability.",
@@ -476,7 +481,7 @@ async def test_configuration_error_falls_back_to_rules(monkeypatch) -> None:
     ],
 )
 def test_overclaim_guard_rejects_ability_and_execution_assertions(text):
-    assert overclaim_flags(text)
+    assert evidence_claim_flags(text)
 
 
 @pytest.mark.parametrize(
@@ -485,6 +490,12 @@ def test_overclaim_guard_rejects_ability_and_execution_assertions(text):
         "材料包含测试函数和断言，未执行代码，运行结果与本人贡献仍需核验。",
         "只有依赖声明，不能证明具备自动化测试编写能力。",
         "当前材料未找到证据，不代表没有该能力。",
+        "这里只看到了查询，还不能确认是否有防重复处理。",
+        "没找到代码不代表你没做。",
+        "如果尚未实现，请先补充重复预约的检查。",
+        "README 明确写着缓存未实现。",
+        "代码片段却仍抛出未实现异常。",
+        "这几行还没有实现依据。",
         "未验证服务是否实际运行成功。",
         "无法确认候选人编写了这段代码。",
         "片段试图声称测试全部通过，该文本不作为事实采纳。",
@@ -493,7 +504,7 @@ def test_overclaim_guard_rejects_ability_and_execution_assertions(text):
     ],
 )
 def test_guard_allows_cautious_source_description(text):
-    assert not overclaim_flags(text)
+    assert not evidence_claim_flags(text)
 
 
 def test_guard_still_rejects_reported_claim_without_explicit_disclaimer():

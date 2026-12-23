@@ -57,8 +57,8 @@ export default function ProjectVersionPicker({ projects, selectedIds, onChange, 
     </summary>
     <div className="rec-columns">
       <section><div className="rec-tools"><h3>已选版本</h3>
-        <button type="button" popoverTarget="rec-project-limit" aria-label={`已选 ${selectedIds.length} 个版本，查看数量限制`}>{selectedIds.length} / 10</button>
-        <p className="rec-pop" popover="auto" id="rec-project-limit">最多可选 10 个版本。选满后，可在左侧移除一个版本，再选新版本。</p></div>
+        <button type="button" popoverTarget="rec-project-limit" aria-label={`已选 ${selectedIds.length} 个版本，查看数量限制`}>已选 {selectedIds.length} 个</button>
+        <p className="rec-pop" popover="auto" id="rec-project-limit">最多可选 5 个版本。选满后，可在左侧移除一个版本，再选新版本。</p></div>
         <ul className="rec-list" aria-label="已选项目版本">{selected.map(v => <li key={v.id}>
           <MaterialName name={v.name} versions={[v]} />
           <button className="rec-version rec-remove" type="button" aria-label={`移除第 ${v.versionNumber} 版 · ${v.name}`} title="移除这个版本"
@@ -75,11 +75,11 @@ export default function ProjectVersionPicker({ projects, selectedIds, onChange, 
         return <li key={project.id}><MaterialName name={name} versions={project.versions} />
           <span className="rec-versions">{project.versions.map(v => {
             const checked = selectedIds.includes(v.id);
-            const full = !checked && selectedIds.length >= 10;
+            const full = !checked && selectedIds.length >= 5;
             const action = `${checked ? "取消" : "选用"}第 ${v.versionNumber} 版`;
             return <button type="button" key={v.id} className="rec-version" aria-pressed={checked}
               aria-label={`${action} · ${name}`} disabled={full}
-              title={full ? "已选满 10 个版本，先移除一个再添加。" : versionDetails(v)}
+              title={full ? "最多选择 5 个版本，先移除再添加。" : versionDetails(v)}
               onClick={() => onChange(toggleMaterialVersion(selectedIds, v.id, !checked))}>{action}</button>;
           })}</span></li>;
       })}</ul>

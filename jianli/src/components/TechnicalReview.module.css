@@ -96,8 +96,9 @@
 .materials ul { list-style: disc; padding-inline-start: 20px; margin: 8px 0; }
 .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0; }
 .tabs button { border: 1px solid var(--line); padding: 6px 14px; color: var(--ink-secondary); background: var(--bg-surface); border-radius: 8px; font-size: 15px; font-weight: 600; }
-.tabs button[aria-pressed=true],.tabs button:hover { background: color-mix(in srgb, var(--tech-success) 10%, var(--bg-surface)); border-color: var(--tech-success); color: var(--tech-ink); }
-.proof { display: grid; gap: 16px; align-content: start; min-height: 280px; padding-top: 4px; }
+.tabs button:hover { background: var(--tech-neutral); border-color: var(--tech-control); }
+.tabs button[aria-pressed=true] { background: var(--ink-nav); border-color: var(--ink-nav); color: white; }
+.proof { display: grid; gap: 12px; align-content: start; }
 .proofHead { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .proofHead h3 { font-size: 18px; font-weight: 700; line-height: 1.45; margin-top: 2px; }
 .eyebrow { display: block; color: var(--muted); font-size: 13px; font-weight: 600; line-height: 1.5; }
@@ -110,7 +111,7 @@
 .sourceButton[aria-pressed=true] { border-color: color-mix(in srgb, var(--tech-success) 55%, var(--line)); background: color-mix(in srgb, var(--tech-success) 8%, var(--bg-surface)); box-shadow: inset 3px 0 0 var(--tech-success); }
 .sourceFile { font-size: 14px; font-weight: 700; overflow-wrap: anywhere; }
 .sourceMeta { color: var(--muted); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
-.preview { display: grid; gap: 8px; min-height: 160px; padding: 12px; border: 1px solid var(--line); border-radius: var(--tech-inner-radius); background: color-mix(in srgb, var(--tech-canvas) 55%, var(--bg-surface)); }
+.preview { display: grid; gap: 8px; }
 .previewHead { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
 .previewHead strong { font-size: 15px; overflow-wrap: anywhere; }
 .previewHead span { color: var(--muted); font-size: 13px; }

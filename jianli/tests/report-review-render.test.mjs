@@ -150,16 +150,20 @@ test("hash navigation switches the reader and radar together and preserves selec
 test("supplement navigation targets only the named guide and upload hint without writes", async () => {
  const h=fixture({differentStatus:true,hash:"#supplement-b"});
  try {
-  const tree=await h.settle();
-  const controls=nodes(tree);
-  const focused=controls.filter(n=>n.props?.targeted);
+  const read=async()=>{
+   const upload=nodes(await h.settle()).find(n=>n.props?.userId==="owner" && n.props.items).props;
+   const focused=upload.items.map(item=>upload.renderItem(item,"上传证明")).filter(n=>n.props.targeted);
+   assert.equal(upload.target,focused[0]?.props.item);
+   return focused;
+  };
+  const focused=await read();
   assert.equal(focused.length,1);
   assert.equal(focused[0].props.item.requirementId,"b");
-  assert.equal(controls.find(n=>n.props?.userId==="owner" && n.props.items)?.props.target,focused[0].props.item);
+  assert.equal(focused[0].props.upload,"上传证明");
   h.navigate("#report-supplement");
-  assert.ok(!nodes(await h.settle()).some(n=>n.props?.targeted));
+  assert.equal((await read()).length,0);
   h.navigate("#supplement-a");
-  assert.ok(!nodes(await h.settle()).some(n=>n.props?.targeted));
+  assert.equal((await read()).length,0);
   assert.equal(h.writes,0);
  } finally { h.dispose(); }
 });

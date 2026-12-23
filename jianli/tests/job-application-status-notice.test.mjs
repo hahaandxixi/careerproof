@@ -110,6 +110,14 @@ test("active(submitted)：复用共享文案“已投递”，链接定位到 /a
   assert.ok(!html.includes("type=\"checkbox\""), "不得出现任何授权勾选，防止恢复同意");
 });
 
+test("a final employer result takes priority over a historical viewed status", () => {
+  for (const [result, label] of [["passed", "面试通过"], ["declined", "面试未通过"], ["closed_without_interview", "未安排面试"]]) {
+    const html = render({ kind: "active", application: { id: "app-1", status: "viewed", createdAt: "", result } });
+    assert.ok(html.includes(label) && html.includes("查看招聘结果"));
+    assert.doesNotMatch(html, /进行中的投递|等待企业回复/);
+  }
+});
+
 test("active(viewed)：共享状态文案按状态映射，含下一步指引", () => {
   const html = render({ kind: "active", application: { id: "app-1", status: "viewed", createdAt: "2026-10-12T08:00:00Z" } });
   assert.ok(html.includes("企业已查看"), html);

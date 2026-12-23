@@ -91,7 +91,7 @@ async def test_matching_uses_provider_ceiling_not_shared_daily_remainder(durable
         monkeypatch.setattr(settings, "ai_daily_output_token_limit", 1000)
         await legacy_output(factory, candidate.owner_id, 800)
         task_id = await submit_case(candidate)
-    assert len(calls) == 1 and calls[0]["max_tokens"] == 4000
+    assert len(calls) == 1 and calls[0]["max_tokens"] == settings.ai_per_report_output_token_limit
     async with factory() as session:
         attempts = list(await session.scalars(
             select(AiRequestAttempt).where(
@@ -102,7 +102,8 @@ async def test_matching_uses_provider_ceiling_not_shared_daily_remainder(durable
             select(AiUsageLog).where(AiUsageLog.analysis_task_id == task_id)
         ))
         assert attempts and all(row.state == "booked" for row in attempts)
-        assert all(row.max_output_tokens == 4000 for row in attempts)
+        ceiling = settings.ai_per_report_output_token_limit
+        assert all(row.max_output_tokens == ceiling for row in attempts)
         assert len(ledger) == len(attempts)
         assert list(await session.scalars(select(AiBudgetReservation))) == []
 

@@ -29,6 +29,34 @@ test("technical evidence selects linked snippets without a stale preview and exp
   assert.ok(source.includes("const identity = `${axis.requirementId}|${signature}`"));
 });
 
+test("技术核验优先展示当前技能的项目代码，缺少片段时只提示核实", () => {
+  const { code } = transform(read("TechnicalEvidence.tsx"), {
+    transforms: ["jsx", "typescript", "imports"], jsxRuntime: "automatic", production: true,
+  });
+  const require = createRequire(import.meta.url);
+  const react = require("react");
+  const mod = { exports: {} };
+  new Function("require", "module", "exports", code)(id => {
+    if (id === "react" || id === "react/jsx-runtime") return require(id);
+    if (id === "@/lib/source-label") return { sourceRelativePath: source => source.filePath };
+    if (id === "./EvidenceSnippet") return { __esModule: true, default: ({ evidence }) => evidence.snippet };
+    return {};
+  }, mod, mod.exports);
+  const axes = ["SQL", "Redis"].map(label => ({ requirementId: label, label, title: label, base: null }));
+  const report = { materials: [], items: [{ requirementId: "SQL", evidenceList: [
+    { filePath: "readme.md", snippet: "说明文字", lineStart: 1, lineEnd: 2 },
+    { filePath: "booking.py", snippet: "SELECT room FROM booking", lineStart: 31, lineEnd: 34 },
+  ] }] };
+  const render = chosen => renderToStaticMarkup(react.createElement(mod.exports.MaterialEvidence,
+    { axes, chosen, application: {}, report, scoring: true, onChoose() {} }));
+  const sql = render("SQL");
+  assert.match(sql, /booking\.py.*第 31–34 行.*SELECT room FROM booking.*readme\.md.*材料参考分/);
+  assert.doesNotMatch(sql, /说明文字/);
+  const redis = render("Redis");
+  assert.match(redis, /没有可查看的授权片段。请向候选人核实/);
+  assert.doesNotMatch(redis, /booking\.py|未实现/);
+});
+
 test("technical handoff keeps one scheduling area and sends supplement, reschedule and cancel actions", () => {
   const source = read("TechnicalHandoff.tsx");
   assert.ok(source.includes('"通知 HR 约面"'));

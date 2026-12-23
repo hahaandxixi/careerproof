@@ -8,6 +8,7 @@ export interface JobApplicationRef {
   id: string;
   status: string;
   createdAt: string;
+  result?: "passed" | "declined" | "closed_without_interview";
 }
 
 export type JobApplicationStatusState =
@@ -28,7 +29,11 @@ function validApplicationRef(record: unknown, jobId: string): JobApplicationRef 
   if (typeof id !== "string" || !id) return null;
   if (typeof status !== "string" || !status) return null;
   if ((record as { jobId?: unknown }).jobId !== jobId) return null;
-  return { id, status, createdAt: typeof createdAt === "string" ? createdAt : "" };
+  const result = (record as { finalResult?: { kind?: unknown } }).finalResult?.kind;
+  return {
+    id, status, createdAt: typeof createdAt === "string" ? createdAt : "",
+    ...(result === "passed" || result === "declined" || result === "closed_without_interview" ? { result } : {}),
+  };
 }
 
 // 纯解析：同一岗位的记录里，任何未撤回状态都构成“进行中”（含服务端未来的新状态字面量）；

@@ -333,9 +333,10 @@ export default function InterviewRatings({ meeting, side, busy, onSaved, onEvide
     {checking && <p role="status">保存结果待核对，已保留本页输入。<button type="button" className="action-link"
       onClick={() => onRecheck(false)}>重新读取</button></p>}
     {conflict && <div className={styles.conflict} role="alert">
-      <strong>本人草稿已在其他页面修改。请选择要保留的内容。</strong>
+      <strong>本人草稿已在其他页面修改。本页输入已保留。</strong>
       <p>最新草稿 · {card.axes.map((axis, i) => axis.label + " " + (card.levels?.[i] ?? card.scores?.[i] ?? "待填")).join("，")}</p>
       {card.note && <p>{card.note}</p>}
+      <p>采用最新草稿会替换上方内容。保留本页输入后，需再点一次保存。</p>
       <div className={styles.actions}>
         <button className="btn-secondary" type="button" disabled={busy} onClick={() => setDraft(null)}>采用最新草稿</button>
         <button className="btn-secondary" type="button" disabled={busy} onClick={() => change({ values, note })}>保留本页输入</button>

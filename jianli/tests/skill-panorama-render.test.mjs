@@ -768,7 +768,7 @@ test("latest skills table separates diagnosis from support, and keeps the two de
   assert.doesNotMatch(table, /Rust|test_tasks.py|预计提升|能力评分|<aside|<g data-active/);
   assert.match(html, /<details class="comparison"><summary>岗位技能对照/);
   assert.match(html, /<details class="statistics"><summary>详细统计与筛选/);
-  assert.match(table, /先在岗位内平均，再按岗位平均/);
+  assert.match(table, /<details><summary>怎么算的？<\/summary>.*先在岗位内平均，再按岗位平均/);
 });
 
 test("single supplement targets the exact requirement, multi-job choices return to that skill and report", () => {
@@ -845,6 +845,11 @@ test("native row button opens evidence independently of the supplement link, bro
   row.props.onClick();
   assert.equal(selected, "redis"); assert.equal(opened, 1);
   const supplement = find(markup,node=>node.props.className==="rowSupplement");
+  const name = find(markup,node=>node.props.className==="skillJump");
+  const priority = find(markup,node=>node.props.className==="priority");
+  assert.equal(name.props.href, supplement.props.href);
+  assert.equal(priority.props.href, supplement.props.href);
+  assert.match(name.props.href, /#supplement-a1$/);
   supplement.props.onNavigate();
   const from = new URL(supplement.props.href,"https://test.invalid").searchParams.get("from");
   assert.equal(origin, reportNavigation.reportBackLink(from).href);

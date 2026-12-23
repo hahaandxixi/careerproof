@@ -13,6 +13,7 @@ import { flushSync } from "react-dom";
 import { api, errorMessage } from "@/lib/api/client";
 import {
   type AssistantCommand,
+  type AssistantMembership,
   type AssistantReply,
   answerAssistant,
   assistantCommands,
@@ -131,13 +132,14 @@ function focusReturnTarget(opener: HTMLElement | null) {
   return isVisibleFocusTarget(trigger) ? trigger : null;
 }
 
-export default function QuickCommandPalette() {
+export default function QuickCommandPalette({ membership }: { membership?: AssistantMembership } = {}) {
   const { user, status, error } = useAuth();
   const role = error || (status && status !== "authenticated")
     ? undefined
     : user?.role;
   const guest = isAssistantGuest(role);
-  const owner = user && !guest ? `${role}:${user.id}` : "guest";
+  const access = role === "enterprise" ? membership?.role : undefined;
+  const owner = user && !guest ? `${role}:${user.id}:${membership?.id ?? ""}:${access ?? ""}` : "guest";
   const pathname = usePathname();
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -159,10 +161,11 @@ export default function QuickCommandPalette() {
   const { title, greeting, prompts, placeholder } = assistantPage(
     pathname,
     role,
+    access,
   );
   const commands = useMemo(
-    () => assistantCommands(pathname, role),
-    [pathname, role],
+    () => assistantCommands(pathname, role, access),
+    [pathname, role, access],
   );
   const filtered = showCommands ? matchingCommands(commands, query) : [];
   const selected = Math.min(active, Math.max(0, filtered.length - 1));
@@ -281,7 +284,7 @@ export default function QuickCommandPalette() {
         );
         return;
       }
-      if (samePath && hashIndex >= 0) {
+      if (samePath && hashIndex >= 0 && (role !== "enterprise" || !window.location?.search)) {
         const hash = command.href.slice(hashIndex);
         if (!command.keepOpen) flushSync(() => close("none"));
         navigateEvidenceFragment(hash);
@@ -297,7 +300,7 @@ export default function QuickCommandPalette() {
       if (!command.keepOpen) close();
       router.push(command.href);
     },
-    [close, pathname, router],
+    [close, pathname, role, router],
   );
 
   const choose = (command: AssistantCommand, keepOpen = false) => {
@@ -338,6 +341,7 @@ export default function QuickCommandPalette() {
       reply = await answerAssistant(text, {
         pathname,
         role,
+        access,
         previousReportId: thread.reportId,
         searchSources: (question, id, materials) => searchReportSources(question, id, materials, api),
         async readReport(reportId) {
@@ -588,7 +592,7 @@ export default function QuickCommandPalette() {
                   ))
                 ) : (
                   <p className="quick-command-empty" role="status">
-                    {assistantNoMatch(query, role)}
+                    {assistantNoMatch(query, role, access)}
                   </p>
                 )}
               </div>

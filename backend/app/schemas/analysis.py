@@ -161,6 +161,7 @@ class CareerPlanResult(JobRecommendationResult):
     plan_id: UUID | None = None
     previous_plan_id: UUID | None = None
     ai_plan: CareerPlanAnalysis | None = None
+    partial_advice: list[CareerAdvice] | None = Field(default=None, max_length=3)
     ai_fallback_used: bool = False
     ai_status: str = "not_requested"
     ai_model: str | None = None

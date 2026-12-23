@@ -5,7 +5,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { ApplicationView } from "@/lib/api/client";
 import type { MatchReport } from "@/lib/api/domain";
 import { completedCount, completedLabel, interviewName, ratingStage } from "@/lib/interview-rounds";
-import { identityLabel } from "@/lib/demo-display-identity.js";
+import { displayJobTitle, identityLabel } from "@/lib/demo-display-identity.js";
 import { scoreLabels } from "@/lib/recruitment";
 import type { MeetingRequest } from "@/lib/scheduling";
 import { CandidateProfile, CandidateRail, JobPortrait, MaterialEvidence } from "./TechnicalEvidence";
@@ -75,7 +75,7 @@ export default function TechnicalReview({ application, report, disabled, onRefre
   function chooseRequirement(id: string) {
     setChosen(id);
     const element = typeof document !== "undefined" ? document.getElementById("technical-evidence") : null;
-    element?.scrollIntoView?.({ block: "nearest" });
+    element?.scrollIntoView?.({ block: "start" });
   }
   function update(text?: string) {
     setNotice(text || (current ? "面试安排已更新。" : "已通知 HR 约面，等待发送面试邀请。"));
@@ -125,7 +125,7 @@ export default function TechnicalReview({ application, report, disabled, onRefre
               <div>
                 <span className={styles.eyebrow}>独立评分</span>
                 <h2>技术评分 · {interviewName(current.roundNumber)}</h2>
-                <p>逐项手填 0–100 分，可存草稿。双方交齐才算完成本轮。</p>
+                <p>点技能看原文，按面试表现打 0–100 分。双方交齐才算完成本轮。</p>
               </div>
               <span className={styles.badge}>{state}</span>
             </div>
@@ -147,22 +147,29 @@ export default function TechnicalReview({ application, report, disabled, onRefre
           {cancelledBlock}
           <section className={styles.tools}>{children}</section>
         </> : <>
-          <div className={styles.profile}>
-            <CandidateProfile application={application} report={report} state={feedbackDue ? "待提交本轮意见" : state}/>
-            <JobPortrait axes={axes} onChoose={chooseRequirement} selectedId={selectedId} />
+          <div className={styles.header}>
+            <p>{displayJobTitle(application.jobTitle, application.jobId)}</p>
+            <span className={styles.badge}>{feedbackDue ? "待提交本轮意见" : state}</span>
           </div>
           {changed}
           {error ? <p role="alert">{error} <button className="action-link" type="button" onClick={refresh}>重新读取</button></p>
-            : !rows ? <p role="status">正在读取面试安排…</p>
-            : !!completed.length && <History rounds={completed} />}
+            : !rows && <p role="status">正在读取面试安排…</p>}
           {notice && <p role="status" className={styles.saved}>{notice}</p>}
           <div className={styles.stack} id="technical-review">
             <div className={styles.panel}>
               <MaterialEvidence axes={axes} application={application} report={report}
-                scoring={false} onChoose={chooseRequirement} chosen={selectedId} />
+                scoring={false} onChoose={setChosen} chosen={selectedId} />
+              <details className={styles.reference}>
+                <summary>查看个人档案和岗位画像</summary>
+                <div className={styles.profile}>
+                  <CandidateProfile application={application} report={report} state={feedbackDue ? "待提交本轮意见" : state} />
+                  <JobPortrait axes={axes} onChoose={chooseRequirement} selectedId={selectedId} />
+                </div>
+              </details>
               <section id="technical-handoff">{handoff}</section>
             </div>
           </div>
+          {rows && !!completed.length && <History rounds={completed} />}
           {cancelledBlock}
           <section className={styles.tools}>{children}</section>
         </>}

@@ -287,6 +287,19 @@ test("material counts include in-progress resources and ready versions are group
   assert.deepEqual(rows.preview.map(row => [row.kind, row.versionNumber]), [["resume", 1], ["project", 2]]);
 });
 
+test("default selection caps at five owned projects without selecting reference or archived files", () => {
+  const versions = Array.from({ length: 8 }, (_, i) => ({
+    id: String(i), versionNumber: 1, createdAt: "2026-12-0" + (i + 1), status: "completed",
+  }));
+  const rows = workbenchMaterials(
+    [{ id: "r", versions: [versions[1], { ...versions[3], versionNumber: 2 }] }],
+    versions.map((v, i) => ({ id: v.id, isArchived: i === 6,
+      versions: [{ ...v, materialRole: i === 7 ? "reference" : "portfolio" }] })),
+  );
+  assert.equal(rows.resumeVersionId, "3");
+  assert.deepEqual(rows.projectVersionIds, ["5", "4", "3", "2", "1"]);
+});
+
 test("evidence segments use actual requirement counts and never redistribute unclassified space", () => {
   for (const [counts, expected] of [
     [{ supported: 1, partial: 0, claimedOnly: 0, gap: 0, unsupported: 0, total: 1 }, [1, 0, 0]],
