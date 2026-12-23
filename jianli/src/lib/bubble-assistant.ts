@@ -380,7 +380,7 @@ export async function answerAssistant(
     .replace(/(?:要?怎么(?:样)?|怎样|如何|在哪[里儿]?|去哪里|哪里)/, "")
     .replace(/(?:呢|呀|啊)$/, "");
   const scheduling = /^(?:(?:安排|发起|申请|认领|处理|预约)(?:一次)?(?:面试|约面|约面请求)|约面|面试预约|约面待办|(?:给候选人)?(?:发送|发|发出)(?:面试)?邀请|面试邀请(?:发|发送))$/.test(operation);
-  const scoring = /^(?:(?:填写|提交|保存|修改|查看)?(?:面试|技术|HR)?(?:评分|打分)(?:草稿|保存|提交)?|给候选人打分|保存草稿|面试后打分|完成面试|确认面试完成)$/i.test(operation);
+  const scoring = /^(?:(?:填写|提交|保存|修改|查看)?(?:面试|技术|HR)?(?:评分|打分)(?:草稿|保存|提交)?|给候选人打分|保存草稿|面试后打分|完成面试|确认结束|确认面试完成)$/i.test(operation);
   const results = /^(?:(?:确认|发|发送|写|填写|给候选人发|给求职者发)?(?:最终|面试|招聘|企业)?(?:结果|反馈|留言)(?:发|发送)?|结果与反馈|通知候选人)$/.test(operation);
   const archive = /^(?:(?:查看|查询|查找)?(?:已)?归档(?:记录|查询|投递|候选人)?|把候选人归档)$/.test(operation);
   const verify = /^(?:核对|核验|查看|看|认领)(?:候选人|投递)(?:的)?(?:证据|项目|原文|材料)?$/.test(operation);
@@ -394,8 +394,10 @@ export async function answerAssistant(
     }
     if (access === "reviewer") {
       if (scoring) return {
-        text: "在「待评分」打开本轮面试。面试结束后点「完成面试」，按岗位要求打分。可以先存草稿，双方提交后才能互看。",
-        actions: actions("rating"),
+        text: operation.includes("草稿")
+          ? "在「待评分」打开本轮，填写分数后点「保存草稿」。双方提交后才能互看。"
+          : "在「我负责的」点「查看面试」。面试后点「确认结束」，按岗位要求打分。可以先存草稿，双方提交后才能互看。",
+        actions: actions(operation.includes("草稿") ? "rating" : "mine-review"),
       };
       if (scheduling) return {
         text: "在「我负责的」打开已认领的投递，核对项目后向 HR 提交约面请求。由 HR 向候选人发邀请。",
@@ -420,7 +422,7 @@ export async function answerAssistant(
         actions: actions("schedule"),
       };
       if (scoring) return {
-        text: "在「面试评分」选择本轮面试。面试结束后点「完成面试」，评价沟通、应变、学习和责任感。可以先存草稿，双方提交后才能互看。",
+        text: "在「面试评分」选择本轮面试。面试后点「确认结束」，评价沟通、应变、学习和责任感。可以先存草稿，双方提交后才能互看。",
         actions: actions("score"),
       };
       if (results) return {

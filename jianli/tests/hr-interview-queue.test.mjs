@@ -440,7 +440,7 @@ for (const side of ["technical", "hr"]) {
     assert.equal(flat(before).filter(node => ["input", "textarea"].includes(node.type)).length, 0);
     assert.ok(!buttonByText(before, "提交评分") && !buttonByText(before, "保存草稿"));
     await peer.settle();
-    const ready = await editor.click("完成面试", true);
+    const ready = await editor.click("确认结束", true);
     assert.deepEqual(requests, [{ side, id: "m", action: "finish_interview", version: 1 }]);
     assert.equal(row.ratings[side].status, "pending");
     assert.equal(row.ratings[other].interviewFinished, false);
@@ -452,9 +452,9 @@ for (const side of ["technical", "hr"]) {
     assert.doesNotMatch(text(waiting), /待提交|面试分 \/ 100/);
     peer.refresh();
     const pending = await peer.settle();
-    assert.ok(buttonByText(pending, "完成面试"));
+    assert.ok(buttonByText(pending, "确认结束"));
     assert.doesNotMatch(text(pending), /先交的评语不可预览|已提交|草稿已保存/);
-    await peer.click("完成面试");
+    await peer.click("确认结束");
     const filled = await peer.fill("后交的评语");
     assert.doesNotMatch(text(filled), /先交的评语不可预览/);
     await peer.click("提交评分");
@@ -475,7 +475,7 @@ for (const side of ["technical", "hr"]) {
     assert.match(text(before), /继续编辑已保存的草稿/);
     assert.ok(!flat(before).some(node => node.type === "textarea"));
     editor.lostResponse = true;
-    const recovered = await editor.click("完成面试");
+    const recovered = await editor.click("确认结束");
     editor.verify(recovered, "保留原稿");
     assert.match(text(recovered), /草稿已保存/);
     assert.equal(requests.length, 1);
@@ -488,22 +488,22 @@ for (const side of ["technical", "hr"]) {
     row.startsAt = "2099-01-10T00:00Z";
     const early = await editor.settle();
     assert.match(text(early), /面试尚未开始/);
-    assert.ok(!buttonByText(early, "完成面试"));
+    assert.ok(!buttonByText(early, "确认结束"));
     row.startsAt = "2020-01-08T10:00Z";
     editor.actor = "unassigned";
     editor.refresh();
-    assert.ok(!buttonByText(await editor.settle(), "完成面试"));
+    assert.ok(!buttonByText(await editor.settle(), "确认结束"));
     editor.actor = actor;
     editor.refresh();
     await editor.settle();
     row.version++;
-    const stale = await editor.click("完成面试");
+    const stale = await editor.click("确认结束");
     assert.match(text(stale), /未确认面试已完成/);
-    assert.ok(buttonByText(stale, "完成面试"));
+    assert.ok(buttonByText(stale, "确认结束"));
     assert.ok(!buttonByText(stale, "提交评分"));
     assert.equal(requests.length, 1);
     editor.revoked = true;
-    assert.ok(!buttonByText(await editor.click("完成面试"), "完成面试"));
+    assert.ok(!buttonByText(await editor.click("确认结束"), "确认结束"));
     assert.deepEqual(requests.map(r => r.version), [1, 2]);
     assert.equal(row.ratings[side].interviewFinished, false);
   });
@@ -813,7 +813,7 @@ test("同岗位待办逐行展示，面试进度按本人的投递和岗位匹�
   assert.equal(flat(tree).filter(node => node.props?.role === "tab" && node.props["aria-selected"]).length, 1);
   assert.deepEqual(reads, [[]], "多行进度只读一次");
   const [first, second] = rows(tree);
-  assert.match(text(first), /二面 · 待确认结束.*已完成 1 轮.*去完成面试/);
+  assert.match(text(first), /二面 · 待确认结束.*已完成 1 轮.*查看面试/);
   assert.ok(flat(first).some(node => node.type === "a" && node.props.href.endsWith("#technical-score")));
   assert.doesNotMatch(text(first), /三面|补充可约时间/);
   assert.match(text(second), /一面 · HR 需要更多时段.*补充可约时间/);
@@ -1086,12 +1086,12 @@ test("HR 到时可标记未出席，正式评分后不能结束本轮", async t 
   buttonByText(tree, "刷新约面").props.onClick();
   tree = await h.settle();
   assert.doesNotMatch(text(tree), /标记未出席|取消面试|填写 HR 评分/);
-  assert.ok(flat(tree).some(node => node.props?.href === "/recruitment?applicationId=app-77#score" && text(node) === "去完成面试"));
+  assert.ok(flat(tree).some(node => node.props?.href === "/recruitment?applicationId=app-77#score" && text(node) === "查看面试"));
   row = { ...row, ratings: { technical: { status: "pending" }, hr: { status: "pending", interviewFinished: true } } };
   buttonByText(tree, "刷新约面").props.onClick();
   tree = await h.settle();
   assert.match(text(tree), /填写 HR 评分/);
-  assert.doesNotMatch(text(tree), /标记未出席|取消面试|去完成面试/);
+  assert.doesNotMatch(text(tree), /标记未出席|取消面试|查看面试/);
   row = { ...row, ratings: null, startsAt: "2099-01-01T00:00Z" };
   buttonByText(tree, "刷新约面").props.onClick();
   tree = await h.settle();
@@ -1186,7 +1186,59 @@ test("等待补充和已邀请可查看，不催办、不显示空统计或同�
   assert.equal(h.calls.actRequest.length, 0);
 });
 
-test("HR 历史深链精确定位，打开首条请求只选择进行中的记录", async t => {
+test("HR 单条预约直接显示安排，忽略历史和同事记录，不自动认领、结束或打开材料", async t => {
+  const env = environment();
+  const interview = {
+    ...pastRequest, id: "pending", applicationId: "app-b", candidateName: "唐启",
+    status: "confirmed", startsAt: "2020-01-01T10:00Z", location: "三楼会议室",
+    ratings: { technical: { status: "pending" }, hr: { status: "pending" } },
+  };
+  const h = createQueueHarness({ userId: "hr-1", workspace: { id: "ent-1", role: "hr" } }, {
+    listRequests: async () => [
+      pastRequest, interview, { ...interview, id: "other", assigneeHrId: "hr-2", candidateName: "其他候选人" },
+    ],
+  });
+  t.after(() => { h.unmount(); env.restore(); });
+  const tree = await h.settle();
+  assert.match(text(tree), /唐启.*一面.*待确认结束.*三楼会议室.*查看面试/);
+  assert.doesNotMatch(text(tree), /打开第一条请求|选择一条约面|其他候选人|丁宁|去完成面试|填写 HR 评分/);
+  assert.equal(requestButton(tree, "唐启"), undefined);
+  assert.equal(buttonByText(tree, "确认结束"), undefined);
+  assert.deepEqual(flat(tree).filter(node => node.type === "a").map(node => node.props.href),
+    ["/recruitment?applicationId=app-b#score"]);
+  assert.deepEqual(h.calls.listRequests, [[]]);
+  assert.deepEqual(h.calls.actRequest, []);
+  assert.deepEqual(env.historyCalls, []);
+  assert.deepEqual(env.confirmCalls, []);
+});
+
+test("HR 预约刷新时从单条变为多条再变回单条，保留原候选人及未发送的安排", async t => {
+  const env = environment();
+  const own = { ...pastRequest, id: "a", status: "claimed", startsAt: null, location: null };
+  let queue = [own];
+  const h = createQueueHarness({ userId: "hr-1", workspace: { id: "ent-1", role: "hr" } }, {
+    listRequests: async () => queue,
+  });
+  t.after(() => { h.unmount(); env.restore(); });
+  let tree = await h.settle();
+  const location = () => inputByName(formByLabel(tree, "发送面试邀请"), "location");
+  location().props.onChange({ target: { value: "三楼" } });
+  queue = [{ ...own, id: "b", candidateName: "季敏", applicationId: "app-b" }, own];
+  buttonByText(tree, "刷新约面").props.onClick();
+  tree = await h.settle();
+  assert.equal(requestButton(tree, "丁宁").props["aria-pressed"], true);
+  assert.equal(requestButton(tree, "季敏").props["aria-pressed"], false);
+  assert.equal(location().props.value, "三楼");
+  queue = [own];
+  buttonByText(tree, "刷新约面").props.onClick();
+  tree = await h.settle();
+  assert.equal(requestButton(tree, "丁宁"), undefined);
+  assert.equal(location().props.value, "三楼");
+  assert.deepEqual(h.calls.actRequest, []);
+  assert.deepEqual(env.historyCalls, []);
+});
+
+test("HR 历史深链精确定位，返回时直显唯一进行中的预约并保留未发送输入", async t => {
   const env = environment({ search: "?requestId=finished" });
   const h = createQueueHarness({ userId: "hr-1", workspace: { id: "ent-1", role: "hr" } }, {
     listRequests: async () => [
@@ -1206,9 +1258,9 @@ test("HR 历史深链精确定位，打开首条请求只选择进行中的记�
   tree = await h.settle();
   assert.deepEqual(env.historyCalls.at(-1), [null, "", "/recruitment"]);
   assert.doesNotMatch(text(tree), /丁宁|查看结果/);
-  buttonByText(tree, "打开第一条请求").props.onClick();
-  tree = await h.settle();
-  assert.equal(requestButton(tree, "唐启").props["aria-pressed"], true);
+  assert.match(text(tree), /唐启/);
+  assert.doesNotMatch(text(tree), /打开第一条请求|选择一条约面/);
+  assert.equal(requestButton(tree, "唐启"), undefined);
   assert.ok(formByLabel(tree, "发送面试邀请"));
   inputByName(formByLabel(tree, "发送面试邀请"), "location").props.onChange({ target: { value: "三楼" } });
   buttonByText(tree, "查看历史 2 条").props.onClick();
@@ -1217,7 +1269,7 @@ test("HR 历史深链精确定位，打开首条请求只选择进行中的记�
   buttonByText(tree, "返回待办").props.onClick();
   tree = await h.settle();
   assert.equal(inputByName(formByLabel(tree, "发送面试邀请"), "location").props.value, "三楼");
-  assert.deepEqual(env.historyCalls.at(-1), [null, "", "/recruitment?requestId=pending"]);
+  assert.deepEqual(env.historyCalls, [[null, "", "/recruitment"]]);
   assert.equal(h.calls.actRequest.length, 0);
 });
 
@@ -1237,7 +1289,7 @@ test("统计样本为空时保留待认领和超时任务，隐藏空统计", as
   t.after(() => { h.unmount(); env.restore(); });
   const body = text(await h.settle());
   assert.doesNotMatch(body, /处理统计|中位时长/);
-  assert.match(body, /待认领候选人.*超时 24 小时/);
+  assert.match(body, /候选人信息待认领.*超时 24 小时.*认领/);
   assert.equal(body.match(/24 小时/g)?.length, 1);
   assert.doesNotMatch(body, /选一位候选人，确认时间和地点/);
   assert.equal(h.calls.actRequest.length, 0);
@@ -1388,11 +1440,9 @@ test("HR queue validates and sends invitations, then supports reschedule resend"
 
   let tree = await h.settle();
   assert.equal(h.calls.actRequest.length, 0);
-  assert.equal(pressedButtons(tree).length, 0);
-  assert.equal(formByLabel(tree, "发送面试邀请"), undefined, "no request detail opens by default");
-  requestButton(tree, "王五").props.onClick();
-  tree = await h.settle();
-  assert.equal(h.calls.actRequest.length, 0, "selecting a request does not send an invite");
+  assert.doesNotMatch(text(tree), /打开第一条请求|选择一条约面/);
+  assert.equal(requestButton(tree, "王五"), undefined);
+  assert.equal(env.historyCalls.length, 0);
   let form = formByLabel(tree, "发送面试邀请");
   assert.ok(form);
   assert.equal(inputByName(form, "startsAt").props.value, localTime, "默认选中第一条完整、有效且未过期的建议时间");
@@ -1472,11 +1522,8 @@ test("HR queue validates and sends invitations, then supports reschedule resend"
   t.after(() => { rescheduleHarness.unmount(); });
   tree = await rescheduleHarness.settle();
   assert.equal(rescheduleHarness.calls.actRequest.length, 0);
-  assert.equal(pressedButtons(tree).length, 0);
-  assert.equal(formByLabel(tree, "重新发送面试邀请"), undefined);
-  requestButton(tree, "赵六").props.onClick();
-  tree = await rescheduleHarness.settle();
-  assert.equal(rescheduleHarness.calls.actRequest.length, 0, "selecting the reschedule request does not resend");
+  assert.equal(requestButton(tree, "赵六"), undefined);
+  assert.doesNotMatch(text(tree), /打开第一条请求/);
   assert.match(text(tree), /原时间已暂停，请确认新时间后重新发送邀请。/);
   const rescheduleForm = formByLabel(tree, "重新发送面试邀请");
   assert.ok(rescheduleForm);
@@ -1539,8 +1586,6 @@ test("HR 确认弹窗取消后不发送且保留草稿，确认后才发送，�
   t.after(() => { h.unmount(); env.restore(); });
 
   let tree = await h.settle();
-  requestButton(tree, "王五").props.onClick();
-  tree = await h.settle();
   let form = formByLabel(tree, "发送面试邀请");
   inputByName(form, "startsAt").props.onChange({ target: { value: localTime } });
   inputByName(form, "location").props.onChange({ target: { value: "A 会议室" } });
@@ -1755,11 +1800,7 @@ test("HR queue asks the reviewer for updates and reassigns to another HR with ve
 
   let tree = await h.settle();
   assert.equal(h.calls.actRequest.length, 0);
-  assert.equal(pressedButtons(tree).length, 0);
-  assert.equal(formByLabel(tree, "请部门补充时间"), undefined);
-  requestButton(tree, "王五").props.onClick();
-  tree = await h.settle();
-  assert.equal(h.calls.actRequest.length, 0, "selecting a request does not ask for an update");
+  assert.equal(requestButton(tree, "王五"), undefined);
   const askForm = formByLabel(tree, "请部门补充时间");
   assert.ok(askForm);
   askForm.props.onSubmit({ preventDefault() {} });
@@ -1812,10 +1853,7 @@ test("HR queue releases a claimed request back to queued with its version and hi
 
   let tree = await h.settle();
   assert.equal(h.calls.actRequest.length, 0);
-  assert.equal(buttonByText(tree, "释放回队列"), undefined);
-  requestButton(tree, "王五").props.onClick();
-  tree = await h.settle();
-  assert.equal(h.calls.actRequest.length, 0);
+  assert.equal(requestButton(tree, "王五"), undefined);
   assert.match(text(tree), /认领后可见备注/);
   assert.ok(buttonByText(tree, "释放回队列"));
 
@@ -1912,11 +1950,12 @@ test("HR queue shows a missing requestId hint without selecting a request", asyn
   assert.equal(buttonByText(tree, "认领"), undefined);
   assert.equal(requestButton(tree, "待认领候选人").props["aria-pressed"], false);
   assert.doesNotMatch(text(tree), /未认领前姓名|未认领前备注|未认领前时段|未认领前重点/);
-  assert.ok(buttonByText(tree, "打开第一条请求"));
-  buttonByText(tree, "打开第一条请求").props.onClick();
+  assert.equal(buttonByText(tree, "打开第一条请求"), undefined);
+  requestButton(tree, "待认领候选人").props.onClick();
   tree = await h.settle();
-  assert.equal(h.calls.actRequest.length, 0, "空详情入口只选择请求");
-  assert.equal(requestButton(tree, "待认领候选人").props["aria-pressed"], true);
+  assert.equal(h.calls.actRequest.length, 0, "手选只显示详情");
+  assert.ok(buttonByText(tree, "认领"));
+  assert.doesNotMatch(text(tree), /未认领前姓名|未认领前备注|未认领前时段|未认领前重点/);
   assert.deepEqual(env.historyCalls.at(-1), [null, "", "/recruitment?requestId=req-1"]);
 });
 

@@ -536,9 +536,8 @@ test("HR 约面默认带入有效建议时间，可用原生控件修改且不�
   t.after(() => h.unmount());
   let tree = await h.settle();
   assert.equal(calls.length, 0);
-  flat(tree).find(node => node.type === "button" &&
-    typeof node.props?.["aria-pressed"] === "boolean" && text(node).includes("王五")).props.onClick();
-  tree = await h.settle();
+  assert.match(text(tree), /王五/);
+  assert.doesNotMatch(text(tree), /打开第一条请求|选择一条约面/);
   const form = flat(tree).find(node => node.type === "form" && node.props?.["aria-label"] === "发送面试邀请");
   assert.ok(form);
   const input = flat(form).find(node => node.type === "input" && node.props.name === "startsAt");

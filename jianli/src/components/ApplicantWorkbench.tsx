@@ -8,6 +8,9 @@ import type { ReportSummary, VerdictCounts } from "@/lib/api/domain";
 import { workbenchEvidenceDistribution } from "@/lib/applicant-workbench";
 import { applicantGuidance, specificAdvice } from "@/lib/applicant-guidance";
 import { displayFixtureText, displayJobCompany, displayJobTitle, displayMaterialTitle } from "@/lib/demo-display-identity.js";
+import { listRequests, type MeetingRequest } from "@/lib/scheduling";
+import { interviewName } from "@/lib/interview-rounds";
+import { candidateMeetingRequests, candidateStatusLabel, WorkbenchInvitation } from "./CandidateMeeting";
 import { RESULT_LABELS } from "@/lib/application-display";
 import { isApplicationTracking } from "@/lib/notification-session";
 import { reportVersionHref, WORKBENCH_GAPS, WORKBENCH_RECOMMENDATIONS, WORKBENCH_REPORTS } from "@/lib/report-navigation";
@@ -30,12 +33,15 @@ export type WorkbenchPriority = {
   id: string;
   reportId: string;
   group: "invitation" | "feedback";
+  meeting?: MeetingRequest;
+  canReply?: boolean;
   note: string;
   at: string;
 };
 
 type PrioritySource = {
   id: string; jobId: string; jobTitle: string; companyName: string; reportId: string; status: string;
+  workflowVersion?: number;
   replyText?: string | null;
   replyKind?: string | null;
   finalResult?: { kind: keyof typeof RESULT_LABELS; at: string } | null;
@@ -43,17 +49,45 @@ type PrioritySource = {
   events?: readonly { type: string; at: string }[] | null;
 };
 
-/** Public invitation records never require check-in or expose an internal assessment. */
-export function workbenchPriorities(items: readonly PrioritySource[] | undefined, now = Date.now()): WorkbenchPriority[] {
+export function workbenchPriorities(
+  items: readonly PrioritySource[] = [], now = Date.now(), requests: readonly MeetingRequest[] = [],
+): WorkbenchPriority[] {
   const rows: WorkbenchPriority[] = [];
-  for (const item of items ?? []) {
-    if (item.status === "withdrawn" || item.events?.some(event => event.type === "withdrawn")) continue;
+  // A confirmed interview can outlive the future-only appointment summary.
+  const applications = new Map(items.map(item => [item.id, item]));
+  const byApplication = new Map<string, MeetingRequest[]>();
+  for (const request of requests) {
+    const group = byApplication.get(request.applicationId) ?? [];
+    group.push(request);
+    byApplication.set(request.applicationId, group);
+  }
+  const withdrawn = (item: PrioritySource) => item.status === "withdrawn" || item.events?.some(e => e.type === "withdrawn");
+  const scheduled = new Set<string>();
+  for (const [id, group] of byApplication) {
+    const meeting = candidateMeetingRequests(group, id).at(-1);
+    if (!meeting || !["invited", "confirmed", "reschedule"].includes(meeting.status)) continue;
+    const item = applications.get(id);
+    if (item && (withdrawn(item) || item.finalResult || item.jobId !== meeting.jobId ||
+      (item.workflowVersion ?? 0) > meeting.version)) continue;
+    const at = meeting.status === "reschedule" ? meeting.createdAt : meeting.startsAt;
+    if (!at || !Number.isFinite(Date.parse(at))) continue;
+    const canReply = meeting.status === "invited" && Date.parse(at) > now;
+    const status = meeting.status === "invited" ? canReply ? "待回复" : "回执已截止" : candidateStatusLabel(meeting.status);
+    rows.push({
+      key: `meeting:${meeting.id}:${meeting.version}`, id, group: "invitation", at, meeting, canReply,
+      jobId: meeting.jobId, jobTitle: meeting.jobTitle, companyName: item?.companyName ?? "", reportId: item?.reportId ?? "",
+      note: `${interviewName(meeting.roundNumber)} · ${status}`,
+    });
+    scheduled.add(id);
+  }
+  for (const item of items) {
+    if (withdrawn(item) || scheduled.has(item.id)) continue;
     const common = { jobId: item.jobId, jobTitle: item.jobTitle, companyName: item.companyName, id: item.id, reportId: item.reportId };
     const upcoming = item.appointments?.filter(a => a.status === "pending" && Date.parse(a.startsAt) >= now)
       .sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt))[0];
-    if (upcoming && !item.finalResult) {
+    if (upcoming && !item.finalResult && !byApplication.has(item.id)) {
       rows.push({ ...common, key: "invite:" + item.id, group: "invitation", at: upcoming.startsAt,
-        note: (["一面", "二面", "三面"][upcoming.roundNumber - 1] || `第 ${upcoming.roundNumber} 轮`) + "邀请" });
+        note: interviewName(upcoming.roundNumber) + "邀请" });
       continue;
     }
     const repliedAt = item.events?.findLast(e => e.type === "replied" && Number.isFinite(Date.parse(e.at)))?.at;
@@ -63,10 +97,11 @@ export function workbenchPriorities(items: readonly PrioritySource[] | undefined
         note: item.finalResult ? RESULT_LABELS[item.finalResult.kind] ?? "招聘结果" : "企业回复" });
     }
   }
+  const rank = (row: WorkbenchPriority) => row.group === "feedback" ? 3 : row.canReply ? 0
+    : row.meeting?.status !== "reschedule" && Date.parse(row.at) > now ? 1 : 2;
   return rows.sort((a, b) => {
-    if (a.group !== b.group) return a.group === "invitation" ? -1 : 1;
     const delta = Date.parse(a.at) - Date.parse(b.at);
-    return a.group === "invitation" ? delta : -delta;
+    return rank(a) - rank(b) || (rank(a) < 2 ? delta : -delta);
   }).slice(0, 3);
 }
 
@@ -77,16 +112,17 @@ function priorityDate(value: string) {
 
 export function WorkbenchPriorities() {
   const [rows, setRows] = useState<WorkbenchPriority[]>([]);
+  const [revision, setRevision] = useState(0);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let sequence = 0;
     const read = () => {
       const current = ++sequence;
       if (document.hidden) { setRows([]); return; }
-      void api.myApplications(1, 6, undefined, { view: "priority" }).then(result => {
+      void Promise.all([api.myApplications(1, 6, undefined, { view: "priority" }), listRequests()]).then(([result, requests]) => {
         if (current !== sequence) return;
         setFailed(false);
-        setRows(workbenchPriorities(result.items));
+        setRows(workbenchPriorities(result.items, Date.now(), requests));
       }, () => {
         if (current === sequence) { setRows([]); setFailed(true); }
       });
@@ -101,24 +137,29 @@ export function WorkbenchPriorities() {
       document.removeEventListener("visibilitychange", read);
       window.removeEventListener("pageshow", read);
     };
-  }, []);
+  }, [revision]);
   if (failed) return <p role="status" className={styles.meta}>邀请与反馈暂未同步。<Link className={styles.textLink} href="/applications?tab=tracking">查看投递记录</Link></p>;
   if (!rows.length) return null;
   const invitations = rows.filter(row => row.group === "invitation").length;
-  const title = invitations === 0 ? "最近的企业反馈" : invitations === rows.length ? "面试邀请" : "面试邀请与企业反馈";
+  const title = invitations === 0 ? "最近的企业反馈" : invitations === rows.length ? "面试安排" : "面试安排与企业反馈";
   return <section className={styles.panel} data-workbench-priorities data-invitations={invitations || undefined} aria-labelledby="workbench-priority-title">
     <header className={styles.panelHead}><h2 id="workbench-priority-title">{title}</h2></header>
     <ul className={styles.rows}>{rows.map((row, i) => {
       const title = displayJobTitle(row.jobTitle, row.jobId);
-      const company = displayJobCompany(row.companyName, row.jobId);
-      const label = row.group === "invitation" ? "查看邀请" : "查看反馈";
+      const company = row.companyName && displayJobCompany(row.companyName, row.jobId);
+      const label = row.meeting ? "查看安排" : row.group === "invitation" ? "查看邀请" : "查看反馈";
       return <li className={styles.gapRow} key={row.key}>
         <div className={styles.gapCopy}>
           <h3 title={title}>{title}</h3>
-          <p className={styles.meta}>{row.note} · {priorityDate(row.at)}（北京时间） · {company}</p>
+          <p className={styles.meta}>{row.note}
+            {row.meeting?.status !== "reschedule" && ` · ${priorityDate(row.at)}（北京时间）`}
+            {company && ` · ${company}`}</p>
         </div>
-        <Link className={i === 0 && row.group === "invitation" ? styles.primary : styles.secondary} href={`/applications#application-${row.id}`}
+        <Link className={i === 0 && row.group === "invitation" && !row.canReply ? styles.primary : styles.secondary} href={`/applications#application-${row.id}`}
           aria-label={`${label} · ${title}`}>{label}</Link>
+        {row.canReply && row.meeting && <div className="col-span-full">
+          <WorkbenchInvitation request={row.meeting} onRefresh={() => setRevision(n => n + 1)} />
+        </div>}
       </li>;
     })}</ul>
   </section>;

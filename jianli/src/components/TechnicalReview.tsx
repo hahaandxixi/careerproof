@@ -106,7 +106,7 @@ export default function TechnicalReview({ application, report, disabled, onRefre
 
   return <article className={styles.detail}>
     <header className={styles.title}>
-      <h1><span className={styles.candidateName}>{identityLabel(application.candidateName, application.candidateId)}</span> · {scoring ? "面试评分" : "技术核验"}</h1>
+      <h1><span className={styles.candidateName}>{identityLabel(application.candidateName, application.candidateId)}</span> · {needsFinish ? "面试" : scoring ? "面试评分" : "技术核验"}</h1>
       <div><Link href="/#mine" className="action-link">返回待办</Link>
         {!scoring && (handoff || historyOnly) && <button className={historyOnly ? "btn-secondary" : "btn"} type="button" onClick={() => {
           const section = document.getElementById(target);
@@ -122,13 +122,13 @@ export default function TechnicalReview({ application, report, disabled, onRefre
         {scoring && current ? <>
           {changed}
           {notice && <p role="status" className={styles.saved}>{notice}</p>}
-          <section className={styles.scoreView} id="technical-score" tabIndex={-1} aria-label="技术评分">
+          <section className={styles.scoreView} id="technical-score" tabIndex={-1} aria-label={needsFinish ? "查看面试" : "技术评分"}>
             <div className={styles.scoreHead}>
               <div>
-                <h2>{interviewName(current.roundNumber)} · 独立评分</h2>
-                {!waiting && <p>双方交齐才算完成本轮。</p>}
+                <h2>{interviewName(current.roundNumber)} · {needsFinish ? "待确认结束" : waiting ? "已提交评分" : "独立评分"}</h2>
+                {!needsFinish && !waiting && <p>双方交齐才算完成本轮。</p>}
               </div>
-              <span className={styles.badge}>{state}</span>
+              {!needsFinish && <span className={styles.badge}>{state}</span>}
             </div>
             <div className={styles.scoring}>
               <div className={styles.panel}>
@@ -136,7 +136,7 @@ export default function TechnicalReview({ application, report, disabled, onRefre
                   scoring onChoose={chooseRequirement} chosen={selectedId} />
                 {handoff && <section id="technical-handoff" className={styles.handoffSection}>{handoff}</section>}
               </div>
-              <section className={styles.panel} aria-label="填写技术评分">
+              <section className={styles.panel} aria-label={needsFinish ? "确认面试结束" : "填写技术评分"}>
                 <InterviewRatings key={current.id} meeting={current} side="technical" buffer={buffer} busy={disabled}
                   onEvidence={chooseRequirement}
                   onRecheck={lost => { refresh(); if (lost) void onRefresh(); }}

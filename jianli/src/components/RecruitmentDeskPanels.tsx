@@ -86,8 +86,8 @@ export function RoundHistory({ entry, showScores = false, detailsOnly = false, n
   );
   return (
     <>
-      {!detailsOnly && <div className={styles.line}>
-        {summary ? <h3>{summary}</h3> : <p className={styles.muted}>尚无已完成轮次</p>}
+      {!detailsOnly && (summary || (showOutcome && (resultLabel || showScores))) && <div className={styles.line}>
+        {summary && <h3>{summary}</h3>}
         {showOutcome && (resultLabel
           ? <strong>人工确认结果 · {resultLabel}</strong>
           : showScores && <span className={styles.muted}>尚未确认最终结果</span>)}
@@ -168,7 +168,7 @@ function ScheduleLink({ entry, now }: { entry: RecruitmentEntry; now?: number })
       return active.ratings.hr.status === "submitted"
         ? <span className={styles.muted}>已提交，等待技术部评分</span>
         : <a className="btn" href={`/recruitment?applicationId=${encodeURIComponent(entry.applicationId)}#score`}>
-            {active.ratings.hr.interviewFinished ? "填写 HR 评分" : "去完成面试"}
+            {active.ratings.hr.interviewFinished ? "填写 HR 评分" : "查看面试"}
           </a>;
     }
   }
@@ -443,7 +443,7 @@ function Archive(props: PanelProps) {
         </li>
         {entry.finalResult?.message && <li className={styles.sentMessage}><strong>结果留言</strong>　{entry.finalResult.message}</li>}
         {(!entry.teamReview || entry.replyKind) && <li><strong>此前回复</strong>：{replyText}</li>}
-        <li><strong>面试轮次</strong>：{roundCount ?? "尚无已完成轮次"}{entry.rounds.length ? `（共 ${entry.rounds.length} 轮安排）` : ""}</li>
+        <li><strong>面试轮次</strong>：{roundCount ?? (entry.rounds.length ? `已安排 ${entry.rounds.length} 轮` : "未安排面试")}{roundCount && entry.rounds.length ? `（共 ${entry.rounds.length} 轮安排）` : ""}</li>
       </ul>
       {entry.rounds.length > 0 && !props.resultShown && <RoundHistory entry={entry} showScores detailsOnly />}
       {step === "archived" ? canExportScores(entry) ? <>

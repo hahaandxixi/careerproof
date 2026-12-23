@@ -264,7 +264,7 @@ export default function InterviewRatings({ meeting, side, busy, onSaved, onEvide
     {meeting.ratings![peer].status === "submitted" ? <RatingResults ratings={meeting.ratings!} />
       : <p>等待{titles[peer]}评分。双方提交后可互看评分和评语。</p>}
   </div>;
-  if (!started) return <p className={styles.muted}>面试尚未开始。{!historical && "结束后请点「完成面试」。"}</p>;
+  if (!started) return <p className={styles.muted}>面试尚未开始。</p>;
   if (!historical && !card.interviewFinished) {
     async function finish() {
       if (busy || finishing || writing.current) return;
@@ -297,7 +297,7 @@ export default function InterviewRatings({ meeting, side, busy, onSaved, onEvide
       {finishProblem && <p role="alert" className={styles.error}>{finishProblem}</p>}
       <div className={styles.actions}>
         <button type="button" className="btn" disabled={busy || finishing}
-          onClick={() => void finish()}>{finishing ? "正在确认…" : "完成面试"}</button>
+          onClick={() => void finish()}>{finishing ? "正在确认…" : "确认结束"}</button>
       </div>
     </section>;
   }

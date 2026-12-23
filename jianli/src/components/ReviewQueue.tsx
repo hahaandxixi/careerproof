@@ -189,7 +189,7 @@ function interviewHint(request: MeetingRequest | null, now: number, userId: stri
         return { label: "已邀请", detail: formatTime(request.startsAt) || "面试时间待安排", action: null };
       }
       return request.ratings && !request.ratings.technical.interviewFinished
-        ? { label: "待确认结束", detail: "", action: "去完成面试", scoreStep: "finish" }
+        ? { label: "待确认结束", detail: "", action: "查看面试", scoreStep: "finish" }
         : { label: ratingStage(request.ratings), detail: "", action: "填写评分", scoreStep: "rate" };
     }
     case "reschedule":

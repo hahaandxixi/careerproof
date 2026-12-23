@@ -1,3 +1,4 @@
+import * as interviewRounds from "../src/lib/interview-rounds.ts";
 import { RESULT_LABELS } from "../src/lib/application-display.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -67,6 +68,13 @@ test("workbenchPriorities puts invitations and pending actions ahead of feedback
       MatchedJobs: () => React.createElement("div"),
     },
     "@/lib/application-display": { RESULT_LABELS },
+    "@/lib/scheduling": {},
+    "@/lib/interview-rounds": interviewRounds,
+    "./CandidateMeeting": loadComponent("../src/components/CandidateMeeting.tsx", {
+      react: React, "react/jsx-runtime": require("react/jsx-runtime"),
+      "@/lib/interview-rounds": interviewRounds, "@/lib/scheduling": {},
+      "./ApplicationAppointments": {}, "./CandidateMeetingReply": {},
+    }),
     "./ApplicantWorkbench.module.css": {
       __esModule: true,
       default: new Proxy({}, { get: (_target, key) => String(key) }),
@@ -100,6 +108,31 @@ test("workbenchPriorities puts invitations and pending actions ahead of feedback
   assert.equal(workbenchPriorities([]).length, 0);
   // 一个没有约面时间、也没有回复的普通投递不产生优先行。
   assert.equal(workbenchPriorities([{ ...applicationItem }]).length, 0);
+
+  const now = Date.parse("2026-12-26T02:00:00Z");
+  const past = { id: "r1", applicationId: "app-1", jobId: "job-1", jobTitle: "数据分析专员",
+    version: 2, status: "confirmed", roundNumber: 1, startsAt: "2026-12-26T01:00:00Z", createdAt: "2026-12-25T02:00:00Z" };
+  const live = { ...past, id: "r2", applicationId: "app-2", startsAt: "2026-12-29T01:00:00Z", status: "invited" };
+  const soon = { ...past, id: "r3", applicationId: "app-3", startsAt: "2026-12-27T01:00:00Z" };
+  const schedule = workbenchPriorities([], now, [past, soon, live]);
+  assert.deepEqual(schedule.map(row => [row.id, row.note, row.canReply]), [
+    ["app-2", "一面 · 待回复", true], ["app-3", "一面 · 已确认参加", false], ["app-1", "一面 · 已确认参加", false],
+  ]);
+  const expired = workbenchPriorities([], Date.parse(live.startsAt), [live])[0];
+  assert.equal(expired.canReply, false);
+  assert.equal(expired.note, "一面 · 回执已截止");
+  const changed = { ...live, status: "reschedule", startsAt: null };
+  assert.equal(workbenchPriorities([], now, [changed])[0].note, "一面 · 待重新安排");
+  const summary = { ...applicationItem, id: "app-2", appointments: [{ ...live, status: "pending" }] };
+  for (const status of ["cancelled", "completed", "revoked"]) {
+    assert.deepEqual(workbenchPriorities([summary], now, [{ ...live, status }]), []);
+  }
+  for (const override of [{ status: "withdrawn" }, { workflowVersion: 3 }, { jobId: "other" }]) {
+    assert.deepEqual(workbenchPriorities([{ ...summary, ...override }], now, [live]), []);
+  }
+  const finalResult = { at: "2026-12-26T00:00:00Z", kind: "rejected" };
+  assert.equal(workbenchPriorities([{ ...summary, finalResult }], now, [live])[0].group, "feedback");
+  assert.equal(workbenchPriorities([summary], now, [live]).length, 1);
 });
 
 test("applicationTimeline tracks real invitations and feedback in order and keeps withdrawal last", async () => {
