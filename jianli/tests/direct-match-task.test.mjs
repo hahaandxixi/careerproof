@@ -1,3 +1,4 @@
+import { consentModule, consentRuntime } from "./helpers/consent-field.mjs";
 // Direct job-detail submits run locally by default, carry openReport=1, and
 // the task page auto-replaces only its own completed match result once.
 import test from "node:test";
@@ -103,7 +104,8 @@ function matchFormFixture({ defer = false, taskId = "new-analysis" } = {}) {
         return [values[i], value => { values[i] = typeof value === "function" ? value(values[i]) : value; }];
       },
     },
-    "react/jsx-runtime": require("react/jsx-runtime"),
+    "react/jsx-runtime": consentRuntime,
+    "./ConsentField": consentModule,
     "next/link": { __esModule: true, default: () => null },
     "next/navigation": { useRouter: () => ({ push: value => navigated.push(value) }) },
     "@/lib/api/client": {
@@ -191,7 +193,7 @@ test("job detail defaults to one local direct-match submit with no automatic sha
   assert.equal(choice.length, 1);
   assert.equal(choice[0].props.checked, false);
   const selected = renderToStaticMarkup(tree);
-  for (const detail of ["DeepSeek", "简历相关语句", "最多 3 段", "文件路径与行号", "不附原文件、图片或历史报告", "自动脱敏", "复用已保存", "未通过核验", "不勾选只用站内规则"]) {
+  for (const detail of ["DeepSeek", "简历相关语句", "最多 3 段", "文件路径与行号", "不发送原文件、图片或历史报告", "自动脱敏", "复用已保存", "引用无法核实", "不勾选只在站内匹配，不外发"]) {
     assert.ok(selected.includes(detail), detail);
   }
   await f.submit(tree);

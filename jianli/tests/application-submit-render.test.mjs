@@ -1,3 +1,4 @@
+import { consentModule, consentRuntime } from "./helpers/consent-field.mjs";
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
@@ -9,7 +10,7 @@ import {TRACKING_HREF} from '../src/lib/notification-session.ts';
 import * as reportTimestampModule from '../src/lib/report-timestamp.ts';
 
 // Real component/session, controlled hooks and API. Not browser acceptance.
-const require=createRequire(import.meta.url), React=require('react'), jsx=require('react/jsx-runtime'), {transform}=require('sucrase');
+const require=createRequire(import.meta.url), React=require('react'), {transform}=require('sucrase');
 const nodes=n=>!n||typeof n!=='object'?[]:[n,...React.Children.toArray(n.props?.children).flatMap(nodes)];
 const text=n=>typeof n==='string'||typeof n==='number'?String(n):React.Children.toArray(n?.props?.children).map(text).join('');
 const button = (tree, label) => nodes(tree).find(n => n.type === 'button' && text(n) === label);
@@ -51,7 +52,7 @@ function mount(overrides={}) {
       return { id: overrides.applicationId ?? 'a' };
     },
   };
-  const modules={react:hooks,'react/jsx-runtime':jsx,'next/link':{__esModule:true,default:(props)=>React.createElement('a',{href:props.href},props.children)},'@/lib/application-submit-session':{createApplicationSubmitSession},'@/lib/matching-funnel':{appliedReport:()=>{}}, '@/lib/notification-session':{TRACKING_HREF}, '@/lib/demo-display-identity.js':presentation, '@/lib/api/client':{api, ApiError, errorMessage:e=>e.message}};
+  const modules={react:hooks,'react/jsx-runtime':consentRuntime,'./ConsentField':consentModule,'next/link':{__esModule:true,default:(props)=>React.createElement('a',{href:props.href},props.children)},'@/lib/application-submit-session':{createApplicationSubmitSession},'@/lib/matching-funnel':{appliedReport:()=>{}}, '@/lib/notification-session':{TRACKING_HREF}, '@/lib/demo-display-identity.js':presentation, '@/lib/api/client':{api, ApiError, errorMessage:e=>e.message}};
   modules['@/lib/safe-citation-path']={safeCitationPath};
   modules['@/lib/report-timestamp']=reportTimestampModule;
   modules['./ConsentSources']={__esModule:true,default:()=>null};
@@ -124,7 +125,7 @@ test('the exact job shows every fixed material and only the resume is downloadab
   assert.match(text(tree),/简历 · 第 2 版.*联系方式.*查看报告后可下载简历原件/);
   assert.match(text(tree),/项目 · 第 5 版.*项目证据.*仅看引用片段，不可下载/);
   assert.match(text(tree),/负责本次投递的 HR 和核验人可查看完整报告、评分和引用片段，只能下载简历原件/);
-  assert.match(text(tree),/匹配报告及综合评分.*全部报告评分.*可查看/);
+  assert.match(text(tree),/匹配报告及评分.*可查看.*投递授权书.*全部报告评分/);
   assert.equal(nodes(tree).filter(n=>n.type==='button'&&n.props?.['aria-pressed']!==undefined).length,0);
   assert.equal(nodes(tree).filter(n=>n.type==='input'&&n.props.type==='checkbox').length,1);
   assert.doesNotMatch(text(tree),/已选|部分授权|不共享|本次不授权/);
@@ -344,7 +345,7 @@ test('no material switches or partial choices remain; one explicit consent cover
   assert.equal(checkbox(tree).props.disabled, false);
   assert.match(text(tree), /简历 · 第 2 版.*联系方式.*查看报告后可下载简历原件/);
   assert.match(text(tree), /项目 · 第 5 版.*项目证据.*仅看引用片段，不可下载/);
-  assert.match(text(tree), /匹配报告及综合评分.*全部报告评分.*可查看/);
+  assert.match(text(tree), /匹配报告及评分.*可查看.*投递授权书.*全部报告评分/);
   assert.match(text(tree), /负责本次投递的 HR 和核验人可查看/);
   assert.match(text(tree), /投递后内容固定/);
   assert.match(text(tree), /已下载的副本无法收回.*重新授权/);

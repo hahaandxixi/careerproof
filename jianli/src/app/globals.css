@@ -1520,8 +1520,6 @@ main.site-frame:has(.report-desk) { padding-top: 10px; }
 .consent-details summary { color: var(--ink-primary); padding: 8px 0 2px; font-weight: 600; cursor: pointer; }
 .consent-sources ul { padding-top: 6px; }
 .consent-risk { background: var(--bg-subtle); color: var(--ink-primary); padding: 12px 16px; border-radius: 12px; }
-.consent-agree { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
-.consent-agree input { flex-shrink: 0; accent-color: var(--ink-primary); width: 17px; height: 17px; }
 .applicant-consent > :is(button, a) { justify-self: start; }
 @media (max-width: 600px) {
   .consent-item { grid-template-columns: minmax(0, 1fr); }

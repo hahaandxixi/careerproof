@@ -21,6 +21,7 @@ const componentUrls = new Set(
   [
     "CommandBusProvider",
     "QuickCommandPalette",
+    "ConsentField",
     "LocalSecurityPreflight",
     "MaterialFileDropzone",
   ].map((name) => new URL(`${name}.tsx`, components).href),

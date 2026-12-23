@@ -35,7 +35,7 @@ test("HR invite keeps multiple HR allowed with configurable HR maxUses defaultin
   assert.match(source, /value=\{role === "hr" \? hrLimit : limit\}/);
   assert.match(source, /maxUses: role === "hr" \? Number\(hrLimit\) : Number\(limit\)/);
   assert.match(source, /可邀请多名 HR/);
-  assert.match(source, /HR 加入码默认 1 人可用，可按需调整人数/);
+  assert.match(source, /可邀请多名 HR，默认 1 人/);
 });
 
 function renderTeam(view, codes, { confirm, deactivate, buttons = [], busy = false, hasHr = true } = {}) {
@@ -95,6 +95,10 @@ test("成员邀请保留有效码和历史，历史记录只显示状态，不�
   assert.match(invite, /成员邀请.*新建邀请.*已有邀请 · 1 个有效.*生成加入码/s);
   assert.match(renderTeam("invite", []), /已有邀请 · 0 个有效/);
   assert.doesNotMatch(invite, /历史邀请|测试明文|停用加入码/);
+  assert.doesNotMatch(invite, /旧码立即失效|选择分工生成加入码/);
+  const replace = renderTeam("invite", [{ ...codes[3], role: "hr", departmentName: null }]);
+  assert.match(replace, /重新生成后旧码立即失效，已加入的成员不受影响/);
+  assert.match(page, /停用后不能再用此码加入，现有成员不受影响/);
 });
 
 test("没有 HR 时可邀请 HR、暂停部门加入码，仍允许主动停用", () => {

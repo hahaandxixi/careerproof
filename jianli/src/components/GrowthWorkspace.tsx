@@ -1,5 +1,6 @@
 "use client";
 
+import ConsentField from "./ConsentField";
 import Link from "next/link";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { materialSelectionChanged } from "@/lib/material-upload";
@@ -157,10 +158,11 @@ function GrowthContent({ id }: { id?: string }) {
         <h2 className="text-lg font-semibold">3. 生成新报告</h2>
         <p className="text-sm leading-6 text-slate-600">使用已保存的材料和「{savedTargetJobTitle}」的当前要求。报告仅自己可见，不会更新已投递的内容。</p>
         {!canAuthorize && <p role="status" className="text-sm text-amber-800">请先保存改选的岗位和材料，再确认使用 AI。站内分析仍使用上方已保存的版本。</p>}
-        <label className="flex items-start gap-2 text-sm leading-6">
-          <input className="mt-1" type="checkbox" autoComplete="off" checked={!!expectedSelection} disabled={busy || !canAuthorize} onChange={e => setConsent(e.target.checked)} />
-          <span>仅本次同意将岗位要求、规则结论和脱敏后的必要证据片段发送给 DeepSeek，生成带引用的解释。不发送完整简历或原始文件。自由文本可能含未识别的个人信息，请先核对。</span>
-        </label>
+        <ConsentField title="AI 分析授权" checked={!!expectedSelection} disabled={busy || !canAuthorize} onChange={setConsent}>
+          <p>仅本次同意将岗位要求、规则结论和脱敏后的必要证据片段发送给 DeepSeek，生成带引用的解释。</p>
+          <p>不发送完整简历或原始文件。自由文本可能含未识别的个人信息，请先核对。</p>
+        </ConsentField>
+        <p className="text-sm text-slate-600">{expectedSelection ? "将相关片段发给 DeepSeek，可能产生费用。" : "不勾选只在站内匹配，不外发。"}</p>
         <button className="btn" disabled={busy} onClick={() => void perform(() => api.analyzeGrowth(task.id, expectedSelection))}>
           {expectedSelection ? "确认发送并生成新报告" : "站内生成新报告"}
         </button>

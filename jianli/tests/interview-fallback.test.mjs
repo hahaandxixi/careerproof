@@ -1,3 +1,4 @@
+import { consentModule } from "./helpers/consent-field.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -107,7 +108,7 @@ test("switching to text and denied dictation preserve the draft through failed f
 
   const shared = { "react/jsx-runtime": jsxRuntime, "@/lib/speech-practice": speech };
   const voice = loadComponent("InterviewVoiceControls", {
-    ...shared, react: voiceHooks, "./InterviewPractice.module.css": {},
+    ...shared, react: voiceHooks, "./ConsentField": consentModule, "./InterviewPractice.module.css": {},
   });
   const submit = t.mock.fn(async (_id, _index, { answerText }) => ({
     ...session, turns: [{ ...turn, citations: [], state: "failed", answerText, failureReason: "点评服务暂不可用", feedbackTask: { status: "failed" } }],
@@ -121,7 +122,7 @@ test("switching to text and denied dictation preserve the draft through failed f
     "@/lib/demo-display-identity.js": display,
     "@/lib/interview-practice": practice,
     "@/lib/report-navigation": reportNavigation, ...evidenceModules,
-    "./AuthProvider": {}, "./AccessGate": {}, "./InterviewPractice.module.css": {},
+    "./AuthProvider": {}, "./AccessGate": {}, "./ConsentField": consentModule, "./InterviewPractice.module.css": {},
     "./EditorialPageHeader": { __esModule: true, default: ({ aside }) => aside ?? null },
     "./EvidenceSnippet": { __esModule: true, default: ({ evidence }) => jsxRuntime.jsx("pre", { children: evidence.snippet }) },
     "./InterviewVoiceControls": {

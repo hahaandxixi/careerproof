@@ -8,8 +8,10 @@ import Link from "next/link";
 import ReportMaterialVersions from "./ReportMaterialVersions";
 import { ReportStamp } from "./ReportScope";
 
-function savedReviewLabel(report: MatchReport) {
-  if (report.aiProvider?.startsWith("mock")) return "示例记录 · 未调用真实 AI";
+function SavedReview({ report }: { report: MatchReport }) {
+  if (report.aiProvider?.startsWith("mock")) return <span>示例记录 · 未调用真实 AI</span>;
+  if (report.aiProcess?.skippedReason === "no_evidence") return <span>站内判断 · 没有可供 AI 核对的项目片段</span>;
+  if (report.aiProcess?.skippedReason === "usage_budget") return <span>站内判断 · AI 用量不足</span>;
   const states = report.items.map(item => applicantAiReview(report, item));
   const adopted = states.filter(state => state === "adopted").length;
   const blocked = states.filter(state => state === "blocked").length;
@@ -18,15 +20,19 @@ function savedReviewLabel(report: MatchReport) {
   if (adopted) labels.push(`${adopted} 项采用了 ${report.aiProvider === "deepseek" ? "DeepSeek" : "AI"} 的解读`);
   if (blocked) labels.push(`${blocked} 项 AI 解释未通过核验`);
   if (noSource) labels.push(`${noSource} 项没找到相关材料`);
+  const notices = [];
   if (report.aiFallbackUsed && !blocked) {
     const reason = reportReadingStatus(report)?.label;
-    if (reason && reason !== "AI 分析未完成") labels.push(reason);
-    else labels.push("未获得完整的 AI 解释");
+    notices.push(reason && reason !== "AI 分析未完成" ? reason : "未获得完整的 AI 解释");
   }
-  if (report.aiProcess?.skippedReason === "no_evidence") return "站内判断 · 没有可供 AI 核对的项目片段";
-  if (report.aiProcess?.skippedReason === "usage_budget") return "站内判断 · AI 用量不足";
-  if (!adopted) labels.push("站内判断");
-  return labels.join(" · ");
+  if (!adopted) notices.push("站内判断");
+  return <>
+    {notices.length > 0 && <span>{notices.join(" · ")}</span>}
+    {labels.length > 0 && <details className="report-saved-method">
+      <summary className="disclosure">分析详情</summary>
+      <p>{labels.join(" · ")}</p>
+    </details>}
+  </>;
 }
 
 /** Identity shared by all report sections; it must stay outside the hidden panels. */
@@ -40,7 +46,7 @@ export default function ReportPaperHeader({ report, backHref = "/reports", backL
       {back}
       <span aria-hidden="true">/</span>
       <span>求职者端</span>
-      <span className="report-saved-method">{savedReviewLabel(report)}</span>
+      <SavedReview report={report} />
     </div>
     <div className="job-report-title">
       {title}

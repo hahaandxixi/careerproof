@@ -161,9 +161,9 @@ export default function ReportSupplementUpload({ report, items, userId, target, 
   return <>
   <section className={styles.box} aria-label="统一上传补充证明" id="supplement-upload" tabIndex={-1}>
     <header className={styles.row}>
-      <div><h3>{drafts.length ? "确认文件和对应要求" : "批量上传"}</h3>
+      <div><h3>{drafts.length ? "勾选对应要求（可多选）" : "批量上传"}</h3>
         {target && !drafts.length && <p className={styles.target} role="status">当前要求 · {labels.get(target.requirementId)}</p>}
-        <p>一份文件可对应多项要求。原报告与投递不变。</p>
+        <p>每批最多 10 份。原报告与投递不变。</p>
       </div>
       <input type="file" ref={picker} multiple accept={MATERIAL_ACCEPT.project} hidden
         aria-label="选择补充证明文件" disabled={busy}
@@ -171,7 +171,10 @@ export default function ReportSupplementUpload({ report, items, userId, target, 
       <button type="button" className="btn-secondary" disabled={busy}
         onClick={() => choose()}>{drafts.length ? "继续添加" : "选择文件"}</button>
     </header>
-    <small>{MATERIAL_CONSTRAINTS.project}</small>
+    <details className="group">
+      <summary className="disclosure before:hidden">支持格式与大小 <span aria-hidden="true" className="inline-block group-open:rotate-90">↗</span></summary>
+      <p>{MATERIAL_CONSTRAINTS.project}</p>
+    </details>
     {drafts.map(({ file, requirements, attempt, versionId, error, uploading }, index) =>
       <fieldset disabled={busy} key={attempt.uploadRequestId} className={styles.file}>
         <legend>{file.name} · {materialFileSize(file.size)}</legend>

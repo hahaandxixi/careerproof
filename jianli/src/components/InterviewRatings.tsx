@@ -51,7 +51,7 @@ export function RatingComment({ side, note, disabled, onChange }: {
           disabled={disabled || overLimit} onClick={() => onChange(next)}>{label}</button>;
       })}
     </div>
-    <textarea aria-label="面试评语（选填）" placeholder="点标签生成评语，也可以直接写。" value={note}
+    <textarea aria-label="面试评语（选填）" placeholder="选择标签或直接写评语" value={note}
       rows={4} maxLength={1000} disabled={disabled} onChange={event => onChange(event.target.value)} />
   </div>;
 }
@@ -262,9 +262,9 @@ export default function InterviewRatings({ meeting, side, busy, onSaved, onEvide
   if (card.status === "submitted") return <div className={styles.editor}>
     <strong>{titles[side]}已提交{interviewName(meeting.roundNumber)}评分</strong>
     {meeting.ratings![peer].status === "submitted" ? <RatingResults ratings={meeting.ratings!} />
-      : <p>等待{titles[peer]}评分。双方提交后可查看彼此的评分和评语。</p>}
+      : <p>等待{titles[peer]}评分。双方提交后可互看评分和评语。</p>}
   </div>;
-  if (!started) return <p className={styles.muted}>面试尚未开始。{!historical && "到预约时间后，面试结束时请点「完成面试」。"}</p>;
+  if (!started) return <p className={styles.muted}>面试尚未开始。{!historical && "结束后请点「完成面试」。"}</p>;
   if (!historical && !card.interviewFinished) {
     async function finish() {
       if (busy || finishing || writing.current) return;
@@ -292,7 +292,7 @@ export default function InterviewRatings({ meeting, side, busy, onSaved, onEvide
     }
     return <section className={styles.editor} aria-label={titles[side] + "确认面试结束"}>
       <h3>{interviewName(meeting.roundNumber)}结束了吗？</h3>
-      <p>完成后{card.status === "draft" ? "可继续编辑已保存的草稿" : "可填写你的评分"}，还需单独提交。</p>
+      <p>完成后{card.status === "draft" ? "可继续编辑已保存的草稿" : "可评分"}，还需单独提交。</p>
       {!meeting.ratings![peer].interviewFinished && <p className={styles.muted}>完成后无法改期、取消或标记未出席。</p>}
       {finishProblem && <p role="alert" className={styles.error}>{finishProblem}</p>}
       <div className={styles.actions}>
@@ -341,7 +341,7 @@ export default function InterviewRatings({ meeting, side, busy, onSaved, onEvide
   return <section className={styles.editor} data-side={side} aria-label={titles[side] + "面试评分"}>
     <div className={styles.heading}>
       <div className={styles.roundTitle}>
-        <h3>{side === "hr" ? "HR 评分" : "技术部评分"} · {interviewName(meeting.roundNumber)}</h3>
+        <h3>{side === "hr" ? "HR 评分" : "技术部评分"}{(hr || !onEvidence) && ` · ${interviewName(meeting.roundNumber)}`}</h3>
         {side === "hr" && progress}
       </div>
       {edit && <span role="status">{saving ? (edit.submit ? "正在提交…" : "正在保存…") :
@@ -384,7 +384,7 @@ export default function InterviewRatings({ meeting, side, busy, onSaved, onEvide
       {edit.submit ? "评分未提交，已重新读取本轮。请核对后再次提交。" :
         <>{edit.state === "retry" ? "评分未保存，已重新读取本轮。" : "本轮有更新。"}本页输入已保留，请核对后再保存或提交。</>}
     </p>}
-    {confirming && <p role="status">提交后不能修改。双方提交后才能互看评分和评语，求职者看不到这些内容。</p>}
+    {confirming && <p role="status">提交后不能修改。双方提交后才能互看评分和评语，求职者不可见。</p>}
     <div className={styles.actions}>
       {side === "technical" && progress}
       {saved && <span role="status" className={styles.saved}>草稿已保存</span>}

@@ -1,3 +1,4 @@
+import { consentModule, consentRuntime } from "./helpers/consent-field.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -30,7 +31,7 @@ function renderTask(status, extra = {}, handlers) {
   const picker = label => ({ __esModule: true, default: () => jsx("div", { children: label }) });
   const modules = {
     react: { Suspense: props => props.children, useEffect() {}, useRef: current => ({ current }), useState: value => [stateIndex++ === 0 ? task : typeof value === "function" ? value() : value, () => {}] },
-    "react/jsx-runtime": require("react/jsx-runtime"),
+    "react/jsx-runtime": consentRuntime, "./ConsentField": consentModule,
     "next/link": { __esModule: true, default: props => jsx("a", props) },
     "@/lib/api/client": { api: new Proxy({}, { get() { return () => { throw Error("unexpected API call"); }; } }), errorMessage: String },
     "@/lib/growth-workflow": workflow,

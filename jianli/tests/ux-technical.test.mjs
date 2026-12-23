@@ -15,6 +15,8 @@ test("technical reviewer focused score view keeps history collapsed and links sc
   assert.ok(source.includes('<History rounds={completed} />'));
   assert.ok(!source.includes("open={i === rounds.length - 1}"));
   assert.ok(source.includes("双方交齐才算完成本轮"));
+  assert.ok(!source.includes("去完成面试"));
+  assert.ok(read("TechnicalHandoff.tsx").includes("{!scoring && <strong>"));
   assert.ok(source.includes("className={styles.layout}"));
 });
 
@@ -70,6 +72,26 @@ test("technical handoff keeps one scheduling area and sends supplement, reschedu
   assert.ok(source.includes("已提交改期时间"));
   assert.ok(source.includes("确认取消"));
   assert.ok(source.includes("onChange(\"本轮约面已取消。\")"));
+});
+
+test("HR 要求补充时段时，原时间只出现一次，仍能补充或取消", () => {
+  const { code } = transform(read("TechnicalHandoff.tsx"), {
+    transforms: ["jsx", "typescript", "imports"], jsxRuntime: "automatic", production: true,
+  });
+  const require = createRequire(import.meta.url);
+  const react = require("react");
+  const mod = { exports: {} };
+  new Function("require", "module", "exports", code)(id => {
+    if (id === "react" || id === "react/jsx-runtime") return require(id);
+    if (id === "@/lib/interview-rounds") return { interviewLocked: () => false, interviewName: () => "一面" };
+    return {};
+  }, mod, mod.exports);
+  const html = renderToStaticMarkup(react.createElement(mod.exports.default, {
+    application: {}, current: { status: "needs_update", version: 1, format: "video", durationMin: 30,
+      preferredSlots: ["2030-06-20T16:30:00"], feedback: "再提供一个上午时段" },
+  }));
+  assert.equal(html.match(/16:30/g)?.length, 1);
+  assert.match(html, /原可约时间（保留）.*再提供一个上午时段.*把时间发给 HR.*取消本轮约面/s);
 });
 
 test("technical styles use warm tokens, 200ms motion and reduced motion fallback", () => {

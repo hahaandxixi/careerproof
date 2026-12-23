@@ -1,5 +1,6 @@
 "use client";
 
+import ConsentField from "./ConsentField";
 import { useEffect, useRef, useState } from "react";
 import { api, errorMessage, type McpGrant } from "@/lib/api/client";
 import {
@@ -337,7 +338,10 @@ export default function McpAccessPanel({ reportId }: { reportId: string }) {
 
       <div className="mcp-consent-group">
         <label className="mcp-checkbox-row"><input type="checkbox" checked={history} disabled={!!grant || busy} onChange={e => setHistory(e.target.checked)} />同时授权上一份同岗位报告，用于比较（不会授权其他报告）</label>
-        <label className="mcp-checkbox-row"><input type="checkbox" checked={consent} disabled={!!grant || busy} onChange={e => setConsent(e.target.checked)} />我已检查敏感信息，同意把选定报告的脱敏摘要和证据提供给我的外部客户端</label>
+        <ConsentField title="外部工具授权" checked={consent} disabled={!!grant || busy} onChange={setConsent}>
+          <p>我已检查敏感信息，同意把选定报告的脱敏摘要和证据提供给我的外部客户端。</p>
+          <p>只读权限有效期为 10 分钟。{history ? "包含上一份同岗位报告，用于比较。" : "仅限当前报告。"}</p>
+        </ConsentField>
       </div>
 
       {!grant ? (

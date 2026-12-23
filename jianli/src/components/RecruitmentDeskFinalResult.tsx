@@ -39,7 +39,7 @@ function ResultChoice({ entry, busy, act }: Props) {
   const length = [...message].length;
   const options = finalResultOptions(entry);
   if (entry.awaitingInterviewStart) return (
-    <p className={styles.muted}>尚有已评分的面试未到开始时间。请在面试后刷新名单，再确认最终结果。</p>
+    <p className={styles.muted}>已评分的面试未到开始时间。面试后请刷新名单，再确认结果。</p>
   );
   if (!options.length) {
     const next = archiveStep(entry);
@@ -63,8 +63,8 @@ function ResultChoice({ entry, busy, act }: Props) {
       </p> : <fieldset disabled={busy}>
         <legend className={styles.muted}>
           {options.includes("closed_without_interview")
-            ? "没有面试轮次或全部轮次已取消，可在此结束流程。"
-            : "请选择本次面试的最终结果。"}
+            ? "未安排面试或已全部取消，可结束招聘。"
+            : "选择最终结果"}
         </legend>
         <div className={styles.line}>
           {options.map(kind => (

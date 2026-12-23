@@ -12,6 +12,7 @@ import {
 import { resolveInitialMaterialSelection } from "@/lib/recommendation-selection";
 import { careerComparisonText, careerPlanConfigurationBlocked, careerPlanDisplayIdentity, careerPlanFailureMessage, careerPlanRecommendations, visibleCareerChanges } from "@/lib/career-plan-display";
 import { ErrorNotice } from "./AccessGate";
+import ConsentField from "./ConsentField";
 import { useAuth } from "./AuthProvider";
 import ProjectVersionPicker from "./ProjectVersionPicker";
 import ResumeVersionPicker from "./ResumeVersionPicker";
@@ -53,13 +54,6 @@ const UNAVAILABLE_SELECTION = "链接中的部分材料版本不可用或不属�
 
 function completedVersions(rows: (ResumeHistory | ProjectHistory)[]) {
   return rows.flatMap(row => row.versions.filter(version => version.status === "completed").map(version => version.id));
-}
-
-function savedMaterialSummary(materials: CareerPlanResult["materials"]) {
-  const resumes = materials.filter(item => item.kind === "resume").length;
-  const projects = materials.filter(item => item.kind === "project").length;
-  const counts = [resumes && `${resumes} 份简历`, projects && `${projects} 个项目版本`].filter(Boolean);
-  return counts.length ? `保存时使用 ${counts.join(" · ")}` : "";
 }
 
 function fileSource(evidence: JobRecommendation["evidence"][number]) {
@@ -112,6 +106,7 @@ function CareerPlanWorkspace({ initialResumeVersionId, initialProjectVersionIds,
 }) {
   const searchParams = useSearchParams();
   const restoring = searchParams.has("returnPlan") || searchParams.has("returnTask");
+  const explicitSelection = searchParams.has("resumeVersionId") || searchParams.has("projectVersionId");
   const { incoming, remember } = useRecommendationFileReturn();
   const [resumes, setResumes] = useState<ResumeHistory[]>([]);
   const [projects, setProjects] = useState<ProjectHistory[]>([]);
@@ -182,7 +177,7 @@ function CareerPlanWorkspace({ initialResumeVersionId, initialProjectVersionIds,
       setResumes(resumeRows); setProjects(projectRows);
       const resumeIds = completedVersions(resumeRows);
       const projectIds = completedVersions(projectRows);
-      const selection = !initialResumeVersionId && !initialProjectVersionIds.length && !restoring
+      const selection = !initialResumeVersionId && !initialProjectVersionIds.length && !restoring && !explicitSelection
         ? workbenchMaterials(resumeRows, projectRows)
         : resolveInitialMaterialSelection(resumeIds, projectIds, initialResumeVersionId, initialProjectVersionIds);
       if (resumesAvailable) setResumeVersionId(current => current === null ? selection.resumeVersionId : resumeIds.includes(current) ? current : "");
@@ -196,7 +191,7 @@ function CareerPlanWorkspace({ initialResumeVersionId, initialProjectVersionIds,
       setLoading(false);
     });
     return () => { current = false; };
-  }, [revision, initialResumeVersionId, initialProjectVersionIds, restoring]);
+  }, [revision, initialResumeVersionId, initialProjectVersionIds, restoring, explicitSelection]);
 
   useEffect(() => {
     const query = new URLSearchParams(location.search);
@@ -442,20 +437,24 @@ function CareerPlanWorkspace({ initialResumeVersionId, initialProjectVersionIds,
     clearDisplayedResult();
     setExternalAiConsent(false);
     if (opener) return;
-    const current = resumeVersionId || projectVersionIds.length || selectionNotice
+    const current = explicitSelection || resumeVersionId || projectVersionIds.length || selectionNotice
       ? { resumeVersionId, projectVersionIds } : workbenchMaterials(resumes, projects);
     setResumeVersionId(current.resumeVersionId);
     setProjectVersionIds(current.projectVersionIds);
-    if (restoring || location.hash.startsWith("#plan-")) rememberSelection(current);
+    if (restoring || location.hash.startsWith("#plan-")) {
+      const query = matchQuery(current);
+      query.set("plan", "1");
+      history.replaceState(history.state, "", `/recommendations?${query}`);
+    }
   }
 
-  function rememberSelection(current: ReturnType<typeof resolveInitialMaterialSelection>) {
+  function matchQuery(current: ReturnType<typeof resolveInitialMaterialSelection>) {
     const query = new URLSearchParams();
-    if (current.resumeVersionId) query.set("resumeVersionId", current.resumeVersionId);
+    if (current.resumeVersionId || !current.projectVersionIds.length) query.set("resumeVersionId", current.resumeVersionId);
     current.projectVersionIds.forEach(id => query.append("projectVersionId", id));
     if (workbenchOrigin) query.set("from", workbenchOrigin);
     if (jobsContext) query.set("jobsContext", jobsContext);
-    history.replaceState(history.state, "", `/recommendations?${query}`);
+    return query;
   }
 
   function changeSelection() {
@@ -602,17 +601,25 @@ function CareerPlanWorkspace({ initialResumeVersionId, initialProjectVersionIds,
   const focusAdvice = focusJob && acceptedPlan?.advice.find(item => item.jobId === focusJob.jobId);
   const why = focusAdvice && careerText(focusAdvice.reason);
   const study = focusAdvice && focusJob && studyNext(focusAdvice, focusJob);
-  const comparisonLabel = acceptedPlan
-    ? resultKind === "history" ? "AI 解释 · 已保存的比较说明" : "AI 解释 · 完整比较说明"
-    : "完整比较说明";
   const comparisonDetails = comparison && <details className="career-comparison-original">
-    <summary className="disclosure">{comparisonLabel}</summary>
+    <summary className="disclosure">查看推荐依据</summary>
+    {acceptedPlan && <p className={styles.meta}>{resultKind === "history" ? "保存时的 AI 分析" : "本次 AI 分析"}</p>}
     <p className="career-reason max-w-[90ch]">{comparison}</p>
   </details>;
   const planOrigin = result?.planId || temporaryTaskId
     ? { planId: result?.planId ?? undefined, taskId: temporaryTaskId, jobsContext, workbenchOrigin }
     : undefined;
-  const savedMaterials = result && resultKind === "history" ? savedMaterialSummary(result.materials) : "";
+  // A directly opened plan has no picker draft. The matching page checks
+  // that these saved versions still belong to this account and are usable.
+  const directMaterials = restoring && !explicitSelection && !opener && !restored ? result?.materials : undefined;
+  const matchSelection = matchQuery(directMaterials?.length ? {
+    resumeVersionId: directMaterials.find(item => item.kind === "resume")?.id ?? "",
+    projectVersionIds: directMaterials.filter(item => item.kind === "project").map(item => item.id),
+  } : {
+    resumeVersionId: selectedResume ?? initialResumeVersionId,
+    projectVersionIds: selectedProjects ?? initialProjectVersionIds,
+  });
+  const savedMaterials = resultKind === "history" ? result?.materials : null;
   const previousId = failed && validId;
   const previousQuery = previousId && UUID.test(previousId) &&
     previousId.toLowerCase() !== (result?.planId ?? temporaryTaskId)?.toLowerCase()
@@ -644,10 +651,13 @@ function CareerPlanWorkspace({ initialResumeVersionId, initialProjectVersionIds,
     <div className={styles.planHead}><h2>推荐方向与学习重点</h2>
     </div>
     <fieldset disabled={loading || busy || historyLoading}>
-      <div className="rec-consent"><label className="material-consent"><input type="checkbox" checked={externalAiConsent} onChange={event => setExternalAiConsent(event.target.checked)} /><span>同意将岗位要求和相关材料片段发给 AI。未通过检查的岗位最多再问一次，可能增加费用。</span></label>
-        <button type="button" className="rec-help" aria-label="查看发送给 AI 的内容" popoverTarget="rec-ai-scope">?</button>
-        <p className="rec-pop" id="rec-ai-scope" popover="auto">最多选 3 个岗位，将岗位要求、还缺哪些证明，以及每个岗位最多 3 条必要材料片段发给当前使用的 AI。AI 暂时用不了时，只显示按规则筛出的岗位。规划只保存在你的账号里。</p>
-      </div>
+      <ConsentField title="职业规划分析授权" checked={externalAiConsent} onChange={setExternalAiConsent}
+        disabled={loading || busy || historyLoading}>
+        <p>这次最多分析 3 个岗位。每个岗位会向 DeepSeek 发送岗位要求、还缺哪些证明和最多 3 条必要的材料片段。</p>
+        <p>未通过检查的岗位最多重试一次，可能增加费用。AI 不可用时，只显示站内匹配的岗位。</p>
+        <p>规划只保存在你的账号里。</p>
+      </ConsentField>
+      <p className={styles.meta}>相关片段将发给 DeepSeek，重试也会使用额度。</p>
       {materialsReady && !resumeVersionId && <p className={styles.meta}>请先选择一份简历。</p>}
       <button type="submit" className="btn" disabled={!materialsReady || !resumeVersionId || !externalAiConsent || busy || historyLoading || !!configurationStatus}>{busy ? "正在生成 AI 职业规划…" : configurationStatus ? "当前 AI 配置不可用" : "生成 AI 职业规划"}</button>
       {configurationStatus && <p role="status" className="text-sm text-amber-800">{careerPlanFailureMessage(configurationStatus)}</p>}
@@ -680,7 +690,7 @@ function CareerPlanWorkspace({ initialResumeVersionId, initialProjectVersionIds,
         {task && <p><strong>优先学什么</strong>　<span>{careerComparisonText(task, result.recommendations)}</span></p>}
       </div> : !failed && <p className={styles.meta}>仅作岗位参考，暂无学习建议。</p>}
       <div data-plan-advice><details>
-        <summary className="disclosure">查看推荐依据</summary>
+        <summary className="disclosure">查看岗位依据</summary>
         <p className={styles.meta}>{item.assessedCount
           ? `站内匹配 · 已核对 ${item.assessedCount}/${item.requirementCount} 项要求`
           : "尚未核对岗位要求，请查看原文"}</p>
@@ -725,6 +735,7 @@ function CareerPlanWorkspace({ initialResumeVersionId, initialProjectVersionIds,
   }
 
   return <div className={styles.workspace}>
+    <Link className="review-back" href={`/recommendations?${matchSelection}`}>← 返回匹配岗位</Link>
     <header className={styles.heading}>
       <h1>职业规划</h1>
       {!result && historyButton}
@@ -761,17 +772,25 @@ function CareerPlanWorkspace({ initialResumeVersionId, initialProjectVersionIds,
               </section>}
               {comparisonDetails}
             </>}
-            {savedMaterials && <p className={styles.meta}>{savedMaterials}</p>}
+            {!!savedMaterials?.length && <details className="mt-2">
+              <summary className="disclosure">{`查看材料（${savedMaterials.length}）`}</summary>
+              <ul className={styles.meta} aria-label="保存这份规划时使用的材料">
+                {savedMaterials.map(material => <li key={material.id}>
+                  {material.kind === "resume" ? "简历" : "项目"} · {material.title}
+                  {material.versionNumber && ` · 第 ${material.versionNumber} 版`}
+                </li>)}
+              </ul>
+            </details>}
           </div>
           <div className="flex flex-wrap gap-2">
-            <button type="button" className="btn-ghost" disabled={!!incoming && loading} onClick={returnToRecommendations}>返回材料选择</button>
+            <button type="button" className="btn-ghost" disabled={!!incoming && loading} onClick={returnToRecommendations}>重新选择材料</button>
           </div>
         </div>
       </header>
       {failed && <section className="panel space-y-2 text-sm text-amber-800">
         <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-1">
           <div className="space-y-1">
-            <p className="font-medium text-amber-900">{careerPlanFailureMessage(result.aiStatus)}</p>
+            <p className="font-medium text-amber-900">本次未能生成建议</p>
             {invalidFormat && <p>{result.recommendations.length ? "下方仅列出站内匹配的岗位。" : "本次也没有匹配的岗位。"}</p>}
             {!result.planId && <p className="text-xs">本次未保存职业规划，上次保存的规划保持不变。</p>}
           </div>
@@ -785,14 +804,14 @@ function CareerPlanWorkspace({ initialResumeVersionId, initialProjectVersionIds,
               history.replaceState({ ...history.state, previousPlanReturn }, "", evidenceHref(""));
             }}>查看上次有效规划</a>}
         </div>
-        {!careerPlanConfigurationBlocked(result.aiStatus) && <p>如需重新生成，请返回材料选择，再次确认发送范围。</p>}
-        {!!result.aiValidationIssues?.length && <details className="space-y-2">
+        <details className="space-y-2">
           <summary className="cursor-pointer font-medium">查看原因</summary>
-          {result.aiValidationIssues.map((issue, index) => <div key={index} className="space-y-2 rounded-lg border border-amber-200 p-3">
+          <p>{careerPlanFailureMessage(result.aiStatus)}</p>
+          {result.aiValidationIssues?.map((issue, index) => <div key={index} className="space-y-2 rounded-lg border border-amber-200 p-3">
             <p>{issue.reason}</p>
             <div>{issue.citationIds.map(id => <a key={id} className="mr-3 underline" href={evidenceHref(id)} onClick={event => openEvidence(event, id)}>核对引用 {id}</a>)}</div>
           </div>)}
-        </details>}
+        </details>
       </section>}
       {!invalidFormat && !result.recommendations.length && <div className="panel text-sm text-slate-500">当前没有可推荐的已发布岗位。</div>}
       {visiblePlan && visibleRecommendations.length > 0 && <RecommendationResults

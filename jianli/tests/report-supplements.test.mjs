@@ -38,6 +38,11 @@ test("选文件时优先使用点击的要求，取消后仍能从当前要求�
       renderItem: (_, button) => button }));
   };
   let controls = render();
+  const limits = controls.find(node => node.type === "details");
+  assert.equal(limits.props.open, undefined);
+  assert.ok(nodes(limits).some(node => node.type === "summary" && node.props.children[0].trim() === "支持格式与大小"));
+  assert.ok(nodes(limits).some(node => node.props.children === material.MATERIAL_CONSTRAINTS.project));
+  assert.ok(controls.some(node => node.props.children === "每批最多 10 份。原报告与投递不变。"));
   const input = controls.find(node => node.props.type === "file");
   let opens = 0;
   input.props.ref.current = { click() { opens++; }, closest() { return null; } };
@@ -55,6 +60,9 @@ test("选文件时优先使用点击的要求，取消后仍能从当前要求�
   add("save.txt");
   assert.deepEqual(checked(), [false, true, true, false]);
   assert.equal(opens, 3);
+  add("empty.exe");
+  assert.ok(controls.some(node => node.props.role === "alert" && node.props.children.includes("文件格式不支持")));
+  assert.deepEqual(checked(), [false, true, true, false]);
 });
 
 test("一个文件关联多项，切换勾选不修改其他项", () => {

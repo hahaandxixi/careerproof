@@ -128,8 +128,7 @@ test("withdrawn：呈现为撤回史而非进行中投递，可看记录，不�
   const html = render({ kind: "withdrawn", application: { id: "app-w", status: "withdrawn", createdAt: "2026-10-14T08:00:00Z" } });
   assert.ok(html.includes("已撤回授权"), html);
   assert.ok(!html.includes("当前没有进行中的"));
-  assert.match(html, /这里只说明该条撤回记录/);
-  assert.match(html, /其他投递可在求职工作台查看/);
+  assert.match(html, /上次投递已撤回授权.*再次投递需重新授权/);
   assert.ok(html.includes('href="/applications#application-app-w"'), html);
   assert.ok(!html.includes("进行中的投递："), "不得把撤回史框成进行中的投递");
   assert.ok(!html.includes("<button"), "不得出现自动重投或撤回按钮");

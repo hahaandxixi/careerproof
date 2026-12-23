@@ -1,3 +1,4 @@
+import { consentModule } from "./helpers/consent-field.mjs";
 import * as demoPresentation from "../src/lib/demo-display-identity.js";
 import * as jobReturn from "../src/lib/job-return.js";
 import test from "node:test";
@@ -29,7 +30,7 @@ function fixture(filename, initialProps={}, environment={}, component="default")
   useRef(initial){const i=index++;return slots[i]??={current:initial};},
   useEffect(fn,deps){const i=index++;if(!effects[i]||deps.some((v,j)=>!Object.is(v,effects[i][j])))pending.push(()=>{cleanup[i]?.();cleanup[i]=fn();});effects[i]=deps;},
  };
- const modules={"@/lib/demo-display-identity.js":demoPresentation,react,"react/jsx-runtime":require("react/jsx-runtime"),"next/link":{__esModule:true,default:props=>React.createElement("a",props)},
+ const modules={"@/lib/demo-display-identity.js":demoPresentation,react,"react/jsx-runtime":require("react/jsx-runtime"),"./ConsentField":consentModule,"next/link":{__esModule:true,default:props=>React.createElement("a",props)},
   "next/navigation":{useSearchParams:()=>environment.query??new URLSearchParams()},
   "@/lib/job-return":jobReturn,"@/lib/job-return.js":jobReturn,"@/components/PortfolioJobReturnBanner":{__esModule:true,default:()=>null},
   "@/lib/report-follow-up":helpers,"@/lib/api/client":{errorMessage:error=>error.message,api:{getReport(id){calls.push(id);const request=deferred();requests.push(request);return request.promise;},listResumes(){return environment.lists?environment.lists():Promise.resolve(environment.resumes??[])},listProjects(){return environment.lists?environment.lists():Promise.resolve(environment.projects??[])}}}};
@@ -215,7 +216,7 @@ function matchFormFixture(){
  const ResumePicker=()=>null,ProjectPicker=()=>null;
  const modules={"@/lib/demo-display-identity.js":demoPresentation,
   react:{useEffect(){},useMemo:fn=>fn(),useRef(initial){const i=refIndex++;return refs[i]??={current:initial};},useState(initial){const i=index++;if(!(i in values))values[i]=i===0?resumes:i===1?projects:i===4?false:i===9?{kind:"unknown"}:initial;return[values[i],value=>{values[i]=typeof value==="function"?value(values[i]):value;}];}},
-  "react/jsx-runtime":require("react/jsx-runtime"),"next/link":{__esModule:true,default:()=>null},
+  "react/jsx-runtime":require("react/jsx-runtime"),"./ConsentField":consentModule,"next/link":{__esModule:true,default:()=>null},
   "next/navigation":{useRouter:()=>({push:value=>navigated.push(value)})},
   "@/lib/api/client":{errorMessage:String,api:new Proxy({async createMatch(payload){sent.push(payload);return{taskId:"new-analysis"};}},{get(target,key){if(key in target)return target[key];return()=>{throw Error(`unexpected API ${String(key)}`);};}})},
   "@/lib/api/domain":{},"@/lib/application-display":{},
@@ -259,7 +260,7 @@ test("job detail keeps one local submit, no upfront AI/history choice, and requi
  assert.equal(inputs(tree,"radio").length,0,"no upfront analysis mode radio");
  assert.equal(inputs(tree,"checkbox").length,0,"no upfront history consent checkbox");
  const html=renderToStaticMarkup(tree);
- assert.ok(html.includes("先在站内核对材料，不发送给外部 AI，也不会自动投递。"));
+ assert.ok(html.includes("先在站内核对材料，不发送给外部 AI。") && html.includes("生成报告不会自动投递。"));
  assert.ok(!html.includes("DeepSeek")&&!html.includes("分析方式")&&!html.includes("仅用站内规则")&&!html.includes("查看发送范围")&&!html.includes("同时参考同岗位上份报告"));
  assert.ok(nodes(tree).some(node=>node.type==="form"),"native form keeps submission keyboard-operable");
  assert.equal(submitButton(tree).props.disabled,true,"no resume disables submit");

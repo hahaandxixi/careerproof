@@ -364,17 +364,17 @@ function Overview({ hash }: { hash: string }) {
             : recommendationResult === null ? <p className={styles.message}>材料还不能用于匹配，<Link className="action-link" href="/portfolio">查看处理进度</Link>。</p>
             : <WorkbenchMessage error={summary.recommendationError} retry={retryRecommendations}>正在匹配岗位…</WorkbenchMessage>}
           </div>
-          {(hasReadyMaterial || !!resumeId) && <Link className={styles.planLink} href={recommendationsHref}>查看完整匹配结果或切换材料 →</Link>}
+          {(hasReadyMaterial || !!resumeId) && <Link className={styles.planLink} href={recommendationsHref}>看全部匹配或换材料 →</Link>}
         </section>}
 
         <section className={styles.panel} id={WORKBENCH_REPORTS} aria-labelledby="workbench-report-title">
           <header className={styles.panelHead}>
-            <h2 id="workbench-report-title">最近的报告</h2>
+            <h2 id="workbench-report-title">最近报告</h2>
             <Link className={styles.textLink} href="/reports">全部报告 →</Link>
           </header>
           {!matchingPending && reports.value
             ? reports.value.length ? <ul className={styles.rows}>{reports.value.map(report => <ReportRow key={report.id} report={report} />)}</ul>
-              : <WorkbenchMessage>查看岗位要求并生成报告后，就能在这里找到它。</WorkbenchMessage>
+              : <WorkbenchMessage>选择岗位后可生成报告。</WorkbenchMessage>
             : !matchingPending && reports.error
               ? <WorkbenchMessage error={reports.error} retry={reports.retry}>正在读取报告…</WorkbenchMessage>
               : <ReportsSkeleton />}
@@ -383,7 +383,7 @@ function Overview({ hash }: { hash: string }) {
 
       <div className={styles.column}>
         {(!!gaps?.length || !!overview.error) && <section className={styles.panel} id={WORKBENCH_GAPS} aria-labelledby="workbench-gap-title">
-          <header className={styles.panelHead}><h2 id="workbench-gap-title">还需补充的材料</h2></header>
+          <header className={styles.panelHead}><h2 id="workbench-gap-title">待补材料</h2></header>
           {gaps?.length ? <ul className={styles.rows}>{gaps.map(gap =>
             <SupplementReminder gap={gap} hash={hash} key={`${gap.reportId}:${gap.requirementId}`} />)}</ul>
             : <WorkbenchMessage error={overview.error} retry={overview.retry}>暂时无法读取补充建议。</WorkbenchMessage>}

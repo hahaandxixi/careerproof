@@ -1,3 +1,4 @@
+import { consentModule, consentRuntime } from "./helpers/consent-field.mjs";
 import test, { afterEach } from "node:test";
 import * as interviewRounds from "../src/lib/interview-rounds.ts";
 import * as applicantGuidance from "../src/lib/applicant-guidance.ts";
@@ -20,7 +21,7 @@ function mount(filename, additions, props={}, unwrap=true) {
  const memo=(fn,deps)=>{const i=cursor++;if(!cells[i]||!same(cells[i].deps,deps))cells[i]={deps,value:fn()};return cells[i].value;};
  const hooks={useState(value){const i=cursor++;if(!(i in cells))cells[i]=value;return[cells[i],v=>{cells[i]=typeof v==="function"?v(cells[i]):v;}];},useRef(value){const i=cursor++;return cells[i]??={current:value};},useMemo:memo,useCallback:(fn,deps)=>memo(()=>fn,deps),useEffect(fn,deps){const i=cursor++;if(!cells[i]||!same(cells[i].deps,deps)){const cleanup=cells[i]?.cleanup;cells[i]={deps};effects.push(()=>{cleanup?.();cells[i].cleanup=fn();});}}};
  globalThis.document=Object.assign(new EventTarget(),{visibilityState:"visible"});globalThis.window=new EventTarget();
- const modules={"@/lib/interview-rounds":interviewRounds,"@/lib/demo-display-identity.js":demoPresentation,"./ApplicationReply":{__esModule:true,default:()=>null},"./CandidateMeeting":{__esModule:true,default:()=>null},"./EditorialPageHeader":{__esModule:true,default:()=>null},"./WorkbenchTabs":{__esModule:true,default:()=>null},react:hooks,"react/jsx-runtime":require("react/jsx-runtime"),"next/link":{__esModule:true,default:p=>React.createElement("a",p)},"./AuthProvider":{useAuth:()=>({status:"authenticated",user:{id:"student",role:"student"}})},"./AccessGate":{__esModule:true,default:()=>null},"./ListPagination":{__esModule:true,default:()=>null},...additions};
+ const modules={"@/lib/interview-rounds":interviewRounds,"@/lib/demo-display-identity.js":demoPresentation,"./ApplicationReply":{__esModule:true,default:()=>null},"./CandidateMeeting":{__esModule:true,default:()=>null},"./EditorialPageHeader":{__esModule:true,default:()=>null},"./WorkbenchTabs":{__esModule:true,default:()=>null},react:hooks,"react/jsx-runtime":consentRuntime,"./ConsentField":consentModule,"next/link":{__esModule:true,default:p=>React.createElement("a",p)},"./AuthProvider":{useAuth:()=>({status:"authenticated",user:{id:"student",role:"student"}})},"./AccessGate":{__esModule:true,default:()=>null},"./ListPagination":{__esModule:true,default:()=>null},...additions};
  function loadComponent(name) {
    const code=transform(readFileSync(new URL(`../src/components/${name}.tsx`,import.meta.url),"utf8"),{transforms:["typescript","jsx","imports"],jsxRuntime:"automatic",production:true}).code;
    const mod={exports:{}};
@@ -192,11 +193,42 @@ test("reading saved enterprise advice is not presented as generation and only ex
  let tree=await h.settle();assert.match(text(tree),/正在读取已保存的追问/);assert.doesNotMatch(text(tree),/正在生成面试追问/);assert.equal(calls.generate,0);
  const generate=()=>nodes(tree).find(n=>n.type==="button"&&text(n)==="生成追问");
  publish(state);tree=await h.settle();
- assert.match(text(tree),/不参与评分.*同意本次.*当前和投递时.*逐项判断.*候选人说明.*已授权的材料片段.*DeepSeek.*可能产生费用/s);
+ assert.match(text(tree),/同意《AI 核验授权》.*当前和投递时.*逐项判断.*候选人说明.*已授权的材料片段.*DeepSeek.*可能产生费用.*不参与评分/s);
  assert.equal(generate().props.disabled,true);
  nodes(tree).find(n=>n.type==="input").props.onChange({target:{checked:true}});tree=h.render();
  assert.equal(generate().props.disabled,false);
  generate().props.onClick();tree=await h.settle();assert.match(text(tree),/正在生成面试追问/);assert.equal(calls.generate,1);
  publish(state);tree=await h.settle();assert.equal(generate().props.disabled,true);
  nodes(tree).find(n=>n.type==="button"&&text(n)==="刷新结果").props.onClick();tree=await h.settle();assert.match(text(tree),/正在读取已保存的追问/);assert.equal(calls.generate,1);
+});
+
+test("图片分析逐次确认，阅读授权书、收起分析或提交失败不保留勾选", async () => {
+  const calls = [];
+  const api = {
+    listProjects: async () => [{ versions: [{ id: "picture", originalFilename: "screen.png" }] }],
+    getVisualReview: async () => null,
+    observeImage: async id => { calls.push(id); throw new Error("本次分析未完成"); },
+  };
+  const view = mount("VisualEvidencePanel", { "@/lib/api/client": { api, errorMessage: err => err.message } }, { versionId: "picture" }, false);
+  let tree = await view.settle();
+  const box = () => nodes(tree).find(n => n.props["aria-label"] === "同意《图片分析授权》");
+  const send = () => nodes(tree).find(n => n.type === "button" && text(n) === "分析图片");
+  const toggle = () => { box().props.onChange({ target: { checked: true } }); tree = view.render(); };
+  assert.match(text(tree), /整张图片会发给 DeepSeek，不会自动遮挡敏感信息/);
+  assert.match(text(nodes(tree).find(n => n.type === "dialog")), /图片和文字均计入用量/);
+  assert.equal(box().props.checked, false);
+  assert.equal(send().props.disabled, true);
+  send().props.onClick();
+  toggle();
+  assert.equal(send().props.disabled, false);
+  nodes(tree).find(n => n.type === "details").props.onToggle({ currentTarget: { open: false } });
+  tree = view.render();
+  assert.equal(box().props.checked, false);
+  assert.deepEqual(calls, []);
+  toggle();
+  send().props.onClick();
+  tree = await view.settle();
+  assert.deepEqual(calls, ["picture"]);
+  assert.equal(box().props.checked, false);
+  assert.equal(send().props.disabled, true);
 });

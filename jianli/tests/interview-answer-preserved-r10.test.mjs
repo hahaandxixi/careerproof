@@ -1,3 +1,4 @@
+import { consentModule, consentRuntime } from "./helpers/consent-field.mjs";
 // Round 10 P0-2: an answer that was typed but not confirmed must survive the
 // failure, and a turn the backend did save must appear after the re-read.
 import assert from "node:assert/strict";
@@ -101,9 +102,9 @@ function mount({ start, submit, session }) {
   const beforeWindow = globalThis.window;
   globalThis.window = host;
   const hooks = componentHooks();
-  const shared = { "react/jsx-runtime": jsxRuntime, "@/lib/speech-practice": speech };
+  const shared = { "react/jsx-runtime": consentRuntime, "@/lib/speech-practice": speech };
   loadComponent("InterviewVoiceControls", {
-    ...shared, react: componentHooks(), "./InterviewPractice.module.css": {},
+    ...shared, react: componentHooks(), "./ConsentField": consentModule, "./InterviewPractice.module.css": {},
   });
   const { PracticeWorkspace } = loadComponent("InterviewPractice", {
     ...shared,
@@ -115,7 +116,7 @@ function mount({ start, submit, session }) {
     "@/lib/interview-practice": practice,
     "@/lib/report-navigation": reportNavigation, ...evidenceModules,
     "./AuthProvider": {}, "./AccessGate": { ErrorNotice: ({ message }) => jsxRuntime.jsx("div", { role: "alert", children: message }) },
-    "./InterviewPractice.module.css": {},
+    "./ConsentField": consentModule, "./InterviewPractice.module.css": {},
     "./EditorialPageHeader": { __esModule: true, default: ({ aside }) => aside ?? null },
     "./EvidenceSnippet": { __esModule: true, default: ({ evidence }) => jsxRuntime.jsx("pre", { children: evidence.snippet }) },
     "./InterviewVoiceControls": { SpeechReadButton: Silent, SpeechDictationButton: Silent },
@@ -149,12 +150,12 @@ test("consent and first-question retry show the workspace without session materi
   const consent = tree.find(node => node.props["aria-labelledby"] === "practice-consent");
   const list = nodes(consent).find(node => node.type === "ul");
   assert.deepEqual(children(list).map(content), practice.consentItems(draft));
-  assert.equal(button(tree, "同意并生成首问").props.disabled, true);
+  assert.equal(button(tree, "生成首问").props.disabled, true);
   assert.equal(tree.some(node => node.type === "aside" || node.type === "pre"), false);
   assert.doesNotMatch(content(tree), /练习资料/);
 
   tree.find(node => node.type === "input").props.onChange({ target: { checked: true } });
-  button(view.render(), "同意并生成首问").props.onClick();
+  button(view.render(), "生成首问").props.onClick();
   await settle();
   assert.deepEqual(start.mock.calls[0].arguments, [base.id, true]);
 

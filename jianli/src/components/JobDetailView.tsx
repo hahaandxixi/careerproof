@@ -1,4 +1,5 @@
 "use client";
+import ConsentField from "./ConsentField";
 import { matchedJob } from "@/lib/matching-funnel";
 
 import { experienceJobCopy, demoJobAlias, displayJobTitle, jobScenario } from "@/lib/demo-display-identity.js";
@@ -169,8 +170,8 @@ export function JobApplicationStatusNotice({ state, onRetry }: { state: JobAppli
       <Link className="btn-secondary mt-2" href={anchor}>查看招聘结果 →</Link>
     </div>;
   }
-  if (state.kind === "withdrawn") return <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs leading-6 text-slate-600"><p>本岗位此前的投递{applicationStatusText(state.application.status)}。这里只说明该条撤回记录；其他投递可在求职工作台查看。生成新报告不受影响；再次分享仍须从报告页确认授权。</p><Link className="btn-secondary mt-2" href={anchor}>查看该条撤回记录 →</Link></div>;
-  return <div className="mt-3 rounded-xl border border-brand-line bg-brand-surface p-3 text-sm text-brand-ink"><p className="font-semibold">本岗位已有进行中的投递：{applicationStatusText(state.application.status)}</p><p className="mt-1 text-xs leading-6">下一步：{applicationNextAction(state.application.status)}生成新报告不会替换该投递。</p><Link className="btn-secondary mt-2" href={anchor}>查看本岗位投递状态 →</Link></div>;
+  if (state.kind === "withdrawn") return <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs leading-6 text-slate-600"><p>上次投递{applicationStatusText(state.application.status)}。再次投递需重新授权。</p><Link className="btn-secondary mt-2" href={anchor}>查看该条撤回记录 →</Link></div>;
+  return <div className="mt-3 rounded-xl border border-brand-line bg-brand-surface p-3 text-sm text-brand-ink"><p className="font-semibold">{applicationStatusText(state.application.status)}</p><p className="mt-1 text-xs leading-6">下一步：{applicationNextAction(state.application.status)}生成新报告不会替换该投递。</p><Link className="btn-secondary mt-2" href={anchor}>查看投递 →</Link></div>;
 }
 
 function MatchForm({
@@ -263,7 +264,7 @@ function MatchForm({
     finally { submitting.current = false; if (mounted.current) setBusy(false); }
   }
   return <section ref={matchSection} tabIndex={-1} id="job-match" className="match-form-area" aria-labelledby="match-title">
-    <header><h2 id="match-title">选择匹配材料</h2><p>简历必选，项目可以取消。生成报告不会自动投递。</p></header>
+    <header><h2 id="match-title">选择匹配材料</h2>{applicationStatus.kind !== "active" && <p>生成报告不会自动投递。</p>}</header>
     <JobApplicationStatusNotice state={applicationStatus} onRetry={() => void statusSession.refresh(job.id)} />
     {error && <ErrorNotice message={error} retry={() => setRevision(value => value + 1)} />}
     {loading ? <p role="status">正在读取材料…</p> : <form className="match-form-sheet" onSubmit={submit}>
@@ -277,24 +278,22 @@ function MatchForm({
         <div className="match-form-actions">
           <div className="match-consent">
             {resumeVersionId && projectVersionIds.length > 0 ? <>
-              <label><input type="checkbox" autoComplete="off" checked={allowAi} onChange={event => setAllowAi(event.target.checked)} aria-describedby="match-sending-note" />
-                同意本次将必要片段发给 DeepSeek，逐项核对岗位要求</label>
-              <details className="match-scope">
-                <summary>发送哪些内容？</summary>
-                <p>发送岗位要求、站内判断、简历相关语句和每项最多 3 段项目或参考材料，含文件路径与行号。不附原文件、图片或历史报告。自动脱敏可能遗漏个人信息，请先核对材料。</p>
-                <p>相同内容可复用已保存的核对结果。模型不可用或引用未通过核验的项目，仍显示站内判断。</p>
-              </details>
+              <ConsentField title="AI 分析授权" checked={allowAi} onChange={setAllowAi} describedBy="match-sending-note">
+                <p>本次由 DeepSeek 逐项核对岗位要求。发送岗位要求、站内判断、简历相关语句，以及每项最多 3 段项目或参考材料，含文件路径与行号。</p>
+                <p>不发送原文件、图片或历史报告。自动脱敏可能遗漏个人信息，请先核对材料。</p>
+                <p>相同内容可复用已保存的结果。AI 不可用或引用无法核实时，该项显示站内判断。</p>
+              </ConsentField>
               <p className="match-mode-note" id="match-sending-note">{allowAi
-                ? "生成时发送所选材料的相关片段，可能产生费用。不会自动投递。"
-                : "不勾选只用站内规则，不发送给外部 AI，也不会自动投递。"}</p>
-            </> : <p className="match-mode-note">先在站内核对材料，不发送给外部 AI，也不会自动投递。</p>}
+                ? "将相关片段发给 DeepSeek，可能产生费用。"
+                : "不勾选只在站内匹配，不外发。"}</p>
+            </> : <p className="match-mode-note">先在站内核对材料，不发送给外部 AI。</p>}
           </div>
           <div className="match-submit"><button type="submit" className="btn" disabled={busy || !resumeVersionId}>{busy ? "正在创建任务…" : allowAi ? "确认发送并生成报告" : "生成岗位匹配报告"}</button></div>
         </div>
       </fieldset>
     </form>}
     <details className="job-read-example">
-      <summary>查看公开示例，了解一条要求如何核对</summary>
+      <summary>查看匹配示例</summary>
       <PublicMatchExample />
     </details>
   </section>;

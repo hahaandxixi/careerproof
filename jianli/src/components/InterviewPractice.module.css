@@ -33,8 +33,6 @@
 .consentList { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .consentList li { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 6px; font-size: 13px; line-height: 1.7; color: var(--ink-primary); }
 .consentList li::before { content: "·"; color: var(--practice-consent-marker); font-weight: 700; }
-.check { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; line-height: 1.6; }
-.check input { width: 16px; height: 16px; margin-top: 3px; accent-color: var(--brand-primary); }
 .actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .hint { font-size: 14px; line-height: 1.7; color: var(--ink-muted); }
 

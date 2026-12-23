@@ -1,8 +1,8 @@
+import { consentModule, consentRuntime } from "./helpers/consent-field.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import React from "react";
-import * as jsxRuntime from "react/jsx-runtime";
 import { transform } from "sucrase";
 import { ApiError, errorMessage } from "../src/lib/api/client.ts";
 import * as domain from "../src/lib/api/domain.ts";
@@ -64,7 +64,7 @@ async function fixture({ update, extract, existing = true }) {
     },
   };
   const modules = {
-    react: hooks, "react/jsx-runtime": jsxRuntime,
+    react: hooks, "react/jsx-runtime": consentRuntime, "./ConsentField": consentModule,
     "next/link": { __esModule: true, default: "a" },
     "next/navigation": { useRouter: () => ({ push: value => navigation.push(value), refresh() {} }) },
     "@/lib/api/client": { api, ApiError, errorMessage }, "@/lib/api/domain": domain,
@@ -170,7 +170,7 @@ test("a draft result pending when 4095 arrives cannot overwrite the job descript
   let finish;
   const extraction = new Promise(resolve => { finish = resolve; });
   const h = await fixture({ update: async () => { throw lock; }, extract: () => extraction });
-  h.change(h.find("input", node => node.props.className === "mt-1" && node.props.type === "checkbox"), { checked: true });
+  h.change(h.find("input", node => node.props["aria-label"] === "同意《岗位要求提取授权》"), { checked: true });
   const generating = h.button("提取要求草稿").props.onClick();
   h.render();
   h.change(h.rows()[0], { value: "改过的要求" });

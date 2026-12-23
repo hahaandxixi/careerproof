@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { actRequest, createRequest, type MeetingRequest, type RequestForm } from "@/lib/scheduling";
 import { api, errorMessage, type ApplicationView } from "@/lib/api/client";
-import { interviewLocked, interviewName, ratingStage } from "@/lib/interview-rounds";
+import { interviewLocked, interviewName } from "@/lib/interview-rounds";
 import styles from "./TechnicalReview.module.css";
 
 const modes = { video: "视频面试", onsite: "现场面试", phone: "电话面试" } as const;
@@ -18,17 +18,17 @@ const decisions = {
 } satisfies Record<Decision, string>;
 
 function InterviewProgress({ row, scoring }: { row: MeetingRequest; scoring: boolean }) {
-  const needsFinish = row.ratings && !row.ratings.technical.interviewFinished && row.ratings.technical.status !== "submitted";
-  const status = scoring ? (needsFinish ? "待确认面试结束" : ratingStage(row.ratings)) : {
-    queued: "已转交，等待 HR 认领", claimed: "已转交 HR，等待发送邀请", needs_update: "HR 请你补充时间",
+  const status = {
+    queued: "待 HR 认领", claimed: "待 HR 发邀请", needs_update: "HR 需要更多时段",
     invited: "已邀请，求职者未回复", confirmed: "求职者已确认", reschedule: "原时间已暂停，等待 HR 改期",
     completed: "已评分", cancelled: "已取消", revoked: "已撤回",
   }[row.status];
   return <div className={styles.progress}>
-    <strong>{interviewName(row.roundNumber)} · {status}</strong>
+    {!scoring && <strong>{interviewName(row.roundNumber)} · {status}</strong>}
     <span>{modes[row.format]} · {row.durationMin} 分钟{row.assigneeName && ` · HR ${row.assigneeName}`}</span>
     {row.startsAt && <p>{when(row.startsAt)} · {row.location}</p>}
-    {!row.startsAt && !!row.preferredSlots?.length && <p>建议时间　{row.preferredSlots.map(when).join("、")}</p>}
+    {(!row.startsAt || row.status === "needs_update") && !!row.preferredSlots?.length &&
+      <p>{row.status === "needs_update" ? "原可约时间（保留）" : "建议时间"}　{row.preferredSlots.map(when).join("、")}</p>}
     {!!row.focusLabels?.length && <p>面试重点　{row.focusLabels.join("、")}</p>}
     {row.feedback && row.status === "needs_update" && <p>{row.feedback}</p>}
     {row.internalNote && <details><summary>技术核验意见</summary><p>{row.internalNote}</p></details>}
@@ -122,7 +122,7 @@ export default function TechnicalHandoff({ application, current, nextRound, scor
           version, format, durationMin: duration, preferredSlots,
           urgent, roundNumber: nextRound, focusEvidenceIds: focus, internalNote: note.trim(),
         });
-        onChange("已通知 HR 约面，等待 HR 发送面试邀请。");
+      onChange("已通知 HR 约面。");
       }
     } catch (reason) {
       setError(errorMessage(reason) || "操作未完成，请刷新后核对。");
@@ -148,14 +148,12 @@ export default function TechnicalHandoff({ application, current, nextRound, scor
       {canCancel && <details className={styles.schedule} open={needsTime || !!ending || undefined}>
         <summary>{summary}</summary>
         {needsTime && <form className={styles.timeForm} onSubmit={send} aria-label="补充可约时间">
-          <p className={styles.hint}>补充新的可约时间后发给 HR，原时间会一并保留。</p>
-          {!!existingSlots.length && <p className={styles.existing}>原可约时间　{existingSlots.map(when).join("、")}</p>}
           {slots}
           <button type="submit" className="btn-secondary" disabled={locked}>{saving ? "正在发送…" : "把时间发给 HR"}</button>
         </form>}
         {invited && !started && <form className={styles.timeForm} onSubmit={send} aria-label="申请改期">
-          <p className={styles.hint}>提交后原时间暂停，请等 HR 重新发出邀请。</p>
-          {!!existingSlots.length && <p className={styles.existing}>已登记时间　{existingSlots.map(when).join("、")}</p>}
+          <p className={styles.hint}>提交后原时间暂停，由 HR 重发邀请。</p>
+          {current.startsAt && !!existingSlots.length && <p className={styles.existing}>已登记时间　{existingSlots.map(when).join("、")}</p>}
           {slots}
           <button type="submit" className="btn-secondary" disabled={locked}>{saving ? "正在提交…" : "请 HR 改期"}</button>
         </form>}
@@ -180,7 +178,7 @@ export default function TechnicalHandoff({ application, current, nextRound, scor
   const recorded = application.reviewDecision ?? sent;
   if (recorded) return <div className={styles.handoff} role="status">
     <strong>{decisions[recorded]} · 已交 HR</strong>
-    <p className={styles.hint}>由负责的 HR 核对并发送结果，求职者看不到内部意见。</p>
+    <p className={styles.hint}>HR 核对后发送结果，求职者看不到内部意见。</p>
   </div>;
   if (application.canRecommend === false) return null;
 
@@ -224,7 +222,7 @@ export default function TechnicalHandoff({ application, current, nextRound, scor
     </details>
     <label>技术核验意见 <span>供 HR 参考</span>
       <textarea rows={3} maxLength={4000} disabled={locked} value={note} onChange={e => setNote(e.target.value)}
-        placeholder="记录已核对的实现，以及面试时需要追问的地方" />
+        placeholder="已核实的内容、面试要追问的问题" />
     </label>
     {error && <p role="alert">{error}</p>}
     <div className={styles.actionLine}>
@@ -248,7 +246,7 @@ export default function TechnicalHandoff({ application, current, nextRound, scor
           {decisions[kind]}
         </button>)}
       </div>
-      <p className={styles.hint}>意见只发给 HR。还需核实时，可先安排复试。</p>
+      <p className={styles.hint}>意见只发给 HR。也可先安排复试。</p>
     </>}
     <details className={styles.schedule}>
       <summary>发起复试 · 请 HR 安排{interviewName(nextRound)}</summary>{invite}

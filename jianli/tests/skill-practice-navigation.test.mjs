@@ -1,3 +1,4 @@
+import { consentModule } from "./helpers/consent-field.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -134,7 +135,7 @@ async function readPractice(t, path, getReport, saved = session) {
   t.after(() => h.dispose());
   const view = load("InterviewPractice", {
     react: h.react, "./EditorialPageHeader": component("header"), "./EvidenceSnippet": {}, "./InterviewVoiceControls": {},
-    "./InterviewPractice.module.css": component({}), "@/lib/speech-practice": {}, "@/lib/interview-practice": practice,
+    "./ConsentField": consentModule, "./InterviewPractice.module.css": component({}), "@/lib/speech-practice": {}, "@/lib/interview-practice": practice,
     "next/navigation": { useRouter: () => ({ push: next => pushes.push(next) }), useSearchParams: () => url.searchParams },
     "@/lib/api/client": { api: {
       getInterviewSession: async () => saved, getReport,

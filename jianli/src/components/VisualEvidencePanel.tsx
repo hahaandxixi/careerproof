@@ -1,5 +1,6 @@
 "use client";
 
+import ConsentField from "./ConsentField";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { api, errorMessage } from "@/lib/api/client";
@@ -82,7 +83,11 @@ export default function VisualEvidencePanel({ versionId }: { versionId: string }
       {historical && <p className="rounded-lg bg-amber-50 p-3 text-sm">这是之前保存的图片描述。再次授权后可重新分析，原记录保留。</p>}
       {(!result?.observations || historical) && <>
         {!busy && result?.status === "unavailable" && <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm">{unavailableMessage(result)}仍可查看原图和本地识别的文字。</p>}
-        <label className="flex items-start gap-2 text-sm leading-6"><input type="checkbox" checked={consent} disabled={busy} onChange={event => setConsent(event.target.checked)} className="mt-1" />我已确认图片不含密钥、私人联系方式或未授权内容，同意本次将整张图片发给 DeepSeek。图片不会自动脱敏，图片和文字均计入用量。</label>
+        <ConsentField title="图片分析授权" checked={consent} disabled={busy} onChange={setConsent}>
+          <p>我已确认图片不含密钥、私人联系方式或未授权内容，同意本次将整张图片发给 DeepSeek。</p>
+          <p>图片不会自动脱敏，图片和文字均计入用量。</p>
+        </ConsentField>
+        <p className="text-sm text-amber-900">整张图片会发给 DeepSeek，不会自动遮挡敏感信息。</p>
         <button className="btn" disabled={!consent || busy} onClick={() => void observe()}>{busy ? "正在分析图片…" : "分析图片"}</button>
       </>}
       {result?.observations && <>

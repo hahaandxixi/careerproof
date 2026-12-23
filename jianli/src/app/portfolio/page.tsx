@@ -671,7 +671,7 @@ function renderResumeUploadForm({ matching, returning, currentVersion, title, fi
   return (
     <form onSubmit={onSubmit} className="min-w-0">
       <div className="space-y-4">
-        {currentVersion && <p className="text-sm leading-6">为「{title}」上传新版，当前为第 {currentVersion} 版。已有报告和投递保留原版。</p>}
+        {currentVersion && <p className="text-sm leading-6">当前第 {currentVersion} 版。已有报告和投递保留原版。</p>}
         {!matching && !returning && !currentVersion && <label className="block">
           <span className="text-sm font-medium text-slate-700">简历名称</span>
           <input
@@ -726,7 +726,7 @@ function renderProjectUploadForm({ matching, targetProject, activeAttempt, uploa
           <p>{targetProject && displayMaterialTitle(targetProject.name, targetProject.id)}
             {uploadTarget && ` · 当前第 ${uploadTarget.versionNumber} 版`}</p>
           {targetReportVersions && <p className="mt-1">原报告使用第 {targetReportVersions.join("、")} 版</p>}
-          {activeAttempt && <p className="mt-1">继续时请选择原文件，系统会沿用上次的上传标识。</p>}
+          {activeAttempt && <p className="mt-1">请选择上次的文件继续上传。</p>}
           <button type="button" disabled={projectBusy} onClick={onResetToAdd} className="btn-quiet mt-2">改为添加材料</button>
         </div>
       )}
@@ -1132,7 +1132,7 @@ function PortfolioWorkspace({ userId, matching = false, router }: { userId: stri
             <button type="button" disabled={projectBusy || resumeBusy} aria-pressed={uploadKind === "project"} onClick={() => { setUploadKind("project"); setProjectError(""); }}>上传项目</button>
           </div>}
           {attempt && !activeAttempt && (!matching || uploadKind === "project") && <div className="mb-4">
-            <p className="text-sm text-slate-700">另有未完成的项目上传。请先继续或放弃该次上传，再提交其他项目。</p>
+            <p className="text-sm text-slate-700">上次项目未传完。请先继续或放弃恢复，再上传新项目。</p>
             <div className="mt-2 flex flex-wrap gap-2">
               {matching ? <Link className="btn-secondary" href="/portfolio">回材料库继续</Link>
                 : <button type="button" className="btn-secondary" disabled={resumeBusy || projectBusy} onClick={() => openUpload("project", null, true)}>继续上次上传</button>}
@@ -1171,7 +1171,7 @@ function PortfolioWorkspace({ userId, matching = false, router }: { userId: stri
       <header>
         <h1 id="find-work-title" className="page-title">{recentUpload ? failed ? "这份材料没能解析" : returnToJob ? "正在解析简历" : "正在匹配岗位" : returnToJob ? "补充简历" : "用你的材料找岗位"}</h1>
         {returnToJob && !failed && <p>解析完成后会自动回到{jobTitle ? `「${jobTitle}」` : "原岗位"}，并选好这份简历。不会自动投递。</p>}
-        {!returnToJob && !recentUpload && <p>上传一份简历或自己的项目，解析后自动显示匹配岗位。投递前，企业看不到你的材料。</p>}
+        {!returnToJob && !recentUpload && <p>上传简历或本人项目，自动匹配岗位。投递前，企业看不到你的材料。</p>}
       </header>
       {!recentUpload && returnToJob ? <div className="material-upload-surface">
         {historyError ? <ErrorNotice message={historyError} retry={() => void loadHistory(true)} />
@@ -1220,7 +1220,7 @@ function PortfolioWorkspace({ userId, matching = false, router }: { userId: stri
         <Suspense fallback={null}><ReportUploadReturn uploaded={recentUpload} uploads={uploads} onMaterials={setReportMaterials} /></Suspense>
         {!followUp && recentUpload && <div role="status" className="flex flex-wrap items-center gap-3 rounded-xl border border-brand-line bg-brand-surface p-3 text-sm text-brand-ink">
           {uploadedMatchHref ? <>
-            <span className="min-w-0 flex-1">材料已解析，可以查看匹配岗位。</span>
+            <span className="min-w-0 flex-1">材料已解析。</span>
             <Link className="btn shrink-0" href={uploadedMatchHref}>查看该材料的匹配岗位</Link>
           </> : uploaded?.status === "failed" || uploaded?.status === "cancelled"
             ? <>

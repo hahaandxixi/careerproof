@@ -175,11 +175,7 @@ test("recommendations page shows compact entry by default, keeps explicit versio
     assert.deepEqual(career.props.initialProjectVersionIds, Array.isArray(incoming.projectVersionId) ? incoming.projectVersionId : incoming.projectVersionId ? [incoming.projectVersionId] : []);
     assert.equal(career.props.jobsContext, incoming.jobsContext ?? "");
     assert.equal(career.props.workbenchOrigin, reportNavigation.recommendationWorkbenchOrigin(incoming.from));
-    const firstLink = children.find(child => child.type === LinkMock);
-    const expectedBack = reportNavigation.recommendationWorkbenchOrigin(incoming.from) === "workbench"
-      ? "/applications"
-      : reportNavigation.recommendationWorkbenchOrigin(incoming.from) || discoveryReturnHref(incoming.jobsContext ?? "");
-    assert.equal(firstLink.props.href, expectedBack);
+    assert.ok(!children.some(child => child.type === LinkMock), "职业规划的唯一返回链接随当前选材更新");
   }
 
   const exploreChildren = await renderPage({ explore: "projects" });
@@ -631,6 +627,11 @@ test("explicit selections stay exact, missing versions are reported without fall
   assert.equal(fake.requests.length, 1);
   assert.equal(fake.requests[0].endpoint, "/project-job-previews");
   assert.deepEqual(fake.requests[0].body, { projectVersionIds: ["p1v1"] });
+  selector.props.onChange({ resumeVersionId: "", projectVersionIds: [] });
+  tree = await harness.settle();
+  const plan = walk(tree).find(node => node.props.children === "查看职业规划");
+  assert.equal(new URL(plan.props.href, "https://test.invalid").searchParams.get("resumeVersionId"), "");
+  assert.equal(fake.requests.length, 1);
   harness.cleanup();
 
   const projectOnlyResume = deferred();

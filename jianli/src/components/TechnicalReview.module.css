@@ -101,7 +101,6 @@
 .proof { display: grid; gap: 12px; align-content: start; }
 .proofHead { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .proofHead h3 { font-size: 18px; font-weight: 700; line-height: 1.45; margin-top: 2px; }
-.eyebrow { display: block; color: var(--muted); font-size: 13px; font-weight: 600; line-height: 1.5; }
 .proofCount { color: var(--muted); font-size: 13px; line-height: 1.6; }
 .formula { padding: 2px 0 0; }
 .formula p,.reference > p { font-size: 14px; color: var(--muted); line-height: 1.65; }
