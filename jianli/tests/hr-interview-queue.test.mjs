@@ -806,7 +806,7 @@ test("同岗位待办逐行展示，面试进度按本人的投递和岗位匹�
   assert.match(text(first), /二面 · 待确认面试结束.*已完成 1 轮.*去完成面试/);
   assert.ok(flat(first).some(node => node.type === "a" && node.props.href.endsWith("#technical-score")));
   assert.doesNotMatch(text(first), /三面|补充可约时间/);
-  assert.match(text(second), /一面 · 待补充时间.*补充可约时间/);
+  assert.match(text(second), /一面 · HR 需要更多时段.*补充可约时间/);
   assert.ok(flat(first).find(node => node.type === "a").props.href.includes(tickets[2].applicationId));
   buttonByText(second, "转交同事").props.onClick();
   tree = await h.settle();
@@ -1224,6 +1224,8 @@ test("统计样本为空时保留待认领和超时任务，隐藏空统计", as
   const body = text(await h.settle());
   assert.doesNotMatch(body, /处理统计|中位时长/);
   assert.match(body, /待认领候选人.*超时 24 小时/);
+  assert.equal(body.match(/24 小时/g)?.length, 1);
+  assert.doesNotMatch(body, /选一位候选人，确认时间和地点/);
   assert.equal(h.calls.actRequest.length, 0);
 });
 
@@ -1292,7 +1294,7 @@ test("HR queue hides unclaimed candidate fields, claims with current version and
   assert.match(initialText, /待约面/);
   assert.match(initialText, /待认领候选人/);
   assert.match(initialText, /研发工程师 · 一面/);
-  assert.doesNotMatch(initialText, /候选人信息待认领|认领后可查看候选人信息、时间偏好和内部备注。未认领前不展示候选人材料。/);
+  assert.doesNotMatch(initialText, /候选人信息待认领|认领后才能查看候选人资料/);
   assert.match(initialText, /12\.5 分钟/);
   assert.match(initialText, /邀请中位时长—/);
   assert.doesNotMatch(initialText, /未认领前姓名|未认领前备注|未认领前时段|未认领前重点/);
@@ -1310,7 +1312,7 @@ test("HR queue hides unclaimed candidate fields, claims with current version and
   const queuedText = text(tree);
   assert.match(queuedText, /候选人信息待认领/);
   assert.match(queuedText, /研发工程师 · 一面/);
-  assert.match(queuedText, /认领后可查看候选人信息、时间偏好和内部备注。未认领前不展示候选人材料。/);
+  assert.match(queuedText, /认领后才能查看候选人资料、时间偏好和内部备注。/);
   assert.doesNotMatch(queuedText, /未认领前姓名|未认领前备注|未认领前时段|未认领前重点/);
   assert.equal(buttonByText(tree, "认领").props.disabled, false);
 
@@ -1461,7 +1463,7 @@ test("HR queue validates and sends invitations, then supports reschedule resend"
   requestButton(tree, "赵六").props.onClick();
   tree = await rescheduleHarness.settle();
   assert.equal(rescheduleHarness.calls.actRequest.length, 0, "selecting the reschedule request does not resend");
-  assert.match(text(tree), /收到改期申请，请确认新时间后重新发送邀请。/);
+  assert.match(text(tree), /原时间已暂停，请确认新时间后重新发送邀请。/);
   const rescheduleForm = formByLabel(tree, "重新发送面试邀请");
   assert.ok(rescheduleForm);
   assert.equal(inputByName(rescheduleForm, "startsAt").props.value, rescheduleLocal);
@@ -1752,7 +1754,8 @@ test("HR queue asks the reviewer for updates and reassigns to another HR with ve
     action: "ask_update", feedback: "请补充候选人可面试时间。", version: 5,
   }]);
   assert.match(text(tree), /已请用人部门补充时间，更新后会回到这里。/);
-  assert.match(text(tree), /已请用人部门补充时间，等待用人部门更新后返回。/);
+  assert.match(text(tree), /待用人部门补充时间/);
+  assert.equal(text(tree).match(/已请用人部门补充时间/g)?.length, 1);
 
   buttonByText(tree, "转交").props.onClick();
   tree = await h.settle();
@@ -1960,7 +1963,7 @@ test("job assignments load enterprise jobs, assign only departments and save ver
   assert.deepEqual(h.calls.departments, [[]]);
   assert.equal(h.calls.workspaceJobs, 1);
   const loadedText = text(tree);
-  assert.match(loadedText, /HR 和本部门核验人都到位后，已发布的岗位才能接收新投递/);
+  assert.match(loadedText, /接收投递需有 HR 和本部门核验人/);
   assert.match(loadedText, /暂停接收新投递，请管理员邀请本部门核验人/);
   assert.match(loadedText, /后端工程师/);
   assert.match(loadedText, /前端工程师/);
@@ -1991,6 +1994,7 @@ test("job assignments load enterprise jobs, assign only departments and save ver
   tree = await h.settle();
   assert.equal(formForSelect(tree, "-job-1-department").props["data-dirty"], "true");
   assert.match(text(formForSelect(tree, "-job-1-department")), /尚未保存/);
+  assert.match(text(formForSelect(tree, "-job-1-department")), /已分配给研发部/);
   assert.match(text(tree), /保存后原部门将失去查看权限，这个岗位的投递需要重新认领。/);
   assert.equal(buttonByText(formForSelect(tree, "-job-1-department"), "保存分工").props.disabled, false);
   formForSelect(tree, "-job-1-department").props.onSubmit({ preventDefault() {} });

@@ -62,7 +62,7 @@ export default function TechnicalReview({ application, report, disabled, onRefre
   const waiting = current?.ratings?.technical.status === "submitted";
   const needsFinish = scoring && current?.ratings && !waiting && !current.ratings.technical.interviewFinished;
   const state = application.finalResult ? "已结束" : application.reviewDecision ? "待 HR 反馈" : scoring && current
-    ? `${interviewName(current.roundNumber)} · ${needsFinish ? "待确认面试结束" : ratingStage(current.ratings)}`
+    ? needsFinish ? "待确认面试结束" : ratingStage(current.ratings)
     : current?.startsAt ? "已安排面试" : current ? "已转交 HR"
     : completedLabel(completedCount(completed)) ?? (application.transferredToHr ? "已转交 HR" : "待核验");
   const ready = !!rows;
@@ -80,7 +80,7 @@ export default function TechnicalReview({ application, report, disabled, onRefre
     element?.scrollIntoView?.({ block: "start" });
   }
   function update(text?: string) {
-    setNotice(text || (current ? "面试安排已更新。" : "已通知 HR 约面，等待发送面试邀请。"));
+    setNotice(text || (current ? "面试安排已更新。" : "已通知 HR 约面。"));
     refresh();
     void onRefresh();
   }
@@ -90,12 +90,12 @@ export default function TechnicalReview({ application, report, disabled, onRefre
     onChange={update} />);
   const feedbackDue = !current && !!completed.length && application.canRecommend;
   const historyOnly = !current && completed.length > 0 && !feedbackDue;
-  const target = scoring ? "technical-score" : historyOnly ? "technical-history" : "technical-handoff";
-  const action = scoring ? waiting ? "查看进度" : needsFinish ? "去完成面试" : "填写技术评分" : current ? "面试安排"
+  const target = historyOnly ? "technical-history" : "technical-handoff";
+  const action = current ? "面试安排"
     : historyOnly ? "查看评分" : feedbackDue ? "提交本轮意见" : application.reviewDecision ? "查看意见" : "填写核验意见";
   const cancelled = rows?.filter(row => row.status === "cancelled") ?? [];
   const changed = application.requirementComparison?.status === "changed" &&
-    <p role="status">岗位要求后来有变动，这里按投递时的要求核验。</p>;
+    <p role="status">岗位要求已更新，仍按投递时的要求核验。</p>;
   const cancelledBlock = !!cancelled.length && <details className={styles.cancelled}>
     <summary>已取消的安排</summary>
     {cancelled.map(row => <p key={row.id}>
@@ -108,7 +108,7 @@ export default function TechnicalReview({ application, report, disabled, onRefre
     <header className={styles.title}>
       <h1><span className={styles.candidateName}>{identityLabel(application.candidateName, application.candidateId)}</span> · {scoring ? "面试评分" : "技术核验"}</h1>
       <div><Link href="/#mine" className="action-link">返回待办</Link>
-        {(handoff || historyOnly) && <button className={historyOnly || waiting ? "btn-secondary" : "btn"} type="button" onClick={() => {
+        {!scoring && (handoff || historyOnly) && <button className={historyOnly ? "btn-secondary" : "btn"} type="button" onClick={() => {
           const section = document.getElementById(target);
           if (historyOnly) {
             const rounds = section?.querySelectorAll("details");
@@ -125,9 +125,8 @@ export default function TechnicalReview({ application, report, disabled, onRefre
           <section className={styles.scoreView} id="technical-score" tabIndex={-1} aria-label="技术评分">
             <div className={styles.scoreHead}>
               <div>
-                <span className={styles.eyebrow}>独立评分</span>
-                <h2>技术评分 · {interviewName(current.roundNumber)}</h2>
-                {!waiting && <p>点技能看原文，按面试表现打 0–100 分。双方交齐才算完成本轮。</p>}
+                <h2>{interviewName(current.roundNumber)} · 独立评分</h2>
+                {!waiting && <p>双方交齐才算完成本轮。</p>}
               </div>
               <span className={styles.badge}>{state}</span>
             </div>

@@ -27,7 +27,7 @@ const dateFormat = new Intl.DateTimeFormat("zh-CN", {
 const STATUS_LABELS: Record<RequestState, string> = {
   queued: "待认领",
   claimed: "待约面",
-  needs_update: "待用人部门补充",
+  needs_update: "待用人部门补充时间",
   invited: "已邀请",
   confirmed: "已确认参加",
   reschedule: "待改期",
@@ -327,8 +327,7 @@ function RequestDetail({ request, userId, hrStaff, busy, onAct }: DetailProps) {
             <span className="status-chip">{statusLabel(request, started)}</span>
           </div>
         </header>
-        {request.overdue && <p className={styles.warning} role="note">已超时：超过 24 小时未处理，请尽快认领。</p>}
-        <p className={styles.muted}>{request.teamReview ? "认领后可查看候选人材料和内部记录。" : "认领后可查看候选人信息、时间偏好和内部备注。未认领前不展示候选人材料。"}</p>
+        <p className={styles.muted}>{request.teamReview ? "认领后可查看候选人材料和内部记录。" : "认领后才能查看候选人资料、时间偏好和内部备注。"}</p>
         <div className={styles.actions}>
           <button className="btn" type="button" disabled={busy}
             onClick={() => { setFormError(""); return onAct({ action: "claim" }, "已认领面试请求。"); }}>
@@ -352,7 +351,6 @@ function RequestDetail({ request, userId, hrStaff, busy, onAct }: DetailProps) {
           <span className="status-chip">{statusLabel(request, started)}</span>
         </div>
       </header>
-      {request.overdue && <p className={styles.warning} role="note">已超时：超过 24 小时未处理，请尽快安排。</p>}
 
       <div className={styles.presets} role="group" aria-label="预设面试形式与时长">
         <div>
@@ -394,20 +392,14 @@ function RequestDetail({ request, userId, hrStaff, busy, onAct }: DetailProps) {
       </section>}
 
       {(focusLabels.length > 0 || internalNote) && <details className={styles.section}>
-        <summary>查看面试重点和内部备注</summary>
-        <section className={styles.section} aria-label="重点关注">
-          <h4>重点关注</h4>
-          {focusLabels.length ? (
-            <ul className={styles.chips}>
-              {focusLabels.map((label, index) => <li key={`${label}:${index}`}>{label}</li>)}
-            </ul>
-          ) : <p className={styles.muted}>未指定重点关注。</p>}
-        </section>
-
-        <section className={styles.internalNote} aria-label="内部备注">
-          <h4>内部备注 <span>仅内部可见，不会发送给候选人</span></h4>
-          <p>{internalNote || "未填写内部备注。"}</p>
-        </section>
+        <summary>{focusLabels.length ? (internalNote ? "面试重点和内部备注" : "面试重点") : "内部备注"}</summary>
+        {focusLabels.length > 0 && <ul className={styles.chips} aria-label="重点关注">
+          {focusLabels.map((label, index) => <li key={`${label}:${index}`}>{label}</li>)}
+        </ul>}
+        {internalNote && <section className={styles.internalNote} aria-label="内部备注">
+          <h4>内部备注 <span>不会发送给候选人</span></h4>
+          <p>{internalNote}</p>
+        </section>}
       </details>}
 
       {request.feedback && (
@@ -417,9 +409,6 @@ function RequestDetail({ request, userId, hrStaff, busy, onAct }: DetailProps) {
         </section>
       )}
 
-      {request.status === "needs_update" && (
-        <p className={styles.notice}>已请用人部门补充时间，等待用人部门更新后返回。</p>
-      )}
       {request.status === "invited" && (
         <p className={styles.inviteState}>
           已通知求职者{request.invitedAt ? ` · ${formatTime(request.invitedAt)}` : ""}。尚未回复，原安排仍有效。
@@ -431,9 +420,7 @@ function RequestDetail({ request, userId, hrStaff, busy, onAct }: DetailProps) {
         </p>
       )}
       {request.status === "reschedule" && (
-        <p className={styles.warning}>原时间已暂停。{request.suggestedAt
-          ? "候选人申请改期，请核对建议时间并重新发送邀请。"
-          : "收到改期申请，请确认新时间后重新发送邀请。"}</p>
+        <p className={styles.warning}>原时间已暂停，请确认新时间后重新发送邀请。</p>
       )}
       {!canInvite && request.candidateMessage && (
         <p className={styles.noteText}>给候选人的留言　{request.candidateMessage}</p>
@@ -456,7 +443,6 @@ function RequestDetail({ request, userId, hrStaff, busy, onAct }: DetailProps) {
       )}
       {canInvite && (
         <form className={styles.form} aria-label={request.status === "reschedule" ? "重新发送面试邀请" : "发送面试邀请"} onSubmit={invite}>
-          <h4>{request.status === "reschedule" ? "重新发送邀请" : "发送邀请"}</h4>
           <div className={styles.formRow}>
             <label>
               面试时间
@@ -478,9 +464,7 @@ function RequestDetail({ request, userId, hrStaff, busy, onAct }: DetailProps) {
             </label>
           </div>
           <p className={styles.timeHint} id="hr-interview-time-hint">
-            {startsAt
-              ? "已带出建议时间，可直接修改；发送前不会自动通知求职者。"
-              : "请选择面试时间；发送前不会自动通知求职者。"}
+            时间可改，确认发送后才会通知求职者。
           </p>
           <label>
             给候选人的说明（可选）
@@ -502,7 +486,6 @@ function RequestDetail({ request, userId, hrStaff, busy, onAct }: DetailProps) {
         <details className={styles.section}>
           <summary>没有合适的时间</summary>
           <form className={styles.askForm} aria-label="请部门补充时间" onSubmit={askUpdate}>
-            <h4>请部门补充时间</h4>
             <label>
               补充说明
               <input className="field" name="feedback" type="text" maxLength={500}
@@ -582,7 +565,7 @@ function QueueStats({ stats: value }: { stats: Stats | null }) {
           <dd>{neutralMetric(value.firstPass)}</dd>
         </div>
       </dl>
-      <p className={styles.muted}>仅统计本企业可见的面试请求；暂无数据用 — 表示，提醒仅站内显示。</p>
+      <p className={styles.muted}>只统计本企业可见的请求。— 表示暂无数据。提醒仅站内可见。</p>
     </details>
   );
 }
@@ -608,7 +591,6 @@ function RequestCard({ request, selected, onSelect, busy }: {
         <small>
           {statusLabel(request, started)}
           {!queued && request.assigneeName ? ` · ${request.assigneeName}` : ""}
-          {request.overdue ? " · 超过 24 小时未处理" : ""}
         </small>
       </button>
     </li>
@@ -930,9 +912,7 @@ export default function HrInterviewQueue({ userId, workspace, applicationId, onC
     <section className={styles.queue} aria-labelledby="hr-queue-title" data-hr-queue>
       <header className={styles.head}>
         <div>
-          <p className={styles.kicker}>HR</p>
           <h2 id="hr-queue-title">{inHistory ? "约面历史" : applicationId ? "这份投递的约面记录" : "面试邀请"}</h2>
-          {!applicationId && !inHistory && firstAction && <p className={styles.lede}>选一位候选人，确认时间和地点后发送邀请。</p>}
         </div>
         {!renderHeader && <div className={styles.headActions}>{actions}</div>}
       </header>

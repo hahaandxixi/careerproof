@@ -356,7 +356,9 @@ export function RecommendationsEntry({ explicitSelection = false, fromUpload = f
     projectVersionIds: initialProjectVersionIds,
   };
   const planQuery = new URLSearchParams({ plan: "1" });
-  if (activeSelection.resumeVersionId) planQuery.set("resumeVersionId", activeSelection.resumeVersionId);
+  if (activeSelection.resumeVersionId || (selection && !selection.projectVersionIds.length)) {
+    planQuery.set("resumeVersionId", activeSelection.resumeVersionId);
+  }
   activeSelection.projectVersionIds.slice(0, 10).forEach(id => planQuery.append("projectVersionId", id));
   if (jobsContext) planQuery.set("jobsContext", jobsContext);
   if (workbenchOrigin) planQuery.set("from", workbenchOrigin);

@@ -80,13 +80,13 @@ function ReportMaterialLedger({ materials }: { materials: PinnedMaterial[] }) {
   return <section id="report-material-versions" className="report-rail-card report-material-ledger" aria-labelledby="report-material-versions-heading">
     <header className="report-rail-header">
       <h2 id="report-material-versions-heading">报告引用的材料</h2>
-      {materials.length > 0 && <span className="report-pinned-badge">固定版本</span>}
+      {materials.length > 0 && <span className="report-pinned-badge">以生成时为准</span>}
     </header>
     {materials.length > 0 ? <ul>{[...materials].sort((a, b) => Number(b.kind === "project") - Number(a.kind === "project")).map(material => {
       const record = libraryVersions.find(entry => entry.kind === material.kind && entry.versions.some(version => version.id === material.id));
       const latest = record?.versions.reduce((previous, version) => version.versionNumber > previous.versionNumber ? version : previous);
       const newVersion = latest && latest.versionNumber > material.versionNumber;
-      const type = material.kind === "project" ? "项目源码" : material.kind === "resume" ? "简历" : "材料";
+      const type = material.kind === "project" ? "项目" : material.kind === "resume" ? "简历" : "材料";
       const title = displayMaterialTitle(material.title, material.id);
       return <li key={`${material.kind}-${material.id}`}>
         <span className="report-ledger-title">
@@ -97,9 +97,9 @@ function ReportMaterialLedger({ materials }: { materials: PinnedMaterial[] }) {
             {material.materialRole === "reference" && <span>{title !== type && " · "}第三方参考</span>}
           </span>
         </span>
-        {newVersion ? <span data-newer>材料库已有第 {latest.versionNumber} 版</span> : latest?.id === material.id && <span>已同步</span>}
+        {newVersion ? <span data-newer>材料库已有第 {latest.versionNumber} 版</span> : latest?.id === material.id && <span>最新版</span>}
       </li>;
-    })}</ul> : <p className="report-radar-scale">这份报告没有记录固定材料版本。</p>}
+    })}</ul> : <p className="report-radar-scale">这份报告未记录材料版本。</p>}
   </section>;
 }
 type ReportProps = {
@@ -408,7 +408,7 @@ function ReportWorkspace({ id, renderSelectedAction }: ReportProps) {
       </> },
       { id: "report-materials", label: "材料来源", defer: true, renderSource: student ? anchor => {
         const target = reportMaterialTarget(report, anchor);
-        if (!target) return <p role="status">无法定位这条引用，请在材料来源中核对固定版本。</p>;
+        if (!target) return <p role="status">找不到这条引用，请到材料来源查看原文。</p>;
         const { material, fileId, lineStart, lineEnd } = target;
         return <ul><li className="panel space-y-2">
           <h3 className="text-lg font-semibold">{displayMaterialTitle(material.title, material.id)} · 第 {material.versionNumber} 版</h3>
@@ -416,16 +416,16 @@ function ReportWorkspace({ id, renderSelectedAction }: ReportProps) {
           <ProjectFileReader key={anchor} id={material.id} inReport initialFileId={fileId} initialLineStart={lineStart} initialLineEnd={lineEnd} />
         </li></ul>;
       } : undefined, content: <>
-        <h2 className="section-title">固定项目版本</h2>
+        <h2 className="section-title">报告引用的项目</h2>
         {projectMaterials.length > 0 ? <ul className="space-y-4">{projectMaterials.map(material => <li key={material.id} className="panel space-y-2">
           <h3 className="text-lg font-semibold">{displayMaterialTitle(material.title, material.id)} · 第 {material.versionNumber} 版</h3>
           {material.materialRole === "reference" && <p>第三方参考 · 不证明本人实践</p>}
           {user?.role === "student" && <ProjectFileReader id={material.id} inReport />}
-        </li>)}</ul> : <p className="reading-copy">这份报告没有记录固定项目版本。</p>}
+        </li>)}</ul> : <p className="reading-copy">这份报告未记录项目版本。</p>}
       </> },
       ...(user?.role === "student" ? [
         { id: "report-supplement", label: "补充项目证明", content: <>
-          <h2 className="section-title">补充项目证明 · {supplementItems.length} 项</h2>
+          {supplementItems.length > 0 && <h2 className="section-title">待补充 {supplementItems.length} 项</h2>}
           {report.items.filter(item => !supplementItems.includes(item)).map(item =>
             <span key={item.requirementId} id={`growth-${item.requirementId}`} className="block scroll-mt-24" />)}
           {supplementItems.length === 0 ? <div className="panel space-y-3"><p className="text-sm leading-6 text-slate-700">当前没有需要补充的材料。</p><Link className="btn inline-flex min-h-11 items-center" href="#report-sharing">{delivery.record ? "查看授权" : "前往投递授权"}</Link></div> :

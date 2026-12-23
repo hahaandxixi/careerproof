@@ -1,4 +1,5 @@
 "use client";
+import ConsentField from "./ConsentField";
 import { useEffect, useMemo, useState } from "react";
 import { api, ApiError, errorMessage } from "@/lib/api/client";
 import type { MatchReport } from "@/lib/api/domain";
@@ -47,13 +48,15 @@ export default function ApplicationVerification({ applicationId, report, onUnava
   const analysis = task?.status === "completed" && task.aiStatus === "validated" ? task.analysis : null;
   return <section className="space-y-4" aria-labelledby="verification-title">
     <h3 id="verification-title" className="sr-only">面试追问与代码依据</h3>
-    <p className="text-sm text-slate-600">AI 帮你准备面试问题，不参与评分。请对照原文核实。</p>
-    {!analysis && !pending && !loading && <label className="flex items-start gap-2 text-sm leading-6">
-      <input type="checkbox" className="mt-1.5 shrink-0" checked={consent} onChange={event => setConsent(event.target.checked)} />
-      <span>同意本次将岗位要求（当前和投递时）、报告中的逐项判断、候选人说明和已授权的材料片段发给 DeepSeek。可能产生费用。</span>
-    </label>}
+    {!analysis && !pending && !loading && <>
+      <ConsentField title="AI 核验授权" checked={consent} onChange={setConsent}>
+        <p>本次将当前和投递时的岗位要求、报告中的逐项判断、候选人说明和已授权的材料片段发给 DeepSeek，生成面试追问。</p>
+        <p>问题仅供面试参考，不参与评分。请对照原文核实。</p>
+      </ConsentField>
+      <p className="text-sm text-slate-600">将授权片段发给 DeepSeek，可能产生费用。AI 不参与评分。</p>
+    </>}
     <div className="flex flex-wrap items-center gap-3">
-      {analysis && <h4 className="mr-auto font-semibold text-brand-primary">值得追问的问题</h4>}
+      {analysis && <h4 className="mr-auto font-semibold text-brand-primary">值得追问的问题 <small className="font-normal text-slate-600">仅供参考，不参与评分</small></h4>}
       {!analysis && !pending && !loading && <button type="button" className="btn" disabled={!consent} onClick={() => {
         setOperation("generate");
         setConsent(false);
@@ -96,10 +99,10 @@ export default function ApplicationVerification({ applicationId, report, onUnava
               })}>加入回复草稿</button>}
             </li>)}
           </ol>
+          {item.nextStep && <p className="text-slate-700">{NEXT_STEP[item.nextStep]}{reason && !repeated && <>，{reason}</>}</p>}
           {sources.length ? <div>
             <p className="text-slate-600">{cited ? "AI 引用的原文" : "同一要求的授权材料，AI 未引用"}</p>
-            {sources.map((source, sourceIndex) => <details key={`${source.citationId}:${sourceIndex}`}
-              open={index === 0 && sourceIndex === 0 && cited}>
+            {sources.map((source, sourceIndex) => <details key={`${source.citationId}:${sourceIndex}`}>
               <summary className="cursor-pointer break-words py-1 text-brand-hover">
                 <SourceIdentity source={source} materials={report.materials} compact /> · 第 {source.lineStart}–{source.lineEnd} 行
                 {source.provenance === "reference" && <span className="block text-amber-800">参考材料，不能证明候选人亲自完成。</span>}
@@ -113,7 +116,6 @@ export default function ApplicationVerification({ applicationId, report, onUnava
             <summary className="disclosure">为什么这样问</summary>
             {support && <p><strong>材料里能看到　</strong>{support}</p>}
             {gap && <p><strong>还要确认　</strong>{gap}</p>}
-            {item.nextStep && <p><strong>{NEXT_STEP[item.nextStep]}</strong>{reason && !repeated && <>　{reason}</>}</p>}
             {((item.visibleSupport && support !== item.visibleSupport) || (item.informationGap && gap !== item.informationGap)) && <details>
               <summary className="disclosure">查看保存原文</summary>
               {item.visibleSupport && support !== item.visibleSupport && <p>{item.visibleSupport}</p>}

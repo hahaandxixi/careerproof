@@ -214,8 +214,8 @@ function Preview({ entry, application, busy, act }: PanelProps) {
         </>
       ) : (
         <p className={styles.muted}>{application?.report === undefined && application?.status !== "replied" && application
-          ? "该次投递的固定报告暂时不可用。"
-          : "打开报告会记录本次查看。仅可阅读候选人授权给该岗位的投递版本。"}</p>
+          ? "投递时的报告暂时无法查看。"
+          : "仅显示本次投递授权的材料，打开报告会留下查看记录。"}</p>
       )}
     </>
   );
@@ -309,7 +309,7 @@ function ScoreEditor({ entry, round, busy, act }: Pick<PanelProps, "entry" | "bu
           onChange={next => { setValues(next); setReviewed(false); setError(""); }} />
       </div>
       {error && <p role="alert" className={styles.warning}>{error}</p>}
-      <p className={styles.muted}>面试尚未开始时，建议先保存草稿。草稿不计入面试结果。正式提交后，本轮不能改分或改约。</p>
+      <p className={styles.muted}>面试前建议先保存草稿，不计入结果。提交后不能改分或改约。</p>
       {review && reviewed ? (
         <section className={styles.notice} aria-label="核对本轮评分" tabIndex={-1} ref={focusScoreReview}>
           <strong>{entry.name} · {entry.jobTitle} · 第 {round.roundNumber} 轮</strong>
@@ -523,7 +523,7 @@ function HrScores({ entry, busy, onUpdated, buffer }: PanelProps) {
       ? <InterviewRatings key={current.id} meeting={current} side="hr" busy={busy} buffer={buffer}
           onRecheck={lost => { refresh(); if (lost) onUpdated?.(); }}
           onSaved={() => { refresh(); onUpdated?.(); }} />
-      : current ? <p className={styles.muted}>{scheduled ? "本轮沿用历史评分记录。" : "请先安排面试，结束后在这里确认并评分。"}
+      : current ? <p className={styles.muted}>{scheduled ? "本轮沿用历史评分记录。" : "面试结束后可评分。"}
           {!scheduled && <a className="action-link" href={`/recruitment?applicationId=${entry.applicationId}#schedule`}>查看安排</a>}
         </p>
         : !past.rounds.length && <p className={styles.muted}>尚无面试安排，请等待用人部门转交。</p>}
@@ -565,7 +565,7 @@ export default function RecruitmentDeskPanels(props: PanelProps) {
             <summary>{props.entry.archived ? "已归档 · 查看记录" : "下一步 · 核对归档清单"}</summary>
             <div className={styles.stack}><Archive {...props} /></div>
           </details>
-        ) : !props.entry.teamReview && <p className={styles.muted}>确认最终结果或发送站内回复后，可在这里核对归档。</p>}
+        ) : !props.entry.teamReview && <p className={styles.muted}>确认结果或回复后可归档。</p>}
       </>
     );
     case "archive": return <Archive {...props} />;

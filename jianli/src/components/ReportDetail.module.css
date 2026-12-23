@@ -139,7 +139,7 @@
 .workspace :global(.report-masthead-meta) {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: baseline;
   gap: .25rem 1rem;
   color: var(--ink-muted);
   font-size: .875rem;
@@ -148,6 +148,9 @@
 
 .workspace :global(.report-masthead .review-back) { min-height: 1.625rem; }
 .workspace :global(.report-saved-method) { color: var(--ink-secondary); overflow-wrap: anywhere; }
+.workspace :global(.report-saved-method[open]) { flex: 1 1 14rem; }
+.workspace :global(.report-saved-method > summary) { padding-block: .125rem; }
+.workspace :global(.report-saved-method > p) { margin-block: .25rem; }
 .workspace :global(.report-masthead .page-title) {
   margin-block: .25rem;
   color: var(--ink-primary);

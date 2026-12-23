@@ -1,4 +1,5 @@
 "use client";
+import ConsentField from "./ConsentField";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { api, ApiError, errorMessage, type ApplicationView } from "@/lib/api/client";
@@ -263,13 +264,13 @@ export default function ApplicationSubmit({ report, active = true, blocked = fal
         </div>;
       })}
       <div className="consent-item">
-        <strong className="consent-name">匹配报告及综合评分<small>含全部报告评分与综合结论。</small></strong>
+        <strong className="consent-name">匹配报告及评分</strong>
         <span className="consent-permission">可查看</span>
       </div>
     </div>}
     {!scopeValid && <p role="status" className="text-amber-800">材料版本无法核对，请重新匹配生成报告后再投递。</p>}
     <div className="consent-details">
-      {scopeValid && <p>投递后内容固定，更新材料不会改变这次投递。</p>}
+      {scopeValid && <p>投递后内容固定，不随材料更新。</p>}
       <details>
         <summary>核对报告与引用范围</summary>
         {reportTitle && reportTitle !== title && <p>报告中的岗位名称为「{reportTitle}」</p>}
@@ -285,7 +286,12 @@ export default function ApplicationSubmit({ report, active = true, blocked = fal
       {recipient.status !== "loading" && retryRecipient}
     </> : <>
       {!synchronized && <div role="status" className="flex flex-wrap items-center gap-2 text-sm text-amber-800"><p>请先同步最新核对记录，再确认投递。</p>{!blocked && onRefresh && <button type="button" className="btn-secondary" onClick={onRefresh}>重新读取报告</button>}</div>}
-      <label className="consent-agree"><input className="mt-1" type="checkbox" checked={consent} disabled={!scopeValid || state.busy || !synchronized || !recipientReady} onChange={event => { if (scopeValid && !state.busy && synchronized && recipientReady) setConsentKey(event.target.checked ? scopeKey : null); }} /><span>我同意向{recipient.status === "resolved" && recipient.companyName || "该企业"}分享以上内容，授权范围包括全部列出的材料和报告评分。</span></label>
+      <ConsentField title="投递授权书" checked={consent} disabled={!scopeValid || state.busy || !synchronized || !recipientReady}
+        onChange={checked => { if (scopeValid && !state.busy && synchronized && recipientReady) setConsentKey(checked ? scopeKey : null); }}>
+        <p>我同意向{recipient.status === "resolved" && recipient.companyName || "该企业"}分享以上内容，授权范围包括全部列出的材料和报告评分。</p>
+        {scopeValid && <p>{accessSummary(materials, canDownload)}</p>}
+        <p>本次只授权列出的版本，包含全部报告评分与综合结论。{withdrawalNotice(canDownload)}</p>
+      </ConsentField>
       <button type="button" className="btn consent-submit" disabled={!consent || state.busy || !synchronized || !recipientReady} onClick={() => { if (consent && !state.busy && synchronized && recipientReady) void session.submit(); }}>{state.busy ? "正在投递…" : "确认投递"}</button>
     </>}
     {state.notice && !state.jobClosed && <p role="status" className={state.done ? "text-sm text-brand-ink" : "text-sm text-rose-700"}>{state.notice}</p>}

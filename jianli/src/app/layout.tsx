@@ -13,6 +13,7 @@ import "./styles/cvd-diff.css";
 import "./styles/student-messages.css";
 import "./styles/application-tracking.css";
 import "./styles/supplement-reading.css";
+import "./styles/consent.css";
 
 export const metadata: Metadata = {
   title: "可追溯人才匹配平台",

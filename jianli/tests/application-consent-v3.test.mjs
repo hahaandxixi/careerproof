@@ -77,10 +77,10 @@ test("项目证据只以引用片段出现，唯一可下载的是固定简历�
   const html = render();
   assert.equal(html.match(/仅看引用片段，不可下载/g)?.length, 2);
   assert.equal(html.match(/查看报告后可下载简历原件/g)?.length, 1);
-  assert.match(html, /匹配报告及综合评分.*可查看/);
+  assert.match(html, /匹配报告及评分.*可查看/);
   assert.match(html, /全部报告评分/);
   assert.match(html, /正在读取接收方/);
-  assert.match(html, /type="checkbox" disabled=""/);
+  assert.match(html, /type="checkbox"[^>]* disabled=""/);
   assert.match(html, /重新授权/);
   assert.doesNotMatch(html, /面试邀请由 HR 发出|本次授权范围/);
   assert.match(html, /未完成的面试安排会取消/);

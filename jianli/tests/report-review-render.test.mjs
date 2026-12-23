@@ -297,6 +297,21 @@ test("one shared requirement index owns filtering and an empty category cannot r
 });
 
 
+test("supplement tab shows a single outstanding count or a clear empty state", async () => {
+ for (const differentStatus of [true, false]) {
+   const h = fixture({differentStatus});
+   try {
+     const tree = await h.settle();
+     const section = tree.props.children.props.sections.find(row => row.id === "report-supplement");
+     assert.equal(section.label, "补充项目证明");
+     const html = renderToStaticMarkup(section.content);
+     if (differentStatus) assert.match(html, /<h2[^>]*>待补充 1 项<\/h2>/);
+     else assert.match(html, /当前没有需要补充的材料/);
+     assert.doesNotMatch(html, /补充项目证明 ·|待补充 0 项/);
+   } finally { h.dispose(); }
+ }
+});
+
 test("fixed material readers bind the reported project version and only mount for students", async () => {
  const h=fixture({materials:[
    {kind:"project",id:"fixed-v1",title:"Fixed project",versionNumber:1},

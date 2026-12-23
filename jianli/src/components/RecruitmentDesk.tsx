@@ -644,7 +644,8 @@ function MemberDesk({ userId, step }: { userId: string; step: RecruitmentStep })
       row.managedByAnotherHr && !row.awaitingHrClaim && row.version === claimConflict.version) &&
     (claimConflict.feedback ? (resultsView || step === "preview") && !inHistory : !selected || selected.applicationId === claimConflict.applicationId)
     ? claimConflict.text : "";
-  const hasDetails = roster.some(item => !item.managedByAnotherHr);
+  const showViewNotice = step === "preview" && roster.some(item => !item.managedByAnotherHr);
+  const showOwnerNotice = roster.some(item => item.managedByAnotherHr);
   const showRoster = step !== "schedule" || roster.some(item => !item.teamReview);
   const showDirectory = !selected || selected.managedByAnotherHr || !roster.includes(selected);
   const paged = !!bounds && (bounds.previous || bounds.next);
@@ -863,7 +864,7 @@ function MemberDesk({ userId, step }: { userId: string; step: RecruitmentStep })
           {archiveList ? <a className="action-link" href="/recruitment#results">查看结果与反馈</a>
             : view.mine ? <button type="button" className="btn-secondary btn-compact" onClick={() => changeView({ ...view, mine: false, page: 1 })}>去团队进度查看待认领的投递</button>
             : !view.applicationId && <>
-            <p>求职者授权投递后，名单会显示在这里。可先检查我的岗位是否已发布并分配给用人部门。</p>
+            <p>请确认岗位已发布并分配给用人部门。</p>
             <Link className="btn-secondary btn-compact" href="/jobs/mine">检查我的岗位</Link>
           </>}
         </div>
@@ -935,7 +936,7 @@ function MemberDesk({ userId, step }: { userId: string; step: RecruitmentStep })
             </section>
           ) : !entries.length ? (
             <p className={styles.empty} role="status">
-              {(pagination?.total ?? 0) > 0 ? "当前页已超出范围，请返回上一页。" : "没有符合当前筛选条件的投递，可清除筛选后查看全部。"}
+              {(pagination?.total ?? 0) > 0 ? "本页无记录，请返回上一页。" : "没有符合条件的投递，请清除筛选。"}
             </p>
           ) : selected?.managedByAnotherHr && (view.applicationId || resultsView) ? (
             <div className={`${styles.line} ${styles.notice}`} role="status">
@@ -979,9 +980,11 @@ function MemberDesk({ userId, step }: { userId: string; step: RecruitmentStep })
               selectedId={selected?.applicationId} onSelect={select} busy={busy} renderFollowup={entry => followup(entry, true)} />
           ) : (
             <div className={showDirectory || view.applicationId ? styles.directory : styles.workspace}>
-              {showDirectory && step === "preview" && hasDetails && <p className={styles.muted}>点姓名查看授权材料，系统会记录本次查看。{picked && !selected && "原投递不在当前页，请重新选择。"}</p>}
-              {visible.some(item => item.managedByAnotherHr) && showDirectory &&
-                <p className={styles.muted}>详情和内部评价仅负责人可见。</p>}
+              {showDirectory && (showViewNotice || showOwnerNotice) &&
+                <p className={styles.muted}>
+                  {showViewNotice && <>点姓名查看授权材料，会留下查看记录。{picked && !selected && "原投递不在本页，请重选。"}</>}
+                  {showOwnerNotice && "详情和内部评价仅负责人可见。"}
+                </p>}
               {!view.applicationId && <ul ref={rosterRef} aria-label="候选人名单" className={styles.roster}>
                 {roster.map(item => {
                   if (item.managedByAnotherHr) return (
@@ -1024,7 +1027,7 @@ function MemberDesk({ userId, step }: { userId: string; step: RecruitmentStep })
                     <h2>{selected.name}</h2>
                     <p>{selected.jobTitle}</p>
                     {managedByMe(selected) && <span className="status-chip">我负责</span>}
-                    {step !== "archive" && selected.finalResult && <span className="status-chip">{finalResultLabels[selected.finalResult.kind]}</span>}
+                    {step !== "archive" && step !== "preview" && selected.finalResult && <span className="status-chip">{finalResultLabels[selected.finalResult.kind]}</span>}
                     {selected.archived && <span className="status-chip">已归档</span>}
                   </header>
                   {busy && <p role="status" className={styles.notice}>正在处理…</p>}

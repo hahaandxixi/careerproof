@@ -56,7 +56,7 @@ const render = (step, item, busy = false) =>
 
 const both = { ...submitted, scores:null, ratings:{
   technical:{status:"submitted", axes:[{label:"SQL"}], scores:[80], note:"内部技术评价"},
-  hr:{status:"submitted", axes:[{},{},{},{}], levels:["优秀","正常","良好","正常"],note:"内部HR评价"},
+  hr:{status:"submitted", axes:desk.hrLabels.map(label=>({label})), levels:["优秀","正常","良好","正常"],note:"内部HR评价"},
 }};
 const team = { ...entry, teamReview:true, stage:"feedback", rounds:[both] };
 

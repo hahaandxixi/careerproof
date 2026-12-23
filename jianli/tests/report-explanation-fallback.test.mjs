@@ -118,7 +118,8 @@ test("saved AI attribution keeps a retained citation distinct from a failed requ
   const bad = { ...retained, requirementId: "other", aiStatus: "fallback", aiExplanation: "不得采信这段" };
   const value = { ...repaired, items: [retained, bad] };
   const header = renderToStaticMarkup(React.createElement(PaperHeader, { report: value, student: true }));
-  assert.match(header, /1 项采用了 DeepSeek 的解读 · 1 项 AI 解释未通过核验/);
+  assert.match(header, /<details class="report-saved-method"><summary[^>]*>分析详情<\/summary><p>1 项采用了 DeepSeek 的解读 · 1 项 AI 解释未通过核验<\/p><\/details>/);
+  assert.doesNotMatch(header.replace(/<details.*?<\/details>/s, ""), /采用了 DeepSeek|未通过核验/);
   const render = entry => renderToStaticMarkup(React.createElement(Reading, {
     report: value, item: entry, canOpenMaterial: true, filter: "all", origin: "",
   }));
@@ -146,12 +147,13 @@ test("the saved method never presents mock, rules or provider errors as accepted
   for (const [changes, label] of [
     [{ analysisMode: "rules", aiProcess: { skippedReason: "consent_not_granted" } }, /站内判断/],
     [{ analysisMode: "rules", aiProcess: { skippedReason: "no_evidence" } }, /没有可供 AI 核对的项目片段/],
+    [{ analysisMode: "rules", aiProcess: { skippedReason: "usage_budget" } }, /站内判断 · AI 用量不足/],
     [{ aiProvider: "mock" }, /示例记录 · 未调用真实 AI/],
     [{ aiFallbackUsed: true, aiProcess: { fallbackReason: "timeout" } }, /AI 请求超时 · 站内判断/],
     [{ items: [{ ...retained, aiCitationIds: ["R1-E9"] }] }, /1 项 AI 解释未通过核验/],
   ]) {
     const html = show(changes);
-    assert.match(html, label);
+    assert.match(changes.items ? html : html.replace(/<details.*?<\/details>/s, ""), label);
     assert.doesNotMatch(html, /采用了 (?:DeepSeek|AI) 的解读|实时调用/);
   }
 });

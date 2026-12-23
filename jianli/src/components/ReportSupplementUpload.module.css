@@ -1,8 +1,8 @@
 .box {
   display: grid;
-  gap: 16px;
-  padding: 24px;
-  margin-block: 16px 24px;
+  gap: 8px;
+  padding: 16px 20px;
+  margin-block: 12px 16px;
   border: 1px solid var(--workbench-line);
   border-radius: 16px;
   background: var(--bg-surface);
@@ -13,7 +13,7 @@
   overflow-wrap: anywhere;
 }
 .box h3 { font-weight: 650; font-size: 18px; }
-.box p, .box small { color: var(--workbench-muted); font-size: 14px; }
+.box p { color: var(--workbench-muted); font-size: 14px; }
 .box [role="alert"] { color: var(--tone-amber-ink); }
 .box [role="status"] { color: var(--sem-verified-fg); }
 .box .target[role="status"] { margin-block: .25rem; color: var(--ink-primary); font-weight: 650; }

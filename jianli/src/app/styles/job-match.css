@@ -45,15 +45,10 @@
 }
 .match-form-actions { justify-content: space-between; padding: 12px 22px; border-top: 1px solid var(--rec-line); }
 .match-consent { flex: 1 1 26rem; font-size: 14px; }
-.match-consent label { display: inline-flex; align-items: flex-start; gap: 8px; line-height: 1.6; color: var(--ink-primary); cursor: pointer; }
-.match-consent input { flex: none; width: 16px; height: 16px; margin: 3px 0 0; accent-color: var(--ink-nav); }
 .match-mode { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 16px; flex-basis: 100%; }
 .match-mode-label { color: var(--ink-nav); font-weight: 650; }
 .match-mode-note { flex-basis: 100%; margin: 0; color: var(--ink-muted); font-size: 13px; line-height: 1.6; }
 .match-consent > .match-history { flex-basis: 100%; color: var(--ink-secondary); }
-.match-scope summary { cursor: pointer; color: var(--ink-nav); }
-.match-scope[open] { flex-basis: 100%; }
-.match-scope p { max-width: 75ch; margin-block: 6px; color: var(--ink-muted); line-height: 1.65; }
 .match-submit span, .match-example > header span, .match-source-meta, .match-switch, .match-job-title { color: var(--ink-muted); font-size: 14px; }
 .match-example { margin-top: 24px; }
 .match-example > header { margin-bottom: 12px; }

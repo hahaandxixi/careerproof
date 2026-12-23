@@ -41,8 +41,7 @@
   overflow-wrap: anywhere;
 }
 .sheet h2 { font-weight: 650; font-size: 1.2rem; line-height: 1.5; }
-.head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px 16px; }
-.head > div { flex: 1 1 15rem; display: grid; gap: 4px; min-width: 0; }
+.head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
 .meta { color: var(--ink-secondary); font-size: .9375rem; line-height: 1.6; font-weight: 400; }
 .notice, .error, .warning {
   padding: 8px 16px;

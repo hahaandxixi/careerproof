@@ -1,5 +1,6 @@
 "use client";
 
+import ConsentField from "./ConsentField";
 import { usePathname, useRouter } from "next/navigation";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
@@ -150,6 +151,7 @@ export default function QuickCommandPalette({ membership }: { membership?: Assis
   const [history, setHistory] = useState(() => emptyThread(owner));
   const [shortcutsEnabled, setShortcutsEnabled] = useState<boolean>();
   const [commandStatus, setCommandStatus] = useState("");
+  const [approvedQuestion, setApprovedQuestion] = useState<Message | null>(null);
   const busRef = useRef<CommandBus | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const stream = useRef<HTMLDivElement>(null);
@@ -175,6 +177,7 @@ export default function QuickCommandPalette({ membership }: { membership?: Assis
     : undefined;
 
   useEffect(() => {
+    setApprovedQuestion(null);
     setHistory((previous) =>
       previous.owner === owner ? previous : emptyThread(owner),
     );
@@ -192,6 +195,7 @@ export default function QuickCommandPalette({ membership }: { membership?: Assis
       (focus: "opener" | "trigger" | "none" = "opener") => {
         openRef.current = false;
         setOpen(false);
+        setApprovedQuestion(null);
         setQuery("");
         if (focus === "none") return;
         requestAnimationFrame(() => {
@@ -379,7 +383,8 @@ export default function QuickCommandPalette({ membership }: { membership?: Assis
     const prompt = thread.messages.at(-2);
     const notice = thread.messages.at(-1);
     if (guest || replyInFlight.current || prompt?.kind !== "user" ||
-        notice?.kind !== "assistant" || !notice.reply.askDeepSeek) return;
+        notice?.kind !== "assistant" || !notice.reply.askDeepSeek || approvedQuestion !== notice) return;
+    setApprovedQuestion(null);
     const request = Symbol();
     replyInFlight.current = request;
     const messages = thread.messages.slice(0, -1);
@@ -530,8 +535,12 @@ export default function QuickCommandPalette({ membership }: { membership?: Assis
                     <p>{message.reply.text}</p>
                     {message.reply.askDeepSeek && message === thread.messages.at(-1) && !guest && (
                       <div className="quick-command-actions">
-                        <button type="button" className="quick-command-action" onClick={askDeepSeek}>
-                          同意发送给 DeepSeek
+                        <ConsentField title="提问授权" checked={approvedQuestion === message}
+                          onChange={checked => setApprovedQuestion(checked ? message : null)}>
+                          <p>仅将上面这条问题发给 DeepSeek，不附带材料或聊天记录。会使用 AI 额度。</p>
+                        </ConsentField>
+                        <button type="button" className="quick-command-action" disabled={approvedQuestion !== message} onClick={askDeepSeek}>
+                          发送给 DeepSeek
                         </button>
                       </div>
                     )}

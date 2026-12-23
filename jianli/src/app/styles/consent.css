@@ -1,0 +1,83 @@
+.consent-field {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  color: var(--ink-primary);
+  font-size: 15px;
+  line-height: 1.5;
+}
+.consent-field > label {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 40px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.consent-field > label input {
+  width: 17px;
+  height: 17px;
+  margin: 0;
+  accent-color: var(--ink-nav);
+}
+.consent-field .consent-open {
+  min-height: 40px;
+  color: var(--ink-nav);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  text-decoration-thickness: 1px;
+  cursor: pointer;
+}
+.consent-field .consent-open:hover { text-decoration-thickness: 2px; }
+.consent-letter {
+  position: fixed;
+  inset: 0;
+  width: min(32rem, 92vw);
+  max-height: 82dvh;
+  margin: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 16px;
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  box-shadow: var(--surface-hover-shadow);
+  text-align: left;
+  white-space: normal;
+  overscroll-behavior: contain;
+}
+.consent-letter::backdrop { background: var(--command-overlay); }
+.consent-paper { padding: 12px clamp(18px, 4vw, 26px) 24px; }
+.consent-paper > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0;
+  margin: 0 0 12px;
+}
+.consent-paper > header h2 {
+  font: 600 21px/1.4 "Songti SC", "SimSun", serif;
+  color: var(--ink-nav);
+  margin: 0;
+}
+.consent-paper > header button {
+  width: 40px;
+  height: 40px;
+  margin-right: -8px;
+  font: 22px/1 sans-serif;
+  border-radius: 50%;
+  cursor: pointer;
+}
+.consent-paper > header button:hover { background: var(--bg-paper); }
+.consent-paper .consent-terms { display: grid; gap: 10px; overflow-wrap: anywhere; }
+.consent-paper .consent-terms :is(p,li) {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.8;
+  font-weight: 400;
+  color: var(--ink-primary);
+}
+.quick-command-actions .quick-command-action:disabled {
+  opacity: .55;
+  cursor: not-allowed;
+}

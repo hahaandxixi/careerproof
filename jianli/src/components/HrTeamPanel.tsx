@@ -138,14 +138,11 @@ export default function HrTeamPanel({ enterpriseName, members, busy, refresh, de
     {view === "team" && <div className={styles.team}>
       <section className={styles.sheet} id="members" aria-labelledby="team-title">
         <div className={styles.head}>
-          <div>
-            <h2 id="team-title">团队成员</h2>
-            <p className={styles.meta}>共 {members.length} 人</p>
-          </div>
+          <h2 id="team-title">成员 <span className={styles.meta}>· {members.length} 人</span></h2>
           <button type="button" className="btn-secondary btn-compact" onClick={refresh} disabled={busy}>刷新成员</button>
         </div>
         {(!hrCount || !hasReviewer) && <p className={styles.notice}>
-          {hrCount ? "请邀请用人部门的核验人，再为岗位分工。" : "请先邀请 HR。HR 加入后，才能邀请用人部门。"}{" "}
+          {hrCount ? "还缺用人部门的核验人。" : "HR 加入后才能邀请用人部门。"}{" "}
           <a className={styles.linkAction} href="#invite" onClick={() => setKind(hrCount ? "reviewer" : "hr")}>
             {hrCount ? "邀请核验人" : "邀请 HR"}
           </a>
@@ -188,12 +185,7 @@ export default function HrTeamPanel({ enterpriseName, members, busy, refresh, de
       <JobAssignments key={[...options.map(o => o.id), ...members.map(m => m.membershipId)].join("-")} showHeading />
     </div>}
     {view === "invite" && <section className={styles.sheet} id="invite" aria-labelledby="invite-title">
-      <div className={styles.head}>
-        <div>
-          <h2 id="invite-title">生成加入码</h2>
-          <p className={styles.meta}>选择分工生成加入码，对方核对企业和身份后即可加入。同部门共用一个有效码，重新生成后旧码立即失效，已加入的成员不受影响。</p>
-        </div>
-      </div>
+      <h2 id="invite-title" className="sr-only">生成加入码</h2>
       {!codes && !error && <p role="status" className={styles.meta}>正在读取邀请信息…</p>}
       {!hrCount && <p className={styles.notice}>HR 加入后才能邀请用人部门。{" "}
         <button type="button" className={styles.textButton} onClick={refresh} disabled={busy}>刷新成员</button>
@@ -223,7 +215,8 @@ export default function HrTeamPanel({ enterpriseName, members, busy, refresh, de
         </label>
         <button className="btn" disabled={locked || !label}>{replacing ? "重新生成" : "生成加入码"}</button>
       </form>
-      <p className={styles.meta}>{role === "hr" ? "可邀请多名 HR。HR 加入码默认 1 人可用，可按需调整人数。" : "一个部门可以共用一个码，成员只处理本部门的投递。"}</p>
+      <p className={styles.meta}>{role === "hr" ? "可邀请多名 HR，默认 1 人。" : "同部门共用一个码，只处理本部门的投递。"}</p>
+      {replacing && <p className={styles.notice}>重新生成后旧码立即失效，已加入的成员不受影响。</p>}
       {issued && <div className={styles.result} role="status">
         <p>{issued.departmentName ?? "HR"} · 加入码只在这里显示一次，请及时复制。</p>
         <div className={styles.line}>
@@ -234,12 +227,8 @@ export default function HrTeamPanel({ enterpriseName, members, busy, refresh, de
       </div>}
     </section>}
     {view === "codes" && <section className={styles.sheet} id="codes" aria-labelledby="codes-title">
-      <div className={styles.head}>
-        <div>
-          <h2 id="codes-title">有效加入码</h2>
-          <p className={styles.meta}>查看当前有效的加入码并随时停用。停用后其他人将无法再用它加入，已加入的成员不受影响。</p>
-        </div>
-      </div>
+      <h2 id="codes-title" className="sr-only">已有加入码</h2>
+      {(!!activeCodes?.length || !!pausedCodes?.length) && <p className={styles.meta}>停用后不能再用此码加入，现有成员不受影响。</p>}
       {!codes && !error && <p role="status" className={styles.meta}>正在读取加入码…</p>}
       {activeCodes?.length === 0 && !pausedCodes?.length && <div className={styles.empty}>
         <p>暂无有效的加入码。</p>

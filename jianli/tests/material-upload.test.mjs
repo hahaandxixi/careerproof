@@ -121,6 +121,15 @@ test("real dropzone shares chooser/drop validation and retains a native keyboard
   disabled.props.onDrop({ preventDefault() {}, dataTransfer: { files: [file] } });
   const sample = new File(["resume"], "演示学生（合成演示）.pdf");
   const preview = component({ id: "proof", kind: "resume", file: sample, target: "简历", onChange: assert.fail, onError: assert.fail });
+  for (const [zone, kind] of [[tree, "project"], [preview, "resume"]]) {
+    const details = find(zone, node => node.type === "details");
+    assert.equal(details.props.open, undefined);
+    assert.equal(find(details, node => node.type === "summary").props.children[0].trim(), "支持格式与大小");
+    assert.equal(find(details, node => node.props?.id === "proof-help").props.children, contract.MATERIAL_CONSTRAINTS[kind]);
+  }
+  const invalid = component({ id: "proof", kind: "resume", file: null, target: "简历", error: "文件超过 10MB", onChange: assert.fail, onError: assert.fail });
+  assert.equal(find(invalid, node => node.props?.role === "alert").props.children, "文件超过 10MB");
+  assert.ok(!find(find(invalid, node => node.type === "details"), node => node.props?.role === "alert"));
   const visiblePicker = picker(preview);
   const { renderToStaticMarkup } = require("react-dom/server");
   const html = renderToStaticMarkup(visiblePicker);

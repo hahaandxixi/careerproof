@@ -76,16 +76,15 @@ export default function MaterialFileDropzone({
         choose(Array.from(event.dataTransfer.files));
       }}
     >
-      <label
-        id={`${id}-label`}
-        htmlFor={id}
-        className="block text-sm font-medium text-slate-800"
-      >
-        {kind === "resume" ? "简历文件" : "项目压缩包或作品文件"}
-      </label>
-      <p className="mt-1 text-sm leading-6 text-slate-600" id={`${id}-help`}>
-        支持拖放。{MATERIAL_CONSTRAINTS[kind]}
-      </p>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm leading-6 text-slate-600">
+        <label id={`${id}-label`} htmlFor={id} className={disabled ? "cursor-not-allowed" : "cursor-pointer"}>
+          <span className="font-medium text-slate-800">{kind === "resume" ? "简历文件" : "项目文件或 ZIP 包"}</span> · 可拖入 1 个文件
+        </label>
+        <details className="group open:basis-full">
+          <summary className="disclosure before:hidden">支持格式与大小 <span aria-hidden="true" className="inline-block group-open:rotate-90">↗</span></summary>
+          <p id={`${id}-help`}>{MATERIAL_CONSTRAINTS[kind]}</p>
+        </details>
+      </div>
       {/* biome-ignore lint/a11y/useAriaPropsSupportedByRole: Preserve the required hint while the existing form validates the selected or dropped file. */}
       <input
         ref={input}
@@ -138,7 +137,7 @@ export default function MaterialFileDropzone({
               {materialFileSize(file.size)} · <span title={materialFileType(file)}>{file.name.split(".").pop()?.toUpperCase()}</span>
             </p>
             {/\.(pdf|png|jpe?g|webp|bmp)$/i.test(file.name) && (
-              <p>图片及扫描件的文字识别结果需对照原图核对。</p>
+              <p>图片和扫描件请对照原图核对文字。</p>
             )}
           </>
         )}

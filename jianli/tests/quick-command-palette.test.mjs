@@ -1,8 +1,8 @@
+import { consentModule, consentRuntime } from "./helpers/consent-field.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import React from "react";
-import * as jsxRuntime from "react/jsx-runtime";
 import { renderToStaticMarkup } from "react-dom/server";
 import { transform } from "sucrase";
 import * as assistant from "../src/lib/bubble-assistant.ts";
@@ -139,7 +139,8 @@ function palette(
       },
     },
     "react-dom": { flushSync: (run) => run() },
-    "react/jsx-runtime": jsxRuntime,
+    "react/jsx-runtime": consentRuntime,
+    "./ConsentField": consentModule,
     "next/navigation": { usePathname: () => pathname, useRouter: () => router },
     "@/lib/api/client": {
       api: { getReport: readReport, listReports, lastValidCareerPlanId, askProductAssistant },
@@ -330,7 +331,7 @@ test("verified enterprise duties and unanswered confirmations cannot cross works
   const ask = async query => { view.type(query); view.enter(); await new Promise(setImmediate); };
   await ask("怎么保存评分草稿？");
   assert.match(view.html(), /先确认企业身份/);
-  assert.doesNotMatch(view.html(), /href="\/recruitment|同意发送给/);
+  assert.doesNotMatch(view.html(), /href="\/recruitment|发送给/);
   view.selectIdentity({ id: "a", role: "hr" });
   view.render();
   await ask("怎么给候选人发面试邀请？");
@@ -340,12 +341,12 @@ test("verified enterprise duties and unanswered confirmations cannot cross works
   for (const route of ["?queue=all#schedule", "#score", "#results", "#archive"]) {
     assert.ok(view.html().includes(`href="/recruitment${route}"`));
   }
-  assert.doesNotMatch(view.html(), /同意发送给/);
+  assert.doesNotMatch(view.html(), /发送给/);
   await ask("给候选人小周的评分是几分，应该录用吗？");
-  assert.match(view.html(), /同意发送给 DeepSeek/);
+  assert.match(view.html(), /发送给 DeepSeek/);
   view.selectIdentity({ id: "b", role: "hr" });
   view.render();
-  assert.doesNotMatch(view.html(), /小周|同意发送给|预览并发送/);
+  assert.doesNotMatch(view.html(), /小周|发送给|预览并发送/);
   view.selectIdentity({ id: "b", role: "reviewer" });
   view.render();
   await ask("如何核对候选人的证据？");
@@ -355,7 +356,7 @@ test("verified enterprise duties and unanswered confirmations cannot cross works
   assert.match(view.html(), /href="\/#mine"/);
   assert.match(view.html(), /href="\/#rating"/);
   assert.match(view.html(), /由 HR 负责/);
-  assert.doesNotMatch(view.html(), /href="\/recruitment|同意发送给/);
+  assert.doesNotMatch(view.html(), /href="\/recruitment|发送给/);
   view.type("/");
   assert.deepEqual(view.options(), ["review", "mine-review", "rating", "mine", "jobs"]);
   view.selectIdentity({ id: "b", role: "owner" });
@@ -366,7 +367,7 @@ test("verified enterprise duties and unanswered confirmations cannot cross works
   view.enter();
   await new Promise(setImmediate);
   assert.match(view.html(), /href="\/hr-team#invite"/);
-  assert.doesNotMatch(view.html(), /href="\/recruitment|同意发送给|href="\/#rating"/);
+  assert.doesNotMatch(view.html(), /href="\/recruitment|发送给|href="\/#rating"/);
 });
 
 test("common applicant actions stay local while specific results and complex advice await consent", async () => {
@@ -425,7 +426,7 @@ test("the assistant reuses saved reports, planning links and the matching supple
   view.go("/jobs/"+jobId);
   await ask("补证建议");
   assert.deepEqual(reads.slice(-2), [[1,1,{scope:"product", view:"reports", jobId}],"saved"]);
-  assert.doesNotMatch(view.html(),/同意发送给 DeepSeek/);
+  assert.doesNotMatch(view.html(),/发送给 DeepSeek/);
 });
 
 test("saved result lookups never reuse another account, another job or a test report", async () => {
@@ -438,7 +439,7 @@ test("saved result lookups never reuse another account, another job or a test re
     view.type("查看最新报告"); view.enter();
     await new Promise(setImmediate);
     assert.match(view.html(),/核对当前账号和岗位/);
-    assert.doesNotMatch(view.html(),/forbidden|外部记录|同意发送给 DeepSeek/);
+    assert.doesNotMatch(view.html(),/forbidden|外部记录|发送给 DeepSeek/);
   }
 });
 
@@ -731,13 +732,20 @@ test("product questions need a separate consent click and only send the latest q
   const trigger = view.render().find(n => n.props.className === "quick-command-trigger quick-command-bubble");
   assert.equal(trigger.props["aria-label"], "弈，智能助手，Ctrl K");
   assert.match(renderToStaticMarkup(trigger), />弈<|>\s*弈\s*</);
-  const approve = () => view.render().find(n => n.props.children === "同意发送给 DeepSeek");
+  const approve = () => view.render().find(n => n.props.children === "发送给 DeepSeek");
   for (const q of ["这个网站有什么用", "这平台能帮我做什么"]) {
     view.type(q); view.enter(); await new Promise(setImmediate);
     assert.ok(approve());
+    assert.equal(approve().props.disabled, true);
+    if (q === "这个网站有什么用") agreeToQuestion(view);
     assert.doesNotMatch(view.html(), /可以用下面的示例/);
   }
   assert.equal(calls.length, 0);
+  assert.equal(approve().props.disabled, true);
+  await approve().props.onClick();
+  assert.equal(calls.length, 0);
+  agreeToQuestion(view);
+  assert.equal(approve().props.disabled, false);
   const submit = approve().props.onClick;
   const request = submit();
   await submit();
@@ -753,11 +761,12 @@ test("guests stay local and pending AI answers are isolated by account", async (
   const guest = palette("/",{initialRole:null});
   guest.open();guest.type("这个网站有什么用");guest.enter();await new Promise(setImmediate);
   assert.match(guest.html(), /职证把项目和岗位要求逐项对照/);
-  assert.doesNotMatch(guest.html(), /同意发送给/);
+  assert.doesNotMatch(guest.html(), /发送给/);
   let resolve;
   const view = palette("/jobs",{askProductAssistant:()=>new Promise(done=>{resolve=done;})});
   view.open();view.type("介绍下职证");view.enter();await new Promise(setImmediate);
-  const request = view.render().find(n=>n.props.children==="同意发送给 DeepSeek").props.onClick();
+  agreeToQuestion(view);
+  const request = view.render().find(n=>n.props.children==="发送给 DeepSeek").props.onClick();
   view.signIn("other","enterprise");view.render();
   resolve({answer:"上一个人的回答"});await request;
   assert.doesNotMatch(view.html(), /上一个人的回答|介绍下职证|正在等待 DeepSeek/);
@@ -765,7 +774,14 @@ test("guests stay local and pending AI answers are isolated by account", async (
 test("a rejected product answer cannot appear as a model response", async () => {
   const view = palette("/jobs",{askProductAssistant:async()=>{throw Error("今日用量已达上限");}});
   view.open();view.type("介绍下职证");view.enter();await new Promise(setImmediate);
-  await view.render().find(n=>n.props.children==="同意发送给 DeepSeek").props.onClick();
+  agreeToQuestion(view);
+  await view.render().find(n=>n.props.children==="发送给 DeepSeek").props.onClick();
   assert.match(view.html(), /这次没有收到 AI 回答。今日用量已达上限/);
   assert.doesNotMatch(view.html(), /<strong>DeepSeek|正在等待 DeepSeek/);
 });
+
+function agreeToQuestion(view) {
+  const checkbox = view.render().find(n => n.props["aria-label"] === "同意《提问授权》");
+  assert.equal(checkbox.props.checked, false);
+  checkbox.props.onChange({ target: { checked: true } });
+}

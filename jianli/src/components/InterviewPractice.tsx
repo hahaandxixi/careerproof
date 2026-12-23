@@ -1,5 +1,6 @@
 "use client";
 
+import ConsentField from "./ConsentField";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -385,26 +386,25 @@ function PracticeWorkspace({ id, userId, from }: { id: string; userId?: string; 
       </section>}
 
       {session.status === "draft" && !knowledgeOutdated && <section className={styles.consent} aria-labelledby="practice-consent">
-        <h2 id="practice-consent">开始前确认发送范围</h2>
-        <p>生成首问和点评需要调用模型。本次只会发送以下内容；不发送简历全文、私人回答草稿或投递记录。</p>
-        <ul className={styles.consentList}>
-          {consentItems(session).map(item => <li key={item}>{item}</li>)}
-        </ul>
-        <label className={styles.check}>
-          <input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} />
-          <span>我已了解并同意把上述内容发送给模型，用于生成这一项要求的练习问题与点评。</span>
-        </label>
+        <h2 id="practice-consent">开始练习</h2>
+        <ConsentField title="模拟面试授权" checked={consent} onChange={setConsent}>
+          <p>本次向 DeepSeek 发送以下内容，用于生成这项要求的练习问题与点评。</p>
+          <ul className={styles.consentList}>
+            {consentItems(session).map(item => <li key={item}>{item}</li>)}
+          </ul>
+          <p>不发送简历全文、私人回答草稿或投递记录。</p>
+        </ConsentField>
+        <p>出题和点评会把相关材料与提交的回答发给 DeepSeek。</p>
         <div className={styles.actions}>
           <button type="button" className="btn" disabled={!consent || !busyIdle || knowledgeOutdated} onClick={() => void start()}>
-            {busy === "start" ? "正在生成首问…" : "同意并生成首问"}
+            {busy === "start" ? "正在生成首问…" : "生成首问"}
           </button>
-          <span className={styles.hint}>不同意也可以返回报告继续核对材料，不会产生模型调用。</span>
         </div>
         {session.failureReason && <p className={styles.notice} data-tone="failed">{session.failureReason}</p>}
       </section>}
 
       {generationPending(session.questionTask) && <p role="status" className={styles.notice} data-tone="working">
-        {session.questionTask?.status === "running" ? "正在生成首问" : "已保存发送确认，等待生成首问"}
+        {session.questionTask?.status === "running" ? "正在生成首问" : "等待生成首问"}
       </p>}
 
       {!!questionRetryNote(session) && <section className={styles.consent} aria-labelledby="practice-question-retry">
@@ -484,7 +484,7 @@ function PracticeWorkspace({ id, userId, from }: { id: string; userId?: string; 
                     {roundBusy ? "正在提交回答…" : "提交回答并获取点评"}
                   </button>
                 </div>
-                <p id="practice-answer-hint" className={styles.hint}>可直接输入并提交回答。草稿按账号暂存在此标签页。</p>
+                <p id="practice-answer-hint" className={styles.hint}>可输入并提交回答。草稿仅保存在当前标签页。</p>
               </form>}
 
               {round === turn && roundSources && !!(roundSources.citations.length || roundSources.knowledge.length) &&

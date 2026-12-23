@@ -269,6 +269,7 @@ test("面试结果默认只显示单人，需主动进入对比并手动选择�
   tree = await h.settle();
   assert.equal(flat(tree).filter(node => node.type === "tr").length, 0, "未选择其他人时不展示对比表");
   assert.match(text(tree), /请选择另一位候选人/);
+  assert.doesNotMatch(text(tree), /勾选其他候选人后开始对比/);
   assert.doesNotMatch(text(tree), /处理反馈/);
   const boxes = flat(tree).filter(node => node.type === "input" && node.props.type === "checkbox");
   assert.equal(boxes.length, 2);
@@ -277,6 +278,7 @@ test("面试结果默认只显示单人，需主动进入对比并手动选择�
   boxes[0].props.onChange();
   tree = await h.settle();
   const rows = flat(tree).filter(node => node.type === "tr").map(text);
+  assert.doesNotMatch(text(tree), /请选择另一位候选人/);
   assert.equal(rows.length, 2);
   assert.ok(rows.some(row => /甲 后端工程师/.test(row)));
   assert.ok(rows.some(row => /乙 前端工程师/.test(row)));
@@ -544,7 +546,7 @@ test("HR 约面默认带入有效建议时间，可用原生控件修改且不�
   assert.equal(input.props.value, localTime);
   const hint = flat(tree).find(node => node.props?.id === "hr-interview-time-hint");
   assert.ok(hint);
-  assert.match(text(hint), /已带出建议时间.*可直接修改.*不会自动通知求职者/s);
+  assert.match(text(hint), /时间可改，确认发送后才会通知求职者/);
   assert.equal(calls.length, 0, "选择请求和预填建议时间不会发送邀请");
 
   input.props.onChange({ target: { value: "2099-02-03T04:05" } });

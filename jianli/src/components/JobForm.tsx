@@ -1,4 +1,5 @@
 "use client";
+import ConsentField from "./ConsentField";
 import { displayOrganizationName } from "@/lib/demo-display-identity.js";
 
 import Link from "next/link";
@@ -234,9 +235,12 @@ export default function JobForm({ jobId, managementHref = "/jobs/mine" }: { jobI
           <label className="form-label sm:col-span-2">岗位描述<textarea ref={descriptionRef} className="field job-description-field mt-1" rows={5} maxLength={20000} value={description} onChange={e => {draftRequests.current.sourceChanged(); setDescription(e.target.value);}} /><span className="mt-1 block text-sm text-slate-600">{description.length} 字{!requirementsLocked && " · AI 提取要求支持20–6000字"}</span></label>
         </div>
         {!requirementsLocked && <details className="rounded-xl border border-slate-200 bg-white px-4"><summary className="cursor-pointer py-3 text-base font-medium text-brand-hover">从岗位描述提取要求</summary><div className="space-y-4 pb-4">
-          <label className="flex items-start gap-3 rounded-lg bg-brand-surface p-3 text-xs leading-6 text-brand-ink"><input className="mt-1" type="checkbox" checked={draftConsent} onChange={event => setDraftConsent(event.target.checked)} /><span>同意将当前岗位描述发送给配置的模型进行拆解。生成草稿不会自动保存或发布岗位，模型调用可能产生费用。</span></label>
+          <ConsentField title="岗位要求提取授权" checked={draftConsent} onChange={setDraftConsent}>
+            <p>同意将当前岗位描述发送给配置的模型，提取岗位要求。生成草稿不会自动保存或发布岗位。</p>
+          </ConsentField>
+          <p className="text-sm text-slate-600">将岗位描述发给 AI，可能产生费用。</p>
           <button type="button" className="btn-secondary" disabled={draftBusy || !draftConsent || description.trim().length < 20 || description.length > 6000} onClick={generateDraft}>{draftBusy ? "正在提取…" : aiDraft ? "重新提取要求" : "提取要求草稿"}</button>
-          {!draftBusy && (description.trim().length<20 || description.length>6000 || !draftConsent) && <p className="text-sm text-slate-600">{description.trim().length<20 ? "请先填写至少20字的岗位描述。" : description.length>6000 ? "岗位描述超过6000字，请精简后再提取。" : "请先确认上述外发范围。"}</p>}
+          {!draftBusy && (description.trim().length<20 || description.length>6000) && <p className="text-sm text-slate-600">{description.trim().length<20 ? "请先填写至少20字的岗位描述。" : "岗位描述超过6000字，请精简后再提取。"}</p>}
           {draftError && <p className="text-sm text-rose-700">{draftError}</p>}
           {aiDraft && <div className="space-y-3 border-t border-slate-200 pt-4"><p className="text-sm text-slate-600">待确认草稿 · {aiDraft.requirements.length}条</p>
             {description !== draftSource && <p className="text-sm text-amber-800">岗位描述已修改。旧草稿仅供参考，请重新提取后再采纳。</p>}

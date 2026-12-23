@@ -171,15 +171,15 @@ function interviewHint(request: MeetingRequest | null, now: number, userId: stri
   }
   switch (request.status) {
     case "queued":
-      return { label: "待 HR 认领", detail: "等待 HR 认领面试请求。", action: null };
+      return { label: "待 HR 认领", detail: "", action: null };
     case "claimed":
-      return { label: "已交给 HR", detail: "等待 HR 发出面试邀请。", action: null };
+      return { label: "待 HR 发邀请", detail: "", action: null };
     case "needs_update":
-      return { label: "待补充时间", detail: "HR 请求补充可约时间。", action: "补充可约时间" };
+      return { label: "HR 需要更多时段", detail: "", action: "补充可约时间" };
     case "invited":
     case "confirmed": {
       if (request.ratings && request.interviewerId !== userId) {
-        return { label: "待面试官处理", detail: "由本轮面试官确认并评分。", action: null };
+        return { label: "待本轮面试官确认并评分", detail: "", action: null };
       }
       if (request.ratings?.technical.status === "submitted") {
         return { label: "待 HR 评分", detail: "技术分已提交。", action: null };
@@ -193,15 +193,15 @@ function interviewHint(request: MeetingRequest | null, now: number, userId: stri
         : { label: ratingStage(request.ratings), detail: "", action: "填写评分", rating: true };
     }
     case "reschedule":
-      return { label: "待改期", detail: "等待 HR 按新时间重新发出邀请。", action: null };
+      return { label: "待 HR 改期并重发邀请", detail: "", action: null };
     case "completed":
       return { label: "已评分", detail: "", action: "查看评分" };
     case "cancelled":
-      return { label: "已取消", detail: "本轮约面已取消。", action: null };
+      return { label: "已取消", detail: "", action: null };
     case "revoked":
-      return { label: "已撤回", detail: "本轮约面已撤回。", action: null };
+      return { label: "已撤回", detail: "", action: null };
     default:
-      return { label: "面试状态待核对", detail: "请进入投递查看当前进度。", action: null };
+      return { label: "面试进度待核对", detail: "", action: null };
   }
 }
 
@@ -728,11 +728,11 @@ export default function ReviewQueue({
           jobId && !pending.length ? (
             <div className={styles.empty}>
               <h2 className="section-title">这个岗位暂无待处理投递</h2>
-              <p role="status">{EMPTY_REVIEWS}</p>
+              <p role="status">已归档记录不在这里显示。</p>
             </div>
           ) : tab === "available" ? (
             <div className={styles.empty}>
-              <p role="status">{mineTickets.length ? "暂无部门待办。已认领的投递请到「我负责的」查看，已归档记录不在这里显示。" : EMPTY_REVIEWS}</p>
+              <p role="status">{mineTickets.length ? "暂无待认领投递。已归档记录不在这里显示。" : EMPTY_REVIEWS}</p>
               {mineTickets.length > 0 && <button
                 className="btn-secondary btn-compact"
                 type="button"
@@ -750,7 +750,7 @@ export default function ReviewQueue({
               {tab === "rating" ?
                 progress === "error" ? "评分进度读取失败，请刷新待办。" :
                 progress === null && mineTickets.length > 0 ? "正在读取评分进度…" : "暂无待评分的面试，已归档记录不在这里显示。"
-                : groups.available.length ? "你还没有进行中的投递。可到「部门待办」认领，已归档记录不在这里显示。" : EMPTY_REVIEWS}
+                : groups.available.length ? "请到「部门待办」认领投递。已归档记录不在这里显示。" : EMPTY_REVIEWS}
             </p>
           )
         )}

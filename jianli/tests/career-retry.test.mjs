@@ -7,6 +7,7 @@ import { resolveInitialMaterialSelection } from "../src/lib/recommendation-selec
 import { sourceRelativePath } from "../src/lib/source-label.ts";
 import * as demoDisplay from "../src/lib/demo-display-identity.js";
 import { verdictLabel } from "../src/lib/verdict-display.js";
+import { consentModule, consentRuntime } from "./helpers/consent-field.mjs";
 const require = createRequire(import.meta.url);
 const { transform } = require("sucrase");
 const jsx = require("react/jsx-runtime");
@@ -92,7 +93,8 @@ function fixture({ lastValidId, failMaterials = false, generationResult = null, 
   const picker = name => Object.assign(()=>null,{testName:name});
   const ResumePicker=picker("resume"),ProjectPicker=picker("project"),ErrorNotice=picker("error");
   const modules = {
-    "react": hooks, "react/jsx-runtime":jsx,"next/link":{default:picker("link"),__esModule:true},
+    "react": hooks, "react/jsx-runtime":consentRuntime,"next/link":{default:picker("link"),__esModule:true},
+    "./ConsentField": consentModule,
     // Replacing an existing Next history entry for an inline citation changes
     // location but does not navigate to a new route or update useSearchParams.
     "next/navigation":{useSearchParams:()=>new URLSearchParams(query)},
@@ -187,7 +189,7 @@ test("an unselected saved plan returns to available workbench materials or the p
     const workbenchSelection = { resumeVersionId, projectVersionIds:["project-v3"] };
     const f = fixture({ historyResult: planResult("saved"), query: "?returnPlan=saved", workbenchSelection });
     for (let i = 0; i < 4; i++) { f.render(); await f.settle(); }
-    f.nodes(f.render()).find(n => n.props?.children === "返回材料选择").props.onClick();
+    f.nodes(f.render()).find(n => n.props?.children === "重新选择材料").props.onClick();
     assert.equal(planProps(f), undefined);
     assert.deepEqual(selectedMaterials(f), workbenchSelection);
     assert.equal(f.get(f.render(), "input").props.checked, false);
@@ -210,7 +212,7 @@ test("explicit history never applies a pending selection, even after opening a s
   citation.props.onClick({ button: 0, preventDefault() {}, currentTarget: { href: citation.props.href } });
   f.render(); await f.settle();
   assert.equal(f.window.location.hash, "#plan-citation-J1-E1");
-  button("返回材料选择").props.onClick();
+  button("重新选择材料").props.onClick();
   const focus = mock.fn();
   button("查看上次有效规划").props.ref.current = { focus };
   await f.settle();
@@ -229,11 +231,11 @@ test("a direct completed task returns to material selection and drops the task h
   const f = fixture({ query: "?returnTask=" + returnId, getAnalysisTask: async () => finished,
     historyResult: planResult(null), workbenchSelection });
   for (let i = 0; i < 4; i++) { f.render(); await f.settle(); }
-  f.nodes(f.render()).find(n => n.props?.children === "返回材料选择").props.onClick();
+  f.nodes(f.render()).find(n => n.props?.children === "重新选择材料").props.onClick();
   assert.equal(planProps(f), undefined);
   assert.deepEqual(selectedMaterials(f), workbenchSelection);
   const url = new URL(f.historyWrites.at(-1));
-  assert.deepEqual([...url.searchParams.entries()], [["resumeVersionId", "resume-v2"], ["projectVersionId", "project-v3"]]);
+  assert.deepEqual([...url.searchParams.entries()], [["resumeVersionId", "resume-v2"], ["projectVersionId", "project-v3"], ["plan", "1"]]);
   assert.equal(url.hash, "");
   assert.deepEqual(f.requestedPlanIds, [returnId]);
   assert.deepEqual(f.calls(), { createCalls: 0, listCalls: 1, historyCalls: 1 });
@@ -285,7 +287,7 @@ test("a ten-version swap requires fresh consent, and jobs only appear once the s
   assert.deepEqual(f.requestedPlanIds, [returnId]);
   assert.equal(planProps(f).plan.planId, "saved");
   assert.ok(!f.visibleNodes(f.render()).some(n => n.type === "form" || n.type === f.ProjectPicker));
-  f.nodes(f.render()).find(n => n.props?.children === "返回材料选择").props.onClick();
+  f.nodes(f.render()).find(n => n.props?.children === "重新选择材料").props.onClick();
   assert.equal(planProps(f), undefined);
   assert.deepEqual(selectedMaterials(f), { ...workbenchSelection, projectVersionIds: changed });
   assert.equal(f.get(f.render(), "input").props.checked, false);
@@ -309,7 +311,7 @@ test("saved history keeps its own materials and returns to the draft, opener, UR
   assert.deepEqual(planProps(f).plan.materials.map(m => m.id), ["other-resume", "fixed-version"]);
   assert.equal(f.window.scrollY, 0);
   assert.ok(!f.visibleNodes(f.render()).some(n => n.type === f.ProjectPicker || n.type === "form"));
-  f.nodes(f.render()).find(n => n.props?.children === "返回材料选择").props.onClick();
+  f.nodes(f.render()).find(n => n.props?.children === "重新选择材料").props.onClick();
   const focus = mock.fn();
   f.get(f.render(), "button").props.ref.current = { focus };
   await f.settle();
@@ -334,7 +336,7 @@ test("retrying a failed history read returns to the editor and scroll position a
   f.get(f.render(), f.ErrorNotice).props.retry();
   f.render(); await f.settle();
   f.window.scrollY = 0;
-  f.nodes(f.render()).find(n => n.props?.children === "返回材料选择").props.onClick();
+  f.nodes(f.render()).find(n => n.props?.children === "重新选择材料").props.onClick();
   f.render(); await f.settle();
   assert.equal(planProps(f), undefined);
   assert.deepEqual(selectedMaterials(f).projectVersionIds, ["p1"]);
@@ -487,7 +489,7 @@ test("the saved-plan action precedes material selection and opens history only o
  assert.ok(!f.visibleNodes(tree).some(n=>n.type==="button"&&n.props.children==="查看上次有效规划"));
  assert.ok(nodes.findIndex(n=>n.type==="form")<nodes.findIndex(n=>n.props?.["data-plan-id"]==="saved"));
  assert.equal(nodes.find(n=>n.props?.id==="career-material-form").props.hidden,true);
- nodes.find(n=>n.type==="button"&&n.props.children==="返回材料选择").props.onClick();
+ nodes.find(n=>n.type==="button"&&n.props.children==="重新选择材料").props.onClick();
  tree=f.render();
  assert.equal(f.nodes(tree).find(n=>n.props?.id==="career-material-form").props.hidden,false);
  assert.deepEqual(f.calls(),{createCalls:0,listCalls:1,historyCalls:1});
@@ -621,7 +623,7 @@ test("both saved file links restore the exact citation and original draft, edito
     assert.equal(scrollIntoView.mock.calls.length, focus.mock.calls.length);
     assert.ok(f.nodes(f.render()).some(n => n.props?.id === "plan-citation-J1-E1"));
   }
-  button(f, f.render(), "返回材料选择").onClick();
+  button(f, f.render(), "重新选择材料").onClick();
   const opener = mock.fn();
   button(f, f.render(), "查看上次有效规划").ref.current = { focus: opener };
   await f.settle();
@@ -724,7 +726,7 @@ test("a different saved plan, job or source never restores a prior draft, and re
       fileReturn: { incoming: { ...initial, ...change } }, workbenchSelection });
     for (let i = 0; i < 5; i++) { f.render(); await f.settle(); }
     assert.equal(planProps(f).planOrigin.planId, "saved");
-    f.nodes(f.render()).find(n => n.props?.children === "返回材料选择").props.onClick();
+    f.nodes(f.render()).find(n => n.props?.children === "重新选择材料").props.onClick();
     const nodes = f.nodes(f.render());
     assert.equal(planProps(f), undefined);
     if (change.draft) {
@@ -804,7 +806,7 @@ test("returning to a job restores only available result versions when initial pa
     const f = fixture({query:`?returnTask=${returnId}&resumeVersionId=resume-v2&projectVersionId=project-v3`,
       hash:"#plan-job-job1", getAnalysisTask:async()=>finished, historyResult});
     for(let i=0;i<5;i++){f.render();await f.settle();}
-    f.nodes(f.render()).find(n=>n.props?.children==="返回材料选择").props.onClick();
+    f.nodes(f.render()).find(n=>n.props?.children==="重新选择材料").props.onClick();
     const rows = f.visibleNodes(f.render());
     assert.equal(rows.find(n=>n.type===f.ResumePicker).props.selectedId,"resume-v2");
     assert.deepEqual(rows.find(n=>n.type===f.ProjectPicker).props.selectedIds,missing?[]:["project-v3"]);
@@ -1048,7 +1050,7 @@ test("saved advice and expandable rule candidates retain plan order, tiers and o
  assert.equal(f.nodes(f.render()).filter(n => n.props?.children === "仅作岗位参考，暂无学习建议。").length, 3);
  assert.equal(f.nodes(f.render()).filter(n => n.type?.testName === "results").length, 1);
  const comparison=f.nodes(tree).find(n=>n.props?.["aria-label"]==="岗位方向比较");
- assert.ok(f.nodes(comparison).some(n=>n.type==="summary"&&n.props.children==="AI 解释 · 已保存的比较说明"));
+ assert.ok(f.nodes(comparison).some(n=>n.type==="summary"&&n.props.children==="查看推荐依据"));
  assert.ok(f.nodes(comparison).some(n=>n.type==="p"&&n.props.children==="已保存的方向比较"));
 });
 
@@ -1100,6 +1102,72 @@ async function openStoredPlan(historyResult, options = {}) {
   return f;
 }
 
+function matchingReturn(f) {
+  const links = f.visibleNodes(f.render()).filter(n => n.type?.testName === "link" && n.props.children === "← 返回匹配岗位");
+  assert.equal(links.length, 1);
+  const url = new URL(links[0].props.href, "http://localhost");
+  assert.equal(url.pathname, "/recommendations");
+  for (const key of ["plan", "returnPlan", "returnTask", "externalAiConsent"]) assert.ok(!url.searchParams.has(key));
+  return url.searchParams;
+}
+
+test("历史规划的推荐依据和保存时使用的材料可以分别展开，不替换当前选材", async () => {
+  const plan = { ...planningResult, materials: [
+    { kind: "resume", id: "old-resume", title: "数据方向简历", versionNumber: 1 },
+    { kind: "project", id: "old-project", title: "预约服务", versionNumber: 2 },
+  ] };
+  const f = await openStoredPlan(plan);
+  const closed = label => f.visibleNodes(f.render()).find(n => n.type === "details" && !n.props.open &&
+    f.nodes(n).some(child => child.type === "summary" && child.props.children === label));
+  const basis = closed("查看推荐依据");
+  assert.ok(basis && f.nodes(basis).some(n => n.props.children === "合成比较文本"));
+  const materials = closed("查看材料（2）");
+  assert.ok(materials);
+  const rows = f.nodes(materials).filter(n => n.type === "li").map(n => n.props.children.join(""));
+  assert.deepEqual(rows, ["简历 · 数据方向简历 · 第 1 版", "项目 · 预约服务 · 第 2 版"]);
+  assert.equal(matchingReturn(f).get("resumeVersionId"), "old-resume");
+  assert.deepEqual(matchingReturn(f).getAll("projectVersionId"), ["old-project"]);
+  assert.deepEqual(selectedMaterials(f), { resumeVersionId: "", projectVersionIds: [] });
+  assert.equal(f.calls().createCalls, 0);
+});
+
+test("职业规划唯一返回链接跟随增删的材料和来源，授权详情不会提交或默认代选", async () => {
+  const workbenchOrigin = "/applications?view=action&page=2#workspace-career-plan", jobsContext = "q=SQL&page=2";
+  const f = fixture({ query: "?plan=1&resumeVersionId=", workbenchOrigin, jobsContext,
+    workbenchSelection: { resumeVersionId: "resume-v2", projectVersionIds: ["project-v3"] } });
+  f.render(); await f.settle();
+  assert.deepEqual(selectedMaterials(f), { resumeVersionId: "", projectVersionIds: [] });
+  assert.equal(matchingReturn(f).get("resumeVersionId"), "");
+  f.get(f.render(), f.ResumePicker).props.onChange("resume-v2");
+  f.get(f.render(), f.ProjectPicker).props.onChange(["project-v3"]);
+  const params = matchingReturn(f);
+  assert.equal(params.get("resumeVersionId"), "resume-v2");
+  assert.deepEqual(params.getAll("projectVersionId"), ["project-v3"]);
+  assert.equal(params.get("from"), workbenchOrigin);
+  assert.equal(params.get("jobsContext"), jobsContext);
+  const input = f.get(f.render(), "input");
+  assert.equal(input.props["aria-label"], "同意《职业规划分析授权》");
+  assert.equal(input.props.checked, false);
+  const dialog = f.get(f.render(), "dialog");
+  assert.equal(dialog.props["aria-label"], "职业规划分析授权");
+  assert.match(renderedRows(dialog), /最多分析 3 个岗位.*岗位要求.*最多 3 条必要的材料片段.*最多重试一次.*增加费用.*只保存在你的账号里/);
+  f.get(f.render(), f.ProjectPicker).props.onChange([]);
+  assert.deepEqual(matchingReturn(f).getAll("projectVersionId"), []);
+  assert.equal(f.calls().createCalls, 0);
+});
+
+test("未通过核对时先显示简短提示，具体原因和引用都保留在折叠区", async () => {
+  const f = await openStoredPlan({ ...failedPlan, aiStatus: "model_business_validation_failed",
+    aiValidationIssues: [{ reason: "项目材料与这条建议不一致。", citationIds: ["J1-E1"] }] });
+  const nodes = f.visibleNodes(f.render());
+  assert.equal(nodes.filter(n => n.props?.children === "本次未能生成建议").length, 1);
+  const details = nodes.find(n => n.type === "details" && f.nodes(n).some(row => row.props?.children === "查看原因"));
+  assert.ok(details && !details.props.open);
+  assert.match(renderedRows(details), /AI 建议没有通过核对.*项目材料与这条建议不一致。.*#plan-citation-J1-E1/);
+  assert.ok(nodes.some(n => n.props.children === "重新选择材料"));
+  assert.ok(nodes.some(n => n.props.children === "查看上次有效规划"));
+});
+
 test("schema failures have one accurate notice and an explicit non-prefetched previous-plan link", async () => {
   for (const planId of [returnId, null]) {
     const workbenchOrigin = "/applications?q=SQL#workspace-career-plan", jobsContext = "q=Python&page=2";
@@ -1109,10 +1177,12 @@ test("schema failures have one accurate notice and an explicit non-prefetched pr
     const f = await openStoredPlan({ ...failedPlan, planId }, { query, workbenchOrigin, jobsContext,
       hash: "#plan-citation-J1-E1", getAnalysisTask: async () => finished });
     const rows = f.visibleNodes(f.render());
-    const notices = rows.filter(n => n.type === "p" && typeof n.props.children === "string" &&
-      /完整的职业规划|没有可用的 AI|未生成可用|站内匹配的岗位/.test(n.props.children));
-    assert.deepEqual(notices.map(n => n.props.children), ["这次没有生成完整的职业规划。", "下方仅列出站内匹配的岗位。"]);
-    assert.ok(rows.some(n => n.props?.children === "如需重新生成，请返回材料选择，再次确认发送范围。"));
+    assert.equal(rows.filter(n => n.props?.children === "本次未能生成建议").length, 1);
+    assert.ok(rows.some(n => n.props?.children === "下方仅列出站内匹配的岗位。"));
+    const why = rows.find(n => n.type === "details" && f.nodes(n).some(child => child.props?.children === "查看原因"));
+    assert.ok(why && !why.props.open);
+    assert.ok(f.nodes(why).some(n => n.props?.children === "这次没有生成完整的职业规划。"));
+    assert.ok(rows.some(n => n.props?.children === "重新选择材料"));
     const link = rows.find(n => n.props?.children === "查看上次有效规划");
     assert.equal(link.type, "a");
     assert.equal(link.props.prefetch, undefined);
@@ -1201,7 +1271,7 @@ test("invalid and self-referential history IDs do not create links",async()=>{
     const f = await openStoredPlan({ ...failedPlan, planId: previousPlanId === returnId ? returnId : previousId,
       previousPlanId, recommendations: [] });
     const text = f.visibleNodes(f.render()).map(n => n.props?.children).filter(value => typeof value === "string").join(" ");
-    assert.match(text, /这次没有生成完整的职业规划。 本次也没有匹配的岗位。/);
+    assert.match(text, /本次未能生成建议 本次也没有匹配的岗位。 查看原因 这次没有生成完整的职业规划。/);
     assert.doesNotMatch(text, /下方仅显示|查看上次有效规划|当前没有可推荐|上次保存的规划/);
     assert.match(text, /已保存的规划/);
     assert.equal(f.calls().createCalls, 0);
@@ -1286,25 +1356,26 @@ for (const aiStatus of ["model_timeout", "model_output_schema_invalid", "change_
 }
 
 test("only validated model comparisons carry an AI label, and saved comparisons identify their origin", async () => {
-  for (const [status, model, label] of [
-    ["validated", "fixture", "AI 解释 · 已保存的比较说明"],
-    ["not_requested", "fixture", "完整比较说明"],
-    ["validated", null, "完整比较说明"],
+  for (const [status, model] of [
+    ["validated", "fixture"],
+    ["not_requested", "fixture"],
+    ["validated", null],
   ]) {
     const historyResult = { ...planningResult, aiStatus: status, aiModel: model,
       aiPlan: { ...planningResult.aiPlan, advice: [{ jobId: "job", reason: "合成原因", keyGap: "合成待补充", nextTask: "合成建议" }] } };
     const f = fixture({ historyResult, query: "?returnPlan=saved" });
     f.render(); await f.settle(); f.render(); await f.settle();
     const tree = f.render();
-    assert.ok(f.nodes(tree).some(n => n.type === "summary" && n.props.children === label));
-    for (const text of ["合成原因", "合成建议"]) {
+    assert.ok(f.nodes(tree).some(n => n.type === "summary" && n.props.children === "查看推荐依据"));
+    for (const text of ["合成原因", "合成建议", "保存时的 AI 分析"]) {
       assert.equal(f.nodes(tree).some(n => n.props?.children === text), status === "validated" && !!model);
     }
     assert.equal(f.calls().createCalls, 0);
   }
   const f = fixture({ generationResult: planningResult });
   await submitCareerPlan(f);
-  assert.ok(f.visibleNodes(f.render()).some(n => n.type === "summary" && n.props.children === "AI 解释 · 完整比较说明"));
+  assert.ok(f.visibleNodes(f.render()).some(n => n.type === "summary" && n.props.children === "查看推荐依据"));
+  assert.ok(f.visibleNodes(f.render()).some(n => n.props.children === "本次 AI 分析"));
 });
 
 test("unassessed requirements do not read as a successful match", async () => {

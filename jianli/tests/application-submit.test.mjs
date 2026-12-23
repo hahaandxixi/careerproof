@@ -69,7 +69,7 @@ test("授权复选框不预勾选，未勾选时确认投递按钮必须禁用",
 
 test("首屏明示三项核心风险：固定报告/引用、简历下载可能含联系方式、撤回但已下载副本无法追回", () => {
   const html = render();
-  const visible = html.replace(/<details>.*?<\/details>/gs, "");
+  const visible = html.replace(/<details>.*?<\/details>/gs, "").replace(/<dialog\b.*?<\/dialog>/gs, "");
   for (const fact of ["投递后内容固定", "查看报告后可下载简历原件", "联系方式", "已下载的副本无法收回", "未完成的面试安排会取消"]) {
     assert.ok(visible.includes(fact) && visible.indexOf(fact) < visible.indexOf("确认投递"), fact);
   }

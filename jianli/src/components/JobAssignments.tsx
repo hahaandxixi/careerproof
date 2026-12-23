@@ -77,14 +77,14 @@ export default function JobAssignments({ showHeading = false }: { showHeading?: 
       <div>
         {showHeading && <h2>岗位分工</h2>}
         {pending > 0 && <strong className={styles.reminder} role="status">{pending} 个岗位未分配部门</strong>}
-        <p>HR 和本部门核验人都到位后，已发布的岗位才能接收新投递。</p>
+        {!!jobs?.length && <p>接收投递需有 HR 和本部门核验人。</p>}
       </div>
       <button type="button" className="btn-secondary btn-compact" disabled={!!saving} onClick={() => void load()}>刷新岗位</button>
     </div>
     {notice && <p role="status">{notice}</p>}
     {error && <p role="alert" className="text-red-800">{error}</p>}
     {!jobs && !error && <p role="status">正在读取岗位…</p>}
-    {jobs?.length === 0 && <p>HR 创建岗位后，就能在这里指定用人部门。</p>}
+    {jobs?.length === 0 && <p>HR 创建岗位后可分配部门。</p>}
     {jobs && jobs.length > 0 && groups.length === 0 && <p>请先由管理员为用人部门生成加入码。</p>}
     {jobs?.map(job => {
       const value = drafts[job.jobId] ?? job.departmentId ?? "";
@@ -95,7 +95,8 @@ export default function JobAssignments({ showHeading = false }: { showHeading?: 
         onSubmit={event => { event.preventDefault(); void submit(job, value); }}>
         <label htmlFor={id}>{job.title}</label>
         <span id={id + "-status"} className={styles.status} data-pending={!job.departmentId && job.status !== "closed" || undefined}>
-          {job.departmentName ? `已分配给${job.departmentName}` : job.departmentId ? "已分配" : "未分配部门"}{dirty && " · 尚未保存"}
+          {job.departmentName && (dirty || !groups.some(group => group.id === job.departmentId))
+            ? `已分配给${job.departmentName}` : job.departmentId ? "已分配" : "未分配部门"}{dirty && " · 尚未保存"}
         </span>
         <select className="field" id={id} aria-describedby={id + "-status"} disabled={!!saving || !groups.length} value={value}
           onChange={event => {
@@ -112,7 +113,7 @@ export default function JobAssignments({ showHeading = false }: { showHeading?: 
         {!dirty && paused && <p>
           {job.staffingStatus === "missing_hr" ? "暂停接收新投递，请管理员邀请 HR。"
             : job.staffingStatus === "missing_reviewer" ? "暂停接收新投递，请管理员邀请本部门核验人。"
-            : "尚未接收新投递，请先选择用人部门并保存分工。"}
+            : "选好部门并保存后才能接收投递。"}
           {workspace?.role === "owner" && job.staffingStatus !== "pending_assignment" &&
             <> <a className="action-link" href="/hr-team#invite">邀请成员</a></>}
         </p>}

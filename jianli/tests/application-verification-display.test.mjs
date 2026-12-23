@@ -1,3 +1,4 @@
+import { consentModule } from "./helpers/consent-field.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -49,7 +50,7 @@ function render({ sources = [evidence], citationIds = ["E1"], reason = gap, onUs
     "@/lib/application-verification-session": {
       ...session, initialApplicationVerificationState: { ...session.initialApplicationVerificationState, task },
     },
-    "@/lib/api/client": {}, "./SourceIdentity": identity,
+    "@/lib/api/client": {}, "./SourceIdentity": identity, "./ConsentField": consentModule,
   }).default;
   const html = renderToStaticMarkup(React.createElement(Verification, {
     applicationId: "app", report, onUnavailable() {}, onUseQuestion,
@@ -63,7 +64,7 @@ test("企业核验先看追问和引用代码，重复理由只显示一次，�
     onUseQuestion: draft => drafts.push(draft),
     sources: [{ ...evidence, citationId: "E2", snippet: "未引用内容" }, evidence],
   });
-  assert.match(html, /不参与评分.*值得追问的问题.*两次提交.*AI 引用的原文.*<details open="">.*booking\.py.*第 20–31 行.*UNIQUE.*为什么这样问/s);
+  assert.match(html, /值得追问的问题.*不参与评分.*两次提交.*AI 引用的原文.*<details>.*booking\.py.*第 20–31 行.*UNIQUE.*为什么这样问/s);
   assert.match(html, /<details class="[^"]*"><summary[^>]*>为什么这样问/);
   assert.equal(html.split(gap).length, 2);
   assert.doesNotMatch(html, /未引用内容|可选下一步/);
@@ -78,7 +79,7 @@ test("无指定引用时标明手工核对范围，参考材料保留限制，�
   const { html, buttons } = render({
     sources: [{ ...evidence, provenance: "reference" }], citationIds: [], reason: "请说明并发提交的处理方式。",
   });
-  assert.match(html, /授权材料，AI 未引用.*参考材料，不能证明候选人亲自完成。.*UNIQUE.*并发提交/s);
+  assert.match(html, /并发提交.*授权材料，AI 未引用.*参考材料，不能证明候选人亲自完成。.*UNIQUE/s);
   assert.doesNotMatch(html, /AI 引用的原文|加入回复草稿/);
   assert.equal(buttons.length, 0);
 });

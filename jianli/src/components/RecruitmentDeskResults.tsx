@@ -74,11 +74,11 @@ export default function RecruitmentDeskResults({ entries: roster, selectedId, on
         <>
           <section className={ux.comparePanel} aria-label="选择对比投递">
             <div className={ux.compareHead}>
-              <h2 className={ux.compareTitle}>选择要对比的候选人</h2>
+              <h2 className={ux.compareTitle}>候选人对比</h2>
               <button type="button" className="btn-ghost" onClick={exitCompare}>返回单人结果</button>
             </div>
-            <p className={ux.hint}>
-              勾选其他候选人后开始对比（已选 {compareRows.length} / {entries.length}）。
+            <p className={ux.hint} role="status">
+              已选 {compareRows.length} / {entries.length}{compareRows.length === 1 && " · 请选择另一位候选人"}
             </p>
             {primary && (
               <div className={ux.primaryRow}>
@@ -104,10 +104,8 @@ export default function RecruitmentDeskResults({ entries: roster, selectedId, on
               })}
             </fieldset>
           </section>
-          {compareRows.length > 1 ? (
+          {compareRows.length > 1 && (
             <div className={styles.comparison}><InterviewComparison entries={compareRows} roundNumber={roundNumber} /></div>
-          ) : (
-            <p className={ux.hint} role="status">请选择另一位候选人。</p>
           )}
         </>
       ) : (

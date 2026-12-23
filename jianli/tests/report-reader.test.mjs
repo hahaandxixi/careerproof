@@ -1251,7 +1251,8 @@ test("shared report header keeps identity, fallback and both fixed versions acce
   assert.match(compact, /<h1[^>]*>后端开发<\/h1>.*AI 分析未完成.*href="\/reports".*<details><summary>岗位匹配报告<\/summary>.*林舟.*本次材料 2 份.*库存服务 · 第 2 版/s);
   const student = renderToStaticMarkup(React.createElement(PaperHeader, { report, student: true }));
   assert.match(student, /我的报告.*求职者端.*后端开发/s);
-  assert.doesNotMatch(student, /报告信息|AI 分析未完成|库存服务|林舟|<details/);
+  assert.match(student, /未获得完整的 AI 解释 · 站内判断.*<details class="report-saved-method"><summary[^>]*>分析详情<\/summary><p>1 项没找到相关材料<\/p><\/details>/);
+  assert.doesNotMatch(student, /报告信息|AI 分析未完成|库存服务|林舟|<details[^>]*open/);
   assert.doesNotMatch(student, /report-coverage-badge/);
   assert.doesNotMatch(student, /看每项要求的依据|建议先补充/);
   assert.equal(JSON.stringify(report), before);

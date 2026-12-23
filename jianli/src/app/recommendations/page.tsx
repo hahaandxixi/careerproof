@@ -34,24 +34,16 @@ export default async function RecommendationsPage({ searchParams }: {
       <ProjectExploration key={projects.join(",")} initialIds={projects} />
     </AccessGate>;
   }
-  const selectionQuery = new URLSearchParams();
-  if (resume) selectionQuery.set("resumeVersionId", resume);
-  projects.forEach(id => selectionQuery.append("projectVersionId", id));
-  if (jobsContext) selectionQuery.set("jobsContext", jobsContext);
-  if (workbenchOrigin) selectionQuery.set("from", workbenchOrigin);
-  const backLink = <Link className="review-back" href={returnHref} scroll={!returnHref.includes("#")}>
-    {workbenchOrigin ? "← 返回求职工作台" : "← 返回岗位发现"}
-  </Link>;
   const planMode = query.plan === "1" || query.returnPlan !== undefined || query.returnTask !== undefined;
   if (planMode) {
     return <AccessGate roles={["student"]}>
-      {backLink}
-      <Link className="btn-secondary btn-compact ml-4" href={`/recommendations${selectionQuery.size ? `?${selectionQuery}` : ""}`}>← 返回匹配岗位</Link>
       <CareerRecommendations initialResumeVersionId={resume} initialProjectVersionIds={projects} jobsContext={jobsContext} workbenchOrigin={workbenchOrigin} />
     </AccessGate>;
   }
   return <AccessGate roles={["student"]}>
-    {backLink}
+    <Link className="review-back" href={returnHref} scroll={!returnHref.includes("#")}>
+      {workbenchOrigin ? "← 返回求职工作台" : "← 返回岗位发现"}
+    </Link>
     <MatchesForUpload key={JSON.stringify([resume, projects, explicitSelection, jobsContext, workbenchOrigin])} auto
       explicitSelection={explicitSelection} fromUpload={query.match === "1"} resume={resume} projects={projects}
       jobsContext={jobsContext} workbenchOrigin={workbenchOrigin} />
