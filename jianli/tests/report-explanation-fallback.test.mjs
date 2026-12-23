@@ -132,7 +132,7 @@ test("saved AI attribution keeps a retained citation distinct from a failed requ
   assert.doesNotMatch(blocked, /不得采信这段|AI 引用 ·/);
 });
 
-test("only blocked requirements carry the short warning in the job comparison", () => {
+test("only blocked requirements show 站内判断 in the list and keep their evidence verdict", () => {
   const items = [retained, { ...retained, requirementId: "other", skill: "SQL", aiStatus: "fallback" },
     { ...retained, requirementId: "absent", skill: "Redis", evidenceList: [], aiCitationIds: [], aiStatus: "not_used" }];
   const html = renderToStaticMarkup(React.createElement(Reader, {
@@ -140,8 +140,9 @@ test("only blocked requirements carry the short warning in the job comparison", 
   }, items.map(entry => React.createElement("article", { key: entry.requirementId }))));
   const rows = html.match(/<button[^>]*class="job-requirement".*?<\/button>/gs);
   assert.equal(rows.length, 3);
-  assert.doesNotMatch(rows[0] + rows[2], /data-ai-blocked|未核验通过/);
-  assert.match(rows[1], /SQL.*<small data-ai-blocked="true">AI 未核验通过<\/small>.*部分支持/s);
+  assert.doesNotMatch(rows[0] + rows[2], /data-ai-blocked|站内判断/);
+  assert.doesNotMatch(rows.join(""), /未核验通过/);
+  assert.match(rows[1], /SQL.*<small data-ai-blocked="true">站内判断<\/small>.*部分支持/s);
 });
 
 test("blocked items without a readable source never promise a link to it", () => {

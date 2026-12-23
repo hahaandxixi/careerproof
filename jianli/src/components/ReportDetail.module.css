@@ -1163,7 +1163,7 @@
 }
 .workspace :global(.job-requirement strong) { font-size: 1rem; color: var(--ink-primary); }
 .workspace :global(.job-requirement small) { display: block; color: var(--ink-muted); font-weight: 400; }
-.workspace :global(.job-requirement small[data-ai-blocked]) { color: var(--tone-amber-ink); font-size: .8125rem; }
+.workspace :global(.job-requirement small[data-ai-blocked]) { color: var(--ink-secondary); font-size: .8125rem; }
 .workspace :global(.job-requirement [data-verdict]) {
   display: inline-flex;
   align-items: center;
