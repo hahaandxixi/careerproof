@@ -112,3 +112,16 @@ test("report card origin survives nested reading, preserving its control and ign
  }
  assert.equal(reportBackLink(reportReturnOrigin(null)).href, "/reports");
 });
+
+test("the selected version group survives detail and comparison returns without filtering the job list", async () => {
+ const { reportCardLink } = await import("../src/lib/report-navigation.ts");
+ for (const action of ["open", "compare"]) {
+  const link=reportCardLink("report-2",action,"q=Python&page=2&versions=report-1",action==="compare"?"report-4":undefined);
+  const url=new URL(link.href,"http://localhost");
+  assert.equal(url.searchParams.get("compareBase"),action==="compare"?"report-4":null);
+  assert.equal(url.hash,action==="compare"?"#report-comparison":"");
+  assert.equal(reportBackLink(reportReturnOrigin(url.searchParams.get("from"))).href,
+   `/reports?q=Python&page=2&versions=report-1#report-card-${action}-report-2`);
+ }
+ assert.equal(reportBackLink(reportReturnOrigin("versions=../../bad")).href,"/reports");
+});

@@ -87,9 +87,13 @@ function ReportPairPicker({
     session.activate();
     void session.loadMore(
       restoreOnMount ? readReportComparisonReturn(entry) : undefined,
+      restoreOnMount &&
+        !!initialBaseId &&
+        new URLSearchParams(origin).has("versions") &&
+        window.location.hash === "#report-comparison",
     );
     return () => session.dispose();
-  }, [entry, restoreOnMount, session]);
+  }, [entry, restoreOnMount, session, initialBaseId, origin]);
   const clearReturn = () => writeReportComparisonReturn(entry, null);
   const value = state?.value;
   const noComparison =

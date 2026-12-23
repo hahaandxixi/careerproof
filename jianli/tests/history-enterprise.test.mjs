@@ -110,9 +110,9 @@ test("history card displays server-wide history facts without repeating saved re
       { kind: "project", id: "version-a111111", title: "同名项目", versionNumber: 1 },
       { kind: "project", id: "version-b222222", title: "同名项目", versionNumber: 2 },
     ],
-  }, onSameJob() {} }));
+  }, onToggle() {} }));
   assert.match(html, /历史报告/);
-  assert.match(html, /同岗位共 27 份报告/);
+  assert.match(html, /版本历史 · 27 份/);
   assert.match(html, /<time dateTime="2026-10-22T10:00:00Z">[^<]*<\/time>[^<]*本次材料 2 份/);
   assert.doesNotMatch(html, /同名项目|报告详情|已保存的规则分析|report-record-foot/);
   assert.match(html, /href="\/reports\/report-a\?from=focus%3Dreport-card-title-report-a"/);
@@ -134,7 +134,8 @@ test("report history offers one group entry per job and candidate without changi
   assert.deepEqual([...reportGroupEntries(rows)], ["report-a", "report-c", "report-d"]);
   const ownHistory = render(React.createElement(ReportHistoryCard, { own: true, report: { ...rows[1], candidateName: "自己的名字", jobReportCount: 2 } }));
   assert.doesNotMatch(ownHistory, /自己的名字|同岗位共/);
-  assert.match(ownHistory, /href="\/reports\/report-b\?from=focus%3Dreport-card-compare-report-b#report-comparison"/);
+  assert.doesNotMatch(ownHistory, /版本对比|report-card-compare/);
+  assert.match(ownHistory, /href="\/reports\/report-b\?from=focus%3Dreport-card-title-report-b"/);
 });
 test("comparison is bounded at four, removable and does not mutate the caller's selection", () => {
   const ids = ["a", "b", "c", "d"];
@@ -885,4 +886,15 @@ test("pair review status affects only the corresponding fixed report and removes
   assert.equal((html.match(/class="radar-data-edge"/g)||[]).length,1);
   assert.equal(JSON.stringify([a,b]),before);
  }
+});
+
+test("version summary compares counts, without equating the content or missing data", async () => {
+  const { countChange } = await import("../src/components/ReportVersionHistory.tsx");
+  const a = { supported: 2, partial: 0, claimedOnly: 2, gap: 1, unsupported: 0, total: 5 };
+  const b = { ...a, claimedOnly: 0, partial: 2 };
+  assert.equal(countChange(a, b), "待补充 +2　简历写过 −2");
+  assert.equal(countChange(b, a), "待补充 −2　简历写过 +2");
+  assert.equal(countChange(a, { ...a }), "分类数量相同");
+  assert.equal(countChange(undefined, b), "");
+  assert.equal(countChange(b, null), "");
 });

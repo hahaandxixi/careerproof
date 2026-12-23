@@ -116,6 +116,33 @@
   box-shadow: inset 3px 0 var(--header-bg);
 }
 
+/* A fixed anchor follows the link even when the narrow navigation scrolls. */
+.link[aria-describedby] { anchor-name: --sidebar-report; }
+.rail:has(.link[aria-describedby]:is(:hover, :focus-visible)) { z-index: 2; }
+.reportTip {
+  position: fixed;
+  position-anchor: --sidebar-report;
+  left: calc(anchor(right) + 8px);
+  top: anchor(center);
+  translate: 0 -50%;
+  padding: 6px 12px;
+  border-radius: 7px;
+  background: var(--ink-nav);
+  color: var(--bg-surface);
+  font-size: 14px;
+  line-height: 1.6;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+}
+.link:is(:hover, :focus-visible) + .reportTip {
+  visibility: visible;
+  opacity: 1;
+  transition: visibility 0s 300ms, opacity 140ms 300ms;
+}
+.link:focus-visible + .reportTip { transition-delay: 0s; }
+
 .tools {
   display: flex;
   align-items: center;
@@ -161,6 +188,7 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .panel, .trigger, .chevron, .link, .tools button { transition: none; }
+  .link:is(:hover, :focus-visible) + .reportTip { transition-duration: 0s; }
 }
 @media (forced-colors: active) {
   .group[data-active] > .trigger, .link[aria-current="page"] { outline: 2px solid Highlight; outline-offset: -3px; }

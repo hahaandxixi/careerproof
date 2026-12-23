@@ -100,7 +100,7 @@ function shell({ role, status = "authenticated", desktop = true, previous = fals
     react: { ...React, useState: initial => [state.length ? state.shift() : initial, () => {}],
       useSyncExternalStore: subscribe => subscribe.name === "subscribeToViewport" ? desktop : hash },
     "react/jsx-runtime": require("react/jsx-runtime"),
-    "next/link": { __esModule: true, default: ({href,children,...rest}) => React.createElement("a", {href,...rest,"data-spa":"1"}, children) },
+    "next/link": { __esModule: true, default: ({href,children,prefetch,...rest}) => React.createElement("a", {href,...rest,"data-spa":"1"}, children) },
     "next/navigation": { usePathname: () => "/recruitment", useSearchParams: () => new URLSearchParams(search) },
     "@/lib/api/client": { api: { listEnterprises: async () => [] }, errorMessage: String },
     "@/lib/workspace": { readWorkspace, saveWorkspace },
@@ -114,6 +114,23 @@ function shell({ role, status = "authenticated", desktop = true, previous = fals
   new Function("require","module","exports",code)(id => { assert.ok(id in modules, id); return modules[id]; },compiled,compiled.exports);
   return renderToStaticMarkup(React.createElement(compiled.exports.default, null, "页面内容"));
 }
+
+test("求职者侧栏保留我的报告短标题，右侧提示与直达链接分开", () => {
+  const html = shell({ role: "student" });
+  const link = html.match(/<a [^>]*href="\/reports"[^>]*>.*?<\/a>/)?.[0];
+  assert.ok(link);
+  assert.match(link, /<span>我的报告<\/span><\/a>$/);
+  assert.doesNotMatch(link, /title=|aria-haspopup|我的职业匹配报告/);
+  const id = link.match(/aria-describedby="([^"]+)"/)?.[1];
+  assert.ok(id && html.includes(`id="${id}" role="tooltip">我的职业匹配报告</span>`));
+  for (const opts of [{ role: "admin" }, { role: "student", desktop: false }]) {
+    assert.doesNotMatch(shell(opts), /我的职业匹配报告/);
+  }
+  const css = readFileSync(new URL("../src/components/SiteSidebar.module.css", import.meta.url), "utf8");
+  assert.match(css, /\.reportTip\s*\{[^}]*position: fixed;[^}]*anchor\(right\)[^}]*visibility: hidden;/);
+  assert.match(css, /:is\(:hover, :focus-visible\) \+ \.reportTip\s*\{[^}]*visibility: visible;[^}]*300ms/);
+  assert.match(css, /:focus-visible \+ \.reportTip\s*\{[^}]*transition-delay: 0s;/);
+});
 
 test("HR 侧栏从结果、归档和单人详情进入完整约面队列，详情与通知保留高亮", () => {
   for (const [search, hash, active] of [

@@ -82,7 +82,8 @@ test("report toolbar icons keep accessible names, search submission and refresh 
     "next/navigation": { useRouter: () => router, useSearchParams: () => location.searchParams },
     "@/lib/api/client": {
       api: {
-        async listReports(page, pageSize, { q }) {
+        async listReports(page, pageSize, { q, view }) {
+          assert.equal(view, "jobs");
           calls.push({ page, q });
           const items = q === "Python" ? [report] : [];
           return { items, total: items.length, page, pageSize };
@@ -95,6 +96,7 @@ test("report toolbar icons keep accessible names, search submission and refresh 
     "@/lib/applicant-workbench": workbench,
     "./IdentityName": { __esModule: true, default: () => null },
     "./ReportMaterialVersions": { reportMaterialCount: () => "" },
+    "./ReportVersionHistory": { __esModule: true, default: () => null },
     "./ReportList.module.css": { __esModule: true, default: { toolbarIconButton: "toolbarIconButton" } },
   });
   const button = (tree, name) => nodes(tree).find(node => node.type === "button" && node.props["aria-label"] === name);
@@ -117,11 +119,12 @@ test("report toolbar icons keep accessible names, search submission and refresh 
   const card = nodes(tree).find(node => node.props?.report?.id === report.id);
   assert.ok(card, "search result reaches the report card");
   const links = nodes(card.type(card.props)).filter(node => node.props?.href);
-  assert.equal(links.length, 2);
-  const [open, compare] = links.map(link => new URL(link.props.href, location));
+  assert.equal(links.length, 1);
+  const [open] = links.map(link => new URL(link.props.href, location));
   assert.equal(open.pathname, "/reports/report-1");
   assert.equal(new URLSearchParams(open.searchParams.get("from")).get("q"), "Python");
-  assert.equal(compare.hash, "#report-comparison");
+  assert.ok(!nodes(tree).some(n => n.type === "input" && n.props.type === "checkbox"));
+  assert.equal(typeof card.props.onToggle, "function");
 
   button(tree, "刷新").props.onClick();
   const busy = button(view.render(), "刷新");

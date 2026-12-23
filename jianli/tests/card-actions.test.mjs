@@ -160,36 +160,32 @@ test("empty candidate list distinguishes an applied filter and offers only real 
  assert.equal(nodes(empty).filter(n=>n.type==="button").length,0);assert.match(text(empty),/暂无投递/);
  assert.match(render(empty),/href="\/jobs\/mine"/);assert.match(text(empty),/候选人确认授权后/);
 });
-test("the report title links to the saved report and both secondary actions stay independent", () => {
-  let target;
+test("the report title opens its snapshot and only the in-place version toggle remains", () => {
+  let toggles = 0;
   const jobId = "11111111-1111-1111-1111-111111111111";
   const report = {
     id: "fixed-report", jobId, jobTitle: "岗位", candidateId: "candidate-a", candidateName: "小江",
     createdAt: "2026-10-29T12:00:00Z", summary: "原摘要", jobReportCount: 4,
   };
-  const origin = new URLSearchParams({ q: "岗位", jobId, candidateId: report.candidateId, page: "2", history: "1" }).toString();
-  const tree = ReportHistoryCard({ report, origin, onSameJob: (id, candidateId) => { target = [id, candidateId]; } });
+  const origin = new URLSearchParams({ q: "岗位", page: "2" }).toString();
+  const tree = ReportHistoryCard({ report, origin, onToggle: () => toggles++ });
   const elements = nodes(tree);
-  const historyButton = elements.find(node => node.type === "button" && text(node) === "同岗位共 4 份报告");
+  const historyButton = elements.find(node => node.type === "button" && text(node) === "版本历史 · 4 份");
+  assert.equal(historyButton.props["aria-expanded"], false);
+  assert.equal(historyButton.props["aria-controls"], "versions-fixed-report");
   historyButton.props.onClick();
-  assert.deepEqual(target, [jobId, "candidate-a"]);
-
+  assert.equal(toggles, 1);
   const links = elements.filter(node => node.props?.href);
-  assert.deepEqual(links.map(text), ["岗位", "版本对比"]);
+  assert.deepEqual(links.map(text), ["岗位"]);
   assert.match(render(tree), /<h2[^>]*><a\b[^>]*>岗位<\/a><\/h2>/);
-  for (const [index, action] of ["title", "compare"].entries()) {
-    const link = links[index];
-    const { id, href } = link.props;
-    const url = new URL(href, "http://localhost");
-    const from = new URLSearchParams(url.searchParams.get("from"));
-    assert.equal(id, `report-card-${action}-fixed-report`);
-    assert.equal(url.pathname, "/reports/fixed-report");
-    assert.equal(url.hash, action === "compare" ? "#report-comparison" : "");
-    assert.equal(from.get("focus"), id);
-    from.delete("focus");
-    assert.equal(from.toString(), origin);
-    assert.ok(nodes(link).slice(1).every(node => node.type !== "button" && !node.props?.href));
-  }
+  const url = new URL(links[0].props.href, "http://localhost");
+  assert.equal(url.pathname, "/reports/fixed-report");
+  assert.equal(url.searchParams.get("from"), origin + "&focus=report-card-title-fixed-report");
+  assert.equal(url.hash, "");
+  assert.ok(nodes(links[0]).slice(1).every(node => node.type !== "button" && !node.props?.href));
+  const open = render(ReportHistoryCard({ report, origin, onToggle() {}, expanded: true }));
+  assert.match(open, /aria-expanded="true".*收起历史/);
+  assert.doesNotMatch(open, /版本对比|同岗位共/);
   const hint = elements.find(node => node.type === "span" && text(node) === "点击查看详情");
   assert.equal(hint?.props["aria-hidden"], "true");
   const chevron = elements.find(node => node.type === "svg" && node.props.viewBox === "0 0 20 20");
@@ -210,7 +206,7 @@ test("the report row has a visible chevron, larger text and a hint specific to i
   assert.equal(overlay.get("position"), "absolute");
   assert.equal(overlay.get("inset"), "0");
   assert.equal(overlay.get("z-index"), "1");
-  for (const selector of [".sameJob", ".actions > a"]) {
+  for (const selector of [".sameJob"]) {
     assert.equal(declarations(css, selector).get("position"), "relative");
     assert.equal(declarations(css, selector).get("z-index"), "2");
   }

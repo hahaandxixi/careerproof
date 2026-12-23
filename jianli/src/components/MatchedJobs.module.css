@@ -14,7 +14,6 @@
 .list { padding: 0; margin: 0; list-style: none; }
 .list li {
   overflow: visible;
-  transition: var(--surface-hover-transition);
   border-block-start: 1px solid var(--workbench-line, var(--ink-line));
   padding-block: 19px;
   font-size: 14px;
@@ -65,10 +64,6 @@
   vertical-align: middle;
 }
 .list[data-compact] .gap { margin-top: 2px; }
-.list[data-compact] li:hover, .list[data-compact] li:focus-within {
-  transform: none;
-  box-shadow: none;
-}
 .materialBar {
   margin-block: 14px 4px;
   padding-inline: 16px;
@@ -88,15 +83,12 @@
 }
 .open { padding: 8px 14px; border: 1px solid var(--workbench-control); border-radius: 5px; }
 .open[data-primary] { background: var(--ink-nav); border-color: var(--ink-nav); color: var(--bg-surface); }
-.list li:hover, .list li:focus-within {
-  position: relative;
-  z-index: 1;
-  transform: translateY(-3px);
-  box-shadow: var(--surface-hover-shadow);
-}
+.result .list li { transition: background-color 160ms ease; }
+.result .list h3 { transition: color 160ms ease; }
+.result .list li:is(:hover, :focus-within) { background-color: var(--brand-surface); }
+.result .list li:is(:hover, :focus-within) h3 { color: var(--brand-hover); }
 @media (prefers-reduced-motion: reduce) {
-  .list li { transition: none; }
-  .list li:hover, .list li:focus-within { transform: none; }
+  .result .list li, .result .list h3 { transition: none; }
 }
 .open:hover { background: var(--workbench-neutral); }
 .open[data-primary]:hover { background: var(--nav-raised); }

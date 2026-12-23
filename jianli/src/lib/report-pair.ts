@@ -34,7 +34,7 @@ type PairApi = {
   errorMessage(error: unknown): string;
 };
 export function createReportPairSession(
-  reference: MatchReport, api: PairApi, publish: (state: ReportPairState) => void,
+  reference: ReportSummary, api: PairApi, publish: (state: ReportPairState) => void,
   initialBaseId = "",
 ) {
   let active = true, listEpoch = 0, compareEpoch = 0;
@@ -71,7 +71,7 @@ export function createReportPairSession(
       compareEpoch++;
       emit({ [side]: id, busy: false, error: "", value: null });
     },
-    async loadMore(returnTo?: ReportComparisonReturn) {
+    async loadMore(returnTo?: ReportComparisonReturn | Pick<ReportPairState, "baseId" | "targetId">, compareInitial = false) {
       if (!active || state.listing || !state.hasMore) return;
       const ticket = ++listEpoch, page = state.page + 1;
       const interaction = compareEpoch;
@@ -79,7 +79,7 @@ export function createReportPairSession(
       try {
         const result = await api.listReports(page, 50, { jobId: reference.jobId, candidateId: reference.candidateId, scope: "product" });
         if (!active || ticket !== listEpoch) return;
-        const reports = [...new Map([...state.reports, ...result.items.filter(report => sameReportScope(reference, report))].map(report => [report.id, report])).values()];
+        const reports = [...new Map([...state.reports, ...result.items.filter(report => sameReportScope(reference, report) && report.recordProvenance !== "test_fixture")].map(report => [report.id, report])).values()];
         const requested = page === 1 && state.baseId === initialBaseId && initialBaseId && !reports.some(report => report.id === initialBaseId);
         let baseUnavailable = false;
         if (requested) {
@@ -93,8 +93,15 @@ export function createReportPairSession(
           ...(baseUnavailable ? { error: "无法读取链接指定的基准报告，请从列表选择同岗位报告。" } : {}) });
       } catch (error) { if (ticket === listEpoch) emit({ error: api.errorMessage(error) }); }
       finally { if (ticket === listEpoch) emit({ listing: false }); }
-      if (returnTo && active && ticket === listEpoch && interaction === compareEpoch && state.page === 1) {
-        await comparePair(returnTo.baseId, returnTo.targetId, returnTo);
+      if (!active || ticket !== listEpoch || interaction !== compareEpoch || state.page !== 1 || state.error) return;
+      if (returnTo) {
+        const { baseId, targetId } = returnTo;
+        if ("hash" in returnTo) await comparePair(baseId, targetId, returnTo);
+        else if (baseId !== targetId && [baseId, targetId].every(id => state.reports.some(row => row.id === id))) {
+          emit({ baseId, targetId });
+        }
+      } else if (compareInitial && initialBaseId && state.baseId === initialBaseId && state.baseId !== state.targetId) {
+        await comparePair(state.baseId, state.targetId);
       }
     },
     async compare() {
