@@ -231,3 +231,80 @@ async def test_configured_two_direct_slots_keep_both_checks_and_only_add_output(
     if with_output:
         assert contexts[2].snippet == report.content
         assert contexts[2].strength == "low"
+
+
+@pytest.mark.parametrize("table", ["payments", "stock_events"])
+def test_sql_verification_matches_same_table_and_version_only(table):
+    file = ProjectFileSnapshot(
+        f"{VERSION}/store.py",
+        f'def rows(db):\n    return db.execute("SELECT * FROM {table}").fetchall()',
+    )
+    task = RequirementInput(UUID(int=4), "用 SQL 查询记录，验证重复写入后的条数", "SQL", 3)
+    check = ProjectFileSnapshot(
+        f"{VERSION}/test_store.py",
+        f'def test_count(db):\n    n = db.execute("SELECT count(*) FROM {table}").fetchone()[0]'
+        '\n    assert n == 1',
+    )
+    bad = [
+        replace(check, path="other/test_old.py"),
+        replace(check, path=f"{VERSION}/test_wrong.py",
+                content=check.content.replace(table, "logs")),
+        replace(check, path=f"{VERSION}/test_noop.py",
+                content=check.content.replace("n == 1", "n == n")),
+        replace(check, path=f"{VERSION}/test_reassigned.py",
+                content=check.content.replace("assert n", "n = 1\n    assert n")),
+    ]
+    base = match_candidate([task], [], [file])
+    files = [file, *bad, check]
+    result = match_candidate([task], [], files)
+    assert (result.overall_score, result.items[0].evidence) == (
+        base.overall_score, base.items[0].evidence,
+    )
+    sent = build_evidence_contexts(enrich_evidence(result, files))[0].evidence
+    assert sorted(e.file_path for e in sent) == [file.path, check.path]
+    assert next(e for e in sent if e.file_path == check.path).snippet == check.content
+
+
+def test_relevant_setup_comes_from_fixture_used_by_test():
+    source = ProjectFileSnapshot(
+        f"{VERSION}/test_store.py",
+        "import pytest\n@pytest.fixture()\ndef unrelated():\n    return 1\n"
+        "@pytest.fixture()\ndef store():\n    yield make_db()\n    clean_up()\n"
+        "def test_add(store):\n    assert store.add() == 1",
+    )
+    signal = anchor(source, "Python", "pytest_test", 9, 10, "high", "检查记录")
+    hits = retrieve_requirement_candidates(
+        "说明测试的准备与清理", "Python", [source], primary=signal,
+    )
+    assert [e.line_start for e in hits] == [6]
+    assert not retrieve_requirement_candidates("执行计算", "Python", [source], primary=signal)
+
+
+def test_combined_sql_request_keeps_same_project_and_table_without_changing_score():
+    other = str(UUID(int=9))
+    title = "SQL 保存并查询支付信息，保证唯一约束"
+    script = (
+        "CREATE TABLE payments (id INTEGER UNIQUE);\n"
+        "INSERT INTO payments (id) VALUES (?);\n"
+        "SELECT id FROM payments;\n"
+    )
+    files = [
+        ProjectFileSnapshot(f"{other}/README.md", title),
+        ProjectFileSnapshot(f"{other}/app.sql", script.replace("payments", "orders")),
+        ProjectFileSnapshot(f"{VERSION}/app.sql", script),
+    ]
+    hits = retrieve_requirement_candidates(title, "SQL", files)
+    assert {h.file_path for h in hits[:3]} == {files[2].path}
+    assert {h.line_start for h in hits[:3]} == {1, 2, 3}
+    assert all(h.strength == "low" and h.evidence_type == "retrieved_context" for h in hits)
+    note = replace(hits[0], file_path="README.md", snippet="消息推送\nRabbitMQ 未接入。")
+    ordered = hybrid_retrieval.order_context([note, *hits[:3]])
+    assert ordered[:3] == hits[:3] and ordered[3].snippet == note.snippet
+    for warning in ["SQL 未实现。", "文档中提及的逻辑尚未实现。"]:
+        note = replace(note, snippet=warning)
+        assert hybrid_retrieval.order_context([note, *hits[:3]])[2].snippet == warning
+    split = [
+        replace(files[2], content=script.split("SELECT")[0]),
+        ProjectFileSnapshot(f"{other}/read.sql", "SELECT id FROM payments;"),
+    ]
+    assert not retrieve_requirement_candidates(title, "SQL", split)

@@ -121,11 +121,14 @@ def match_candidate(
             (evidence.file_path, evidence.line_start, evidence.line_end)
             for evidence in semantic_evidence
         }
+        # A SQL clue can locate a check of the same table even when the
+        # original query alone does not meet the requirement. It stays a clue.
+        anchors = detected_evidence or (clues if skill == "SQL" else [])
         retrieved_evidence = [
             evidence
             for evidence in retrieve_requirement_candidates(
                 requirement.title, requirement.skill, files,
-                primary=detected_evidence[0] if detected_evidence else None,
+                primary=next(iter(anchors), None),
             )
             if (evidence.file_path, evidence.line_start, evidence.line_end)
             not in detected_keys | semantic_keys

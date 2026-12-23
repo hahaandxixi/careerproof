@@ -20,6 +20,7 @@ from app.agents.contracts import (
     RequirementEvidenceContext,
     RetrievalToolCall,
     attach_bounded_facts,
+    implementation_conflict,
     plan_verifier,
     validate_grounded_analysis,
 )
@@ -38,7 +39,11 @@ from app.tools.directed_retrieval import can_search_frozen_sources, search_froze
 from app.tools.evidence_context import source_key
 from app.tools.evidence_levels import _rule_classification
 from app.tools.evidence_quota import EvidenceQuotaPolicy
-from app.tools.evidence_selection import select_test_context
+from app.tools.evidence_selection import (
+    assertion_relevance,
+    relevant_sources,
+    select_test_context,
+)
 from app.tools.function_coverage import file_coverage, function_coverage
 from app.tools.matcher import MatchResult
 from app.tools.skill_rubric import rubric_for
@@ -129,11 +134,11 @@ def build_evidence_contexts(
     for requirement_index, item in enumerate(result.items, 1):
         ordered = (
             select_test_context(
-                item.evidence_list, max_evidence,
+                item.evidence_list, max_evidence, requirement_title=item.requirement_title,
                 direct_limit=quota.direct_limit if quota is not None else None,
             )
             if item.skill.lower() in {"pytest", "py.test"}
-            else item.evidence_list
+            else relevant_sources(item.evidence_list, item.requirement_title)
         )
         evidence = [
             EvidenceCandidate(
@@ -156,9 +161,21 @@ def build_evidence_contexts(
             for evidence_index, source in enumerate(policy.select(ordered), 1)
             if source.snippet.strip()
         ]
+        # Check the complete personal snapshot locally, including hits omitted
+        # by the three-source prompt quota. No additional text leaves the site.
+        conflict = item.verdict in {"claimed_only", "gap"} and any(
+            re.search(r"(?:未|没有)(?:实现|接入)", e.snippet)
+            for e in item.evidence_list if e.provenance == "portfolio"
+        ) and (
+            any(implementation_conflict(item.skill, e.snippet)
+                for e in item.evidence_list if e.provenance == "portfolio")
+            or any(implementation_conflict(item.skill, src.file.content)
+                   for src in result.retrieval_sources)
+        )
         contexts.append(
             RequirementEvidenceContext(
                 requirement_id=str(item.requirement_id),
+                implementation_conflict=conflict,
                 requirement_title=item.requirement_title,
                 skill=item.skill,
                 verdict=item.verdict,
@@ -240,16 +257,19 @@ def execute_retrieval_tool(
     existing = {source_key(entry) for entry in context.evidence}
     candidates = [
         entry
-        for entry in item.evidence_list
+        for entry in relevant_sources(item.evidence_list, item.requirement_title)
         if source_key(entry) not in existing and novel_source_lines(entry, context.evidence)
     ]
     tokens = set(re.findall(r"[A-Za-z0-9_]+|[\u4e00-\u9fff]{2,}", call.query.lower()))
 
-    def relevance(candidate) -> tuple[int, int, int]:
+    seeks_test = bool(re.search(r"测试|用例|断言|\b(?:pytest|tests?|assert)\b", call.query, re.I))
+
+    def relevance(candidate) -> tuple[int, int, int, int]:
         text = " ".join(
             (candidate.file_path, candidate.evidence_type, candidate.snippet, candidate.explanation)
         ).lower()
         return (
+            (assertion_relevance(candidate, item.requirement_title) or 0) if seeks_test else 0,
             sum(token in text for token in tokens),
             novel_source_lines(candidate, context.evidence),
             len(candidate.snippet),
@@ -325,7 +345,7 @@ def has_retrieval_candidate(
         existing = {source_key(entry) for entry in context.evidence}
         if can_search_frozen_sources(result.retrieval_sources, context.evidence) or any(
             source_key(entry) not in existing and novel_source_lines(entry, context.evidence)
-            for entry in item.evidence_list
+            for entry in relevant_sources(item.evidence_list, item.requirement_title)
         ):
             return True
     return False
@@ -670,8 +690,38 @@ def _guard_reason_code(reason: str) -> str:
     return "schema_or_scope"
 
 
+_CLAIM_GUIDANCE = {
+    "AI citation does not establish the numeric result": (
+        "numeric_result", "所有字段只说测试检查什么或响应代表什么，不宣称函数输出。删去返回值数字。"
+    ),
+    "AI citation lacks the claimed database write": (
+        "database_write", "请逐项核对引用，只有含直接写入语句的引用才能描述写入数据库。"
+        "摘要、缺口和各判据理由都只写可见字段、查询或断言，不用入库、落库或写库描述测试。"
+    ),
+    "AI citation lacks the claimed null filter": (
+        "null_filter", "区分空值替换、非法值校验与过滤，不能把处理空值说成删除记录。"
+    ),
+    "AI criterion citations cannot support this evidence tier": (
+        "criterion_source", "每个成立的操作或任务都必须单独引用直接实现，只有候选时设为false。"
+    ),
+    "AI rating exceeds evidence ceiling": (
+        "level_limit", "先核对本项上限，超过上限的判据设为false，理由只写还缺什么。"
+    ),
+    "AI rating cites evidence outside the item citations": (
+        "item_sources", "将三个判据引用的编号去重后放入同一项citation_ids。"
+    ),
+}
+
+
+def _guard_log_reason(reason: str) -> str:
+    # Only fixed labels are safe here. Errors may carry excerpts and identifiers.
+    return _CLAIM_GUIDANCE[reason][0] if reason in _CLAIM_GUIDANCE else _guard_reason_code(reason)
+
+
 def _repair_hint(reason: str) -> str:
     """Describe a concrete repair without forwarding model prose or granting a new citation."""
+    if reason in _CLAIM_GUIDANCE:
+        return _CLAIM_GUIDANCE[reason][1]
     code = _guard_reason_code(reason)
     if code == "citation_bound":
         return (
@@ -687,6 +737,8 @@ def _repair_hint(reason: str) -> str:
         )
     if code == "overclaim":
         return (
+            "仅explanation能按当前无冲突的原文转述局限。其余字段不复述局限和否定，"
+            "只写还需什么材料。"
             "未看到完整代码只能写“当前片段还不能确认”，不得据此断言功能未实现或求职者不会做。"
             "只写静态可见的操作与可核验的待测计划。删去已运行、已通过、运行成功、"
             "测试全部通过、已验证、已实现及本人负责、参与或贡献等能力或贡献断言；"
@@ -773,6 +825,11 @@ def _capture_guard_interceptions(
                 "action": action,
             }
         )
+    logger.info(
+        "matching.guard phase=%s rejected=%d reasons=%s",
+        phase, len(rows),
+        ",".join(_guard_log_reason(r) for r in (failures.values() or [str(validation_error)])),
+    )
     return rows
 
 
@@ -1036,7 +1093,9 @@ async def run_evidence_workflow(
                                 sources = list(item.evidence_list)
                                 existing = {source_key(source) for source in sources}
                                 protected = {source_key(entry) for entry in requested.evidence}
-                                for candidate in candidates:
+                                for candidate in relevant_sources(
+                                    candidates, item.requirement_title,
+                                ):
                                     if source_key(candidate) in existing:
                                         continue
                                     if len(sources) >= 12:
@@ -1277,6 +1336,11 @@ async def run_evidence_workflow(
                                     salvaged_analysis = None
                                     salvage_failed = True
                                     salvage_failed_reason = _fallback_reason(exc)
+                                    if isinstance(exc, ValueError):
+                                        logger.info(
+                                            "matching.guard phase=salvage reason=%s",
+                                            _guard_log_reason(str(exc)),
+                                        )
                                     salvage_usage = _usage_since(
                                         provider,
                                         salvage_usage_before,

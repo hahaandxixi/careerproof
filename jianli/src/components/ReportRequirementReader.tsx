@@ -346,7 +346,7 @@ export default function ReportRequirementReader({
     return <>
       <section id="evidence-workspace-title" className="job-comparison" aria-labelledby="report-requirement-heading">
         <header>
-          <div className="job-advice"><h2 id="report-requirement-heading">岗位要求</h2><span>点选查看依据</span>{advice}</div>
+          <div className="job-advice"><h2 id="report-requirement-heading">岗位要求</h2>{advice}</div>
           <div role="group" aria-label="筛选岗位要求">
             <button type="button" data-status="all" aria-pressed={filter === "all"} onClick={() => changeFilter("all")}>全部 {items.length}</button>
             <button type="button" data-status="gaps" aria-pressed={filter === "gaps"} onClick={() => changeFilter("gaps")}>待完善 {state.gaps.length}</button>

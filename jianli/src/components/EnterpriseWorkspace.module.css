@@ -9,7 +9,17 @@
 .create { border-top: 1px solid var(--ink-line); padding-top: 1rem; }
 .create summary { cursor: pointer; color: var(--ink-nav); font-weight: 600; }
 .create form { margin-top: 1rem; }
-.choice { display: flex; align-items: center; justify-content: space-between; text-align: left; padding: .75rem .25rem; border-bottom: 1px solid var(--ink-line); width: 100%; color: var(--ink-nav); font-size: 1.125rem; overflow-wrap: anywhere; }
-.choice:hover { background: var(--bg-subtle); }
+.choice { display: flex; align-items: center; justify-content: space-between; text-align: left; padding: .75rem 18px; border-radius: 10px; border-bottom: 1px solid var(--ink-line); width: 100%; color: var(--ink-nav); font-size: 1.125rem; overflow-wrap: anywhere; }
+.choice { transition: background-color 180ms ease-out; }
+.choice strong { transition: color 180ms ease-out; }
+.choice > span[aria-hidden] { transition: transform 180ms ease-out; }
+.choice:enabled:is(:hover, :focus-visible) { background-color: var(--matched-row-hover); }
+.choice:enabled:is(:hover, :focus-visible) strong { color: var(--matched-title-hover); }
+.choice:enabled:is(:hover, :focus-visible) > span[aria-hidden] { transform: translateX(3px); }
+.choice:focus-visible { outline: 2px solid var(--matched-focus); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  .choice, .choice strong, .choice > span[aria-hidden] { transition: none; }
+  .choice:enabled:is(:hover, :focus-visible) > span[aria-hidden] { transform: none; }
+}
 .choice small { display: block; margin-top: .125rem; }
 .choices { display: grid; gap: .125rem; }

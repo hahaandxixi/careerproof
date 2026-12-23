@@ -306,7 +306,7 @@ function ManagedJobList({ ownerId, initialQuery, canViewApplications, embedded =
     </form>
     {error && <ErrorNotice message={error} retry={refresh} />}
     {busy && <p role="status" className="text-sm text-slate-500">正在加载岗位…</p>}
-    {!busy && !error && data?.items.length === 0 && <div className="panel space-y-3"><h2 className="section-title">{Object.values(filter).some(Boolean) ? "没有符合筛选的岗位" : "暂无岗位"}</h2>{Object.values(filter).some(Boolean) ? <button type="button" className="btn-ghost" onClick={clearFilters}>清除筛选</button> : <Link className="btn" href="/jobs/new">创建第一个岗位</Link>}</div>}
+    {!busy && !error && data?.items.length === 0 && <div className="panel space-y-3"><h2 className="section-title">{Object.values(filter).some(Boolean) ? "没有符合筛选的岗位" : "暂无岗位"}</h2>{Object.values(filter).some(Boolean) ? <button type="button" className="btn-ghost" onClick={clearFilters}>清除筛选</button> : <Link className="btn" href="/jobs/new" data-guide="publish">创建第一个岗位</Link>}</div>}
     {!busy && !error && <div className={data?.items.length ? "workspace-sheet workspace-list" : undefined}>{data?.items.map(job => <ManagedJobCard key={job.id} job={job} changing={changing}
       canViewApplications={canViewApplications} managementQuery={managedJobListQuery(filter, page)}
       onViewApplications={() => saveManagedJobEntry(ownerId, filter, page, job.id)} onStatusChange={job => void changeStatus(job)}/>)}</div>}

@@ -687,6 +687,7 @@ export default function ReviewQueue({
           return (
             <button
               key={item.key}
+              data-guide={item.key === "available" && typeof count === "number" && count > 0 && !selected ? "queue" : undefined}
               id={`review-queue-tab-${item.key}`}
               type="button"
               role="tab"
@@ -804,6 +805,7 @@ export default function ReviewQueue({
                               className="btn btn-compact"
                               type="button"
                               disabled={busy || checking}
+                              data-guide="claim"
                               onClick={() => void claim(ticket)}
                             >
                               认领并继续
@@ -812,7 +814,8 @@ export default function ReviewQueue({
                         ) : (
                           <div className={styles.actions}>
                             {hint?.action && (
-                              <a className="btn btn-compact" href={ticketHref(ticket, !!hint.scoreStep)}>{hint.action}</a>
+                              <a className="btn btn-compact" data-guide={hint.scoreStep === "rate" ? "opinion" : !state?.request && !state?.completed ? "verify" : undefined}
+                                href={ticketHref(ticket, !!hint.scoreStep)}>{hint.action}</a>
                             )}
                             {!hint?.action && <a className="btn-secondary btn-compact" href={ticketHref(ticket)}>查看投递</a>}
                             {peers.length > 0 && <button

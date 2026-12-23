@@ -271,7 +271,7 @@
   border: 1px solid var(--border-subtle);
   border-radius: .75rem;
   background: var(--paper-bg);
-  transition: transform 170ms var(--ease-ui-out), box-shadow 170ms var(--ease-ui-out), border-color 170ms var(--ease-ui-out);
+  transition: border-color 180ms ease-out;
 }
 
 .workspace :global(.report-accordion-item) {
@@ -288,15 +288,6 @@
   transform: translateY(-3px);
 }
 
-@media (any-hover: hover) and (any-pointer: fine) {
-  .workspace :global(.report-accordion-list:not([data-source-locked="true"]) > .report-accordion-item[data-expanded="false"]:is(:hover, [data-hover-hint="true"]) .report-accordion-surface) {
-    z-index: 1;
-    border-color: var(--brand-border);
-    box-shadow: var(--surface-hover-shadow);
-    transform: translateY(-3px);
-  }
-}
-
 .workspace :global(.report-accordion-label) { margin: 0; }
 .workspace :global(.report-accordion-trigger) {
   position: relative;
@@ -309,14 +300,16 @@
   padding: .875rem 1rem;
   color: var(--ink-primary);
   text-align: start;
-  transition: background-color 160ms ease;
+  transition: background-color 180ms ease-out;
 }
-
-.workspace :global(.report-accordion-trigger:is(:hover, [aria-expanded="true"])) {
-  background: var(--brand-surface);
-  border-radius: .6875rem;
+.workspace :global(.report-accordion-title) { transition: color 180ms ease-out; }
+.workspace :global(.report-accordion-trigger[aria-expanded="false"]:is(:hover, :focus-visible)),
+.workspace :global(.report-accordion-item[data-hover-hint="true"][data-expanded="false"] .report-accordion-trigger) {
+  background: var(--matched-row-hover);
+  color: var(--matched-title-hover);
+  border-radius: 10px;
 }
-.workspace :global(.report-accordion-trigger[aria-expanded="true"]) { border-radius: .6875rem .6875rem 0 0; }
+.workspace :global(.report-accordion-trigger[aria-expanded="true"]) { background: var(--brand-surface); border-radius: .6875rem .6875rem 0 0; }
 .workspace :global(.report-accordion-trigger[aria-expanded="true"])::before {
   position: absolute;
   inset: .5rem auto .5rem 0;
@@ -451,6 +444,7 @@
   .workspace :global(.report-accordion-body),
   .workspace :global(.report-accordion-hint),
   .workspace :global(.report-accordion-chevron),
+  .workspace :global(.report-accordion-title),
   .workspace :global(.report-accordion-trigger) { transition: none; }
   .workspace :global(.report-accordion-list:not([data-source-locked="true"]) > .report-accordion-item[data-expanded="false"]:is(:hover, [data-hover-hint="true"]) .report-accordion-surface),
   .workspace :global(.report-accordion-item[data-expanded="true"] .report-accordion-surface) {
@@ -659,19 +653,6 @@
   border: 1px solid var(--border-subtle);
   border-radius: .75rem;
   background: var(--paper-bg);
-  transition: var(--surface-hover-transition);
-}
-
-@media (hover: hover) {
-  .workspace :global(.report-rail-card:hover) {
-    border-color: var(--brand-border);
-    box-shadow: var(--surface-hover-shadow);
-    transform: translateY(-2px);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .workspace :global(.report-rail-card) { transition: none; }
-  .workspace :global(.report-rail-card:hover) { transform: none; }
 }
 .workspace :global(.report-rail-header) {
   display: flex;

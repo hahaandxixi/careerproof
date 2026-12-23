@@ -203,16 +203,16 @@
   gap: 12px;
   width: 100%;
   min-height: 64px;
-  padding: 10px 12px 10px 10px;
+  padding: 10px 12px;
   border: 0;
   border-bottom: 1px solid var(--ledger-line);
-  border-radius: 0;
+  border-radius: 10px;
   background: transparent;
   color: var(--ink-primary);
   font: inherit;
   text-align: start;
   cursor: pointer;
-  transition: var(--surface-hover-transition);
+  transition: background-color 180ms ease-out;
 }
 
 .row:focus-visible {
@@ -250,18 +250,9 @@
   overflow-wrap: anywhere;
 }
 
-@media (hover: hover) {
-  .row:hover {
-    z-index: 1;
-    background: color-mix(in srgb, var(--brand-surface) 42%, var(--paper-bg));
-    box-shadow: var(--surface-hover-shadow);
-    transform: translateY(-2px);
-  }
-
-  .row[data-upload-target="true"]:hover {
-    box-shadow: inset 3px 0 var(--brand-primary), var(--surface-hover-shadow);
-  }
-}
+.rowTitle { transition: color 180ms ease-out; }
+.row:not([aria-pressed="true"]):is(:hover, :focus-visible) { background-color: var(--matched-row-hover); }
+.row:not([aria-pressed="true"]):is(:hover, :focus-visible) .rowTitle { color: var(--matched-title-hover); }
 
 .row[aria-pressed="true"] {
   background: color-mix(in srgb, var(--brand-primary) 8%, var(--paper-bg));
@@ -276,8 +267,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .searchBox, .row { transition: none; }
-  .row:hover { transform: none; }
+  .searchBox, .row, .rowTitle { transition: none; }
 }
 
 .listMessage {

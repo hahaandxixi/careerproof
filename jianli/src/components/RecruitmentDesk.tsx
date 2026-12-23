@@ -652,7 +652,7 @@ function MemberDesk({ userId, step }: { userId: string; step: RecruitmentStep })
   const showDirectory = !selected || selected.managedByAnotherHr || !roster.includes(selected);
   const paged = !!bounds && (bounds.previous || bounds.next);
   const showFilters = !view.applicationId &&
-    (step !== "score" || visible.length > 0 || activeFilters || queryInput !== "" || paged);
+    (!taskView || visible.length + feedbackQueue.length > 0 || activeFilters || queryInput !== "" || paged);
   const awaitingFinish = step === "score" && !inHistory ? tasks.filter(item => {
     const round = item.rounds.at(-1);
     return round && hrFinishDue(round, item.teamReview, clock);
@@ -802,7 +802,8 @@ function MemberDesk({ userId, step }: { userId: string; step: RecruitmentStep })
         <h1 id={step}>{recruitmentSteps[step]}</h1>
         <div className={styles.topActions}>
           {view.applicationId && <a className="action-link" href="/recruitment">返回候选人名单</a>}
-          <Link className="btn-secondary btn-compact" href="/jobs/mine">岗位管理</Link>
+          <Link className="btn-secondary btn-compact" href="/jobs/mine" data-guide-check-jobs={showScheduleCount && !loadError &&
+            !activeFilters && scheduleCount === 0 && !entries?.length && !pagination?.total && !jobOptions.length || undefined}>岗位管理</Link>
           {showScheduleCount && scheduleCount === "failed" &&
             <span className={styles.muted} role="status">约面待办未能加载，请刷新名单。</span>}
           {showScheduleCount && scheduleCount === 0 && team.length > 0 &&
@@ -811,7 +812,7 @@ function MemberDesk({ userId, step }: { userId: string; step: RecruitmentStep })
                 : !activeFilters && !paged && team.every(row => row.archived) ? "当前没有待处理事项" : "当前没有待处理的约面"}
             </span>}
           {showScheduleCount && typeof scheduleCount === "number" && scheduleCount > 0 &&
-            <a className="btn btn-compact" href="/recruitment?queue=all#schedule">处理约面（{scheduleCount}）</a>}
+            <a className="btn btn-compact" data-guide="schedule" href="/recruitment?queue=all#schedule">处理约面（{scheduleCount}）</a>}
           {queueActions}
           {history.length > 0 && <button type="button" className="action-link" disabled={busy}
             aria-pressed={inHistory} onClick={() => {
@@ -982,7 +983,7 @@ function MemberDesk({ userId, step }: { userId: string; step: RecruitmentStep })
                 {history.map(item => <li key={item.applicationId}>
                   <a className={styles.historyRow} href={`/recruitment?applicationId=${encodeURIComponent(item.applicationId)}#results`}>
                     <strong>{item.name}</strong><span>{item.jobTitle}</span>
-                    <small>{item.archived ? "已归档" : rosterProgress(item.rounds, clock, item.teamReview)}　查看结果 →</small>
+                    <small>{item.archived ? "已归档" : rosterProgress(item.rounds, clock, item.teamReview)}　查看结果 <span aria-hidden="true">→</span></small>
                   </a>
                 </li>)}
               </ul>
@@ -1015,18 +1016,22 @@ function MemberDesk({ userId, step }: { userId: string; step: RecruitmentStep })
                   return (
                     <li key={item.applicationId}>
                       <button type="button" disabled={busy} aria-pressed={selected?.applicationId === item.applicationId}
+                        data-guide={step === "preview" && !selected && !item.awaitingHrClaim && !item.archived && !item.finalResult
+                          ? item.stage === "feedback" ? "results" : !item.reviewed ? "candidate" : undefined : undefined}
                         onClick={() => {
                           select(item.applicationId);
                           if (step === "preview") void act({ kind: "view" }, item);
                         }}>
                         <strong>{item.name}</strong>
                         <span>{item.jobTitle}</span>
-                        <small>
+                        {archiveList ? (
+                          !view.mine && managedByMe(item) && <small>我负责</small>
+                        ) : <small>
                           {item.archived ? "已归档" : step === "archive" && readyToArchive(item) ? "待归档" : item.finalResult ? finalResultLabels[item.finalResult.kind]
                             : item.stage && ["arrange", "verify", "feedback"].includes(item.stage) ? recruitmentStages[item.stage]
                             : rosterProgress(item.rounds, clock, item.teamReview)}
                           {!view.mine && managedByMe(item) && "　我负责"}
-                        </small>
+                        </small>}
                       </button>
                     </li>
                   );

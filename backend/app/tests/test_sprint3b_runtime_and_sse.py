@@ -414,12 +414,11 @@ async def test_async_career_plan_is_idempotent_and_exposes_result_id(
     async def model_response(request):
         calls.append(request.url)
         answer = {
-            "comparison": "请核对本轮岗位要求。",
+            "comparison": "可以先了解数据分析方向。",
             "focusJobId": job_id,
             "advice": [{
-                "jobId": job_id, "reason": "岗位方向可供比较。", "keyGap": "查询脚本待补充。",
-                "nextTask": "补充查询脚本。", "deliverable": "查询脚本",
-                "steps": ["保存查询代码"], "acceptanceChecks": ["脚本可定位"], "citationIds": [],
+                "jobId": job_id, "reason": "数据岗重视查询能力。", "keyGap": "分组统计",
+                "nextTask": "先学习如何用 SQL 按月份统计订单量。", "citationIds": [],
             }],
         }
         return Response(200, json={

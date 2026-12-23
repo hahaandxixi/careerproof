@@ -586,7 +586,7 @@ test("real reader SSR keeps every article and draft mounted, with one visible se
   assert.equal((html.match(/class="report-index-chip"/g) ?? []).length, items.length);
 });
 
-test("applicant reader lifts rows 3px and lets both desktop columns set the paper height", () => {
+test("applicant reader keeps rows stable on hover and lets both desktop columns set the paper height", () => {
   const pathToCss = path.join(SRC, "components/ReportDetail.module.css");
   const css = parse(readFileSync(pathToCss, "utf8"), { from: pathToCss });
   const declarations = (node, selector) => {
@@ -596,12 +596,14 @@ test("applicant reader lifts rows 3px and lets both desktop columns set the pape
     });
     return values;
   };
-  const hover = css.nodes.find(node => node.type === "atrule" && node.params === "(any-hover: hover) and (any-pointer: fine)" && declarations(node, ".report-accordion-surface").has("transform"));
-  const hovered = declarations(hover, '.report-accordion-list:not([data-source-locked="true"]) > .report-accordion-item[data-expanded="false"]:is(:hover');
-  assert.equal(hovered.get("transform"), "translateY(-3px)");
-  assert.equal(hovered.get("box-shadow"), "var(--surface-hover-shadow)");
-  const tokens = parse(readFileSync(path.join(SRC, "app/styles/tokens.css"), "utf8"));
-  assert.equal(list.comma(declarations(tokens, ":root").get("--surface-hover-shadow")).length, 2);
+  const hovered = declarations(css, '.report-accordion-trigger[aria-expanded="false"]:is(:hover');
+  assert.equal(hovered.get("background"), "var(--matched-row-hover)");
+  assert.equal(hovered.get("color"), "var(--matched-title-hover)");
+  assert.ok(!hovered.has("transform") && !hovered.has("box-shadow"));
+  css.walkRules(rule => {
+    if (!rule.selector.includes(":hover") || !rule.selector.includes(".report-accordion-surface")) return;
+    rule.walkDecls(/^(transform|box-shadow)$/, decl => assert.equal(decl.value, "none"));
+  });
   const expanded = css.nodes.find(node => node.type === "rule" && node.selector.includes('[data-expanded="true"] .report-accordion-surface'));
   assert.equal(expanded.nodes.find(node => node.prop === "transform").value, "translateY(-3px)");
   assert.equal(expanded.nodes.find(node => node.prop === "border-color").value, "var(--brand-border)");
@@ -612,9 +614,7 @@ test("applicant reader lifts rows 3px and lets both desktop columns set the pape
   assert.equal(body.nodes.find(node => node.prop === "grid-template-rows").value, "0fr");
   assert.equal(declarations(css, '.report-accordion-body[data-expanded="true"]').get("grid-template-rows"), "1fr");
   assert.equal(declarations(css, ".report-accordion-content").get("overflow"), "clip");
-  const railHover = css.nodes.find(node => node.type === "atrule" && node.params === "(hover: hover)");
-  assert.equal(declarations(railHover, ".report-rail-card:hover").get("transform"), "translateY(-2px)");
-  assert.equal(declarations(railHover, ".report-rail-card:hover").get("box-shadow"), "var(--surface-hover-shadow)");
+  assert.equal(declarations(css, ".report-rail-card:hover").size, 0);
   const desktop = css.nodes.find(node => node.type === "atrule" && node.params === "(min-width: 56rem)");
   const columns = declarations(desktop, ".report-reading-desk:has(> .report-accordion)");
   assert.equal(columns.get("grid-template-areas"), '"requirements rail"');

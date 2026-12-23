@@ -22,9 +22,9 @@ function diagnosis({ contexts, status, pending, review }: Row) {
   if (pending.length) {
     const requirement = item.requirementTitle?.trim();
     if (!requirement || requirement === item.skill?.trim()) return null;
-    return applicantRequirementLabel(item) + " · " + plainRequirementTitle(requirement);
+    return item.verdict === "claimed_only" ? applicantRequirementLabel(item) + " · " + plainRequirementTitle(requirement) : plainRequirementTitle(requirement);
   }
-  return contexts.length - review > 1 ? contexts.length + " 条要求均有材料依据" : "材料支持 · " + plainRequirementTitle(item.requirementTitle);
+  return contexts.length - review > 1 ? contexts.length + " 条要求均有材料依据" : plainRequirementTitle(item.requirementTitle);
 }
 
 function SupportBar({ row }: { row: Row }) {
@@ -96,7 +96,7 @@ export default function SkillPanoramaTable({ summary, labels, onEvidence, supple
               {direct ? <Link {...direct} className={styles.skillJump} aria-label={skill.name + "，去补充材料"}>
                 <strong>{skill.name}</strong> ＋补充
               </Link> : <strong>{skill.name}</strong>}
-              <small title={titles}>{scope}</small>
+              {labels.size > 1 && <small title={titles}>{scope}</small>}
             </div>
           </th>
           <td><SupportBar row={row} /></td>
@@ -108,7 +108,7 @@ export default function SkillPanoramaTable({ summary, labels, onEvidence, supple
       })}</tbody>
     </table>
     <div className={styles.supportScope}>
-      <p id="support-scope">百分比只反映材料提供了多少依据。点整行看出处。</p>
+      <p id="support-scope">百分比表示材料支持度，不代表能力。</p>
       <details>
         <summary>怎么算的？</summary>
         <p>取各岗位最新报告，先在岗位内平均，再按岗位平均。未记录或待核对的要求不计入。</p>

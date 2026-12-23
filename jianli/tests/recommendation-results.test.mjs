@@ -186,7 +186,9 @@ test("whole-row job links keep temporary task identity and leave citation and di
   assert.match(css, /\.jobLink::after\s*\{[^}]*position: absolute;[^}]*inset: 0;[^}]*z-index: 1;/);
   assert.match(css, /a:not\(\.jobLink\), button, summary, \[id\^="plan-citation-"\][^{]*\{[^}]*z-index: 2;/);
   assert.match(css, /\.detailHint\s*\{[^}]*pointer-events: none;[^}]*opacity: 0;/);
-  assert.match(css, /\.jobLink:hover, \.jobLink:focus-visible[^{}]*\.detailHint\s*\{ opacity: 1;/);
+  assert.match(css, /\.jobLink:hover, \.jobLink:focus-visible[^{}]*\.detailHint\s*\{ opacity: 1; transform: translateX\(3px\)/);
+  assert.match(css, /\.row:has\(\.jobLink:hover, \.jobLink:focus-visible\)[^{}]*\{ background-color: var\(--matched-row-hover\)/);
+  assert.doesNotMatch(css, /\.row:hover\s*\{[^}]*\b(?:transform|box-shadow):/);
   assert.match(css, /prefers-reduced-motion: reduce[^}]*\.detailHint\s*\{ transition: none;/);
 });
 

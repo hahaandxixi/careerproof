@@ -218,40 +218,46 @@ test("工作台换行时仅约束装饰下划线，保留标签焦点、滑动�
   assert.equal(declarations(media("(forced-colors: active)"), ".tabIndicator::before").get("background"), "Highlight");
 });
 
-test("匹配岗位连续列表只过渡底色和标题颜色，行、分隔线及按钮不移动", () => {
+test("工作台只移动箭头，完整推荐列表只过渡底色和标题颜色", () => {
   const jobs = parse(readFileSync(new URL("../src/components/MatchedJobs.module.css", import.meta.url), "utf8"));
   assert.equal(declarations(jobs, ".list li").get("overflow"), "visible");
-  assert.equal(declarations(jobs, ".result .list li").get("transition"), "background-color 160ms ease");
-  assert.equal(declarations(jobs, ".result .list h3").get("transition"), "color 160ms ease");
+  assert.equal(declarations(jobs, ".result .list li").get("transition"), "background-color 180ms ease-out");
+  assert.equal(declarations(jobs, ".result .list h3").get("transition"), "color 180ms ease-out");
   const active = ".result .list li:is(:hover, :focus-within)";
-  assert.deepEqual([...declarations(jobs, active)], [["background-color", "var(--brand-surface)"]]);
-  assert.deepEqual([...declarations(jobs, active + " h3")], [["color", "var(--brand-hover)"]]);
-  jobs.walkDecls(/^(transform|translate|scale|box-shadow)$/, decl => assert.fail(decl.toString()));
+  assert.deepEqual([...declarations(jobs, active)], [["background-color", "var(--matched-row-hover)"]]);
+  assert.deepEqual([...declarations(jobs, active + " h3")], [["color", "var(--matched-title-hover)"]]);
+  const compact = ".list[data-compact] li";
+  const highlight = compact + ":is(:hover, :focus-within)";
+  const arrow = highlight + " .open span";
+  assert.equal(declarations(jobs, compact).get("transition"), "background-color 180ms ease-out");
+  assert.equal(declarations(jobs, compact).get("border-radius"), "10px");
+  assert.equal(declarations(jobs, highlight).get("background-color"), "var(--matched-row-hover)");
+  assert.equal(declarations(jobs, highlight + " h3").get("color"), "var(--matched-title-hover)");
+  assert.equal(declarations(jobs, arrow).get("transform"), "translateX(3px)");
+  jobs.walkDecls(/^(transform|translate|scale|box-shadow)$/, decl => {
+    assert.equal(decl.parent.selector, arrow);
+    assert.equal(decl.prop, "transform");
+  });
   const reduced = jobs.nodes.find(node => node.type === "atrule" && node.params === "(prefers-reduced-motion: reduce)");
-  for (const selector of [".result .list li", ".result .list h3"]) {
+  assert.equal(declarations(reduced, arrow).get("transform"), "none");
+  for (const selector of [".result .list li", ".result .list h3", compact,
+    ".list[data-compact] h3", ".list[data-compact] .open span"]) {
     assert.equal(declarations(reduced, selector).get("transition"), "none");
   }
 });
 
-test("workbench cards and actionable rows lift with the shared two-layer hover shadow without clipping", () => {
+test("workbench keeps a stable surface and highlights actionable rows without motion", () => {
   const css = workbenchStyles;
-  assert.equal(declarations(css, ".panel").get("overflow"), "visible");
-  for (const selector of [".reportRow", ".materialRow", ".gapRow"]) {
+  for (const selector of [".panel", ".gapRow"]) {
     assert.notEqual(declarations(css, selector).get("overflow"), "hidden");
   }
-  assert.equal(declarations(css, ".panel").get("transition"), "var(--surface-hover-transition)");
-  assert.equal(declarations(css, ".panel:hover").get("transform"), "translateY(-2px)");
-  assert.equal(declarations(css, ".panel:hover").get("box-shadow"), "var(--surface-hover-shadow)");
-  for (const [selector, hover] of [[".reportRow", ".reportRow:hover"], [".materialRow", ".materialRow:hover"], [".gapRow", ".gapRow:hover"]]) {
-    assert.equal(declarations(css, hover).get("transform"), "translateY(-2px)");
-    assert.equal(declarations(css, hover).get("box-shadow"), "var(--surface-hover-shadow)");
-    assert.equal(declarations(css, selector).get("transition"), "var(--surface-hover-transition)");
-  }
+  const hover = declarations(css, ".gapRow:is(:hover, :focus-within)");
+  assert.ok(hover.get("background-color"));
+  assert.equal(hover.has("transform"), false);
+  assert.equal(hover.has("box-shadow"), false);
+  assert.match(declarations(css, ".gapRow").get("transition"), /^background-color 180ms ease-out/);
   const reduced = css.nodes.find(node => node.type === "atrule" && node.params === "(prefers-reduced-motion: reduce)");
-  assert.ok(reduced);
-  for (const selector of [".panel:is(:hover, :focus-within)", ".reportRow:is(:hover, :focus-within)", ".materialRow:is(:hover, :focus-within)", ".gapRow:is(:hover, :focus-within)"]) {
-    assert.equal(declarations(reduced, selector).get("transform"), "none");
-  }
+  assert.equal(declarations(reduced, ".gapRow").get("transition"), "none");
 });
 
 test("legacy application criteria and exact anchors still open tracking from notifications and reports", () => {

@@ -7,6 +7,7 @@ the existing context expander and AI citation validator enforce the hard bounds.
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import math
 import re
@@ -20,11 +21,17 @@ from app.tools.code_analyzer import (
     _parsed_python,
     _python_function_nodes,
 )
-from app.tools.evidence_selection import pytest_output_line
+from app.tools.evidence_selection import (
+    pytest_output_line,
+    query_check_lines,
+    requested_routes,
+    selected_tables,
+)
 from app.tools.pytest_requests import request_helpers
 from app.tools.python_conditions import _functions, _route
 from app.tools.requirement_conditions import _version
-from app.tools.test_evidence_conditions import _checks, _required, _same_route
+from app.tools.sql_conditions import _python_sql, _sql_files, _table_name
+from app.tools.test_evidence_conditions import _DOMAINS, _checks, _required, _same_route
 
 VERSION = "hybrid-lexical-v1"
 # Builder identity is part of the line-index cache key: a scoring or masking
@@ -214,6 +221,9 @@ _CAVEATS = (
 )
 _WARNING_PREFIX = "反证线索"
 _RESPONSE_NOTE = "有相同请求方法与路径的状态断言，未核实执行结果。"
+_SQL_NOTE = "同表的相关 SQL 片段，执行效果待核实。"
+_QUERY_NOTE = "有同一数据表的查询断言，未核实执行结果。"
+_FIXTURE_NOTE = "测试引用了这段准备或清理代码，未核实执行结果。"
 
 
 def retrieval_caveat(text: str) -> str:
@@ -231,10 +241,23 @@ def order_context(entries: list[CodeEvidence]) -> list[CodeEvidence]:
             warnings.append(entry)
         elif note := retrieval_caveat(entry.snippet):
             warnings.append(replace(entry, explanation=note))
-        elif entry.explanation == _RESPONSE_NOTE:
+        elif entry.explanation in {_RESPONSE_NOTE, _QUERY_NOTE, _FIXTURE_NOTE, _SQL_NOTE}:
             assertions.append(entry)
         else:
             ordinary.append(entry)
+    # A different technology's limitation in a general README should not
+    # displace a same-table implementation. Keep ambiguous warnings in view.
+    if len(assertions) >= 3 and all(e.explanation == _SQL_NOTE for e in assertions):
+        for entry in warnings[:]:
+            statements = [line.strip() for line in entry.snippet.splitlines()
+                          if retrieval_caveat(line)]
+            if statements and all(
+                (subject := re.fullmatch(
+                    r"(?:[-*#]\s*)?([A-Za-z][\w.+-]*)\s*(?:尚未|未|没有)(?:实现|接入)[。.!]?", line,
+                )) and entry.skill.casefold() not in subject[1].casefold() for line in statements
+            ):
+                warnings.remove(entry)
+                ordinary.append(entry)
     # The handler-specific check outranks documentation about the same stack.
     ordinary = assertions + ordinary
     return ordinary[:2] + warnings[:1] + ordinary[2:] + warnings[1:]
@@ -290,9 +313,12 @@ def _weak_document_hit(
 
 def _response_assertions(
     title: str, primary: CodeEvidence | None, files: list[ProjectFileSnapshot],
+    *, test_requirement: bool = False,
 ) -> set[tuple[str, int]]:
     """Find checks of the selected handler's response, never change its rating."""
-    if not primary or primary.evidence_type not in {"python_code", "fastapi_route"}:
+    if not test_requirement and (
+        not primary or primary.evidence_type not in {"python_code", "fastapi_route"}
+    ):
         return set()
     # Avoid enriching an explicit exclusion with the very operation it excludes.
     if re.search(r"无需|不要求|不需要|无须|不必|不用|不含|不要", title):
@@ -300,25 +326,46 @@ def _response_assertions(
     requested = _required(title)
     if "冲突" in title and not any(fact.isdecimal() for fact in requested):
         requested.add("409")
-    if not requested:
+    targets = requested_routes(title) if test_requirement else []
+    if not requested and not targets and not re.search(r"测试|用例|断言", title):
         return set()
+    domains = []
+    if test_requirement:
+        domains = [pattern for label, pattern in _DOMAINS.items() if label in title]
+        if not targets and not domains and not re.search(r"接口|请求|HTTP|API|状态码", title, re.I):
+            return set()
 
-    source = next((f for f in files if f.path.replace("\\", "/") == primary.file_path), None)
-    if not source:
-        return set()
-    routes = {
-        (method, path.rstrip("/"))
-        for fn, receivers, _ in _functions(source)
-        for decorator, method, _, path in _route(fn, receivers)
-        if (decorator.lineno == primary.line_start
-            or fn.lineno <= primary.line_start <= fn.end_lineno)
-    }
+    # For a partial suite, an exact method and path of this version's handler
+    # can support the scenarios that are present even when other checks are absent.
+    routes = set()
+    for source in files:
+        if not source.path.endswith(".py"):
+            continue
+        if not test_requirement and source.path.replace("\\", "/") != primary.file_path:
+            continue
+        for fn, receivers, _ in _functions(source):
+            for decorator, method, _, path in _route(fn, receivers):
+                if not test_requirement and not (
+                    decorator.lineno == primary.line_start
+                    or fn.lineno <= primary.line_start <= fn.end_lineno
+                ):
+                    continue
+                route = method, path.rstrip("/")
+                if targets and route not in targets:
+                    continue
+                if domains and not targets and not any(
+                    re.search(rf"(?:^|[/_-])(?:{p})(?:$|[/_-])", route[1], re.I) for p in domains
+                ):
+                    continue
+                routes.add((_version(source.path), route))
     if not routes:
         return set()
     matches = set()
-    version = _version(primary.file_path)
     for file in files:
-        if not file.path.endswith(".py") or _version(file.path) != version:
+        if not file.path.endswith(".py"):
+            continue
+        in_version = {r for v, r in routes if v == _version(file.path)}
+        if not in_version:
             continue
         if "test_" not in file.content or not (tree := _parsed_python(file.content)):
             continue
@@ -330,10 +377,104 @@ def _response_assertions(
             ):
                 continue
             for route, facts, line in _checks(fn, helpers):
-                if requested & facts and any(_same_route(route, target) for target in routes):
+                if (not requested or requested & facts) and any(
+                    _same_route(route, target) for target in in_version
+                ):
                     matches.add((file.path, line))
                     break
     return matches
+
+
+def _storage_lines(title: str, files: list[ProjectFileSnapshot]) -> dict[tuple[str, int], str]:
+    """Group related statements by project and table, never turn them into score evidence."""
+    if not (re.search(r"保存|写入|插入|存储|\binsert\b", title, re.I)
+            and re.search(r"查询|查找|读取|\bselect\b", title, re.I)):
+        return {}
+    if re.search(r"无需|不要求|不需要|无须|不必|不用|不含|不要", title):
+        return {}
+    named = _table_name(title)
+    domains = [pattern for label, pattern in _DOMAINS.items() if label in title]
+    schema = re.search(r"唯一|约束|建表|防重|去重|索引|\bunique\b", title, re.I)
+    groups = {}
+    for file in files:
+        if file.path.lower().endswith(".sql"):
+            statements = _sql_files(file)
+        elif (file.path.endswith(".py") and "execute" in file.content
+              and (tree := _parsed_python(file.content))):
+            statements = _python_sql(file, tree)
+        else:
+            continue
+        for stmt in statements:
+            match = re.match(
+                r"(insert(?: or \w+)? into|select .+? from|create table(?: if not exists)?) (\w+)",
+                stmt.sql,
+            )
+            if not match:
+                continue
+            kind, table = match[1].split()[0], match[2]
+            if kind == "create" and not schema:
+                continue
+            if named and table != named:
+                continue
+            if not named and domains and not any(
+                re.search(rf"(?:^|_)(?:{pattern})(?:$|_)", table, re.I) for pattern in domains
+            ):
+                continue
+            group = groups.setdefault((_version(file.path), table), {})
+            group.setdefault(kind, (file.path, stmt.line))
+    matches = [g for g in groups.values() if "insert" in g and "select" in g]
+    if not matches:
+        return {}
+    best = max(matches, key=len)
+    return {best[k]: _SQL_NOTE for k in ("insert", "select", "create") if k in best}
+
+
+def _related_test_lines(title, primary, files):
+    """Find a check of the same table or a fixture used by the selected test."""
+    if not primary or re.search(r"无需|不要求|不需要|无须|不必|不用|不含|不要", title):
+        return {}
+    query = primary.skill.lower() == "sql" and re.search(
+        r"验证|测试|校验|断言|核对|检查|\b(?:verify|test|assert)\b", title, re.I,
+    )
+    fixture = primary.evidence_type == "pytest_test" and re.search(
+        r"准备|清理|初始化|隔离|释放|fixture|setup|teardown", title, re.I,
+    )
+    if not query and not fixture:
+        return {}
+    source = next((f for f in files if f.path.replace("\\", "/") == primary.file_path), None)
+    if not source or not source.path.endswith(".py"):
+        return {}
+    if not (tree := _parsed_python(source.content)):
+        return {}
+    if fixture:
+        functions = _python_function_nodes(source.content)
+        names = {
+            a.arg for fn in functions if fn.lineno <= primary.line_start <= fn.end_lineno
+            for a in fn.args.args
+        }
+        return {
+            (source.path, fn.lineno): _FIXTURE_NOTE
+            for fn in _python_function_nodes(source.content)
+            if fn.name in names and any(
+                getattr(getattr(d, "func", d), "attr", "") == "fixture" for d in fn.decorator_list
+            )
+        }
+    tables = {
+        table for call in ast.walk(tree)
+        if isinstance(call, ast.Call) and call.lineno == primary.line_start
+        for table in selected_tables(call)
+    }
+    if not tables:
+        return {}
+    return {
+        (file.path, line): _QUERY_NOTE for file in files
+        if file.path.endswith(".py") and _version(file.path) == _version(source.path)
+        and "test_" in file.content
+        for fn in _python_function_nodes(file.content) if fn.name.startswith("test_")
+        and not any(getattr(getattr(d, "func", d), "attr", "") in {"skip", "skipif", "xfail"}
+                    for d in fn.decorator_list)
+        for line in query_check_lines(fn, tables)
+    }
 
 
 def retrieve_requirement_candidates(
@@ -370,10 +511,13 @@ def retrieve_requirement_candidates(
         remaining -= count
         if not remaining:
             break
-    assertions = _response_assertions(
-        requirement_title, primary,
-        [file for file, index, count in indexed if count == len(index.lines)],
-    )
+    complete_files = [file for file, index, count in indexed if count == len(index.lines)]
+    assertions = dict.fromkeys(_response_assertions(
+        requirement_title, primary, complete_files, test_requirement=is_pytest,
+    ), _RESPONSE_NOTE)
+    assertions.update(_related_test_lines(requirement_title, primary, complete_files))
+    storage = _storage_lines(requirement_title, complete_files) if skill.lower() == "sql" else {}
+    assertions.update(storage)
 
     rows: list[tuple[ProjectFileSnapshot, int, str, frozenset[str]]] = []
     output_lines: dict[str, int | None] = {}
@@ -425,7 +569,8 @@ def retrieve_requirement_candidates(
         )
         output_summary = line_number == output_lines.get(file.path)
         return (
-            output_summary, not retrieval_caveat(line), (file.path, line_number) in assertions,
+            output_summary, (file.path, line_number) in storage,
+            not retrieval_caveat(line), (file.path, line_number) in assertions,
             idf_score + exact_skill + code_signal,
             -line_number, file.path,
         )
@@ -435,7 +580,8 @@ def retrieve_requirement_candidates(
     seen_files: Counter[str] = Counter()
     for file, line_number, line, _ in ranked:
         normalized_path = file.path.replace("\\", "/")
-        if seen_files[normalized_path] >= 2:
+        per_file = 3 if (file.path, line_number) in storage else 2
+        if seen_files[normalized_path] >= per_file:
             continue
         seen_files[normalized_path] += 1
         selected.append(
@@ -448,8 +594,7 @@ def retrieve_requirement_candidates(
                 snippet=line.strip()[:240],
                 strength="low",
                 explanation=retrieval_caveat(line) or (
-                    _RESPONSE_NOTE
-                    if (file.path, line_number) in assertions else
+                    assertions.get((file.path, line_number)) or
                     "关键词与岗位要求相关，仍需核实功能实现、运行结果和本人贡献。"
                 ),
                 content_hash=hashlib.sha256(file.content.encode("utf-8")).hexdigest(),

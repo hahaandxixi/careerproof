@@ -87,12 +87,12 @@ test("one reminder keeps a distinct, read-only entry per saved job report", () =
   };
   const render = gap => renderToStaticMarkup(React.createElement(SupplementReminder, { gap }));
   const html = render(gap);
-  assert.match(html, /<details><summary>FastAPI 接口证明 · 涉及 2 个岗位/);
+  assert.match(html, /<details><summary>FastAPI · 2 个岗位/);
   assert.match(html, /href="\/reports\/a#supplement-first">岗位一/);
   assert.match(html, /href="\/reports\/b#supplement-second">岗位二/);
   assert.doesNotMatch(html, /<button|<input|<form/);
-  assert.match(html, /补充请求/);
-  assert.match(html, /选一个岗位补充。新材料不会自动分享给企业。/);
+  assert.match(html, /实现报名接口/);
+  assert.doesNotMatch(html, /选一个岗位补充|补充请求/);
   const hash = "#workbench-gaps/b/second";
   const restored = renderToStaticMarkup(React.createElement(SupplementReminder, { gap, hash }));
   assert.match(restored, /<details open=""/);
@@ -138,8 +138,9 @@ test("legacy ?view opens tracking while the normal workbench keeps its section a
   assert.match(tracking, /data-application-list="1"/);
   const overview = renderOverview({ materials: readyResume, recommendation: null });
   assert.match(overview, /id="workbench-recommendations"/);
-  assert.match(overview, /id="workbench-reports"/);
+  assert.doesNotMatch(overview, /workbench-reports|workbench-material-title|最近报告|我的材料/);
   assert.doesNotMatch(overview, /data-workbench-tab=/);
+  assert.match(overview, /<header class="masthead"><h1>求职工作台<\/h1><\/header>/);
 });
 
 test("no ready material uses one strong upload-and-match primary and keeps the privacy note", () => {
@@ -151,13 +152,13 @@ test("no ready material uses one strong upload-and-match primary and keeps the p
   assert.doesNotMatch(html, /https?:\/\//);
 });
 
-test("ready material keeps MatchedJobs as the only dark action and offers an outlined upload-secondary", () => {
+test("ready material keeps MatchedJobs as the only dark action with no redundant upload action", () => {
   const recommendation = {
     materials: [{ kind: "resume", id: "resume-v1", title: "个人简历", versionNumber: 1, contentHash: "hash" }],
     recommendations: [],
   };
   const html = renderOverview({ materials: readyResume, recommendation });
-  assert.match(html, /class="secondary" data-match-start="true" href="\/portfolio\?match=1">上传新材料<\/a>/);
+  assert.doesNotMatch(html, /上传新材料|最近报告|我的材料/);
   assert.doesNotMatch(html, /class="primary"[^>]*href="\/portfolio\?match=1"/);
   assert.doesNotMatch(html, />上传材料，查看匹配岗位/);
   assert.equal(matchedJobsProps.length, 1);
@@ -171,12 +172,9 @@ test("matching preparation reserves a fixed-height skeleton and keeps report lin
   const html = renderOverview({ materials: readyResume, recommendation: undefined });
   assert.match(html, /data-workbench-matching-skeleton/);
   assert.match(html, /正在匹配岗位…/);
-  assert.match(html, /id="workbench-reports"/);
-  assert.match(html, /data-workbench-report-skeleton/);
-  assert.match(html, /href="\/reports">全部报告/);
-  assert.doesNotMatch(html, /type="search"|按岗位查找/);
-  assert.match(source, /api\.listReports\(1, 2,/);
-  assert.match(html, /正在读取报告…/);
+  assert.doesNotMatch(html, /workbench-reports|report-skeleton|type="search"|全部报告|正在读取报告/);
+  assert.doesNotMatch(source, /api\.listReports|<ReportRow|workbench-material-title/);
+  assert.match(source, /\/workbench\/summary/);
   assert.doesNotMatch(html, /\/reports\/report-/);
   assert.equal(matchedJobsProps.length, 0);
 });
@@ -231,8 +229,7 @@ test("skeleton styles stay scoped, fixed, animated and removed by reduced motion
   const panel = declarations(stylesheet, ".panel");
   assert.equal(panel.has("block-size"), false);
   assert.equal(panel.has("min-block-size"), false);
-  const reportRow = declarations(stylesheet, ".reportSkeletonRow");
-  assert.equal(reportRow.get("min-block-size"), "63px");
+  assert.equal(declarations(stylesheet, ".columns > :only-child").get("grid-column"), "1 / -1");
   const skeletonLine = declarations(stylesheet, ".skeletonLine");
   assert.match(skeletonLine.get("animation"), /workbenchSkeletonPulse/);
   const keyframes = stylesheet.nodes.find(node => node.type === "atrule" && node.name === "keyframes" && node.params === "workbenchSkeletonPulse");

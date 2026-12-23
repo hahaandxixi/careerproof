@@ -37,12 +37,20 @@
 .skills { margin-top: 6px; }
 .record, .unclassified {
   display: grid; align-items: center; gap: 6px 16px; width: 100%; min-height: 48px;
-  padding: 10px; border-top: 1px solid var(--ink-line); text-align: left;
+  padding: 12px; border-top: 1px solid var(--ink-line); text-align: left;
+  border-radius: 10px; transition: background-color 180ms ease-out;
   color: var(--ink-primary); overflow-wrap: anywhere; cursor: pointer;
 }
 .record { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(150px, 1fr) auto; }
 .unclassified { grid-template-columns: minmax(0, 1fr) auto; }
-.record:is(:hover, :focus-visible, [data-selected]), .unclassified:is(:hover, :focus-visible, [data-selected]) { background: var(--brand-surface); }
+.record:is(:hover, :focus-visible), .unclassified:is(:hover, :focus-visible) { background-color: var(--matched-row-hover); }
+.record[data-selected], .unclassified[data-selected] { background: var(--brand-surface); }
+.skillName, .unclassified > span:first-child, .rowAction strong { transition: color 180ms ease-out; }
+.record:is(:hover, :focus-visible) .skillName,
+.unclassified:is(:hover, :focus-visible) > span:first-child,
+.materialTable tr:has(.rowEvidence:is(:hover, :focus-visible)) .rowAction strong { color: var(--matched-title-hover); }
+.read { transition: transform 180ms ease-out; }
+.record:is(:hover, :focus-visible) .read, .unclassified:is(:hover, :focus-visible) .read { transform: translateX(3px); }
 .identity { min-width: 0; }
 .skillName { font-size: 15px; font-weight: 650; line-height: 1.4; }
 .statusCounts { display: flex; flex-wrap: wrap; gap: 2px 8px; color: var(--ink-secondary); font-size: 12px; line-height: 1.5; }
@@ -172,9 +180,13 @@
   font-size: 12px; font-weight: 400; color: var(--ink-muted); font-variant-numeric: tabular-nums;
 }
 .materialTable tbody tr { position: relative; isolation: isolate; }
-.materialTable tbody tr:is(:hover, :focus-within) {
-  background: color-mix(in srgb, var(--wash) 32%, var(--bg-surface));
+.materialTable tbody tr::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  border-radius: 10px; transition: background-color 180ms ease-out;
 }
+.materialTable tr:has(.rowEvidence:is(:hover, :focus-visible))::before { background-color: var(--matched-row-hover); }
+.materialTable tbody th:first-child { padding-inline-start: 18px; }
+.materialTable tbody td:last-child { padding-inline-end: 18px; }
 .rowAction {
   display: flex; align-items: center; flex-wrap: wrap; gap: 3px 7px; text-align: start;
   min-height: 28px; cursor: pointer; max-width: 100%; font-weight: 500;
@@ -187,7 +199,7 @@
 }
 /* The native button targets the whole row. The separate supplement action is above its hit area. */
 .rowEvidence::after { content: ""; position: absolute; inset: 0; z-index: 1; cursor: pointer; }
-.rowEvidence:focus-visible::after { outline: 2px solid var(--accent-primary); outline-offset: -2px; }
+.rowEvidence:focus-visible::after { border-radius: 10px; outline: 2px solid var(--accent-primary); outline-offset: -2px; }
 .skillJump {
   position: relative; z-index: 2; padding-block: 5px; color: var(--accent-primary);
   text-decoration: underline; text-underline-offset: 4px;
@@ -289,9 +301,10 @@
   .materialTable, .materialTable tbody { display: block; }
   .materialTable thead { position: absolute; clip-path: inset(50%); inline-size: 1px; block-size: 1px; overflow: hidden; }
   .materialTable tbody tr {
-    display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding-block: 13px;
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding: 13px 12px;
     border-bottom: 1px solid var(--ink-line);
   }
+  .materialTable tbody th:first-child, .materialTable tbody td:last-child,
   .materialTable tbody th, .materialTable tbody td { display: block; border: 0; padding: 0; }
   .materialTable tbody td:nth-child(2), .materialTable tbody td:nth-child(3) { grid-column: 1 / -1; }
   .materialTable tbody td:last-child { grid-area: 1 / 2; align-self: center; }
@@ -303,4 +316,10 @@
   .materialOverview { margin-bottom: 0; }
   .barCell { grid-template-columns: minmax(0, 1fr) auto; }
   .diagnosis > span { display: block; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .record, .unclassified, .read, .skillName, .unclassified > span:first-child,
+  .materialTable tbody tr::before, .rowAction strong { transition: none; }
+  .record:is(:hover, :focus-visible) .read, .unclassified:is(:hover, :focus-visible) .read { transform: none; }
 }

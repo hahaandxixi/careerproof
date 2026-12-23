@@ -18,7 +18,7 @@ def packet_path() -> Path:
     # Current-source offline regression input is separate from immutable live preflights.
     return (
         Path(__file__).parent
-        / "fixtures/current-20261223-connected/agent-offline-input.json"
+        / "fixtures/current-20261224-citations/agent-offline-input.json"
     )
 
 
@@ -44,6 +44,7 @@ def test_current_offline_packet_keeps_historical_cases_without_reauthorizing_the
         "backend/app/tools/grounded_claims.py",
         "backend/app/tools/requirement_conditions.py",
         "backend/app/tools/hybrid_retrieval.py",
+        "backend/app/tools/evidence_selection.py",
         "backend/app/tools/condition_evidence.py",
         "backend/app/tools/frontend_conditions.py",
         "backend/app/tools/pytest_requests.py",
@@ -198,7 +199,7 @@ def test_budget_packet_refreshes_only_provider_without_reauthorizing_live_calls(
         smoke.check_agent_packet(prior)
     prior["version"] = "agent-offline-regression-20261219-budget-v1"
     source = "backend/app/agents/provider.py"
-    digest = hashlib.sha256((smoke.ROOT / source).read_bytes()).hexdigest()
+    digest = _budget_packet()["sourceHashes"][source]
     assert prior["sourceHashes"][source] != digest
     prior["sourceHashes"][source] = digest
     assert _budget_packet() == prior
@@ -277,6 +278,38 @@ def test_connected_packet_only_refreshes_reviewed_conditions_and_their_helpers()
         assert source not in prior["sourceHashes"]
         digest = hashlib.sha256((smoke.ROOT / source).read_bytes()).hexdigest()
         prior["sourceHashes"][source] = digest
+    assert _connected_packet() == prior
+
+
+def _connected_packet():
+    path = packet_path().parents[1] / "current-20261223-connected" / packet_path().name
+    raw = path.read_bytes().replace(b"\r\n", b"\n")
+    assert hashlib.sha256(raw).hexdigest() == (
+        "64b7755fb823c2ef6f302a4f204322963bd99246c049ca725b22c50cd2aa9d81"
+    )
+    return json.loads(raw)
+
+
+def test_citation_packet_pins_reviewed_sources_without_changing_inputs_or_limits():
+    prior = _connected_packet()
+    with pytest.raises(smoke.SmokeStopped, match="source changed"):
+        smoke.check_agent_packet(prior)
+    prior["version"] = "agent-offline-regression-20261224-citations-v1"
+    prior["promptVersion"] = "evidence-trust-v40-citation-repair"
+    for source in (
+        "backend/app/agents/provider.py",
+        "backend/app/agents/evidence_workflow.py",
+        "backend/app/agents/contracts.py",
+        "backend/app/tools/hybrid_retrieval.py",
+        "backend/app/tools/matcher.py",
+    ):
+        digest = hashlib.sha256((smoke.ROOT / source).read_bytes()).hexdigest()
+        assert prior["sourceHashes"][source] != digest
+        prior["sourceHashes"][source] = digest
+    selector = "backend/app/tools/evidence_selection.py"
+    assert selector not in prior["sourceHashes"]
+    selector_bytes = (smoke.ROOT / selector).read_bytes()
+    prior["sourceHashes"][selector] = hashlib.sha256(selector_bytes).hexdigest()
     assert packet() == prior
 
 
@@ -327,6 +360,9 @@ def test_offline_packet_cannot_enable_live_cli(monkeypatch, tmp_path):
     "backend/app/tools/grounded_claims.py",
     "backend/app/tools/requirement_conditions.py",
     "backend/app/tools/hybrid_retrieval.py",
+    "backend/app/tools/evidence_selection.py",
+    "backend/app/tools/matcher.py",
+    "backend/app/agents/provider.py",
     "backend/app/tools/condition_evidence.py",
     "backend/app/tools/frontend_conditions.py",
     "backend/app/tools/pytest_requests.py",

@@ -18,35 +18,33 @@
   to { transform: rotate(1turn); }
 }
 
-/* Report ledger: one full-width scan row per report on desktop, so even a single
-   saved report fills the workspace instead of shrinking into a corner. Rows are
-   separated by one quiet rule; the lift and its shadow arrive on hover only. */
+/* Use the same tracks for a given status even when other rows omit it. */
 .cards {
   --ledger-rule: color-mix(in srgb, var(--ink-primary) 14%, transparent);
+  container-type: inline-size;
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr) repeat(5, max-content) minmax(0, .22fr) auto;
   border-block: 1px solid var(--ledger-rule);
 }
+
+.card, .history { grid-column: 1 / -1; }
 
 .card {
   position: relative;
   isolation: isolate;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: subgrid;
   grid-template-areas:
-    "icon heading actions"
-    "icon meta actions"
-    "icon verdicts actions";
+    "icon heading verdicts verdicts verdicts verdicts verdicts . actions"
+    "icon meta    verdicts verdicts verdicts verdicts verdicts . actions";
   align-items: center;
-  gap: 6px 16px;
+  row-gap: 5px;
   min-width: 0;
-  padding: 14px 16px;
-  border: 0;
-  border-radius: 0;
+  padding: 16px 18px;
+  border-radius: 10px;
   background: var(--paper-bg);
-  box-shadow: var(--card-shadow);
   overflow-wrap: anywhere;
-  transition: var(--surface-hover-transition);
+  transition: background-color 180ms ease-out;
 }
 
 .cards > .card:not(:first-child)::before {
@@ -65,7 +63,7 @@
   flex: none;
   width: 22px;
   height: 22px;
-  margin-top: 2px;
+  margin: 2px 14px 0 0;
   color: var(--brand-primary);
 }
 
@@ -99,18 +97,45 @@
   font-variant-numeric: tabular-nums;
 }
 
-.meta, .card :global(.report-verdict-counts) {
+.meta, .verdicts, .noEvidence {
   font-size: .9375rem;
   line-height: 1.5;
 }
 
-.verdicts { grid-area: verdicts; min-width: 0; }
-
-.noEvidence {
+.verdicts, .noEvidence {
   grid-area: verdicts;
   min-width: 0;
-  margin: 0;
+  color: var(--ink-secondary);
+  font-variant-numeric: tabular-nums;
 }
+
+.verdicts {
+  display: grid;
+  grid-template-columns: subgrid;
+  align-items: center;
+}
+
+.verdicts > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding-inline: 6px;
+  white-space: nowrap;
+}
+.verdicts > span::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  margin-right: 2px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--dot) 68%, var(--paper-bg));
+}
+.verdicts strong { color: var(--ink-primary); font-weight: 600; }
+.verdicts [data-tone="supported"] { grid-column: 1; --dot: var(--radar-supported); }
+.verdicts [data-tone="partial"] { grid-column: 2; --dot: var(--verdict-partial-ink); }
+.verdicts [data-tone="claimed"] { grid-column: 3; --dot: var(--radar-claimed); }
+.verdicts [data-tone="gap"] { grid-column: 4; --dot: var(--radar-gap); }
+.verdicts [data-tone="unsupported"] { grid-column: 5; --dot: var(--radar-unassessed); }
 
 .historyMark {
   color: var(--ink-muted);
@@ -170,12 +195,13 @@
   grid-template-columns: 11rem 3rem minmax(0, 1fr) 1rem;
   align-items: center;
   gap: 10px;
-  padding: 11px 10px;
+  padding: 12px;
+  border-radius: 10px;
+  transition: background-color 180ms ease-out;
   border-block-start: 1px solid var(--ledger-rule);
 }
 .versions time { color: var(--ink-primary); font-weight: 600; }
 .versions em { color: var(--tone-green-ink); font-style: normal; }
-.versions a:is(:hover, :focus-visible) { background: var(--brand-surface); }
 
 .actions {
   grid-area: actions;
@@ -196,56 +222,55 @@
   pointer-events: none;
 }
 
-.cardHint {
-  visibility: hidden;
-  opacity: 0;
-  transition: opacity 160ms var(--ease-ui-out), visibility 0s linear 160ms;
-  color: var(--ink-nav);
-  font-size: .875rem;
-  font-weight: 600;
-  line-height: 1.35;
-  white-space: nowrap;
+.cardLink, .versions time { transition: color 180ms ease-out; }
+.chevron, .versions svg { transition: transform 180ms ease-out; }
+
+.card:has(.cardLink:is(:hover, :focus-visible)), .versions a:is(:hover, :focus-visible) {
+  background-color: var(--matched-row-hover);
 }
-
-.card:focus-within {
-  z-index: 1;
-  border-color: var(--brand-border);
-  box-shadow: var(--surface-hover-shadow);
-  transform: translateY(-2px);
+.cardLink:is(:hover, :focus-visible), .versions a:is(:hover, :focus-visible) time {
+  color: var(--matched-title-hover);
 }
+.card:has(.cardLink:is(:hover, :focus-visible)) .chevron,
+.versions a:is(:hover, :focus-visible) svg { transform: translateX(3px); }
+.cardLink:focus-visible::after { border-radius: 10px; outline: 2px solid var(--brand-primary); outline-offset: -2px; }
 
-.card:has(.cardLink:focus-visible) .cardHint {
-  visibility: visible;
-  opacity: 1;
-  transition-delay: 0s;
-}
-
-@media (hover: hover) {
-  .card:hover {
-    z-index: 1;
-    border-color: var(--brand-border);
-    box-shadow: var(--surface-hover-shadow);
-    transform: translateY(-2px);
-  }
-
-  .card:has(.cardLink:hover) .cardHint {
-    visibility: visible;
-    opacity: 1;
-    transition-delay: 0s;
-  }
-}
-
-/* Narrow screens fall back to the compact stacked row with its own action line. */
-@media (max-width: 767px) {
-  .cards { gap: 0; }
-
+@container (max-width: 60rem) {
   .card {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "icon" "heading" "meta" "verdicts" "actions";
-    align-items: stretch;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "icon heading actions"
+      "icon meta actions"
+      "icon verdicts verdicts";
+  }
+  .verdicts { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .verdicts > span { padding: 0; }
+}
+
+@container (max-width: 45rem) {
+  .verdicts {
+    grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr));
+    gap: 6px;
+  }
+  .verdicts > span[data-tone] { grid-column: auto; }
+}
+
+@container (max-width: 36rem) {
+  .card {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "heading actions"
+      "meta meta"
+      "verdicts verdicts";
     gap: 8px;
     padding: 14px;
   }
+
+  .icon { display: none; }
+  .actions { display: contents; }
+  .chevron { grid-area: actions; }
+  .sameJob { grid-column: 1 / -1; justify-self: start; }
+  .picker label, .picker select { max-width: 100%; }
 
   .cards > .card:not(:first-child)::before { inset-inline: 14px; }
 
@@ -256,7 +281,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .card, .cardHint { transition: none; }
-  .card:is(:hover, :focus-within) { transform: none; }
+  .card, .cardLink, .chevron, .versions a, .versions time, .versions svg { transition: none; }
+  .card:has(.cardLink:is(:hover, :focus-visible)) .chevron,
+  .versions a:is(:hover, :focus-visible) svg { transform: none; }
   .toolbarIconButton[aria-busy="true"] > svg { animation: none; }
 }

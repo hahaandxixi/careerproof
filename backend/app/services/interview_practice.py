@@ -47,6 +47,7 @@ from app.services.interview.contracts import (
     PROMPT_VERSION,
     QUESTION_PROMPT,
     PracticeOutputError,
+    QuestionQualityError,
     _answer_quote,
     _clean_ids,
     _clean_items,
@@ -282,7 +283,10 @@ class InterviewPracticeService:
                 return existing, True
 
         snapshot = item.evidence_snapshot or {}
-        evidence = parse_evidence(snapshot)
+        evidence = [
+            item for item in parse_evidence(snapshot)
+            if item.provenance == "portfolio" and item.citation_id.strip()
+        ]
         skill = str(snapshot.get("skill") or "")
         knowledge = await search_technical_knowledge(
             self.session, skill=skill, text=str(snapshot.get("requirementTitle") or ""), limit=3
@@ -330,8 +334,17 @@ class InterviewPracticeService:
             return None
         return await self.session.get(AnalysisTask, task_id, populate_existing=True)
 
+    @staticmethod
+    def _personal_evidence(row):
+        # Existing sessions may include reference projects. They stay readable
+        # in history, but cannot supply personal project questions.
+        return [
+            item for item in row.evidence_snapshot or []
+            if item.get("provenance") == "portfolio" and item.get("citationId")
+        ]
+
     def _question_data(self, session_row: InterviewSession) -> tuple[dict, bool]:
-        evidence = list(session_row.evidence_snapshot or [])
+        evidence = self._personal_evidence(session_row)
         knowledge = list(session_row.knowledge_snapshot or [])
         data = {
             "jobTitle": session_row.job_title or "",
@@ -378,7 +391,7 @@ class InterviewPracticeService:
         await self._require_current_knowledge(session_row)
         if not consent and not session_row.consent_at:
             raise AppError("请先确认允许发送的内容", code=4224, status_code=422)
-        if not session_row.knowledge_snapshot and not session_row.evidence_snapshot:
+        if not session_row.knowledge_snapshot and not self._personal_evidence(session_row):
             raise AppError("这项要求缺少出题依据，请先在报告中核对材料", code=4225, status_code=422)
         if session_row.consent_at is None:
             session_row.consent_at = datetime.now(UTC)
@@ -406,7 +419,7 @@ class InterviewPracticeService:
         )
 
     def _feedback_data(self, session_row, turn, previous):
-        evidence = list(session_row.evidence_snapshot or [])
+        evidence = self._personal_evidence(session_row)
         knowledge = list(session_row.knowledge_snapshot or [])
         data = {
             "jobTitle": session_row.job_title or "",
@@ -438,6 +451,10 @@ class InterviewPracticeService:
                 for item in knowledge
             ],
         }
+        data["questionCitations"] = [
+            item["citationId"] for item in evidence
+            if item["citationId"] in (turn.basis_citation_ids or [])
+        ]
         data["needsFollowUp"] = turn.turn_index < (session_row.max_turns or MAX_TURNS) - 1
         # Historical consent covered only the current question and answer.
         if session_row.consent_scope != CONSENT_SCOPE:
@@ -677,16 +694,22 @@ class InterviewPracticeService:
         }
 
 
-async def _call_model(factory, task_id, token, provider, *, system, data, max_tokens):
-    """The claimed task owns both generation and the usage record."""
+async def _call_model(
+    factory, task_id, token, provider, *, system, data, max_tokens, input_limit, sequence,
+):
+    """Persist one priceable request even if parsing or validation fails."""
+    start = len(provider.usage_records)
     try:
-        async with _model_semaphore(), asyncio.timeout(settings.ai_workflow_timeout_seconds):
-            return await provider.generate_bounded_json(
-                system=system, data=data, max_tokens=max_tokens
-            )
+        raw = await provider.generate_bounded_json(
+            system=system, data=data, max_tokens=max_tokens, single_attempt=True,
+            input_token_limit=input_limit,
+        )
+        if len(provider.usage_records) != start + 1 or not provider.usage_records[-1].usage_present:
+            raise ValueError("missing provider usage")
+        return raw
     finally:
-        usage = provider.combined_usage()
-        if usage:
+        if len(provider.usage_records) > start and provider.usage_records[start].usage_present:
+            usage = provider.usage_records[start].usage
             async with factory() as session:
                 session.add(
                     AiUsageLog(
@@ -698,10 +721,26 @@ async def _call_model(factory, task_id, token, provider, *, system, data, max_to
                         latency_ms=usage.latency_ms,
                         unit_price_snapshot={"provider": provider.name, "priceVerified": False},
                         run_token=token,
-                        request_seq=1,
+                        request_seq=sequence,
                     )
                 )
                 await session.commit()
+
+
+def _checked_practice(raw, data, first):
+    snippets = {item["citationId"]: item["snippet"] for item in data["evidence"]}
+    basis = {
+        "allowed_citations": set(snippets),
+        "allowed_knowledge": {item["knowledgeId"] for item in data["knowledge"]},
+        "has_evidence": bool(snippets),
+    }
+    if first:
+        return validate_question(raw, **basis, snippets=snippets)
+    return validate_feedback(
+        raw, **basis, answer=data["answer"], previous_issues=data["previousIssues"],
+        question=data["question"], needs_follow_up=data["needsFollowUp"],
+        source_ids=set(data["questionCitations"]), snippets=snippets,
+    )
 
 
 async def execute_interview_task(task_id: UUID, session_factory=None) -> None:
@@ -748,13 +787,12 @@ async def _run_interview_task(factory, task_id: UUID, token: UUID) -> None:
             if not allowed:
                 raise AppError("今日模型用量已达上限，请稍后重试", code=4292, status_code=429)
             if first:
-                data, has_evidence = service._question_data(row)
+                data, _ = service._question_data(row)
             else:
                 previous = [
                     item for item in await service._turns(row.id) if item.turn_index < turn_index
                 ]
                 data = service._feedback_data(row, turn, previous)
-                has_evidence = bool(data["evidence"])
             data_hash = hashlib.sha256(
                 json.dumps(data, ensure_ascii=False, sort_keys=True).encode("utf-8")
             ).hexdigest()
@@ -780,39 +818,51 @@ async def _run_interview_task(factory, task_id: UUID, token: UUID) -> None:
         provider = get_ai_provider()
         if not isinstance(provider, OpenAICompatibleProvider):
             raise AppError("模型服务未启用，请联系管理员", code=5032, status_code=503)
-        stage = "provider"
-        raw = await _call_model(
-            factory,
-            task_id,
-            token,
-            provider,
-            system=QUESTION_PROMPT if first else FEEDBACK_PROMPT,
-            data=data,
-            max_tokens=700 if first else 1600,
-        )
         model_name = provider.model
-        stage = "output_validation"
-        basis = {
-            "allowed_citations": {item["citationId"] for item in data["evidence"]},
-            "allowed_knowledge": {item["knowledgeId"] for item in data["knowledge"]},
-            "has_evidence": has_evidence,
-        }
-        if first:
-            result = validate_question(raw, **basis)
-        else:
-            result = validate_feedback(
-                raw,
-                **basis,
-                answer=data["answer"],
-                previous_issues=data["previousIssues"],
-                question=data["question"],
-                needs_follow_up=data["needsFollowUp"],
-            )
+        prompt = QUESTION_PROMPT if first else FEEDBACK_PROMPT
+        inputs = settings.ai_per_report_input_token_limit
+        outputs = settings.ai_per_report_output_token_limit
+        async with asyncio.timeout(settings.ai_workflow_timeout_seconds), _model_semaphore():
+            for attempt in (1, 2):
+                stage = "provider"
+                raw = await _call_model(
+                    factory, task_id, token, provider, system=prompt, data=data,
+                    max_tokens=min(900 if first else 2400, outputs),
+                    input_limit=inputs, sequence=attempt,
+                )
+                stage = "output_validation"
+                try:
+                    result = _checked_practice(raw, data, first)
+                    break
+                except QuestionQualityError as flaw:
+                    # Only known, local question diagnostics are safe to send.
+                    # Do not repeat transport errors or out-of-scope citations.
+                    usage = provider.usage_records[-1].usage
+                    inputs -= usage.input_tokens
+                    outputs -= usage.output_tokens
+                    if attempt == 2 or min(
+                        inputs, outputs, usage.input_tokens, usage.output_tokens
+                    ) <= 0:
+                        raise
+                    async with factory() as session:
+                        active = await session.scalar(select(AnalysisTask.id).where(
+                            AnalysisTask.id == task_id, AnalysisTask.run_token == token,
+                            AnalysisTask.status == TaskStatus.RUNNING,
+                        ))
+                        if not active:
+                            return
+                    prompt += f"\n上次没有采用。请重新生成完整 JSON，修正这一点：{flaw}。"
+                    if first:
+                        prompt += (
+                            "请从引用中挑一个细节，其他条件保持不变。"
+                            "只问一个变化对一个结果的影响，限一句话。"
+                        )
     except Exception as exc:
         if stage == "provider_setup" and isinstance(exc, ValueError):
             error = "模型服务配置有误，请联系管理员"
         else:
-            error = exc.message if isinstance(exc, AppError) else _failure_reason(exc)
+            error = (exc.message if isinstance(exc, AppError)
+                     else _failure_reason(exc, feedback=not first))
         diagnostic = str(exc) if isinstance(exc, PracticeOutputError) else type(exc).__name__
 
     async with factory() as session:

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  learnerText, practiceQuestion, practiceFeedbackPreview, practiceStrength,
+  learnerText, practiceQuestion, practiceFeedbackPreview, practiceReviewRows, practiceStrength,
   PRACTICE_DRAFT_PREFIX, activePracticeView, canRetryFeedback, canSubmit, consentItems, draftKey, issueBasisId, locatePracticeAnswerQuote, locatePracticeOriginAnswerQuote, newClientToken, openTurn,
   feedbackStatusLabel, practiceIssueSources, practiceKnowledgeCaption, practiceStatusLabel, practiceTurnSources, selectedPracticeTurn, questionRetryNote, savedSubmission, summaryLine, tokenKey, turnLabel, turnNotice, visibleSummaryNextStep,
 } from "../src/lib/interview-practice.ts";
@@ -380,4 +380,23 @@ test("a verbatim follow-up moves ahead only when its own saved feedback has sour
   assert.deepEqual(order([first, { ...second, feedback: emptyFeedback }]), [[0, 1, 0], [1, 0, 0]]);
   const savedKnowledge = { ...emptyFeedback, knowledge: [{ knowledgeId: "saved-follow-up" }] };
   assert.deepEqual(order([{ ...first, feedback: null }, { ...second, feedback: savedKnowledge }]), [[1, 0, 1], [0, 0, 0]]);
+});
+
+
+test("a practice review avoids restating the preview and preserves specific corrections", () => {
+  const original = { covered: ["候选人说明了去重。", "你说明了去重", "说明了数据来源。原始表是订单表。"],
+    missing: ["没有比较时间。"], inconsistent: [], reviewSuggestion: "比较两次数据的时间戳。" };
+  const rows = practiceReviewRows(original, { state: "question" }, "先取订单。");
+  assert.equal(rows.strength, "你说明了去重。");
+  assert.equal(rows.highlight, "没有比较时间。");
+  assert.deepEqual(rows.covered, ["说明了数据来源。原始表是订单表。"]);
+  assert.deepEqual(rows.missing, []);
+  assert.equal(rows.suggestion, "");
+  assert.equal(practiceReviewRows(original, { state: "feedback" }).suggestion, original.reviewSuggestion);
+  assert.equal(original.covered.length, 3);
+  const detail = { basisId: "real-source", answerQuote: "三行", reason: "原文为两行。" };
+  const corrected = practiceReviewRows({ ...original, inconsistent: [detail.reason], conflictDetails: [detail] });
+  assert.equal(corrected.highlight, detail.reason);
+  assert.deepEqual(corrected.inconsistent, []);
+  assert.deepEqual(corrected.conflictDetails, [detail]);
 });

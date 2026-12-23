@@ -418,6 +418,11 @@ details[open] > summary::before { transform: rotate(45deg); }
   transform: scale(.985);
   transition-duration: 90ms;
 }
+#main-content :is(.workspace-row, .interview-session-row, .application-workspace, [data-applicant-workbench])
+  :is(.btn, .btn-secondary, .btn-ghost, .btn-quiet):is(:hover, :active):not(:disabled) {
+  transform: none;
+  box-shadow: none;
+}
 /* 5 — CJK headings: explicit 600 semibold avoids Microsoft YaHei 500 fallback gap and synthetic bold. */
 :root h1 { font-family: var(--font-display); font-weight: 700; line-height: 1.25; letter-spacing: -0.02em; }
 .section-title { font-size: 18px; font-weight: 600; line-height: 1.4; }
@@ -460,7 +465,8 @@ details[open] > summary::before { transform: rotate(45deg); }
     letter-spacing: -.015em;
     overflow-wrap: anywhere;
   }
-  #main-content :where(.panel, .surface-muted, .workspace-row) { border-radius: 16px; }
+  #main-content :where(.panel, .surface-muted) { border-radius: 16px; }
+  :where(#main-content .workspace-row) { border-radius: 16px; }
   #main-content :where(.field, .btn, .btn-secondary, .btn-quiet, .btn-ghost) { border-radius: 12px; }
   #main-content :where(.btn, .btn-secondary, .btn-quiet, .btn-ghost, .action-link) { font-size: 14px; }
   #main-content :where([role="status"], [role="alert"]) { overflow-wrap: anywhere; }
@@ -478,7 +484,7 @@ details[open] > summary::before { transform: rotate(45deg); }
     .report-source-panel article:not([hidden]), [role="alert"]:not(:empty), [role="status"]:not(:empty)) {
     animation: content-reveal 200ms var(--ease-ui-out);
   }
-  #main-content :where(button, summary, a, .field) {
+  :where(#main-content) :where(button, summary, a, .field) {
     transition-property: background-color, border-color, color, box-shadow;
     transition-duration: 200ms;
     transition-timing-function: var(--ease-ui-out);

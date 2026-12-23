@@ -9,10 +9,24 @@
 .top > button { flex-shrink: 0; }
 .job[data-dirty] .status { color: var(--tone-amber-ink); }
 .job { display: flex; flex-wrap: wrap; gap: .65rem 1rem; align-items: center; border-top: 1px solid var(--ink-line); padding: 1rem 0; }
-.job:last-child { padding-bottom: 0; }
+.job {
+  --inset: clamp(12px, 2.2vw, 18px);
+  margin-inline: calc(-1 * var(--inset));
+  padding-inline: var(--inset);
+  border-radius: 10px;
+  transition: background-color 180ms ease-out;
+}
+.job:has(select:enabled, button:enabled):is(:hover, :focus-within) { background-color: var(--matched-row-hover); }
+.job label { transition: color 180ms ease-out; }
+.job:has(select:enabled, button:enabled):is(:hover, :focus-within) label { color: var(--matched-title-hover); }
+.job:last-child { margin-block-end: -12px; padding-bottom: 12px; }
+@media (prefers-reduced-motion: reduce) {
+  .job, .job label { transition: none; }
+}
 .job label { flex: 1 1 14rem; font-weight: 600; overflow-wrap: anywhere; }
 .job select { width: min(13rem, 100%); }
 .job button { min-height: 2.625rem; }
+.sheet .job > button:enabled:is(:hover, :active) { transform: none; box-shadow: none; }
 .job p { flex-basis: 100%; }
 @container (max-width: 44rem) {
   .job { display: grid; grid-template-columns: minmax(0, 1fr) auto; }

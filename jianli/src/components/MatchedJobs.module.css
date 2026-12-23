@@ -28,13 +28,23 @@
 .notice { margin-block: 12px 20px; color: var(--sem-guardrail-fg, var(--ink-muted)); line-height: 1.7; }
 .reason { margin-top: 10px; }
 .list[data-compact] li {
+  --row-inset: clamp(12px, 3vw, 18px);
+  margin-inline: calc(-1 * var(--row-inset));
+  padding-inline: var(--row-inset);
+  border-radius: 10px;
+  transition: background-color 180ms ease-out;
   gap: 8px 10px;
   min-block-size: var(--other-match-height);
   padding-block: 10px;
   line-height: 1.45;
 }
 .list[data-compact] li:first-child { min-block-size: var(--first-match-height); }
-.list[data-compact] h3 { font-size: 17px; }
+.list[data-compact] h3 { font-size: 17px; transition: color 180ms ease-out; }
+.list[data-compact] .open span { transition: transform 180ms ease-out; }
+.list[data-compact] li:is(:hover, :focus-within) { background-color: var(--matched-row-hover); }
+.list[data-compact] li:is(:hover, :focus-within) h3 { color: var(--matched-title-hover); }
+.list[data-compact] li:is(:hover, :focus-within) .open span { transform: translateX(3px); }
+.list[data-compact] :is(.open, summary):focus-visible { outline: 2px solid var(--matched-focus); outline-offset: 2px; }
 .list[data-compact] .info { flex-basis: 230px; }
 .list[data-compact] .reason, .matchDetails { margin-top: 6px; }
 .matchDetails summary {
@@ -83,12 +93,15 @@
 }
 .open { padding: 8px 14px; border: 1px solid var(--workbench-control); border-radius: 5px; }
 .open[data-primary] { background: var(--ink-nav); border-color: var(--ink-nav); color: var(--bg-surface); }
-.result .list li { transition: background-color 160ms ease; }
-.result .list h3 { transition: color 160ms ease; }
-.result .list li:is(:hover, :focus-within) { background-color: var(--brand-surface); }
-.result .list li:is(:hover, :focus-within) h3 { color: var(--brand-hover); }
+.result .list .open { min-inline-size: 10em; justify-content: center; }
+.result .list li { padding-inline: clamp(12px, 3vw, 18px); border-radius: 10px; transition: background-color 180ms ease-out; }
+.result .list h3 { transition: color 180ms ease-out; }
+.result .list li:is(:hover, :focus-within) { background-color: var(--matched-row-hover); }
+.result .list li:is(:hover, :focus-within) h3 { color: var(--matched-title-hover); }
 @media (prefers-reduced-motion: reduce) {
-  .result .list li, .result .list h3 { transition: none; }
+  .result .list li, .result .list h3,
+  .list[data-compact] li, .list[data-compact] h3, .list[data-compact] .open span { transition: none; }
+  .list[data-compact] li:is(:hover, :focus-within) .open span { transform: none; }
 }
 .open:hover { background: var(--workbench-neutral); }
 .open[data-primary]:hover { background: var(--nav-raised); }

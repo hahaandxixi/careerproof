@@ -1273,19 +1273,19 @@ async def test_career_plan_cites_shortlist_and_tracks_new_material(matching_db, 
         jobs = supplied["jobs"]
         assert all(job["requirements"] for job in jobs)
         answer = {
-            "comparison": "软件岗位已有可定位的 Python 代码线索；运营岗位尚待补充材料。",
+            "comparison": "软件岗位侧重编程，运营岗位侧重活动策划。",
             "focusJobId": jobs[0]["jobId"],
             "advice": [{
                 "jobId": job["jobId"],
                 "reason": (
-                    "材料中有可定位代码片段。"
-                    if job["evidence"] else "当前材料未展示可定位项目证据。"
+                    "项目使用了 Python，与软件岗位相关。"
+                    if job["evidence"] else "运营方向需要理解活动受众。"
                 ),
-                "keyGap": "仍需核验运行结果与本人贡献。",
-                "nextTask": "上传带断言的测试代码和运行记录。",
-                "deliverable": "测试代码和运行记录",
-                "steps": ["补充正常与异常请求断言", "保存测试运行记录"],
-                "acceptanceChecks": ["可定位到断言及对应请求", "记录包含命令和结果"],
+                "keyGap": "异常处理" if job["evidence"] else "活动策划",
+                "nextTask": (
+                    "先学习 Python 异常处理，区分不同输入错误。"
+                    if job["evidence"] else "先学习如何拆解活动目标和受众。"
+                ),
                 "citationIds": [item["citationId"] for item in job["evidence"][:1]],
             } for job in jobs],
         }
@@ -1324,6 +1324,8 @@ async def test_career_plan_cites_shortlist_and_tracks_new_material(matching_db, 
         assert first["aiStatus"] == "validated"
         assert first["aiPlan"] is not None
         assert first["aiPlan"]["advice"][0]["citationIds"]
+        assert len(first["aiPlan"]["advice"]) == 2
+        assert all(not a.get("taskPlan") and a["nextTask"] for a in first["aiPlan"]["advice"])
         assert (await student.get("/api/v1/career-plans/latest")).json()["data"] == first
 
         newer = await student.post(

@@ -43,6 +43,9 @@
   --accent-on-canvas: #164d64;
   --brand-primary: var(--accent-primary);
   --brand-hover: var(--accent-hover);
+  --matched-row-hover: #f7f8f9;
+  --matched-title-hover: #145f84;
+  --matched-focus: #337ca3;
   --brand-surface-rgb: 236 241 243;
   --brand-surface: rgb(var(--brand-surface-rgb));
   --brand-halo: #bed1d9;

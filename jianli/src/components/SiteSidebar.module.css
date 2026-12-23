@@ -163,6 +163,28 @@
 }
 .tools button:first-child { margin-inline-start: -10px; }
 
+/* The student inbox contains application events. Mirror its live badge on
+   desktop and compact navigation without a second counter or changing widths. */
+.shell nav[aria-label="主导航"] a[href="/applications?tab=tracking"] { position: relative; }
+.shell:where(:has([data-role="student"] :global(.account-unread))) nav[aria-label="主导航"] a[href="/applications?tab=tracking"]::after {
+  content: "";
+  position: absolute;
+  inset-block-start: 7px;
+  inset-inline-end: 1px;
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: 50%;
+  background: var(--status-failure);
+}
+.shell[data-sidebar] .navigation .link[href="/applications?tab=tracking"]::after {
+  inset-block-start: calc(50% - 3.5px);
+  inset-inline-end: 14px;
+}
+.shell[data-collapsed] .navigation .link[href="/applications?tab=tracking"]::after {
+  inset-block-start: 7px;
+  inset-inline-end: 10px;
+}
+
 .shell[data-collapsed] { --sidebar-width: 72px; }
 .shell[data-collapsed] .navigation { padding-inline: 10px; }
 .shell[data-collapsed] .brand span,

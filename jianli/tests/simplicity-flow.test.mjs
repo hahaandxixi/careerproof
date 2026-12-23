@@ -50,7 +50,8 @@ test("application status applies immediately with query and pagination reset; se
   "next/navigation":{useSearchParams:()=>location.searchParams},
   "./StudentMessages":{openStudentMessages:()=>{}},
   "./NotificationCenter":{NotificationWorkspace:()=>null},"./NotificationLink":{default:()=>null},
-  "./JobWorkspaceNextStep":{default:()=>null},
+  "./ApplicationList.module.css": { __esModule: true, default: {} },
+    "./ApplicationUnread": { useApplicationUnread: () => ({hasUnread: () => false, openUnread() {}}), ApplicationUnreadDot: () => null },
   "@/lib/list-pagination.js":await import("../src/lib/list-pagination.js"),
   "@/lib/report-navigation":await import("../src/lib/report-navigation.ts"),
   "@/lib/verdict-display.js":{isMaterialGap},
@@ -59,8 +60,71 @@ test("application status applies immediately with query and pagination reset; se
  nodes(tree).find(n=>n.type==="button"&&text(n)==="邀请与反馈").props.onClick();tree=await h.settle();
  assert.deepEqual(calls.at(-1),{page:1,q:"Python",view:"action"});
  assert.equal(nodes(tree).find(n=>n.type==="button"&&text(n)==="邀请与反馈").props["aria-pressed"],true);
- assert.ok(nodes(tree).some(n=>n.type==="button"&&text(n)==="搜索"));assert.ok(!nodes(tree).some(n=>n.type==="select"));
+ assert.ok(nodes(tree).some(n=>n.type==="button"&&n.props["aria-label"]==="搜索"));assert.ok(!nodes(tree).some(n=>n.type==="select"));
  nodes(tree).find(n=>n.type==="button"&&text(n)==="重置").props.onClick();await h.settle();assert.deepEqual(calls.at(-1),{page:1,q:"",view:"all"});
+});
+test("投递列表自动选中不读消息，同名岗位快速切换只读取最后打开且详情匹配的一条", async () => {
+  const rows = ["a", "b"].map(id => ({
+    id, status: "replied", companyName: "同名企业", jobId: "same", jobTitle: "同名岗位",
+    reportId: `report-${id}`, replyText: `message-${id}`, events: [], createdAt: "2026-12-24T00:00:00Z",
+  }));
+  let resolveFirst;
+  const firstRead = new Promise(resolve => { resolveFirst = resolve; });
+  const opened = [];
+  const openUnread = item => opened.push(item.id);
+  globalThis.location = new URL("http://localhost/applications?tab=tracking");
+  globalThis.history = {
+    replaceState(_state, _title, url) { globalThis.location = new URL(url); },
+    pushState(_state, _title, url) { globalThis.location = new URL(url); },
+  };
+  const api = {
+    myApplications: async (page, pageSize, _, {view}) => {
+      const items = view === "action" ? rows.slice(0,1) : rows;
+      return {items, page, pageSize, total:items.length};
+    },
+    applicationDetail: id => id === "a" ? firstRead : Promise.resolve(rows[1]),
+    withdrawApplication: () => assert.fail("no withdrawal"),
+  };
+  const h = mount("ApplicationList", {
+    "@/lib/api/client": { api, errorMessage: String, ApiError: class extends Error {} },
+    "@/lib/notification-session": { applicationAnchorId: () => null },
+    "./CandidateMeeting": { __esModule:true, default:()=>null,
+      useCandidateProgress:()=>({progressFor:()=>undefined, setOpened(){}}) },
+    "@/lib/application-list-session": { createApplicationListSession }, "@/lib/refresh-gate": { createRefreshGate },
+    "@/lib/application-display": { applicationNextAction:String, applicationStatusText:String },
+    "next/navigation": { useSearchParams:()=>location.searchParams },
+    "./ApplicationList.module.css": { __esModule:true, default:{} },
+    "./ApplicationUnread": { useApplicationUnread:()=>({hasUnread:()=>true, openUnread}), ApplicationUnreadDot:()=>null },
+    "@/lib/list-pagination.js": await import("../src/lib/list-pagination.js"),
+    "@/lib/report-navigation": await import("../src/lib/report-navigation.ts"),
+    "@/lib/verdict-display.js":{ isMaterialGap },
+  });
+  const active = tree => nodes(tree).find(n => n.props?.item)?.props.item;
+  const list = tree => nodes(tree).filter(n => n.type === "button" && n.props["data-status"]);
+  let tree = await h.settle();
+  assert.equal(active(tree).id, "a");
+  assert.deepEqual(opened, []);
+  list(tree)[0].props.onClick();
+  list(tree)[1].props.onClick();
+  tree = await h.settle();
+  assert.equal(active(tree).replyText, "message-b");
+  assert.deepEqual(opened, ["b"]);
+  resolveFirst(rows[0]);
+  tree = await h.settle();
+  assert.equal(active(tree).id, "b");
+  assert.deepEqual(opened, ["b"]);
+  nodes(tree).find(n => n.type === "button" && text(n) === "邀请与反馈").props.onClick();
+  tree = await h.settle();
+  assert.equal(location.hash, "");
+  assert.equal(location.searchParams.get("tab"), "tracking");
+  assert.equal(active(tree).replyText, "message-a");
+  assert.deepEqual(opened, ["b"]);
+  api.applicationDetail = () => Promise.resolve(rows[1]);
+  list(tree)[0].props.onClick();
+  tree = await h.settle();
+  assert.equal(active(tree), undefined);
+  assert.ok(nodes(tree).some(n => n.props?.role === "alert" && text(n).includes("重试读取")));
+  assert.deepEqual(opened, ["b"]);
 });
 test("report toolbar icons keep accessible names, search submission and refresh loading feedback", async () => {
   const calls = [];

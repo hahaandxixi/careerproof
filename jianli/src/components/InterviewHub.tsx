@@ -57,7 +57,7 @@ export default function InterviewHub() {
 
 function Workspace({ ownerId }: { ownerId: string }) {
   return <div className="interview-hub">
-    <EditorialPageHeader kicker="职证 / 求职者端" title="模拟面试" subtitle="从一个岗位、一个问题开始。" />
+    <EditorialPageHeader kicker="职证 / 求职者端" title="模拟面试" />
     <div className="interview-hub-grid">
       <div className="interview-hub-main">
         <Suspense fallback={<p role="status">正在读取练习…</p>}><Sessions ownerId={ownerId} /></Suspense>
@@ -69,19 +69,27 @@ function Workspace({ ownerId }: { ownerId: string }) {
   </div>;
 }
 
+function repeatedSkill(title: string, skill?: string | null) {
+  const name = skill?.trim().toLowerCase();
+  if (!name) return false;
+  const source = title.toLowerCase();
+  const index = source.indexOf(name);
+  return index >= 0 && !/[a-z0-9]/.test(source[index - 1] ?? "")
+    && !/[a-z0-9]/.test(source[index + name.length] ?? "");
+}
+
 function SessionRow({ session, showSavedTime = false, onNavigate }: {
   session: InterviewSessionSummary; showSavedTime?: boolean; onNavigate: () => void;
 }) {
   const title = session.requirementTitle || session.skill || "岗位要求未记录";
-  const status = session.status === "draft" || session.status === "in_progress" || session.status === "completed"
-    ? practiceStatusLabel(session.status) : "";
-  const action = session.status === "completed" ? "查看结果" : session.needsAttention ? "读取保存状态" : "继续练习";
+  const status = session.status === "draft" ? practiceStatusLabel(session.status) : "";
+  const action = session.status === "completed" ? "查看小结" : session.needsAttention ? "读取保存状态" : "继续练习";
   const savedTime = showSavedTime ? new Date(session.updatedAt).toLocaleString("zh-CN") : "";
   const Heading = showSavedTime ? "p" : "h3";
   return <div className="interview-session-row">
     <Heading className="interview-session-title">{title}</Heading>
     <time className="interview-session-date page-meta" dateTime={session.updatedAt} title={savedTime || undefined}>{savedTime || new Date(session.updatedAt).toLocaleDateString("zh-CN")}</time>
-    <p className="interview-session-job page-meta">{displayJobTitle(session.jobTitle ?? "", session.jobId) || "岗位名称未记录"}{session.skill ? ` · ${session.skill}` : ""}</p>
+    <p className="interview-session-job page-meta">{displayJobTitle(session.jobTitle ?? "", session.jobId) || "岗位名称未记录"}{session.skill && !repeatedSkill(title, session.skill) ? ` · ${session.skill}` : ""}</p>
     {status && <span className="interview-session-status">{status}</span>}
     <Link className="btn-secondary btn-compact" href={`/interview/${session.id}`} id={showSavedTime ? practiceLinkId(session.id) : undefined}
       onNavigate={onNavigate} aria-label={`${action} · ${title}${savedTime ? ` · 保存于 ${savedTime}` : ""}`}>{action}</Link>
@@ -152,21 +160,21 @@ function Sessions({ ownerId }: { ownerId: string }) {
           {value === "pending" ? "待继续" : "已完成"}
         </button>)}
       </div>
-    <label className="interview-skill-filter">技能
-      <select className="field" value={skill} onChange={event => updateCriteria(status, event.target.value, 1)}>
-        <option value="">全部技能</option>
-        {options.map(value => <option key={value}>{value}</option>)}
-      </select>
-    </label>
+      {(skill || options.length > 1) && <label className="interview-skill-filter">技能
+        <select className="field" value={skill} onChange={event => updateCriteria(status, event.target.value, 1)}>
+          <option value="">全部技能</option>
+          {options.map(value => <option key={value}>{value}</option>)}
+        </select>
+      </label>}
     </div>
     {busy && <p role="status">正在读取练习…</p>}
     {error && <ErrorNotice message={`暂时无法读取已有练习。 ${error}`} retry={retry} />}
-    {data?.total === 0 && <p className="text-slate-600">当前筛选下没有练习。</p>}
+    {data?.total === 0 && <p className="text-slate-600">{skill ? "没有匹配的练习。" : status === "completed" ? "还没有完成的练习。" : "暂无待继续的练习。"}</p>}
     {!!groups.size && <ul className="interview-session-list">
       {[...groups].map(([key, [latest, ...older]]) => <li key={key}>
         <SessionRow session={latest} onNavigate={() => clearReturn()} />
         {older.length > 0 && <details onToggle={event => { if (!event.currentTarget.open) clearReturn(key); }}>
-          <summary className="disclosure">较早练习（{older.length} 笔）</summary>
+          <summary className="disclosure">较早练习（{older.length} 次）</summary>
           <ul className="interview-session-earlier">
             {older.map(session => <li key={session.id}>
               <SessionRow session={session} showSavedTime
@@ -188,7 +196,7 @@ function StartPractice() {
   const bounds = data && pageBounds(data);
   return <section className="editorial-card interview-start-card" aria-labelledby="start-interview">
     <header className="workbench-card-head">
-      <h2 id="start-interview" className="section-title">快速开练</h2>
+      <h2 id="start-interview" className="section-title">开始新练习</h2>
     </header>
     {busy && <p role="status">正在读取报告…</p>}
     {error && <ErrorNotice message={error} retry={retry} />}
@@ -219,10 +227,10 @@ function ReportVersionChoice({ job }: { job: ReportSummary }) {
     {data?.items.length === 0 && <p>这份报告没有可练习的岗位要求。</p>}
     {!!data?.items.length && <>
       <label className="interview-start-field">
-        <span>选择岗位要求</span>
+        <span>想练哪一项</span>
         <select className="field w-full" value={requirementId} onChange={event => setRequirementId(event.target.value)}>
-          <option value="">请选择</option>
-          {data.items.map(item => <option key={item.requirementId} value={item.requirementId}>{item.skill ? `${item.skill} · ` : ""}{item.requirementTitle} · {workspaceStatusLabel(item)}</option>)}
+          <option value="">选择练习内容</option>
+          {data.items.map(item => <option key={item.requirementId} value={item.requirementId}>{item.skill && !repeatedSkill(item.requirementTitle ?? "", item.skill) ? `${item.skill} · ` : ""}{item.requirementTitle} · {workspaceStatusLabel(item)}</option>)}
         </select>
       </label>
       <PracticeEntry key={requirementId} reportId={reportId} requirementId={selected?.requirementId ?? ""} quick />

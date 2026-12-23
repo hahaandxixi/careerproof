@@ -29,6 +29,7 @@ const modules = {
   "react/jsx-runtime": require("react/jsx-runtime"),
   "next/link": { __esModule: true, default: props => React.createElement("a", props) },
   "./StudentMessages":{openStudentMessages:()=>{}},
+  "./RoleGuide": { __esModule: true, default: () => null },
   "./QuickCommandPalette": { __esModule: true, default: () => null },
   "next/navigation": { usePathname: () => "/jobs/mine", useRouter: () => ({}) },
   "./AuthProvider": { useAuth: () => ({ user, status: "authenticated", logout() {}, reload() {} }) },
@@ -128,10 +129,19 @@ test("the applicant header keeps four compact workflows and hands secondary page
  assert.doesNotMatch(menu,/aria-label="更多页面"/,"没有次级页面时不渲染空分组");
 });
 
-test("the applicant capsule renders the real zero and omits an unavailable count", () => {
+test("student avatar has a number only for unread messages and keeps the exact count in its menu", () => {
   const props = { role: "student", name: "林晓", busy: false, onLogout() {} };
-  assert.match(render(Menu, { ...props, unreadCount: 0 }), /求职者端 · <\/span>林晓.*0<span> 未读/);
-  assert.doesNotMatch(render(Menu, { ...props, unreadCount: null }), /account-unread/);
+  const empty = render(Menu, { ...props, unreadCount: 0 });
+  assert.match(empty, /求职者端 · <\/span>林晓/);
+  assert.match(empty, /消息（0 未读）/);
+  assert.doesNotMatch(empty, /account-unread/);
+  assert.doesNotMatch(render(Menu, { ...props, unreadCount: null }), /account-unread|消息（0 未读）/);
+  const unread = render(Menu, { ...props, unreadCount: 7 });
+  assert.match(unread, /7 条未读通知/);
+  assert.match(unread, /aria-hidden="true">林<\/span>.*account-unread[^>]+>7<\/span>/);
+  const many = render(Menu, { ...props, unreadCount: 120 });
+  assert.match(many, /account-unread[^>]+>99\+<\/span>/);
+  assert.match(many, /消息（120 未读）/);
 });
 
 test("registered identity keeps a natural name and usable account actions",()=>{

@@ -143,7 +143,10 @@ export default function HrTeamPanel({ enterpriseName, members, busy, refresh, de
         </div>
         {(!hrCount || !hasReviewer) && <p className={styles.notice}>
           {hrCount ? "还缺用人部门的核验人。" : "HR 加入后才能邀请用人部门。"}{" "}
-          <a className={styles.linkAction} href="#invite" onClick={() => setKind(hrCount ? "reviewer" : "hr")}>
+          <a className={styles.linkAction} href="#invite"
+            data-guide={activeCodes && !activeCodes.some(c => c.role === (hrCount ? "reviewer" : "hr"))
+              ? hrCount && !options.length ? "department" : "invite" : undefined}
+            onClick={() => setKind(hrCount ? "reviewer" : "hr")}>
             {hrCount ? "邀请核验人" : "邀请 HR"}
           </a>
         </p>}
@@ -198,7 +201,7 @@ export default function HrTeamPanel({ enterpriseName, members, busy, refresh, de
           </select>
         </label>
         {role === "reviewer" && <label className={styles.department}>部门名称
-          <input className="field" list="department-names" placeholder="例如技术部" autoComplete="off"
+          <input className="field" list="department-names" data-guide={codes && !options.length && !name.trim() ? "department" : undefined} placeholder="例如技术部" autoComplete="off"
             value={name} required maxLength={60} disabled={working} onChange={e => setName(e.target.value)} />
           <datalist id="department-names">{options.map(d => <option key={d.id} value={d.name} />)}</datalist>
         </label>}
@@ -212,7 +215,7 @@ export default function HrTeamPanel({ enterpriseName, members, busy, refresh, de
             <option value="1">1 小时</option><option value="24">1 天</option><option value="168">7 天</option>
           </select>
         </label>
-        <button className="btn" disabled={locked || !label}>{replacing ? "重新生成" : "生成加入码"}</button>
+        <button className="btn" data-guide={!issued && !replacing && (role === "hr" ? !hrCount : !hasReviewer) ? "invite" : undefined} disabled={locked || !label}>{replacing ? "重新生成" : "生成加入码"}</button>
       </form>
       <p className={styles.meta}>{role === "hr" ? "可邀请多名 HR，默认 1 人。" : "同部门共用一个码，只处理本部门的投递。"}</p>
       {replacing && <p className={styles.notice}>重新生成后旧码立即失效，已加入的成员不受影响。</p>}

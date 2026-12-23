@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from contextvars import ContextVar
+from functools import partial
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
@@ -69,6 +70,8 @@ class RequirementEvidenceContext(StrictModel):
     rule_score: float = Field(ge=0, le=1)
     claimed: bool
     claim_text: str | None = Field(default=None, max_length=500)
+    # A contrary source may sit outside the prompt quota. Keep this check local.
+    implementation_conflict: bool = Field(default=False, exclude=True, repr=False)
     evidence: list[EvidenceCandidate] = Field(default_factory=list, max_length=3)
     rating_rubric: dict = Field(default_factory=dict)
     rating_ceiling: int | None = Field(default=None, ge=1, le=3)
@@ -236,6 +239,7 @@ def attach_bounded_facts(
             guide = "先说明缺少什么依据，补齐实现或原材料后再核验。"
         result.append(BoundedEvidenceContext(
             **context.model_dump(),
+            implementation_conflict=context.implementation_conflict,
             bounded_facts=refs,
             plan_checks=guide,
             response_shape=_response_shape(context.requirement_id, citation_id),
@@ -516,6 +520,7 @@ class EvidenceAnalysis(StrictModel):
 
 def overclaim_flags(
     text: str, *, planned_execution: bool = False, check_implementation: bool = False,
+    denial_source: Callable[[str], bool] | None = None,
 ) -> list[str]:
     """Conservative lexical guard, NOT a semantic entailment metric."""
     # This exact rubric phrase describes relevance, not job fitness or ability.
@@ -739,12 +744,18 @@ def overclaim_flags(
                 )
                 conditional_clause = is_conditional_clause(sentence, match)
                 if label == "implementation_denial":
-                    # A conditional or a cited limitation is not a verdict about the project.
                     uncertain |= bool(re.search(
-                        r"是否|不能断定|不表示|尚待确认|看不出|无法判断|没有证据表明"
-                        r"|(?:README|文档|注释|原文)\s*(?:中)?(?:明确)?(?:写着|写明|注明|标注|说明)",
-                        prefix, re.I,
+                        r"是否|不能断定|不表示|尚待确认|看不出|无法判断|没有证据表明", prefix,
                     ))
+                    if denial_source is not None:
+                        attributed = denial_source(sentence)
+                    else:
+                        # Text-only callers can identify reported speech. Acceptance of
+                        # a report must additionally bind it to a current citation.
+                        attributed |= bool(re.search(
+                            r"(?:README|文档|注释|原文)\s*(?:中)?(?:明确)?(?:写着|写明|注明|标注|说明)",
+                            prefix, re.I,
+                        ))
                 if not (
                     uncertain or attributed or explicitly_rejected_claim
                     or future_condition or no_evidence_authorship
@@ -758,6 +769,76 @@ def overclaim_flags(
 def evidence_claim_flags(text: str, *, planned_execution: bool = False) -> list[str]:
     return overclaim_flags(
         text, planned_execution=planned_execution, check_implementation=True,
+    )
+
+
+_GAP_STATE = r"(?:尚未|还未|未|没有)(实现|接入)"
+_GAP_ATTRIBUTION = re.compile(
+    r"^(材料|项目说明|文档|README(?:\.md)?|原文|注释)\s*中?(?:明确)?"
+    r"(?:写着|写明|注明|标注|说明|提到|记载|写道)\s*[「“]?(.+?)[」”]?$", re.I,
+)
+
+
+def implementation_conflict(skill: str, text: str) -> bool:
+    """Conservative veto only. Never turn a mention into positive evidence."""
+    if not skill or skill.casefold() not in text.casefold():
+        return False
+    name = re.escape(skill)
+    return bool(re.search(
+        rf"{name}[^。；\n]{{0,30}}(?:已(?:经)?|现已|完成了)(?:成功)?(?:实现|接入|完成|支持|上线|补齐|补全|启用)"
+        rf"|(?:已(?:经)?|现已)(?:实现|接入|支持|上线|完成)(?:了)?[^。；\n]{{0,14}}{name}"
+        rf"|(?:from|import)\s+{name}\b|{name}\s*\.(?:\w+\s*\()",
+        text, re.I,
+    ))
+
+
+def _cites_current_gap(
+    sentence: str, context: RequirementEvidenceContext, citation_ids: list[str],
+) -> bool:
+    """A document may describe its own limitation, never the applicant's ability."""
+    if context.implementation_conflict or context.verdict not in {"gap", "claimed_only"}:
+        return False
+    match = _GAP_ATTRIBUTION.fullmatch(sentence.strip())
+    if not match:
+        return False
+    state = re.fullmatch(rf"{re.escape(context.skill)}\s*{_GAP_STATE}", match[2], re.I)
+    if not state:
+        return False
+    if implementation_conflict(context.skill, context.claim_text or ""):
+        return False
+    # Require the named subject and predicate in one affirmative, present-tense
+    # line. A previous version, hypothetical or different skill is insufficient.
+    statement = re.compile(
+        rf"^\s*(?:[-*#]+\s*)?(?:当前|目前|本版)?\s*{re.escape(context.skill)}\s*"
+        rf"(?:尚未|还未|未|没有){state[1]}(?=[，,。；;！]|\s*$)", re.I,
+    )
+    found = False
+    for entry in context.evidence:
+        if entry.provenance != "portfolio":
+            continue
+        if entry.evidence_type not in CANDIDATE_TYPES or implementation_conflict(
+            context.skill, entry.snippet,
+        ):
+            return False
+        if entry.citation_id not in citation_ids:
+            continue
+        if match[1].lower().startswith("readme") and not re.search(
+            r"(?:^|/)README(?:\.md)?$", entry.file_path, re.I,
+        ):
+            continue
+        if re.search(r"旧版|历史|此前|曾经|假设|如果|是否|旧记录|已经?补齐|现已", entry.snippet):
+            continue
+        if re.search(r"(?i)(?:^|/)(?:archive|history|旧版|历史)(?:/|$)", entry.file_path):
+            continue
+        if any(statement.match(line) for line in entry.snippet.splitlines()):
+            found = True
+    return found
+
+
+def _uncited_flags(text: str, *, planned_execution: bool = False) -> list[str]:
+    return overclaim_flags(
+        text, check_implementation=True, planned_execution=planned_execution,
+        denial_source=lambda _: False,
     )
 
 
@@ -782,7 +863,7 @@ def validate_grounded_analysis(
 ) -> None:
     if internal_rating_reason(analysis.summary):
         raise ValueError("AI summary exposes implementation-only rating terminology")
-    if evidence_claim_flags(analysis.summary):
+    if _uncited_flags(analysis.summary):
         raise ValueError("AI summary contains an unsupported ability or execution claim")
     if (contexts and all(all_cited_functions_covered(context.evidence) for context in contexts)
             and missing_function_context_claim(analysis.summary)):
@@ -863,8 +944,13 @@ def validate_grounded_analysis(
         narrative = " ".join(value for value in (
             item.explanation, item.information_gap, item.suggestion,
         ) if value)
-        if evidence_claim_flags(narrative) or any(
-            evidence_claim_flags(value, planned_execution=True)
+        if overclaim_flags(
+            narrative, check_implementation=True,
+            denial_source=partial(
+                _cites_current_gap, context=context, citation_ids=item.citation_ids,
+            ),
+        ) or any(
+            _uncited_flags(value, planned_execution=True)
             for value in (
                 [item.task_plan.deliverable, *item.task_plan.steps] if item.task_plan else ()
             )
@@ -909,7 +995,7 @@ def validate_grounded_analysis(
                 raise ValueError(deployment_error)
             # Give the more specific deployment error priority for acceptance criteria.
             if any(
-                evidence_claim_flags(value, planned_execution=True)
+                _uncited_flags(value, planned_execution=True)
                 for value in item.task_plan.acceptance_checks
             ):
                 raise ValueError("AI analysis contains an unsupported ability or execution claim")
@@ -997,7 +1083,7 @@ def validate_grounded_analysis(
                     required = {"relevance": 1, "operation": 2, "task": 3}[decision.criterion]
                     if cap is None or cap < required:
                         raise ValueError("AI criterion citations cannot support this evidence tier")
-                if evidence_claim_flags(decision.reason):
+                if _uncited_flags(decision.reason):
                     raise ValueError("AI rating criterion overclaims")
                 check_cited_facts(
                     decision.reason,
@@ -1013,7 +1099,7 @@ def validate_grounded_analysis(
                 context.rating_ceiling is None or rating.level > context.rating_ceiling
             ):
                 raise ValueError("AI rating exceeds evidence ceiling")
-            if evidence_claim_flags(rating.reason):
+            if _uncited_flags(rating.reason):
                 raise ValueError("AI rating reason overclaims")
         if verifier is not None:
             try:

@@ -140,6 +140,17 @@
 .index { font-variant-numeric: tabular-nums; font-weight: 500; }
 .rosterName { display: grid; gap: 2px; padding-block: 6px; min-inline-size: 0; }
 .rosterName button { min-block-size: 32px; }
+:is(.roster, .pending) li {
+  padding-inline: 12px;
+  border-radius: 10px;
+  transition: background-color 180ms ease-out;
+}
+:is(.roster, .pending) .candidate { transition: color 180ms ease-out; }
+:is(.roster, .pending) li:has(.candidate:enabled):is(:hover, :focus-within) { background-color: var(--matched-row-hover); }
+:is(.roster, .pending) li:is(:hover, :focus-within) .candidate:enabled { color: var(--matched-title-hover); }
+@media (prefers-reduced-motion: reduce) {
+  :is(.roster, .pending) li, :is(.roster, .pending) .candidate { transition: none; }
+}
 .rosterName span { font-size: 13px; }
 .count, .zero {
   justify-content: center;
@@ -240,7 +251,8 @@
   text-align: start;
   font-size: 15px;
   font-weight: 500;
-  transition: transform 160ms ease, box-shadow 160ms ease;
+  border-radius: 10px;
+  transition: background-color 180ms ease-out, color 180ms ease-out;
   scroll-margin-block-start: var(--report-sticky-offset, 88px);
 }
 .judgments small { display: block; color: var(--ink-muted); font-weight: 400; }
@@ -272,16 +284,12 @@
   outline-offset: 2px;
   background: var(--bg-subtle);
 }
-@media (hover: hover) {
-  .judgments button:hover {
-    background: var(--bg-subtle);
-    transform: translateY(-3px);
-    box-shadow: 0 2px 4px color-mix(in srgb, var(--ink-nav) 7%, transparent),
-      0 8px 18px color-mix(in srgb, var(--ink-nav) 10%, transparent);
-  }
+.judgments button:enabled:not([aria-pressed="true"]):is(:hover,:focus-visible) {
+  background-color: var(--matched-row-hover);
+  color: var(--matched-title-hover);
 }
 @media (prefers-reduced-motion: reduce) {
-  .judgments button, .judgments button:hover { transition: none; transform: none; }
+  .judgments button { transition: none; }
 }
 @media (max-width: 840px) {
   .single { grid-template-columns: minmax(0, 1fr); gap: 16px; }

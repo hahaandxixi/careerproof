@@ -100,7 +100,10 @@ test("求职者投递列表和详情页头使用最新公开回执，改期与�
       { ...common, applicationId: "another", roundNumber: 3, status: "invited" },
       { ...common, roundNumber: 4, status: "claimed" },
     ], item.id);
-    assert.deepEqual(progress, { applicationId: item.id, version: 8, label });
+    const { rounds, ...summary } = progress;
+    assert.deepEqual(summary, { applicationId: item.id, version: 8, label });
+    assert.deepEqual(rounds.map(row => [row.roundNumber, row.status]), [[1,"completed"], [2,status]]);
+    assert.doesNotMatch(JSON.stringify(progress), /内部|scores|interviewer/);
     assert.equal(list.publicProgress(item, progress), label);
     const html = renderCard(item, { meeting: progress });
     assert.ok(html.includes('class="status-chip application-status">' + label + '</span>'));
@@ -124,7 +127,9 @@ test("招聘结果留言和此前企业回复独立显示，不把内部意见�
     reviewDecision:"declined", canRecommend:true,
     finalResult:{kind:"passed",at:"2026-10-13T12:00:00Z",message:"第一行\n第二行 <script>示例</script>"}});
   const html = renderCard(row);
-  assert.match(html, /已有招聘结果 · 含留言/);
+  assert.equal(list.publicProgress(row), "已有招聘结果 · 含留言");
+  assert.doesNotMatch(html, /已有招聘结果/);
+  assert.equal(html.match(/招聘结果 · 面试通过/g).length, 1);
   assert.match(html, /招聘结果 · 面试通过.*企业留言.*第一行\n第二行 &lt;script&gt;示例&lt;\/script&gt;.*此前沟通 · 继续沟通.*此前的正常沟通/s);
   assert.doesNotMatch(html, /declined|canRecommend|<script>|面试未通过/);
   assert.equal(html.match(/第一行/g).length,1);
@@ -149,8 +154,9 @@ test("卡片突出岗位/公司/状态/下一动作，锚点 id 保留", () => {
 test("保留实际状态和近期进度，页面不展开原事件日志", () => {
   const item=fixture(), original=structuredClone(item.events);
   const html=renderCard(item);
-  assert.doesNotMatch(html,/投递记录（\d+ 条）|<details|已确认授权投递|企业已查看报告/);
-  assert.match(html,/class="application-event-flow"/);
+  assert.doesNotMatch(html,/投递记录（\d+ 条）|已确认授权投递|企业已查看报告/);
+  assert.match(html, /<details[^>]*><summary>查看进展时间<\/summary>/);
+  assert.match(html,/aria-label="投递进度"/);
   assert.match(html,/>授权投递<\/strong>/);
   assert.match(html,/>企业查看<\/strong>/);
   assert.match(html,/撤回授权|查看关联报告/);
@@ -159,12 +165,13 @@ test("保留实际状态和近期进度，页面不展开原事件日志", () =>
 
 function progress(item) {
   const html = renderCard(item);
-  const track = /<ol class="application-event-flow"[^>]*>([\s\S]*?)<\/ol>/.exec(html)[1];
-  const steps = [...track.matchAll(/<li data-state="([^"]+)">([\s\S]*?)<\/li>/g)].map(([, state, body]) => ({
-    label: /<strong>([^<]+)<\/strong>/.exec(body)[1],
-    state,
-    at: /<time dateTime="([^"]+)"/i.exec(body)?.[1],
-  }));
+  const track = /<ol[^>]*aria-label="投递进度"[^>]*>([\s\S]*?)<\/ol>/.exec(html)[1];
+  const times = html.split("<summary>查看进展时间</summary>")[1]?.split("</ul>")[0] ?? "";
+  const saved = new Map([...times.matchAll(/<li>([^<]+)<time dateTime="([^"]+)"/gi)].map(([, label, at]) => [label,at]));
+  const steps = [...track.matchAll(/<li data-state="([^"]+)"[^>]*>([\s\S]*?)<\/li>/g)].map(([, state, body]) => {
+    const label = /<strong>([^<]+)<\/strong>/.exec(body)[1];
+    return { label, state, at: saved.get(label) };
+  });
   return { html, steps };
 }
 
@@ -321,7 +328,7 @@ test("二次确认面板：确认/取消各走各的回调，忙碌时确认禁�
   assert.deepEqual(confirmed, ["app-1"]);
   assert.deepEqual(cancelled, [1]);
   const busyNode = element(fixture(), { confirming: true, busy: true });
-  const busyConfirm = findButtons(busyNode).find(b => buttonText(b).includes("确认撤回授权"));
+  const busyConfirm = findButtons(busyNode).find(b => buttonText(b).includes("正在撤回"));
   assert.equal(busyConfirm.props.disabled, true, "撤回请求进行中必须禁用确认按钮");
 });
 
@@ -339,4 +346,36 @@ test("enterprise sent reply uses the same metadata and does not substitute appli
  const item=fixture({status:"replied",replyKind:"interview",replyText:"原始企业回复",events:[{type:"replied",at:"2026-10-31T08:00:00Z"},{type:"replied",at:"invalid"}]});
  const before=JSON.stringify(item);const html=renderToStaticMarkup(React.createElement(Reply,{application:item,sent:true}));
  assert.match(html,/已发送 · /);assert.match(html,/面试邀请/);assert.match(html,/dateTime="2026-10-31T08:00:00Z"/i);assert.match(html,/原始企业回复/);assert.doesNotMatch(html,/2026-10-12/);assert.equal(JSON.stringify(item),before);
+});
+
+test("同一投递按真实回执推进多轮，预约开始时间不能当完成或确认时间", () => {
+  const item = fixture({workflowVersion: 6});
+  const base = { applicationId: item.id, version: 6, createdAt: "2026-10-20T09:00:00Z", startsAt: "2026-10-24T09:00:00Z" };
+  const first = { ...base, roundNumber: 1, status: "completed", invitedAt: base.createdAt };
+  const second = { ...base, roundNumber: 2, status: "confirmed", invitedAt: "2026-10-21T09:00:00Z", confirmedAt: "2026-10-22T09:00:00Z" };
+  const meeting = candidateMeetingProgress([first, second, { ...second, applicationId: "other", roundNumber: 9 }], item.id);
+  const stages = list.applicationTimeline(item, meeting);
+  assert.deepEqual(stages.map(row => row.key), ["submitted", "viewed", "invitation-1", "completed-1", "invitation-2", "confirmed-2", "replied"]);
+  assert.equal(stages[3].at, null);
+  assert.equal(stages[5].at, second.confirmedAt);
+  const html = renderCard(item, {meeting});
+  assert.match(html, /aria-current="step"[^>]*><strong>已确认参加/);
+  assert.doesNotMatch(html, /第 2 轮已完成|第 9 轮|2026-10-24/);
+  for (const invalid of [{ ...meeting, applicationId:"another" }, { ...meeting, version: 5 }]) {
+    assert.equal(list.applicationTimeline(item, invalid).length, 3);
+  }
+  assert.match(renderCard(item, {meeting: candidateMeetingProgress([first],item.id)}), /等待企业反馈/);
+});
+
+test("未进入面试和撤回保持各自结果与授权记录，撤回必须先展开更多操作", () => {
+  const item = fixture({ sharedMaterialIds: ["p1","r1"], canDownloadResume: true, consentAt: "2026-10-12T08:00:00Z",
+    finalResult: { kind: "closed_without_interview", at: "2026-10-13T08:00:00Z", message: "谢谢来信" } });
+  const html = renderCard(item);
+  assert.match(html, /未进入面试 · 已结束.*谢谢来信/s);
+  assert.doesNotMatch(html, /已确认参加|面试已完成/);
+  assert.match(html, /投递时授权了 2 份材料.*企业可下载当时授权的简历/s);
+  assert.match(html, /<details[^>]*><summary>更多操作<\/summary><button[^>]+>撤回授权/);
+  const withdrawn = renderCard({...item,status:"withdrawn"});
+  assert.match(withdrawn, /企业已无法查看或下载/);
+  assert.doesNotMatch(withdrawn, /更多操作|企业可下载当时授权/);
 });

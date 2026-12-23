@@ -21,7 +21,7 @@ def make_result():
     evidence = [
         CodeEvidence(
             skill="pytest", evidence_type="pytest_test", file_path="tests/test_reg.py",
-            line_start=1, line_end=3, snippet="def test_one():\n    assert True\n",
+            line_start=1, line_end=3, snippet="def test_one():\n    assert validate(42) == 42\n",
             strength="high", explanation="test", content_hash="a" * 64,
         ),
         CodeEvidence(

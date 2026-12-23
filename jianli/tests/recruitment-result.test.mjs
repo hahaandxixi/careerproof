@@ -232,7 +232,8 @@ test("HR 面试结果只显示一份页内对比，保留选人和轮次切换",
   assert.match(empty, /查看团队进度/);
   assert.doesNotMatch(empty, /不应出现|单人面试结果|对比其他投递/);
   assert.match(html, /第 1 轮<\/button>.*第 2 轮<\/button>/s);
-  assert.match(html, /单人面试结果/);
+  assert.match(html, /<details [^>]*aria-label="单人面试结果"><summary>内部评估 · 仅企业可见<\/summary>/);
+  assert.doesNotMatch(html, /<details [^>]*open[^>]*aria-label="单人面试结果"/);
   assert.doesNotMatch(html, /对比|已选 1 份/);
   assert.equal(html.match(/<table\b/g)?.length, 1);
   assert.match(html, /<table\b.*江辰.*开发工程师/s);

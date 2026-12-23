@@ -742,7 +742,8 @@ test("comparison picker needs two current jobs even when an older report is visi
   assert.match(history, /原报告技能名 · JS/);
   assert.equal(history.match(/id="skill-evidence-javascript"/g)?.length, 1);
   const current = body([first, { ...previous, isLatestForJob: true }]);
-  assert.match(current, /岗位技能对照.*1 项技能 · 2 条岗位要求/);
+  assert.match(current, /<summary>岗位技能对照<\/summary>/);
+  assert.doesNotMatch(current, /岗位技能对照.*1 项技能 · 2 条岗位要求/);
   assert.doesNotMatch(current, /任选两个/);
   assert.match(current, /2 项要求 · 2 个岗位/);
   assert.doesNotMatch(current, /当前涉及 2 个岗位/);
@@ -765,8 +766,8 @@ test("latest skills table separates diagnosis from support, and keeps the two de
   assert.equal([...table.matchAll(/scope="col"/g)].length, 4);
   assert.equal([...table.matchAll(/scope="row"/g)].length, 3);
   assert.match(table, /skill-table-sqlite.*?data-zero="true".*?>0%<\/span>/);
-  assert.match(table, /skill-table-javascript.*?2 岗共同.*?未记录.*?部分支持/);
-  assert.match(table, /skill-table-gantt.*?材料支持/);
+  assert.match(table, /skill-table-javascript.*?2 岗共同.*?未记录.*?待完善/);
+  assert.match(table, /skill-table-gantt.*?有依据/);
   assert.doesNotMatch(table, /Rust|test_tasks.py|预计提升|能力评分|<aside|<g data-active/);
   assert.match(html, /<details class="comparison"><summary>岗位技能对照/);
   assert.match(html, /<details class="statistics"><summary>按原报告筛选<span>3 份报告 · 含历史记录/);
@@ -784,7 +785,8 @@ test("pending skills use the saved requirement and never fill a missing diagnosi
   const before = JSON.stringify(rows);
   const table = renderCurrent(rows).split("</table>")[0];
   assert.doesNotMatch(table, /补充与要求直接相关的材料|项目里还需补充例子/);
-  assert.match(table, /#supplement-db".*?证据不足 · 按日期查询预约记录/);
+  assert.match(table, /#supplement-db".*?待补材料.*?按日期查询预约记录/);
+  assert.doesNotMatch(table, /证据不足 · 按日期查询预约记录/);
   assert.match(table, /#supplement-api".*?简历提及 · 验证重复预约请求/);
   for (const skill of ["redis", "git"]) {
     const row = table.split("<tr ").find(value => value.includes("skill-table-" + skill + '"'));
@@ -826,6 +828,7 @@ test("return from a comparison restores the actual two jobs and the exact requir
   const comparisonOrigin = "/skills?action=map&left=c&report=a&requirement=ra&right=a";
   const html = renderCurrent(rows, {comparisonOrigin});
   const comparison = html.split('<details class="comparison" open="">')[1].split('<details class="statistics"')[0];
+  assert.match(comparison, /岗位技能对照.*1 项技能 · 2 条岗位要求/);
   assert.match(comparison, /<option value="job-c" selected=""/);
   assert.match(comparison, /<option value="job-a" selected=""/);
   assert.match(comparison, /\/reports\/c\?from=[^"]+#requirement-rc/);

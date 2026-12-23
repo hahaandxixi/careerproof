@@ -56,7 +56,7 @@
   background: var(--paper-bg);
 }
 .sourceButton:hover, .close:hover { background: var(--brand-surface); }
-.row h2 a:hover, .textButton:not(:disabled):hover, .actions a:hover, .feedback a:hover {
+.textButton:not(:disabled):hover, .actions a:hover, .feedback a:hover {
   text-decoration: underline;
   text-underline-offset: 4px;
 }
@@ -75,15 +75,18 @@
   gap: 8px 24px;
   align-items: center;
   min-height: 96px;
-  padding: 14px 24px;
+  padding: 14px 18px;
+  border-radius: 10px;
   background: var(--paper-bg);
-  transition: transform 160ms ease, box-shadow 160ms ease;
+  transition: background-color 180ms ease-out;
 }
-.row:last-child { border-radius: 0 0 10px 10px; }
 .row + .row, .requirementRow + .requirementRow, .citations section, .citations { border-top: 1px solid var(--rec-line); }
 .row h2 { font-size: 21px; line-height: 1.45; }
 .row .meta { margin-top: 4px; }
-.row:focus, .row:focus-within { background: var(--bg-subtle); }
+.jobLink { transition: color 180ms ease-out; }
+.row:has(.jobLink:hover, .jobLink:focus-visible),
+.row:focus-visible:has(.jobLink) { background-color: var(--matched-row-hover); }
+.jobLink:is(:hover, :focus-visible), .row:focus-visible .jobLink { color: var(--matched-title-hover); }
 /* Extend the native title link over the row, below independent controls and open excerpts. */
 .jobLink::after {
   content: "";
@@ -92,7 +95,7 @@
   z-index: 1;
 }
 .jobLink:focus-visible { outline: none; }
-.jobLink:focus-visible::after { outline: 2px solid var(--rec-link); outline-offset: -2px; }
+.jobLink:focus-visible::after { border-radius: 10px; outline: 2px solid var(--rec-link); outline-offset: -2px; }
 .row details[open],
 .row [data-plan-advice]:has(details[open]),
 .row :is(a:not(.jobLink), button, summary, [id^="plan-citation-"]) {
@@ -110,20 +113,21 @@
   white-space: nowrap;
   pointer-events: none;
   opacity: 0;
-  transition: opacity 150ms ease;
+  transition: opacity 180ms ease-out, transform 180ms ease-out;
 }
 .row:has(.jobLink:hover, .jobLink:focus-visible) .detailHint,
-.row:focus-visible:has(.jobLink) .detailHint { opacity: 1; }
+.row:focus-visible:has(.jobLink) .detailHint { opacity: 1; transform: translateX(3px); }
 .countLine { font-size: 15px; font-weight: 600; }
 .confirmed, .verdict[data-verdict="supported"] { color: var(--sem-verified-fg); }
 .bar { flex-wrap: nowrap; gap: 3px; }
 .bar i { width: 19px; height: 6px; border-radius: 2px; background: var(--tone-slate-label); }
 .bar i[data-verdict="supported"] { background: var(--sem-verified-fg); }
 .bar i:is([data-verdict="gap"], [data-verdict="partial"], [data-verdict="claimed_only"]) { background: var(--verdict-partial-fill); }
-@media (hover: hover) and (prefers-reduced-motion: no-preference) {
-  .row:hover { transform: translateY(-2px); box-shadow: 0 2px 5px color-mix(in srgb, var(--ink-nav) 7%, transparent), 0 8px 20px color-mix(in srgb, var(--ink-nav) 6%, transparent); }
+@media (prefers-reduced-motion: reduce) {
+  .row, .jobLink, .detailHint { transition: none; }
+  .row:has(.jobLink:hover, .jobLink:focus-visible) .detailHint,
+  .row:focus-visible:has(.jobLink) .detailHint { transform: none; }
 }
-@media (prefers-reduced-motion: reduce) { .row, .detailHint { transition: none; } }
 .feedback { padding: 24px; background: var(--paper-bg); }
 .feedback a { margin-inline-start: 12px; }
 .workspace > .planning { margin-top: 24px; }

@@ -59,7 +59,7 @@ from app.tools.visible_checks import (
     visible_code_facts,
 )
 
-PLAN_VERSION = "career-plan-v15-direction"
+PLAN_VERSION = "career-plan-v19-direction"
 PLAN_HISTORY_PAGE_SIZE = 32
 
 # Stages an async plan reports on its SSE stream. The labels are the contract the
@@ -711,10 +711,14 @@ PLAN_PROMPT = (
     "实际响应和本人贡献仍待核验。不修改规则排序、分数或评级。"
     "只回答三个问题：适合哪个岗位方向、为什么、下一步先学什么。"
     "comparison用一句话概括优先方向和区别，focusJobId选有依据的优先岗位。"
+    "不要声称已实现、已通过或本人负责。只描述片段中的动作，不列缺失功能。"
     "reason用一句通俗的话把材料中可见的经验和岗位需要联系起来。没有片段就说明仅按岗位要求建议。"
     "keyGap只写下一项学习主题的名称。nextTask用一句话写先学什么、为什么值得学，"
     "具体到一个知识点，避免空泛的提升能力。不要列操作步骤。"
     "禁止安排人工核对、查看或编写代码、提交或补充材料、运行测试、准备交付物、模拟面试。"
+    "对于测试类岗位，只说测试涉及的业务场景和学习主题，例如边界条件或数据一致性。"
+    "用简短的知识点名词作主题，reason只讲场景与岗位联系，不超过35字。"
+    "nextTask限一句‘先学…，便于理解…’。正文避免用提交、执行、记录、核对、检查、运行、编写等动词。"
     "不写文件名、行号、引用编号或内部术语。不要让求职者证明自己。"
     "有taskFocus时参考其requirementId和action选择学习主题。引用按requirementId与要求对应，"
     "其citationIds为空时其他引用仅说明别的已见事实。没有缺口时可延伸已有主题。"
@@ -784,6 +788,14 @@ def _learning_only(item: CareerAdvice) -> None:
         raise CareerPlanContractError("not_career_guidance")
 
 
+def validate_learning_guidance(analysis: CareerPlanAnalysis) -> None:
+    """New direction advice excludes verification assignments. Old plans stay readable."""
+    if _OFF_TOPIC.search(analysis.comparison):
+        raise CareerPlanContractError("not_career_comparison")
+    for item in analysis.advice:
+        _learning_only(item)
+
+
 def _check_advice(item: CareerAdvice, job: JobRecommendationView, changes) -> None:
     # The neutral comparison is only used to run the existing per-job checks.
     # It is never saved or presented as a model response.
@@ -807,7 +819,10 @@ def _valid_rows(raw: dict, jobs: list[JobRecommendationView], changes) -> list[C
             }).advice[0]
             _check_advice(item, job, changes)
             _learning_only(item)
-        except ValueError:
+        except ValueError as exc:
+            logger.info("career_plan.row_rejected reason=%s",
+                        exc.category if isinstance(exc, CareerPlanContractError)
+                        else type(exc).__name__)
             continue
         accepted.append(item)
     return accepted
@@ -832,6 +847,7 @@ async def _recover_advice(provider, raw, jobs, changes, deadline) -> list[Career
             corrected = await provider.generate_bounded_json(
                 system=PLAN_PROMPT + "\n仅重写所列岗位。逐岗位核对引用编号，不推断能力或运行结果。"
                 "只给出岗位理由和学习主题，不安排代码核查、补材料、测试或面试任务。"
+                "改写为一个学习主题和一句用途，勿照抄工作任务。"
                 "保持规定的字段和数组格式，勿把字段放入子对象。",
                 data=data, max_tokens=min(2200, remaining), input_token_limit=inputs,
                 single_attempt=True,
@@ -1051,10 +1067,7 @@ async def create_career_plan(
                                 analysis = parse_career_model_output(raw)
                                 stage = "business_validation"
                                 validate_plan(analysis, shortlist, changes)
-                                if _OFF_TOPIC.search(analysis.comparison):
-                                    raise CareerPlanContractError("not_career_comparison")
-                                for item in analysis.advice:
-                                    _learning_only(item)
+                                validate_learning_guidance(analysis)
                                 response.ai_plan = analysis
                                 response.ai_status = "validated"
                             except ValueError:

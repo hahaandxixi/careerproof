@@ -148,11 +148,6 @@
   background: var(--workbench-canvas);
   color: var(--workbench-ink);
 }
-.header[data-role="student"] .account :global(.account-unread) {
-  border-color: transparent;
-  background: var(--workbench-neutral);
-  color: var(--workbench-muted);
-}
 .header[data-role="student"] .account :global(.account-menu) > summary:is(:hover, :focus-visible),
 .header[data-role="student"] .account :global(.account-menu)[open] > summary { border-color: var(--workbench-control); }
 
@@ -265,6 +260,15 @@
   border-radius: 999px;
   background: var(--workbench-neutral);
   color: var(--workbench-muted);
+}
+.header[data-role="student"] .account :global(.account-unread) {
+  min-inline-size: 20px;
+  padding: 1px 5px;
+  text-align: center;
+  background: color-mix(in srgb, var(--status-failure) 74%, var(--tone-red-ink));
+  color: var(--bg-surface);
+  border-color: transparent;
+  font-weight: 650;
 }
 @media (min-width: 681px) and (max-width: 799px) {
   .header[data-public-home] .inner {

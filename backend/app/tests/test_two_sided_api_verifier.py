@@ -141,12 +141,12 @@ async def test_full_two_sided_api_verifier_uses_real_routes_and_synthetic_transp
                 "advice": [
                     {
                         "jobId": j["jobId"],
-                        "reason": "材料包含可定位代码片段。",
-                        "keyGap": "运行与贡献记录仍待补充。",
-                        "nextTask": "提交正常与异常请求记录。",
-                        "deliverable": "请求记录",
-                        "steps": ["记录正常与异常输入"],
-                        "acceptanceChecks": ["记录含请求与对应响应"],
+                        "reason": (
+                            "输入校验与错误响应尚未展示。" if conflict
+                            else "查询接口的参数处理与后端开发相关。"
+                        ),
+                        "keyGap": "区分请求校验和业务异常",
+                        "nextTask": "先学习不同 HTTP 错误码的含义和适用场景。",
                         "citationIds": [e["citationId"] for e in j["evidence"]],
                     }
                     for j in jobs
@@ -176,13 +176,20 @@ async def test_full_two_sided_api_verifier_uses_real_routes_and_synthetic_transp
     record = {}
     reused = (synthetic_reusable_draft(), "synthetic-frozen-digest") if replay else None
     await run_case(record, reused)
-    assert calls == (["student"] if replay else ["enterprise", "student"])
-    assert len(record["usage"]) == (1 if replay else 2)
+    # Only an invalid job may need one correction. Account for each request.
+    expected = ([] if replay else ["enterprise"]) + ["student"] * (2 if conflict else 1)
+    assert calls == expected
+    assert len(record["usage"]) == len(expected)
+    assert sum(u["inputTokens"] for u in record["usage"]) == 20 * len(expected)
+    assert sum(u["outputTokens"] for u in record["usage"]) == 10 * len(expected)
+    assert record["checks"]["citedLearningPriorities"] is (not conflict)
     if replay:
         assert record["enterpriseGenerationThisRun"] == "not_run"
         assert record["draft"]["usage"] is None
         assert "exactlyTwoOfficialUsageRows" not in record["checks"]
-        assert record["checks"]["exactlyOneOfficialStudentUsageRow"]
+        assert record["checks"]["exactlyOneOfficialStudentUsageRow"] is (not conflict)
+    else:
+        assert record["checks"]["exactlyTwoOfficialUsageRows"] is (not conflict)
     if conflict:
         assert record["passed"] is False
         assert record["plan"]["aiFallbackUsed"] is True

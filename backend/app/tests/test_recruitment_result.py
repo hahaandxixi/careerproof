@@ -173,6 +173,22 @@ async def test_uninterviewed_result_is_explicit_once_and_no_empty_export(hiring)
     assert await _recruitment_entry(c.hr, c.aid) is None
 
 
+async def test_read_progress_does_not_hide_unread_hiring_result(hiring):
+    c = hiring
+    await _transfer(c)
+    response = await c.hr.post(
+        f"{c.path}/reply", json={"kind": "continue", "text": "将继续核对材料"},
+    )
+    assert response.status_code == 200
+    assert (await c.student.post("/api/v1/notifications/read-all")).is_success
+    entry = await _recruitment_entry(c.hr, c.aid)
+    assert (await c.hr.post(f"{c.path}/result", json=_decision(entry["version"]))).is_success
+    route = "/api/v1/applications/mine?view=priority"
+    assert (await c.student.get(route)).json()["data"]["total"] == 1
+    assert (await c.student.post("/api/v1/notifications/read-all")).is_success
+    assert (await c.student.get(route)).json()["data"]["total"] == 0
+
+
 async def test_result_and_waiting_views_remain_application_scoped(jobs_db, tmp_path, monkeypatch):
     owner, student, other, job, rid, _, _, factory = await setup(
         jobs_db, tmp_path, monkeypatch, with_hr=False,
@@ -198,6 +214,19 @@ async def test_result_and_waiting_views_remain_application_scoped(jobs_db, tmp_p
             (record,) = page.json()["data"]["items"]
             assert record["id"] == str(expected)
             assert bool(record["finalResult"]) == (view == "action")
+        async def priority():
+            page = await student.get("/api/v1/applications/mine?view=priority&page_size=1")
+            return page.json()["data"]
+
+        assert [row["id"] for row in (await priority())["items"]] == [str(first)]
+        (notice,) = [item for item in (await listing(student))["items"]
+                     if item["type"] == FINAL_RESULT_EVENT]
+        assert (await student.post(f"/api/v1/notifications/{notice['id']}/read")).is_success
+        assert (await priority())["total"] == 0
+        # The workbench only changes visibility, never the result or application history.
+        action = await student.get("/api/v1/applications/mine?view=action")
+        assert action.json()["data"]["items"][0]["id"] == str(first)
+        assert (await _student_view(student, first))["finalResult"]
         scheduled = await _put_round(hr, second, 1, b["version"])
         assert scheduled["finalResult"] is None
     finally:

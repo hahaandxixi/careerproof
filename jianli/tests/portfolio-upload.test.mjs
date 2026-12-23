@@ -158,3 +158,11 @@ test("resume attempt keeps one request key across a lost response and allows a d
   writeResumeAttempt(adapter, "alice", null);
   assert.equal(readResumeAttempt(adapter, "alice"), null);
 });
+
+test("invalid recovery role is never promoted to personal work", () => {
+  const attempt = newProjectAttempt("参考项目", "", project, "reference");
+  for (const materialRole of [null, undefined, "unknown"]) {
+    const stale = JSON.stringify({...attempt,materialRole});
+    assert.equal(readAttempt({getItem:()=>stale}, "owner"), null);
+  }
+});

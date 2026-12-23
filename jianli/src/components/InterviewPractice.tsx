@@ -11,7 +11,7 @@ import { interviewHref, skillPracticeOrigin } from "@/lib/report-navigation";
 import { skillPracticeTarget } from "@/lib/skill-evidence";
 import {
   activePracticeView, canSubmit, consentItems, draftKey, locatePracticeAnswerQuote, locatePracticeOriginAnswerQuote, newClientToken, openTurn, practiceIssueSources, practiceStatusLabel, practiceTurnSources,
-  canRetryFeedback, generationPending, learnerText, practiceFeedbackPreview, practiceKnowledgeCaption, practiceQuestion, practiceStrength,
+  canRetryFeedback, generationPending, learnerText, practiceReviewRows, practiceKnowledgeCaption, practiceQuestion, practiceStrength,
   questionRetryNote, savedSubmission, tokenKey, turnLabel, turnNotice,
 } from "@/lib/interview-practice";
 import { useAuth } from "./AuthProvider";
@@ -339,7 +339,7 @@ function PracticeWorkspace({ id, userId, from }: { id: string; userId?: string; 
 
   return <div className={`interview-practice-page ${styles.page}`}>
     {loadError && <ErrorNotice message={loadError} retry={() => void load()} />}
-    <EditorialPageHeader kicker="职证 / 求职者端" title="面试练习"
+    <EditorialPageHeader kicker="职证 / 求职者端" title="模拟面试"
       subtitle={jobTitle || "岗位名称未记录"}
       aside={skillReturn.checking ? <span role="status">正在核对原报告…</span> :
         <Link className="action-link" href={reportHref}>{returnLabel} <span aria-hidden="true">→</span></Link>} />
@@ -435,11 +435,11 @@ function PracticeWorkspace({ id, userId, from }: { id: string; userId?: string; 
                   <span className={styles.turnState} data-saved={round.state !== "question"}>{round.state === "question" ? "待回答" : "回答已保存"}</span>
                   <SpeechReadButton text={buildQuestionSpeechText(round.question, round.focus)} label="朗读题目" />
                 </div>
-                {context && context.length <= 160 && <p className={styles.context}>{context}</p>}
+                {context && context.length <= 72 && <p className={styles.context}>{context}</p>}
                 <p className={styles.question}>{prompt}</p>
-                {((context && context.length > 160) || roundFocus.length > 0) && <details className={styles.questionDetails}>
-                  <summary>{context && context.length > 160 ? "题目背景" : "查看关注点"}</summary>
-                  {context && context.length > 160 && <p>{context}</p>}
+                {((context && context.length > 72) || roundFocus.length > 0) && <details className={styles.questionDetails}>
+                  <summary>{context && context.length > 72 ? "题目背景" : "查看关注点"}</summary>
+                  {context && context.length > 72 && <p>{context}</p>}
                   {!!roundFocus.length && <div className={styles.focusRow}>
                     <span aria-hidden="true">关注点</span>
                     <ul className={styles.focus} aria-label="关注点">
@@ -484,7 +484,7 @@ function PracticeWorkspace({ id, userId, from }: { id: string; userId?: string; 
                     {roundBusy ? "正在提交回答…" : "提交回答并获取点评"}
                   </button>
                 </div>
-                <p id="practice-answer-hint" className={styles.hint}>可输入并提交回答。草稿仅保存在当前标签页。</p>
+                <p id="practice-answer-hint" className={styles.hint}>草稿仅保存在当前标签页。</p>
               </form>}
 
               {round === turn && roundSources && !!(roundSources.citations.length || roundSources.knowledge.length) &&
@@ -526,10 +526,10 @@ function PracticeWorkspace({ id, userId, from }: { id: string; userId?: string; 
 function PracticeFeedbackReview({ feedback, next, answer }: {
   feedback: NonNullable<PracticeTurn["feedback"]>; next?: PracticeTurn; answer: string | null;
 }) {
-  const { strength, nextLabel, improvement } = practiceFeedbackPreview(feedback, next, answer);
-  const { covered, missing, inconsistent, conflictDetails, reviewSuggestion } = feedback;
-  const complete = covered.length + missing.length + inconsistent.length > 0 || !!reviewSuggestion;
-  const spoken = [strength, improvement && `${nextLabel}。${improvement}`].filter(Boolean).join(" ");
+  const { strength, nextLabel, highlight, covered, missing, inconsistent, conflictDetails, suggestion } =
+    practiceReviewRows(feedback, next, answer);
+  const complete = !!(covered.length || missing.length || inconsistent.length || conflictDetails?.length || suggestion);
+  const spoken = [strength, highlight && `${nextLabel}。${highlight}`].filter(Boolean).join(" ");
   return <section className={styles.feedback} aria-label="本轮点评">
     <div className={styles.promptHead}>
       <h3>回答点评</h3>
@@ -539,12 +539,12 @@ function PracticeFeedbackReview({ feedback, next, answer }: {
       <h4>讲得好的地方</h4>
       <p>{strength}</p>
     </div>}
-    {improvement && <div className={styles.takeaway} data-conflict={!!inconsistent.length}>
+    {highlight && <div className={styles.takeaway} data-conflict={!!feedback.inconsistent.length}>
       <h4>{nextLabel}</h4>
-      <p>{improvement}</p>
+      <p>{highlight}</p>
     </div>}
-    {complete ? <details className={styles.diagnosis}>
-      <summary>查看完整点评{covered.length > 0 && ` · 已讲清 ${covered.length} 项`}{missing.length > 0 && ` · 待补充 ${missing.length} 项`}{inconsistent.length > 0 && ` · 需修正 ${inconsistent.length} 项`}</summary>
+    {complete && <details className={styles.diagnosis}>
+      <summary>查看完整点评</summary>
       {covered.length > 0 && <div className={styles.feedbackBlock} data-kind="covered">
         <h4>已讲清</h4>
         <ul>{keyedPracticeItems(covered, line => line).map(({ item, key }) => <li key={key}>{learnerText(item)}</li>)}</ul>
@@ -553,7 +553,7 @@ function PracticeFeedbackReview({ feedback, next, answer }: {
         <h4>待补充</h4>
         <ul>{keyedPracticeItems(missing, line => line).map(({ item, key }) => <li key={key}>{learnerText(item)}</li>)}</ul>
       </div>}
-      {inconsistent.length > 0 && <div className={styles.feedbackBlock} data-kind="inconsistent">
+      {(!!conflictDetails?.length || inconsistent.length > 0) && <div className={styles.feedbackBlock} data-kind="inconsistent">
         <h4>需修正</h4>
         <ul>{conflictDetails?.length ? keyedPracticeItems(conflictDetails,
           conflict => JSON.stringify([conflict.basisId, conflict.answerQuote, conflict.reason]),
@@ -561,14 +561,15 @@ function PracticeFeedbackReview({ feedback, next, answer }: {
           const file = feedback.citations.find(item => item.citationId === conflict.basisId);
           const principle = feedback.knowledge.find(item => item.knowledgeId === conflict.basisId);
           return <li key={key}>
-            <q>{conflict.answerQuote}</q> {learnerText(conflict.reason)}
+            <q>{conflict.answerQuote}</q> {learnerText(conflict.reason) !== highlight && learnerText(conflict.reason)}
             {file && <p>{file.filePath.split("/").pop()} · 第 {file.lineStart}–{file.lineEnd} 行</p>}
             {principle && <p>{principle.title}</p>}
           </li>;
         }) : keyedPracticeItems(inconsistent, line => line).map(({ item, key }) => <li key={key}>{learnerText(item)}</li>)}</ul>
       </div>}
-      {!!reviewSuggestion && <div className={styles.suggestion}><h4>改进建议</h4>{learnerText(reviewSuggestion)}</div>}
-    </details> : <p className={styles.empty}>本轮没有详细点评。</p>}
+      {suggestion && <div className={styles.suggestion}><h4>改进建议</h4>{suggestion}</div>}
+    </details>}
+    {!complete && !strength && !highlight && <p className={styles.empty}>本轮没有详细点评。</p>}
   </section>;
 }
 
@@ -596,14 +597,16 @@ function PracticeSummaryReview({ summary, answers, selectedIssueId, onSelectIssu
   const covered = [...new Set(summary.covered.map(learnerText).filter(Boolean))];
   const highlight = practiceStrength(covered, answers);
   const remaining = covered.filter(point => point !== highlight);
-  const nextStep = summary.nextStep?.trim() ? learnerText(summary.nextStep) : "";
+  const suggestion = summary.nextStep?.trim() ? learnerText(summary.nextStep) : "";
+  const nextStep = [...covered, ...summary.remaining, ...summary.inconsistent]
+    .some(line => learnerText(line) === suggestion) ? "" : suggestion;
   const legacyItems = [
     ...summary.remaining.map(text => ({ text, state: "missing", status: "仍待补" })),
     ...summary.inconsistent.map(text => ({ text, state: "inconsistent", status: "需修正" })),
     ...(summary.resolvedIssues ?? []).map(issue => ({ text: issue.text, state: "covered", status: "已解决" })),
   ];
   return <section className={styles.summary} aria-label="练习小结">
-    <header className={styles.summaryHeader}><h2>练习小结</h2><span>已回答 {summary.answeredTurns} 轮</span></header>
+    <header className={styles.summaryHeader}><h2>已回答 {summary.answeredTurns} 轮</h2></header>
     {!!covered.length && <div className={styles.takeaway}>
       <h3>讲清了什么</h3>
       {highlight && <p>{highlight}</p>}
@@ -639,9 +642,9 @@ function PracticeSummaryReview({ summary, answers, selectedIssueId, onSelectIssu
 }
 
 function practiceSourceTitle(kind: ReturnType<typeof practiceTurnSources>["kind"]) {
-  if (kind === "feedback") return "本轮点评依据";
-  if (kind === "first-related") return "首问关联依据";
-  return "本轮题目依据";
+  if (kind === "feedback") return "点评依据";
+  if (kind === "first-related") return "第一题的依据";
+  return "出题依据";
 }
 
 function PracticeSources({ source, session }: {

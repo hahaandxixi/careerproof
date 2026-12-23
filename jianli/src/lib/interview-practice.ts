@@ -46,6 +46,29 @@ export function practiceFeedbackPreview(feedback: NonNullable<PracticeTurn["feed
   };
 }
 
+function samePoint(text: string) {
+  return learnerText(text).replace(/\s+/g, "").replace(/[。！？.!?]+$/, "");
+}
+
+export function practiceReviewRows(feedback: NonNullable<PracticeTurn["feedback"]>, next: PracticeTurn | undefined, answer?: string | null) {
+  const { strength, nextLabel, improvement } = practiceFeedbackPreview(feedback, undefined, answer);
+  const { conflictDetails, reviewSuggestion } = feedback;
+  const highlight = next && !feedback.missing.length && !feedback.inconsistent.length ? "" : improvement;
+  const seen = new Set([strength, highlight].map(samePoint));
+  function extra(line: string) {
+    const point = samePoint(line);
+    if (!point || seen.has(point)) return false;
+    seen.add(point);
+    return true;
+  }
+  const covered = feedback.covered.filter(extra);
+  const missing = feedback.missing.filter(extra);
+  const inconsistent = feedback.inconsistent.filter(extra);
+  const suggestion = next?.state !== "question" && reviewSuggestion && extra(reviewSuggestion)
+    ? learnerText(reviewSuggestion) : "";
+  return { strength, nextLabel, highlight, covered, missing, inconsistent, conflictDetails, suggestion };
+}
+
 function locateSavedAnswerQuote(turns: PracticeTurn[], turnIndex: number, quote: string | null | undefined) {
   if (!quote?.trim()) return null;
   const turn = turns.find(item => item.turnIndex === turnIndex);

@@ -97,6 +97,9 @@ async def test_real_events_dedup_pagination_read_scope_and_revocation(
                 "unreadCount"
             ] == 3
         assert (await listing(student, "?unread_only=true"))["total"] == 3
+        # Reading an in-progress reply is not a final hiring outcome.
+        priority = await student.get("/api/v1/applications/mine?view=priority")
+        assert priority.json()["data"]["items"][0]["id"] == str(aid)
         assert (await listing(hr))["total"] == 1  # Own view/download/reply do not notify HR.
         assert (await student.post("/api/v1/notifications/read-all")).json()["data"][
             "unreadCount"

@@ -765,7 +765,7 @@ function CareerPlanWorkspace({ initialResumeVersionId, initialProjectVersionIds,
             <h2 ref={savedPlanHeading} tabIndex={-1} className="scroll-mt-24 text-2xl font-semibold">{direction ? CATEGORY_LABELS[direction] ?? direction : "暂未确定职业方向"}</h2>
             {focusJob && <>
               <p className="mt-2 text-base text-brand-ink"><strong>建议方向</strong>　{focusJob.companyName} · {focusJob.jobTitle}</p>
-              {partial && <p className={styles.meta}>已核对 {partial.length} 个岗位的学习建议。其他内容未通过检查，已隐藏。</p>}
+              {partial && <p className={styles.meta}>仅展示已核对的 {partial.length} 个岗位建议。</p>}
               {why && <p className="mt-3 leading-7"><strong>为什么适合</strong>　{careerComparisonText(why, result.recommendations)}</p>}
               {study && <section aria-label="优先学什么" className="mt-3 leading-7">
                 <strong>优先学什么</strong>　{careerComparisonText(study, result.recommendations)}

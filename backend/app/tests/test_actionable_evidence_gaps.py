@@ -102,7 +102,7 @@ def test_explicitly_unimplemented_skill_requires_implementation_before_runtime_p
             summary="仅检查合成任务计划。", model="synthetic-probe",
             items=[AIRequirementAnalysis(
                 requirement_id="redis-gap", explanation="材料明确说明 Redis 未实现。",
-                citation_ids=[], information_gap="缺少缓存读写实现和运行结果。",
+                citation_ids=["R1-E1"], information_gap="缺少缓存读写实现和运行结果。",
                 suggestion="先补充读写实现，再核对运行结果。", task_plan=plan,
                 confidence=0,
             )],
@@ -111,6 +111,50 @@ def test_explicitly_unimplemented_skill_requires_implementation_before_runtime_p
     with pytest.raises(ValueError, match="execution before missing implementation"):
         validate_grounded_analysis([context], analysis(runtime_only))
     validate_grounded_analysis([context], analysis(implementation_first))
+
+    # A statement about the student's work needs their own exact, current citation.
+    for missing in (
+        "旧版 Redis 未实现。",
+        "如果 Redis 未实现，请补充。",
+        "Redis 未接入。",
+        "Redis 未实现？",
+        "Redis 未实现的部分已补齐。",
+        "其他模块未实现。",
+        "Redis 读取尚待确认。",
+        "Redis 未实现。Redis 已实现。",
+    ):
+        wrong = context.model_copy(update={
+            "evidence": [source.model_copy(update={"snippet": missing})],
+        })
+        with pytest.raises(ValueError, match="unsupported ability or execution"):
+            validate_grounded_analysis([wrong], analysis(implementation_first))
+    for change in (
+        {"provenance": "reference"},
+        {"file_path": "archive/README.md"},
+    ):
+        wrong = context.model_copy(update={"evidence": [source.model_copy(update=change)]})
+        with pytest.raises(ValueError, match="unsupported ability or execution"):
+            validate_grounded_analysis([wrong], analysis(implementation_first))
+    for change in (
+        {"citation_ids": []},
+        {"explanation": "README 明确写着 MySQL 未实现。"},
+        {"explanation": "Redis 未实现。"},
+        {"explanation": "材料明确说明 Redis 未实现。你不会做缓存。"},
+    ):
+        proposal = analysis(implementation_first)
+        proposal.items[0] = proposal.items[0].model_copy(update=change)
+        with pytest.raises(ValueError, match="unsupported ability or execution"):
+            validate_grounded_analysis([context], proposal)
+    for change in (
+        {"claim_text": "Redis 已实现。"},
+        {"evidence": [source, source.model_copy(update={
+            "citation_id": "R1-E2", "file_path": "cache.py",
+            "evidence_type": "python_code", "snippet": "import redis",
+        })]},
+    ):
+        with pytest.raises(ValueError, match="unsupported ability or execution"):
+            validate_grounded_analysis([context.model_copy(update=change)],
+                                       analysis(implementation_first))
 
     historical = context.model_copy(update={
         "evidence": [source.model_copy(update={
@@ -322,3 +366,36 @@ def test_omitting_a_citation_cannot_make_already_visible_file_missing():
     )
     with pytest.raises(ValueError, match="source already fully shown"):
         validate_grounded_analysis([limited], answer)
+
+def test_contrary_source_outside_prompt_vetoes_denial_without_sending_more_material():
+    from dataclasses import replace
+    from hashlib import sha256
+    from uuid import uuid4
+
+    from app.agents.contracts import attach_bounded_facts
+    from app.agents.evidence_workflow import build_evidence_contexts
+    from app.tools.code_analyzer import FrozenRetrievalSource, ProjectFileSnapshot
+    from app.tools.matcher import RequirementInput, match_candidate
+
+    doc = ProjectFileSnapshot("README.md", "Redis 未实现。")
+    code = ProjectFileSnapshot("private.py", "import redis\\ncache = redis.Redis()")
+    requirement = RequirementInput(uuid4(), "Redis 缓存", "Redis", 1)
+    result = match_candidate([requirement], [], [doc])
+    frozen = FrozenRetrievalSource(code, sha256(code.content.encode()).hexdigest())
+    (plain,) = build_evidence_contexts(replace(result, retrieval_sources=(frozen,)))
+    (bounded,) = attach_bounded_facts([plain])
+    assert bounded.implementation_conflict
+    assert "implementation_conflict" not in bounded.model_dump()
+    assert "private.py" not in bounded.model_dump_json()
+    assert all(e.snippet != code.content for e in bounded.evidence)
+    assert bounded.evidence and bounded.evidence[0].file_path == "README.md"
+    proposal = EvidenceAnalysis(
+        summary="只核对本项。", model="synthetic-probe",
+        items=[AIRequirementAnalysis(
+            requirement_id=str(requirement.id), explanation="材料明确说明 Redis 未实现。",
+            citation_ids=[bounded.evidence[0].citation_id], information_gap="缺少运行结果。",
+            suggestion="先核对缓存读写处理。", confidence=0,
+        )],
+    )
+    with pytest.raises(ValueError, match="unsupported ability or execution"):
+        validate_grounded_analysis([bounded], proposal)

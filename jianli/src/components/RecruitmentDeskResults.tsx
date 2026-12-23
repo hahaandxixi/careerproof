@@ -110,10 +110,11 @@ export default function RecruitmentDeskResults({ entries: roster, selectedId, on
         </>
       ) : (
         <>
-          {primary.rounds.length > 0 && <section className={styles.comparison} aria-label="单人面试结果">
-            <h3>内部评估 · 仅企业可见</h3>
+          {primary.rounds.length > 0 && <details key={`${primaryId}-${roundNumber}`}
+            className={`${styles.comparison} ${styles.choose}`} aria-label="单人面试结果">
+            <summary>内部评估 · 仅企业可见</summary>
             <InterviewComparison entries={singleRows} roundNumber={roundNumber} single />
-          </section>}
+          </details>}
           {renderFollowup?.(primary)}
         </>
       )}

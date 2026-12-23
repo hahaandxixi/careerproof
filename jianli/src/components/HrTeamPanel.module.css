@@ -86,7 +86,17 @@
 .row input, .row select { min-height: 2.75rem; font-weight: 400; }
 .row button { min-height: 2.75rem; }
 .line { padding-top: 16px; border-top: 1px solid var(--ink-line); }
-.line strong { min-width: 6rem; }
+.line strong { min-width: 6rem; transition: color 180ms ease-out; }
+.management .line, .sheet > .line:has(> button) {
+  margin: 0 -12px -8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  transition: background-color 180ms ease-out;
+}
+.management .line:is(:hover, :focus-visible),
+.sheet > .line:has(> button:enabled):is(:hover, :focus-within) { background-color: var(--matched-row-hover); }
+.management .line:is(:hover, :focus-visible) strong,
+.sheet > .line:has(> button:enabled):is(:hover, :focus-within) strong { color: var(--matched-title-hover); }
 .management summary { cursor: pointer; list-style: none; }
 .management summary::before { content: none; display: none; }
 .management summary:focus-visible { outline: 2px solid var(--ink-nav); outline-offset: 4px; }
@@ -104,7 +114,7 @@
 .management[open] .manage::after { transform: rotate(225deg); margin-bottom: 0; }
 .management .warning { margin-top: 12px; display: grid; gap: 8px; justify-items: end; }
 .management summary:hover .manage { text-decoration: underline; text-underline-offset: .25em; }
-.line button { margin-left: auto; min-height: 2.25rem; padding: 4px 8px; border-radius: 8px; color: var(--ink-nav); font-weight: 550; font-size: .9375rem; transition: background-color 200ms ease; }
+.line button { margin-left: auto; min-height: 2.25rem; padding: 4px 8px; border-radius: 8px; color: var(--ink-nav); font-weight: 550; font-size: .9375rem; transition: background-color 180ms ease-out; }
 .line button:hover:not(:disabled) { background: var(--bg-subtle); text-decoration: underline; text-underline-offset: .25em; }
 .line button + button { margin-left: 0; }
 .result { display: grid; gap: 8px; background: var(--bg-subtle); padding: 16px; border-radius: 12px; color: var(--ink-nav); }
@@ -123,5 +133,6 @@
 }
 .empty p { color: var(--ink-secondary); }
 @media (prefers-reduced-motion: reduce) {
-  .textButton, .linkAction, .line button { transition: none; }
+  .textButton, .linkAction, .line button, .line strong,
+  .management .line, .sheet > .line:has(> button) { transition: none; }
 }

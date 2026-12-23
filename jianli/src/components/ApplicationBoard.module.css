@@ -303,7 +303,25 @@
   }
 }
 
-/* Keep the selected candidate on warm neutral paper rather than a filled row. */
+/* Keep the selected candidate on warm neutral paper. */
+.board :global(.enterprise-candidate-groups li) {
+  padding-inline: 12px;
+  border-radius: 10px;
+  transition: background-color 180ms ease-out;
+}
+.board :global(.enterprise-candidate-groups .candidate-select) { transition: color 180ms ease-out; }
+.board :global(.enterprise-candidate-groups li:has(.candidate-select:enabled:not([aria-pressed=true])):is(:hover,:focus-within)) {
+  background-color: var(--matched-row-hover);
+}
+.board :global(.enterprise-review-page .enterprise-candidate-groups li:is(:hover,:focus-within) .candidate-select:enabled:not([aria-pressed=true])) {
+  background-color: transparent;
+  color: var(--matched-title-hover);
+}
+@media (prefers-reduced-motion: reduce) {
+  .board :global(.enterprise-candidate-groups li),
+  .board :global(.enterprise-candidate-groups .candidate-select) { transition: none; }
+}
+
 .board :global(.enterprise-review-page .enterprise-candidate-groups .candidate-select[aria-pressed="true"]),
 .board :global(.enterprise-review-page .enterprise-candidate-groups .candidate-select[aria-pressed="true"]:hover:not(:disabled)) {
   border-color: var(--ink-nav);
