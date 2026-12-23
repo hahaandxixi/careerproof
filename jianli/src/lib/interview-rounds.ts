@@ -39,7 +39,16 @@ export function ratingStage(ratings?: TeamRatings | null) {
   return ratings?.hr.status === "submitted" ? "待技术部评分" : "待评分";
 }
 
-export function roundLabel(round: RoundProgress, now = Date.now()) {
+// The roster can omit both cards until the first interviewer confirms the
+// end. The team flag distinguishes that case from a legacy single HR round.
+export function hrFinishDue(round: RoundProgress, teamReview: boolean | undefined, now: number) {
+  return !!teamReview && (round.status === "pending" || round.status === "draft")
+    && Date.parse(round.startsAt) <= now && round.ratings?.hr.status !== "submitted"
+    && round.ratings?.hr.interviewFinished !== true;
+}
+
+export function roundLabel(round: RoundProgress, now = Date.now(), teamReview = false) {
+  if (hrFinishDue(round, teamReview, now)) return "待确认结束";
   switch (round.status) {
     case "cancelled": return "已取消";
     case "submitted": return round.ratings ? ratingStage(round.ratings) : "已提交";
@@ -48,11 +57,11 @@ export function roundLabel(round: RoundProgress, now = Date.now()) {
   }
 }
 
-export function rosterProgress(rounds: readonly RoundProgress[], now = Date.now()) {
+export function rosterProgress(rounds: readonly RoundProgress[], now = Date.now(), teamReview = false) {
   const last = rounds.at(-1);
   if (!last) return "尚未预约";
   const summary = completedLabel(completedCount(rounds));
   if (isComplete(last)) return summary;
-  const stage = `${interviewName(last.roundNumber)} · ${roundLabel(last, now)}`;
+  const stage = `${interviewName(last.roundNumber)} · ${roundLabel(last, now, teamReview)}`;
   return summary ? `${stage} · ${summary}` : stage;
 }

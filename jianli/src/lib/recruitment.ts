@@ -16,7 +16,7 @@ export const recruitmentStages = {
   verify: "待核验",
   arrange: "待约面",
   interview: "待面试",
-  rate: "待评分",
+  rate: "面试确认与评分",
   feedback: "待反馈",
   archived: "已归档",
 } as const;
@@ -44,7 +44,7 @@ export function completeLevels(values: unknown): values is HrLevel[] {
 export const finalResultLabels = {
   passed: "面试通过",
   declined: "面试未通过",
-  closed_without_interview: "未面试结束",
+  closed_without_interview: "未进入面试 · 已结束",
 } as const;
 
 export type FinalResultKind = keyof typeof finalResultLabels;
@@ -253,7 +253,7 @@ export function comparisonRows(entries: RecruitmentEntry[], selected: ReadonlySe
       name: item.name,
       jobTitle: item.jobTitle,
       status: round?.status ?? ("not_scheduled" as const),
-      stage: round ? roundLabel(round) : "尚未安排",
+      stage: round ? roundLabel(round, Date.now(), item.teamReview) : "尚未安排",
       scores: submittedScores(round),
       ...(submittedHrReview(round) ? { hrReview: round?.hrReview } : {}),
       ...(validTeamRatings(round) ? { ratings: round?.ratings } : {}),

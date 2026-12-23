@@ -1,3 +1,4 @@
+import { RESULT_LABELS } from "../src/lib/application-display.ts";
 import test from "node:test";
 import * as guidance from "../src/lib/applicant-guidance.ts";
 import assert from "node:assert/strict";
@@ -57,6 +58,7 @@ const modules = {
     default: props => { uploadProps.push(props); return React.createElement("div", { "data-matched-upload": "1" }); },
     MatchedJobs: props => { matchedJobsProps.push(props); return React.createElement("div", { "data-matched-jobs": "1" }); },
   },
+  "@/lib/application-display": { RESULT_LABELS },
   "./ApplicantWorkbench.module.css": {
     __esModule: true,
     default: new Proxy({}, { get: (_target, key) => String(key) }),

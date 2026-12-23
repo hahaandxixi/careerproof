@@ -15,7 +15,7 @@ import {
   readRecruitmentPage, recruitmentAccessPage, RecruitmentRefreshError, updateRecruitment,
   watchRecruitmentAccess, type RecruitmentAction, type RecruitmentPageResult,
 } from "@/lib/recruitment-api";
-import { rosterProgress } from "@/lib/interview-rounds";
+import { hrFinishDue, rosterProgress } from "@/lib/interview-rounds";
 import { requestStats } from "@/lib/scheduling";
 import { readWorkspace, saveWorkspace } from "@/lib/workspace";
 import { ErrorNotice } from "./AccessGate";
@@ -152,7 +152,9 @@ function MemberDesk({ userId, step }: { userId: string; step: RecruitmentStep })
   const [busy, setBusy] = useState(false);
   const [picked, setPicked] = useState(initial.picked);
   const [historyStep, setHistoryStep] = useState<RecruitmentStep | null>(null);
-  const [scheduleCount, setScheduleCount] = useState<number | "failed" | null>(null);
+  const [schedule, setSchedule] = useState<{ pending: number; queued: number } | "failed" | null>(null);
+  const scheduleCount = schedule && schedule !== "failed" ? schedule.pending : schedule;
+  const claimable = schedule && schedule !== "failed" ? schedule.queued : 0;
   const [clock, setClock] = useState(Date.now);
   const pickedRef = useRef(initial.picked);
   const [ratingEdit, setRatingEdit] = useState<RatingEdit | null>(null);
@@ -605,7 +607,7 @@ function MemberDesk({ userId, step }: { userId: string; step: RecruitmentStep })
   const resultsView = step === "results" || step === "feedback";
   // Passing the appointment time does not change the server's roster version.
   useEffect(() => {
-    if (step !== "score" || !entries) return;
+    if ((step !== "score" && step !== "preview") || !entries) return;
     const next = Math.min(...entries.map(row => Date.parse(row.rounds.at(-1)?.startsAt ?? ""))
       .filter(time => time > clock));
     if (!Number.isFinite(next)) return;
@@ -649,21 +651,31 @@ function MemberDesk({ userId, step }: { userId: string; step: RecruitmentStep })
   const showRoster = step !== "schedule" || roster.some(item => !item.teamReview);
   const showDirectory = !selected || selected.managedByAnotherHr || !roster.includes(selected);
   const paged = !!bounds && (bounds.previous || bounds.next);
-  const taskLabel = step === "score" ? "待评分" : "待处理结果";
+  const awaitingFinish = step === "score" && !inHistory ? tasks.filter(item => {
+    const round = item.rounds.at(-1);
+    return round && hrFinishDue(round, item.teamReview, clock);
+  }).length : 0;
+  const readyForScore = tasks.length - awaitingFinish;
+  const scoreSummary = awaitingFinish
+    ? `待确认结束 ${awaitingFinish} 份` + (readyForScore ? ` · 待评分 ${readyForScore} 份` : "")
+    : `待评分 ${readyForScore} 份`;
   const showScheduleCount = step === "preview" && !view.applicationId && !selected &&
     workspace?.role === "hr" && !!workspace.id && !!entries && !checking;
 
   // The HR queue spans all roster pages. Refresh it with the verified roster,
   // never on the access poll and never while the appointment page is polling.
   useEffect(() => {
-    setScheduleCount(null);
+    setSchedule(null);
     if (!showScheduleCount) return;
     let current = true;
     void requestStats().then(stats => {
       const count = stats?.pendingSchedule;
-      if (current) setScheduleCount(Number.isSafeInteger(count) && count >= 0 ? count : "failed");
+      if (current) setSchedule(Number.isSafeInteger(count) && count >= 0 ? {
+        pending: count,
+        queued: Number.isSafeInteger(stats.queued) && stats.queued > 0 && stats.queued <= count ? stats.queued : 0,
+      } : "failed");
     }, () => {
-      if (current) setScheduleCount("failed");
+      if (current) setSchedule("failed");
     });
     return () => { current = false; };
   }, [showScheduleCount, entries, workspace?.id]);
@@ -862,7 +874,7 @@ function MemberDesk({ userId, step }: { userId: string; step: RecruitmentStep })
         <div className={styles.empty}>
           <h2>{view.applicationId ? "这份投递已不可查看" : archiveList ? "还没有已归档的投递" : view.mine ? "你还没有负责的投递" : "暂无可处理的投递"}</h2>
           {archiveList ? <a className="action-link" href="/recruitment#results">查看结果与反馈</a>
-            : view.mine ? <button type="button" className="btn-secondary btn-compact" onClick={() => changeView({ ...view, mine: false, page: 1 })}>去团队进度查看待认领的投递</button>
+            : view.mine ? <button type="button" className="btn-secondary btn-compact" onClick={() => changeView({ ...view, mine: false, page: 1 })}>{showScheduleCount && claimable > 0 ? `查看团队进度（${claimable} 份约面待认领）` : "查看团队进度"}</button>
             : !view.applicationId && <>
             <p>请确认岗位已发布并分配给用人部门。</p>
             <Link className="btn-secondary btn-compact" href="/jobs/mine">检查我的岗位</Link>
@@ -898,7 +910,7 @@ function MemberDesk({ userId, step }: { userId: string; step: RecruitmentStep })
               {step === "schedule" ? "本页可安排" : archiveList ? "已归档" : view.stage || view.q ? "符合筛选" : view.mine ? "我负责" : "团队投递"} {step === "schedule" ? roster.length : pagination.total} 份
               {step === "preview" && !view.mine && pagination.visibleMaterialCount != null && <> · 我可查看的材料 {pagination.visibleMaterialCount} 份</>}
             </span>}
-            {taskView && <strong aria-live="polite">{paged && "本页"}{inHistory ? "历史记录" : taskLabel} {visible.length + feedbackQueue.length} 份</strong>}
+            {taskView && <strong aria-live="polite">{paged && "本页"}{inHistory ? `历史记录 ${visible.length} 份` : step === "score" ? scoreSummary : `待处理结果 ${visible.length + feedbackQueue.length} 份`}</strong>}
             {view.stage && step !== "preview" && !archiveList && <span className="status-chip">{recruitmentStages[view.stage]}</span>}
             {(activeFilters || queryInput) && (
               <button type="button" className="btn-ghost" disabled={busy} onClick={clearFilters}>清除筛选</button>
@@ -968,7 +980,7 @@ function MemberDesk({ userId, step }: { userId: string; step: RecruitmentStep })
                 {history.map(item => <li key={item.applicationId}>
                   <a className={styles.historyRow} href={`/recruitment?applicationId=${encodeURIComponent(item.applicationId)}#results`}>
                     <strong>{item.name}</strong><span>{item.jobTitle}</span>
-                    <small>{item.archived ? "已归档" : rosterProgress(item.rounds)}　查看结果 →</small>
+                    <small>{item.archived ? "已归档" : rosterProgress(item.rounds, clock, item.teamReview)}　查看结果 →</small>
                   </a>
                 </li>)}
               </ul>
@@ -1009,10 +1021,8 @@ function MemberDesk({ userId, step }: { userId: string; step: RecruitmentStep })
                         <span>{item.jobTitle}</span>
                         <small>
                           {item.archived ? "已归档" : step === "archive" && readyToArchive(item) ? "待归档" : item.finalResult ? finalResultLabels[item.finalResult.kind]
-                            : step === "score" && item.teamReview && !item.rounds.at(-1)?.ratings?.hr.interviewFinished
-                              ? "待确认面试结束"
                             : item.stage && ["arrange", "verify", "feedback"].includes(item.stage) ? recruitmentStages[item.stage]
-                            : rosterProgress(item.rounds)}
+                            : rosterProgress(item.rounds, clock, item.teamReview)}
                           {!view.mine && managedByMe(item) && "　我负责"}
                         </small>
                       </button>

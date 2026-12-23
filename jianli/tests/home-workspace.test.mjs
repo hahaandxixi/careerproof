@@ -1,6 +1,6 @@
 import { jobWorkspaceNextStep } from "../src/lib/job-workspace-next-step.ts";
 import * as demoPresentation from "../src/lib/demo-display-identity.js";
-import { applicationReplyInfo } from "../src/lib/application-display.ts";
+import { applicationReplyInfo, RESULT_LABELS } from "../src/lib/application-display.ts";
 import { reportVersionHref } from "../src/lib/report-navigation.ts";
 import * as reportTimestampModule from "../src/lib/report-timestamp.ts";
 import { readWorkspace, saveWorkspace } from "../src/lib/workspace.ts";
@@ -203,7 +203,7 @@ const workspaceModules = react => ({
   "@/lib/application-display": {
     applicationReplyInfo,
     latestApplicationAction: () => undefined,
-    RESULT_LABELS: { passed: "面试通过", declined: "面试未通过", closed_without_interview: "未面试结束" },
+    RESULT_LABELS,
   },
   "@/lib/api/domain": { CATEGORY_LABELS: {} },
   "@/lib/demo-display-identity.js": demoPresentation,

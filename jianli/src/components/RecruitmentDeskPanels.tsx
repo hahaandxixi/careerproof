@@ -72,7 +72,7 @@ export function RoundHistory({ entry, showScores = false, detailsOnly = false, n
         return (
           <li key={round.roundNumber}>
             <div className={styles.line}>
-              <strong>{interviewName(round.roundNumber)} · {roundLabel(round, now)}</strong>
+              <strong>{interviewName(round.roundNumber)} · {roundLabel(round, now, entry.teamReview)}</strong>
               <AppointmentInfo round={round} />
             </div>
             {scores && <RatingList scores={scores} />}
@@ -349,7 +349,7 @@ function Score({ entry, busy, act }: PanelProps) {
       <RoundPicker rounds={entry.rounds.map(item => item.roundNumber)} value={round.roundNumber} onChange={setNumber} disabled={busy} />
       <div className={styles.line}>
         <AppointmentInfo round={round} />
-        <span className="status-chip">{roundLabel(round)}</span>
+        <span className="status-chip">{roundLabel(round, Date.now(), entry.teamReview)}</span>
       </div>
       {(round.status === "pending" || round.status === "draft") && !entry.archived && !entry.finalResult
         ? <ScoreEditor key={round.roundNumber} entry={entry} round={round} busy={busy} act={act} />
@@ -488,9 +488,9 @@ function Archive(props: PanelProps) {
             {step === "invalid" && <p role="alert">面试记录异常，暂时无法归档。请刷新后重新核对。</p>}
             {step === "schedule" && entry.teamReview && <p className={styles.muted}>请等待技术部提交核验意见或发起约面。</p>}
             {step === "schedule" && !entry.teamReview && <>
-              <p className={styles.muted}>尚无已提交的面试评分。如本次不再面试，可确认未面试结束后归档。</p>
+              <p className={styles.muted}>尚无已提交的面试评分。若不再安排面试，确认招聘结果后即可归档。</p>
               <a href="#schedule" className="action-link">面试预约</a>
-              <a href="#feedback" className="action-link">确认未面试结束</a>
+              <a href="#feedback" className="action-link">确认不再安排面试</a>
             </>}
             {step === "score" && <>
               <p className={styles.muted}>还有面试评分未提交，请先核对。</p>

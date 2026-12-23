@@ -1118,7 +1118,8 @@ test("HR 双评待办先引导完成面试，交分后退出待办并显示等�
   const h = createHarness({ read: async () => page(), access: async () => accessFor(page()) });
   t.after(() => { h.unmount(); env.restore(); });
   let tree = await h.settle();
-  assert.match(text(tree), /待确认面试结束/);
+  assert.match(text(tree), /待确认结束 1 份.*一面 · 待确认结束/);
+  assert.doesNotMatch(text(tree), /待评分/);
   rosterButton(tree, "候选人1").props.onClick();
   tree = await h.settle();
   round.status = "draft";
@@ -1144,7 +1145,8 @@ test("默认只读我负责，无任务时能切到团队认领，切回后名�
   assert.equal(button(tree, "我负责").props["aria-pressed"], true);
   assert.match(text(tree), /你还没有负责的投递/);
   assert.doesNotMatch(text(tree), /何\*\*|程以宁/);
-  button(tree, "去团队进度查看待认领的投递").props.onClick();
+  assert.doesNotMatch(text(tree), /待认领/);
+  button(tree, "查看团队进度").props.onClick();
   tree = await h.settle();
   assert.equal(h.calls.read.at(-1).query.mine, false);
   assert.equal(button(tree, "团队进度").props["aria-pressed"], true);
@@ -1320,4 +1322,46 @@ test("抢单反馈只在名单重新授权、负责人和投递版本相符时�
   const released = await update(8, false);
   assert.ok(flat(released).some(el => el.props?.onClaimConflict));
   assert.doesNotMatch(text(released), /方雨欣|其他 HR 跟进|刷新约面待办/);
+});
+
+test("HR 的面试确认和评分分开计数，尚无评分表时也要先确认结束", async t => {
+  const env = environment();
+  env.windowMock.location.hash = "#score";
+  const round = { roundNumber: 1, status: "pending", startsAt: "2020-06-01T09:00:00Z" };
+  const rows = [
+    makeEntry(1, { teamReview: true, rounds: [{ ...round, ratings: null }] }),
+    makeEntry(2, { teamReview: true, rounds: [{ ...round, ratings: {
+      technical: { status: "pending", interviewFinished: false },
+      hr: { status: "pending", interviewFinished: true },
+    } }] }),
+  ];
+  const page = pageResult(rows, { total: 2 });
+  const h = createHarness({ read: async () => page, access: async () => accessFor(page) });
+  t.after(() => { h.unmount(); env.restore(); });
+  const tree = await h.settle();
+  assert.match(text(tree), /待确认结束 1 份 · 待评分 1 份/);
+  assert.match(text(rosterButton(tree, "候选人1")), /一面 · 待确认结束/);
+  assert.match(text(rosterButton(tree, "候选人2")), /一面 · 待评分/);
+  assert.equal(h.calls.update.length, 0);
+});
+
+test("HR 空页只按真实可认领数提示，不把需改期、已认领或读取失败当成可领", async t => {
+  const env = environment();
+  let counts = { pendingSchedule: 4, queued: 2 };
+  const empty = pageResult([], { total: 0 });
+  const h = createHarness({
+    workspace: { id: "org", role: "hr" },
+    read: async () => empty, access: async () => accessFor(empty),
+    stats: async () => { if (!counts) throw new Error("offline"); return counts; },
+  });
+  t.after(() => { h.unmount(); env.restore(); });
+  let tree = await h.settle();
+  assert.ok(button(tree, "查看团队进度（2 份约面待认领）"));
+  for (counts of [{ pendingSchedule: 2, queued: 0 }, { pendingSchedule: 0, queued: 0 }, null]) {
+    button(tree, "刷新名单").props.onClick();
+    tree = await h.settle();
+    assert.ok(button(tree, "查看团队进度"));
+    assert.doesNotMatch(text(tree), /待认领/);
+  }
+  assert.equal(h.calls.update.length, 0);
 });

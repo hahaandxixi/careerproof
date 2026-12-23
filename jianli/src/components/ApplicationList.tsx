@@ -10,7 +10,7 @@ import type { ApplicationView } from "@/lib/api/client";
 import { applicationAnchorId } from "@/lib/notification-session";
 import { createApplicationListSession, type ApplicationListState } from "@/lib/application-list-session";
 import { createRefreshGate } from "@/lib/refresh-gate";
-import { applicationNextAction, applicationStatusText } from "@/lib/application-display";
+import { applicationNextAction, applicationStatusText, RESULT_LABELS } from "@/lib/application-display";
 import AccessGate from "./AccessGate";
 import ApplicationReply from "./ApplicationReply";
 import CandidateMeeting, { useCandidateProgress, type CandidateProgress } from "./CandidateMeeting";
@@ -37,10 +37,6 @@ export type ApplicationTimelineStage = {
   at: string | null;
   detail?: string;
   state: "recorded" | "pending" | "stopped";
-};
-
-const RESULT_TEXT: Record<string, string> = {
-  passed: "面试通过", declined: "面试未通过", closed_without_interview: "未面试结束",
 };
 
 export function publicProgress(item: ApplicationView, meeting?: CandidateProgress) {
@@ -74,7 +70,7 @@ export function applicationTimeline(item: Pick<ApplicationView, "status" | "even
     stages.splice(reply < 0 ? stages.length : reply, 0, invitation);
   }
   if (item.finalResult && Number.isFinite(Date.parse(item.finalResult.at))) {
-    stages.push({ key: "result", label: RESULT_TEXT[item.finalResult.kind] ?? "招聘结果", at: item.finalResult.at, state: "recorded" });
+    stages.push({ key: "result", label: RESULT_LABELS[item.finalResult.kind] ?? "招聘结果", at: item.finalResult.at, state: "recorded" });
   }
   if (withdrawn) {
     const event = events.find(event => event.type === "withdrawn");
