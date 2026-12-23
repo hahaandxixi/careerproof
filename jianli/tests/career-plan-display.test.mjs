@@ -9,7 +9,7 @@ test("configuration, transport, output and evidence failures have distinct hones
   assert.match(careerPlanFailureMessage("model_rate_limited"), /请求受限/);
   assert.match(careerPlanFailureMessage("model_quota_exceeded"), /额度不足/);
   assert.match(careerPlanFailureMessage("model_output_truncated"), /长度上限/);
-  assert.match(careerPlanFailureMessage("model_output_schema_invalid"), /没有按要求给出完整的学习计划/);
+  assert.match(careerPlanFailureMessage("model_output_schema_invalid"), /没有生成完整的职业规划/);
   assert.match(careerPlanFailureMessage("model_business_validation_failed"), /没有通过核对.*岗位要求和项目原文/);
   assert.match(careerPlanFailureMessage("task_plan_evidence_gap_conflict"), /运行记录.*代码或测试.*核对项目原文/);
   assert.match(careerPlanFailureMessage("visible_code_fact_conflict"), /与代码原文不符.*隐藏/);

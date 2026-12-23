@@ -3,9 +3,12 @@
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from uuid import UUID
 
 import pytest
+from sqlalchemy import select
 
+from app.models.recruitment import HiringRound
 from app.tests.test_applications_api import close, setup
 from app.tests.test_interview_requests import (
     API,
@@ -19,6 +22,7 @@ from app.tests.test_interview_requests import (
     _requests,
     _set_slot_start,
     _slot,
+    _user_id,
 )
 from app.tests.test_recruitment_feedback import reviewed
 from app.tests.test_recruitment_v3 import _hr_member
@@ -165,8 +169,8 @@ async def test_closing_just_this_round_keeps_consent_and_hr_can_finish(meeting, 
         await _set_slot_start(c.factory, c.aid, datetime.now(UTC) - timedelta(minutes=1))
         for late in ("confirm", "decline", "reschedule"):
             assert (await _act(c.student, c.rid, version, late)).status_code == 409
-        draft = await _act_ok(c.tech, c.rid, version, "score", scores=[60], submit=False)
-        version = draft["version"]
+        blocked = await _act(c.tech, c.rid, version, "score", scores=[60], submit=False)
+        assert blocked.status_code == 409
     done = await _act_ok(actor, c.rid, version, action)
     assert done["status"] == "cancelled" and done["cancellationReason"] == action
     assert (await _act(actor, c.rid, done["version"], action)).status_code == 409
@@ -203,8 +207,11 @@ async def test_unauthorized_actions_and_withdrawal_remain_blocked(meeting, jobs_
         _use_scope(colleague, c.job, "hr")
         for client, actions in (
             (c.tech, ("confirm", "decline")), (c.hr, ("confirm", "decline")),
-            (c.student, ("cancel", "no_show")), (c.outsider, ("confirm", "reschedule", "decline")),
-            (colleague, ("confirm", "decline", "cancel", "no_show", "reschedule")),
+            (c.student, ("cancel", "no_show", "finish_interview")),
+            (c.outsider, ("confirm", "reschedule", "decline", "finish_interview")),
+            (colleague, (
+                "confirm", "decline", "cancel", "no_show", "reschedule", "finish_interview",
+            )),
         ):
             for action in actions:
                 assert (await _act(client, c.rid, c.version, action)).status_code in (403, 404)
@@ -212,11 +219,87 @@ async def test_unauthorized_actions_and_withdrawal_remain_blocked(meeting, jobs_
         assert (await c.student.post(f"{API}/applications/{c.aid}/withdraw")).status_code == 200
         for client, action in (
             (c.student, "confirm"), (c.student, "decline"), (c.student, "reschedule"),
-            (c.hr, "cancel"), (c.tech, "no_show"),
+            (c.hr, "cancel"), (c.tech, "no_show"), (c.hr, "finish_interview"),
+            (c.tech, "finish_interview"),
         ):
             assert (await _act(client, c.rid, c.version, action)).status_code == 404
     finally:
         await close(colleague)
+
+
+@pytest.mark.parametrize("first", ["technical", "hr"])
+async def test_finish_is_per_actor_and_locks_the_slot_before_ratings(meeting, first):
+    c = meeting
+    await _set_slot_start(c.factory, c.aid, datetime.now(UTC) - timedelta(minutes=2))
+    staff = {"technical": c.tech, "hr": c.hr}
+    values = {"technical": {"scores": [83]}, "hr": {"levels": ["正常"] * 4}}
+    other = "technical" if first == "hr" else "hr"
+    for role, client in staff.items():
+        for submit in (False, True):
+            denied = await _act(client, c.rid, c.version, "score", **values[role], submit=submit)
+            assert denied.status_code == 409, denied.text
+    for extra in (values[first], {"ratingNote": "提前评语"}, {"submit": False}, {"role": other}):
+        malformed = await _act(staff[first], c.rid, c.version, "finish_interview", **extra)
+        assert malformed.status_code == 422, malformed.text
+
+    finished = await _act_ok(staff[first], c.rid, c.version, "finish_interview")
+    version = finished["version"]
+    assert version == c.version + 1 and finished["status"] == "invited"
+    assert finished["ratings"][first]["interviewFinished"] is True
+    assert finished["ratings"][other]["interviewFinished"] is False
+    assert (await _act(staff[first], c.rid, version, "finish_interview")).status_code == 409
+    assert (await _act(staff[other], c.rid, c.version, "finish_interview")).status_code == 409
+    for client in staff.values():
+        for action in ("reschedule", "cancel", "no_show"):
+            assert (await _act(client, c.rid, version, action)).status_code == 409
+    hidden = (await _requests(staff[other]))[0]
+    assert hidden["version"] == version and hidden["status"] == "invited"
+    card = hidden["ratings"][first]
+    assert card["interviewFinished"] is True and card["status"] == "pending"
+    assert card["scores"] is None and card["note"] == "" and "levels" not in card
+    for submit in (False, True):
+        denied = await _act(staff[other], c.rid, version, "score", **values[other], submit=submit)
+        assert denied.status_code == 409, denied.text
+    saved = await _act_ok(
+        staff[first], c.rid, version, "score", **values[first], ratingNote="本方草稿", submit=False
+    )
+    assert saved["ratings"][first]["status"] == "draft"
+    assert saved["ratings"][first]["interviewFinished"] is True
+    assert (await _requests(staff[other]))[0]["ratings"][first] == card
+    assert "interviewFinished" not in str(await public_receipt(c))
+
+
+async def test_pre_upgrade_draft_needs_owner_finish_and_keeps_the_same_scores(meeting):
+    c = meeting
+    await _set_slot_start(c.factory, c.aid, datetime.now(UTC) - timedelta(minutes=1))
+    before = (await _requests(c.tech))[0]["ratings"]["technical"]
+    old = {
+        "actorId": str(await _user_id(c.tech)), "status": "draft", "axes": before["axes"],
+        "scores": [72], "note": "升级前的草稿",
+    }
+    async with c.factory() as session:
+        slot = await session.scalar(select(HiringRound).where(
+            HiringRound.application_id == UUID(c.aid), HiringRound.round_number == 1,
+        ))
+        slot.status = "draft"
+        slot.assessments = {"technical": old}
+        await session.commit()
+    restored = (await _requests(c.tech))[0]["ratings"]["technical"]
+    assert restored["interviewFinished"] is False
+    assert restored["scores"] == old["scores"] and restored["note"] == old["note"]
+    for submit in (False, True):
+        denied = await _act(c.tech, c.rid, c.version, "score", scores=[99], submit=submit)
+        assert denied.status_code == 409
+    completed = await _act_ok(c.tech, c.rid, c.version, "finish_interview")
+    assert completed["ratings"]["technical"] == {**restored, "interviewFinished": True}
+    assert (await _requests(c.tech))[0]["ratings"] == completed["ratings"]
+    assert (await _requests(c.hr))[0]["ratings"]["technical"]["note"] == ""
+    signed = await _act_ok(
+        c.tech, c.rid, completed["version"], "score", scores=old["scores"],
+        ratingNote=old["note"], submit=True,
+    )
+    assert signed["ratings"]["technical"]["status"] == "submitted"
+    assert signed["ratings"]["technical"]["scores"] == old["scores"]
 
 
 async def test_late_receipt_and_no_show_cannot_erase_submitted_score_or_previous_round(meeting):
@@ -225,12 +308,14 @@ async def test_late_receipt_and_no_show_cannot_erase_submitted_score_or_previous
     for action in ("confirm", "decline", "reschedule"):
         assert (await _act(c.student, c.rid, c.version, action)).status_code == 409
     assert (await public_receipt(c))["status"] == "invited"
-    technical = await _act_ok(c.tech, c.rid, c.version, "score", scores=[83], submit=True)
+    finished = await _act_ok(c.tech, c.rid, c.version, "finish_interview")
+    technical = await _act_ok(c.tech, c.rid, finished["version"], "score", scores=[83], submit=True)
     for actor in (c.hr, c.tech):
         for action in ("no_show", "cancel", "reschedule"):
             assert (await _act(actor, c.rid, technical["version"], action)).status_code == 409
+    hr_finished = await _act_ok(c.hr, c.rid, technical["version"], "finish_interview")
     done = await _act_ok(
-        c.hr, c.rid, technical["version"], "score", levels=["良好"] * 4, submit=True
+        c.hr, c.rid, hr_finished["version"], "score", levels=["良好"] * 4, submit=True
     )
     completion = next(
         n for n in await notices(c.tech) if n["type"].startswith("team_completed:")

@@ -28,7 +28,6 @@ import ReportSections from "./ReportSections";
 import ProjectFileReader from "./ProjectFileReader";
 import { RequirementSupplementTarget } from "./RequirementSupplement";
 import { materialReportContext, readWorkspaceFilter } from "@/lib/material-report-link";
-import ReportCareerAdvice from "./ReportCareerAdvice";
 import styles from "./ReportDetail.module.css";
 
 import { initialReportRequirement, reportAnchorId, reportEntryRequirement, reportMaterialTarget } from "@/lib/report-reader";
@@ -172,7 +171,6 @@ function ReportWorkspace({ id, renderSelectedAction }: ReportProps) {
   const params = useSearchParams();
   const compareBase = params.get("compareBase") || "";
   const linkedRequirement = params.get("requirement");
-  const explicitPlanId = params.get("careerPlan");
   const linkedFilter = params.get("filter");
   const origin = reportReturnOrigin(params.get("from"));
   const back = reportBackLink(origin);
@@ -325,6 +323,16 @@ function ReportWorkspace({ id, renderSelectedAction }: ReportProps) {
     <summary>报告版本对比</summary>
     <div id="report-comparison" className="scroll-mt-24"><ReportComparisonPanel report={report} onAvailabilityChange={setHasComparison} ownerId={user.id} initialBaseId={compareBase} origin={origin} revision={JSON.stringify(report.items.map(item => [item.confirmationStatus, item.confirmedAt, item.reviewerNote]))} /></div>
   </details> : null;
+  const visualReview = !!report.visualClaims?.length && <details className="panel report-visual-claims">
+      <summary className="cursor-pointer font-semibold">报告中的图片说明 <span className="font-normal text-slate-600">· 仅供参考，不计入评分</span></summary>
+      <div className="mt-3 space-y-3">{report.visualClaims.map(visual =>
+        <div key={visual.id} className="rounded-lg bg-slate-50 p-3 text-sm leading-6">
+          <p>{visual.reviewStatus === "accepted" ? "本人已采纳描述" : visual.reviewStatus === "rejected" ? "本人已驳回描述" : "待本人核对"}</p>
+          {visual.observations?.observations.map((item, index) => <p key={index}>{item.description} · 待核验：{item.needs_verification}</p>)}
+          {student && <Link className="text-brand-ink underline" href={`/materials/project/${visual.projectVersionId}?${materialContext}`}>查看原图与当前核对状态 →</Link>}
+        </div>)}
+      </div>
+    </details>;
   const audit = (
     <details className={`${styles.auditDrawer} report-audit-drawer`} id="report-audit">
       <summary className={styles.auditSummary}>
@@ -391,12 +399,12 @@ function ReportWorkspace({ id, renderSelectedAction }: ReportProps) {
         <summary>更多</summary>
         <div className={styles.auditBody}>
           {audit}
+          {visualReview}
           <McpAccessPanel key={id} reportId={id} />
         </div>
       </details>
-    </div> : audit}
+    </div> : <>{audit}{visualReview}</>}
     <ReportAgentEvidence report={report} canGrow={user?.role === "student"} />
-    {!!report.visualClaims?.length && <details className="panel report-visual-claims"><summary className="cursor-pointer font-semibold">报告生成时的视觉记录 <span className="font-normal text-slate-600">· 仅供核对，不计入评级</span></summary><div className="mt-3 space-y-3">{report.visualClaims.map(visual => <div key={visual.id} className="rounded-lg bg-slate-50 p-3 text-sm leading-6"><p>{visual.reviewStatus === "accepted" ? "本人已采纳描述" : visual.reviewStatus === "rejected" ? "本人已驳回描述" : "待本人核对"}</p>{visual.observations?.observations.map((item, index) => <p key={index}>{item.description} · 待核验：{item.needs_verification}</p>)}{user?.role === "student" && <Link className="text-brand-ink underline" href={`/materials/project/${visual.projectVersionId}?${materialContext}`}>查看原图与当前核对状态 →</Link>}</div>)}</div></details>}
       </> },
       { id: "report-materials", label: "材料来源", defer: true, renderSource: student ? anchor => {
         const target = reportMaterialTarget(report, anchor);
@@ -418,7 +426,6 @@ function ReportWorkspace({ id, renderSelectedAction }: ReportProps) {
       ...(user?.role === "student" ? [
         { id: "report-supplement", label: "补充项目证明", content: <>
           <h2 className="section-title">补充项目证明 · {supplementItems.length} 项</h2>
-          {explicitPlanId && <ReportCareerAdvice report={report} planId={explicitPlanId} jobId={params.get("careerJob") ?? report.jobId} />}
           {report.items.filter(item => !supplementItems.includes(item)).map(item =>
             <span key={item.requirementId} id={`growth-${item.requirementId}`} className="block scroll-mt-24" />)}
           {supplementItems.length === 0 ? <div className="panel space-y-3"><p className="text-sm leading-6 text-slate-700">当前没有需要补充的材料。</p><Link className="btn inline-flex min-h-11 items-center" href="#report-sharing">{delivery.record ? "查看授权" : "前往投递授权"}</Link></div> :

@@ -60,13 +60,42 @@ def uses_two_cards(item, slot):
     return item.consent_version == TEAM_CONSENT and slot.scores is None
 
 
+def _finished(card):
+    # Older signed evaluations remain valid. Unsigned drafts still need confirmation.
+    return card.get("status") == "submitted" or card.get("interviewFinished") is True
+
+
+def has_finished_interview(slot):
+    return any(_finished(card) for card in (slot.assessments or {}).values())
+
+
+def finish_interview(slot, actor_id, role):
+    cards = dict(slot.assessments or {})
+    card = cards.get(role, {})
+    if _finished(card):
+        raise AppError("你已确认完成本轮面试，请刷新后查看评分", status_code=409, code=4098)
+    if card and card.get("actorId") != str(actor_id):
+        raise AppError("本轮负责人已变更，请刷新", status_code=409, code=4098)
+    cards[role] = {
+        "status": "pending", **card, "actorId": str(actor_id), "interviewFinished": True,
+    }
+    slot.assessments = cards
+
+
 def rating_view(item, slot, viewer_id=None):
     if slot.status == "cancelled" or not uses_two_cards(item, slot):
         return None
+    cards = slot.assessments or {}
+    # Also used by the HR list with no viewer. Never reveal a peer's signed
+    # card or its values until both authors have committed their evaluations.
+    shared = slot.status == "submitted" and all(
+        cards.get(role, {}).get("status") == "submitted" for role in ROLES
+    )
     result = {}
     for role in ROLES:
-        card = (slot.assessments or {}).get(role)
-        if card and (card["status"] == "submitted" or card["actorId"] == str(viewer_id)):
+        card = cards.get(role, {})
+        own = viewer_id is not None and card.get("actorId") == str(viewer_id)
+        if shared or (own and card["status"] in ("draft", "submitted")):
             result[role] = {key: card[key] for key in ("status", "axes", "note")}
             result[role]["scores"] = card.get("scores")
             # Preserve recorded scores, but don't send the former HR default as evidence.
@@ -78,30 +107,31 @@ def rating_view(item, slot, viewer_id=None):
             result[role] = {
                 "status": "pending", "axes": _axes(item, role), "scores": None, "note": "",
             }
+        result[role]["interviewFinished"] = _finished(card)
     return result
-
-
-def has_submission(slot):
-    return any(card["status"] == "submitted" for card in (slot.assessments or {}).values())
 
 
 def discard_draft(slot, role):
     cards = slot.assessments
-    if cards and role in cards and cards[role]["status"] == "draft":
+    if cards and role in cards and cards[role]["status"] in {"draft", "pending"}:
         slot.assessments = {key: val for key, val in cards.items() if key != role} or None
-        slot.status = "draft" if slot.assessments else "pending"
+        remaining = (slot.assessments or {}).values()
+        slot.status = "draft" if any(c["status"] != "pending" for c in remaining) else "pending"
 
 
 def save_card(item, slot, actor_id, role, values, note, submit):
     cards = dict(slot.assessments or {})
     if role in cards and cards[role]["status"] == "submitted":
         raise AppError("本方评分已提交，不可重复提交", status_code=409, code=4098)
+    card = cards.get(role, {})
+    if not _finished(card) or card.get("actorId") != str(actor_id):
+        raise AppError("请先点击「完成面试」，再填写本轮评分", status_code=409, code=4098)
     axes = _axes(item, role)
     if len(values) != len(axes) or not axes:
         raise AppError("评分项与本轮要求不符，请刷新后重试", status_code=409, code=4098)
     key = "levels" if role == "hr" else "scores"
     cards[role] = {
-        "actorId": str(actor_id), "axes": axes, key: values,
+        "actorId": str(actor_id), "interviewFinished": True, "axes": axes, key: values,
         "note": note.strip(), "status": "submitted" if submit else "draft",
     }
     slot.assessments = cards

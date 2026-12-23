@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { listRequests, type MeetingRequest } from "@/lib/scheduling";
 import InterviewRatings, { HrRatingFields, HrReviewResult, RatingResults, useMeetings, type RatingBuffer } from "./InterviewRatings";
-import { completedCount, completedLabel, interviewName, roundLabel } from "@/lib/interview-rounds";
+import { completedCount, completedLabel, interviewLocked, interviewName, roundLabel } from "@/lib/interview-rounds";
 import type { ApplicationView } from "@/lib/api/client";
 import { APPLICATION_REPLY_TEXT, applicationReplyText } from "@/lib/application-display";
 import {
@@ -167,7 +167,9 @@ function ScheduleLink({ entry, now }: { entry: RecruitmentEntry; now?: number })
     if (active?.ratings) {
       return active.ratings.hr.status === "submitted"
         ? <span className={styles.muted}>已提交，等待技术部评分</span>
-        : <a className="btn" href={`/recruitment?applicationId=${encodeURIComponent(entry.applicationId)}#score`}>填写 HR 评分</a>;
+        : <a className="btn" href={`/recruitment?applicationId=${encodeURIComponent(entry.applicationId)}#score`}>
+            {active.ratings.hr.interviewFinished ? "填写 HR 评分" : "去完成面试"}
+          </a>;
     }
   }
   if (!label) return null;
@@ -510,7 +512,7 @@ function HrScores({ entry, busy, onUpdated, buffer }: PanelProps) {
   if (!rows) return <p role="status">正在读取面试评分…</p>;
   const scheduled = current && ["invited", "confirmed"].includes(current.status);
   const noShow = scheduled && current.startsAt && Date.parse(current.startsAt) <= Date.now() &&
-    current.ratings?.hr.status !== "submitted" && current.ratings?.technical.status !== "submitted" &&
+    !interviewLocked(current.ratings) &&
     !entry.finalResult && !entry.archived;
   const past = { ...entry, rounds: entry.rounds.filter(r => r.status === "submitted" || r.status === "cancelled") };
   return <>
@@ -521,7 +523,7 @@ function HrScores({ entry, busy, onUpdated, buffer }: PanelProps) {
       ? <InterviewRatings key={current.id} meeting={current} side="hr" busy={busy} buffer={buffer}
           onRecheck={lost => { refresh(); if (lost) onUpdated?.(); }}
           onSaved={() => { refresh(); onUpdated?.(); }} />
-      : current ? <p className={styles.muted}>{scheduled ? "本轮沿用历史评分记录。" : "面试开始后可在这里评分。"}
+      : current ? <p className={styles.muted}>{scheduled ? "本轮沿用历史评分记录。" : "请先安排面试，结束后在这里确认并评分。"}
           {!scheduled && <a className="action-link" href={`/recruitment?applicationId=${entry.applicationId}#schedule`}>查看安排</a>}
         </p>
         : !past.rounds.length && <p className={styles.muted}>尚无面试安排，请等待用人部门转交。</p>}

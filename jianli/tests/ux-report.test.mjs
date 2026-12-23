@@ -75,7 +75,6 @@ const Detail = compile("ReportDetail.tsx", {
   "./ReportSections": { __esModule: true, default: stub },
   "./ProjectFileReader": { __esModule: true, default: stub },
   "./RequirementSupplement": { RequirementSupplementTarget: stub },
-  "./ReportCareerAdvice": { __esModule: true, default: stub },
   "./ReportDetail.module.css": { __esModule: true, default: {} },
 });
 

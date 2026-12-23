@@ -120,7 +120,7 @@ export type PairReadingMode = { view: PairView; sourceSide: number; singleSource
 export function PairReadingSwitch({view, busy, onSelect}:{view:PairView; busy:boolean; onSelect:(view:PairView)=>void}) {
   return <fieldset className="pair-reading-switch" aria-label="对照阶段">
     <button type="button" aria-pressed={view==="screening"} onClick={()=>onSelect("screening")}>候选人概览</button>
-    <button type="button" aria-pressed={view==="verification"} disabled={busy} onClick={()=>onSelect("verification")}>技术核验</button>
+    <button type="button" aria-pressed={view==="verification"} disabled={busy} onClick={()=>onSelect("verification")}>材料与依据</button>
   </fieldset>;
 }
 
@@ -442,7 +442,7 @@ function ScreeningTable({ candidates, judgments, busy, onSelectRequirement }: {
           <th scope="row"><div className="pair-requirement-label"><span className="pair-requirement-number">{number}</span><span>{requirement.title}{differs && <span className="pair-difference-label">有差异</span>}{pending && <span className="block text-xs font-normal text-slate-600">待核实</span>}</span></div></th>
           {cells.map(({ candidate, status, label }, index) => {
             const name = identityLabel(candidate.candidateName, candidate.candidateId);
-            const actionLabel = `${index === 0 ? "A" : "B"} · ${name} · ${requirement.title} · ${label} · 判读依据（技术核验）`;
+            const actionLabel = `${index === 0 ? "A" : "B"} · ${name} · ${requirement.title} · ${label} · 判读依据（材料与依据）`;
             return <td key={candidate.id}>
               <button type="button" className="pair-judgment" data-status={status} disabled={busy}
                 aria-label={actionLabel} title={actionLabel}

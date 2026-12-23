@@ -286,7 +286,8 @@ async def _authorized(
     ):
         raise AppError("投递不存在或无权访问", code=4049, status_code=404)
     role = await access_role(session, item, job, user, expected_role=expected_role)
-    if not role:
+    # Reading application materials does not grant access to technical interview prompts.
+    if role != MembershipRole.REVIEWER:
         raise AppError("投递不存在或无权访问", code=4049, status_code=404)
     requirements = list(
         await session.scalars(
@@ -319,8 +320,8 @@ def _stored_grant(snapshot: dict) -> tuple[UUID, MembershipRole]:
         role = MembershipRole(snapshot["accessRole"])
     except (KeyError, TypeError, ValueError) as exc:
         raise AppError("核验任务依据已变化，请重新生成", code=4096, status_code=409) from exc
-    if role not in (MembershipRole.HR, MembershipRole.REVIEWER):
-        raise AppError("核验任务依据已变化，请重新生成", code=4096, status_code=409)
+    if role != MembershipRole.REVIEWER:
+        raise AppError("投递不存在或无权访问", code=4049, status_code=404)
     return enterprise_id, role
 
 
@@ -411,7 +412,7 @@ class ApplicationVerificationService:
     async def create(self, application_id: UUID, request: ApplicationVerificationRequest, user):
         if not request.external_ai_consent:
             raise AppError("请确认将本次授权片段发送给模型", code=4224, status_code=422)
-        # Serialize double clicks/cache misses for this creator; never include other HR caches.
+        # Serialize double clicks/cache misses for this reviewer only.
         await self.session.scalar(select(User.id).where(User.id == user.id).with_for_update())
         item, context, role, enterprise_id = await _authorized(
             self.session, application_id, user.id, lock=True

@@ -57,10 +57,12 @@ export default function TechnicalReview({ application, report, disabled, onRefre
   const [notice, setNotice] = useState("");
   const selectedId = axes.find(axis => axis.requirementId === chosen)?.requirementId ?? axes[0]?.requirementId ?? "";
   const nextRound = (completed.at(-1)?.roundNumber ?? 0) + 1;
-  const scoring = !!(current?.ratings || current?.scores) && started && !application.finalResult;
+  const scoring = !!current && !!(current.ratings || current.scores) && started && !application.finalResult && !!buffer[2] &&
+    (current.status === "invited" || current.status === "confirmed") && current.interviewerId === buffer[2];
   const waiting = current?.ratings?.technical.status === "submitted";
+  const needsFinish = scoring && current?.ratings && !waiting && !current.ratings.technical.interviewFinished;
   const state = application.finalResult ? "已结束" : application.reviewDecision ? "待 HR 反馈" : scoring && current
-    ? `${interviewName(current.roundNumber)} · ${ratingStage(current.ratings)}`
+    ? `${interviewName(current.roundNumber)} · ${needsFinish ? "待确认面试结束" : ratingStage(current.ratings)}`
     : current?.startsAt ? "已安排面试" : current ? "已转交 HR"
     : completedLabel(completedCount(completed)) ?? (application.transferredToHr ? "已转交 HR" : "待核验");
   const ready = !!rows;
@@ -89,7 +91,7 @@ export default function TechnicalReview({ application, report, disabled, onRefre
   const feedbackDue = !current && !!completed.length && application.canRecommend;
   const historyOnly = !current && completed.length > 0 && !feedbackDue;
   const target = scoring ? "technical-score" : historyOnly ? "technical-history" : "technical-handoff";
-  const action = scoring ? waiting ? "查看评分" : "填写技术评分" : current ? "面试安排"
+  const action = scoring ? waiting ? "查看进度" : needsFinish ? "去完成面试" : "填写技术评分" : current ? "面试安排"
     : historyOnly ? "查看评分" : feedbackDue ? "提交本轮意见" : application.reviewDecision ? "查看意见" : "填写核验意见";
   const cancelled = rows?.filter(row => row.status === "cancelled") ?? [];
   const changed = application.requirementComparison?.status === "changed" &&
@@ -125,7 +127,7 @@ export default function TechnicalReview({ application, report, disabled, onRefre
               <div>
                 <span className={styles.eyebrow}>独立评分</span>
                 <h2>技术评分 · {interviewName(current.roundNumber)}</h2>
-                <p>点技能看原文，按面试表现打 0–100 分。双方交齐才算完成本轮。</p>
+                {!waiting && <p>点技能看原文，按面试表现打 0–100 分。双方交齐才算完成本轮。</p>}
               </div>
               <span className={styles.badge}>{state}</span>
             </div>

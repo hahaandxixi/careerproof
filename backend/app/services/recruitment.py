@@ -59,7 +59,7 @@ def _csv_text(value):
     return "'" + value if value.startswith(("=", "+", "-", "@", "＝", "＋", "－", "＠")) else value
 
 
-def _summary(item, job, candidate, rounds, result_event=None):
+def _summary(item, job, candidate, rounds, result_event=None, *, viewer_id=None):
     return {
         "applicationId": str(item.id),
         "jobId": str(job.id),
@@ -84,7 +84,7 @@ def _summary(item, job, candidate, rounds, result_event=None):
                 "startsAt": "" if r.status == "cancelled" else iso_utc(r.starts_at),
                 "location": r.location if r.status != "cancelled" else "",
                 "status": r.status,
-                "ratings": rating_view(item, r) if r.assessments else None,
+                "ratings": rating_view(item, r, viewer_id) if r.assessments else None,
                 **({"hrReview": r.assessments["hrOnly"]} if (
                     r.assessments and "hrOnly" in r.assessments
                     and item.consent_version != TEAM_CONSENT and r.status != "cancelled"
@@ -354,7 +354,8 @@ class RecruitmentService:
             [item.id for item, *_, can_read, _name in rows if can_read]
         )
         items = [
-            {**_summary(item, job, user, grouped.get(item.id, []), event), "stage": current}
+            {**_summary(item, job, user, grouped.get(item.id, []), event, viewer_id=actor.id),
+             "stage": current}
             if can_read else _team_progress(item, job, user, current, owner_name)
             for item, job, user, event, current, can_read, owner_name in rows
         ]

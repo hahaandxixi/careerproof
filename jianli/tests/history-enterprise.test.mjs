@@ -414,8 +414,8 @@ test("enterprise HR screening shows the shared radar and prioritizes differences
  const table = html.match(/<table aria-label="两位候选人的岗位要求判断">[\s\S]*?<\/table>/)?.[0];
  assert.ok(table);
  assert.equal((table.match(/<button type="button" class="pair-judgment" data-status=/g) ?? []).length, 6);
- assert.match(table, /aria-label="A · 合成A · 业务测试 · 有证据支持 · 判读依据（技术核验）"[^>]*>有证据支持<\/button>/);
- assert.match(table, /aria-label="B · 合成B · 业务测试 · 未找到支持依据 · 判读依据（技术核验）"[^>]*>未找到支持依据<\/button>/);
+ assert.match(table, /aria-label="A · 合成A · 业务测试 · 有证据支持 · 判读依据（材料与依据）"[^>]*>有证据支持<\/button>/);
+ assert.match(table, /aria-label="B · 合成B · 业务测试 · 未找到支持依据 · 判读依据（材料与依据）"[^>]*>未找到支持依据<\/button>/);
  assert.match(html, /点选判断，查看判读依据与原文/);
  assert.doesNotMatch(table, /核对原文/);
  assert.doesNotMatch(html, /<pre\b|A-r2-source|<details[^>]*class="pair-overview"/);
@@ -424,7 +424,7 @@ test("enterprise HR screening shows the shared radar and prioritizes differences
  const savedSummary=render(React.createElement(CandidatePairComparison,{...props,candidates:unopened}));
  assert.equal((savedSummary.match(/<svg[^>]*aria-label="双人同轴材料支持度雷达"/g) ?? []).length,1);
  assert.match(savedSummary,/data-differs="true"><th scope="row"><div[^>]*><span[^>]*>02<\/span><span>业务测试/);
- assert.match(savedSummary, /aria-label="A · 合成A · 业务测试 · 有证据支持 · 判读依据（技术核验）"/);
+ assert.match(savedSummary, /aria-label="A · 合成A · 业务测试 · 有证据支持 · 判读依据（材料与依据）"/);
  assert.doesNotMatch(savedSummary, /核对原文|<pre\b/);
  const legacy = structuredClone(unopened);
  for (const candidate of legacy) candidate.dimensions[1].formulaVersion = "legacy";
@@ -606,7 +606,7 @@ test("the comparison stage bar stays inside the pair heading with its own readin
       const switcher = stage.type(stage.props);
       assert.equal(switcher.props["aria-label"], "对照阶段");
       const buttons = Array.from(pairElements(switcher)).filter(node => node.type === "button");
-      assert.deepEqual(buttons.map(node => [node.props.children, node.props["aria-pressed"]]), [["候选人概览", true], ["技术核验", false]]);
+      assert.deepEqual(buttons.map(node => [node.props.children, node.props["aria-pressed"]]), [["候选人概览", true], ["材料与依据", false]]);
       control = buttons[1];
       return tree;
     }

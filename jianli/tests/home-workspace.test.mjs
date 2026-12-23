@@ -126,7 +126,7 @@ test("the workspace names the company and job of the exact saved reply without r
     const html = renderToStaticMarkup(component({ openedApplication, workspaceHref: "/applications" }));
     assert.equal(html.includes("查看企业回复"), expected);
     assert.match(html, /全部回复与结果/);
-    assert.match(html, /职业推荐/);
+    assert.match(html, /职业规划/);
   }
 });
 

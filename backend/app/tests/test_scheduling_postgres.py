@@ -78,19 +78,19 @@ async def _action(client, request_id, **payload):
     )
 
 
-@pytest.mark.parametrize("first", ["confirm", "decline", "score", "no_show"])
-async def test_receipt_and_score_races_are_serialized(jobs_db, tmp_path, monkeypatch, first):
+@pytest.mark.parametrize("first", ["confirm", "decline", "finish_interview", "no_show"])
+async def test_receipt_and_finish_races_are_serialized(jobs_db, tmp_path, monkeypatch, first):
     async with live_invitation(jobs_db, tmp_path, monkeypatch) as case:
-        if first in ("score", "no_show"):
+        if first in ("finish_interview", "no_show"):
             await _set_slot_start(case.factory, case.aid, datetime.now(UTC) - timedelta(minutes=3))
         competing = {
-            "confirm": "decline", "decline": "confirm", "score": "no_show", "no_show": "score"
+            "confirm": "decline", "decline": "confirm",
+            "finish_interview": "no_show", "no_show": "finish_interview",
         }
 
         async def respond(action):
-            actor = {"score": case.tech, "no_show": case.hr}.get(action, case.student)
-            extra = {"scores": [86], "submit": True} if action == "score" else {}
-            return await _action(actor, case.rid, version=case.version, action=action, **extra)
+            actor = {"finish_interview": case.tech, "no_show": case.hr}.get(action, case.student)
+            return await _action(actor, case.rid, version=case.version, action=action)
 
         winner, conflict = await _race(
             monkeypatch, case.factory, lambda: respond(first),
@@ -100,9 +100,22 @@ async def test_receipt_and_score_races_are_serialized(jobs_db, tmp_path, monkeyp
         assert conflict.status_code == 409, conflict.text
         record, = await _requests(case.hr)
         assert record["version"] == case.version + 1
-        if first == "score":
-            assert record["ratings"]["technical"]["scores"] == [86]
-            assert record["ratings"]["technical"]["status"] == "submitted"
+        if first == "finish_interview":
+            assert record["status"] == "invited"
+            assert record["ratings"]["technical"]["interviewFinished"] is True
+            assert record["ratings"]["hr"]["interviewFinished"] is False
+            assert record["ratings"]["technical"]["scores"] is None
+            assert record["ratings"]["technical"]["status"] == "pending"
+            invalid = await _action(case.hr, case.rid, version=record["version"], action="no_show")
+            assert invalid.status_code == 409
+            submitted = await _action(
+                case.tech, case.rid, version=record["version"], action="score",
+                scores=[86], submit=True,
+            )
+            assert submitted.status_code == 200, submitted.text
+            assert submitted.json()["data"]["ratings"]["technical"]["scores"] == [86]
+            assert submitted.json()["data"]["ratings"]["technical"]["status"] == "submitted"
+            assert (await _requests(case.hr))[0]["ratings"] == record["ratings"]
         elif first == "confirm":
             assert record["status"] == "confirmed" and record["confirmedAt"]
         else:

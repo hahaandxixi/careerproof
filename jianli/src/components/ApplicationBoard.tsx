@@ -1120,7 +1120,6 @@ function Workspace({jobId,ownerId,reviewId,onUnverified}:{jobId:string;ownerId:s
       {printApplication?.id === selected.id && printApplication.report && createPortal(
         <VerificationPrintSheet application={printApplication} report={printApplication.report} />, document.body,
       )}
-      {<details className="rounded-xl border border-slate-200 p-4"><summary className="cursor-pointer text-sm font-medium text-brand-hover">企业核验建议</summary><div className="mt-4"><ApplicationVerification key={`${selected.id}:${selected.report.id}`} applicationId={selected.id} report={selected.report} requirementComparison={selected.requirementComparison} onUnavailable={verificationUnavailable} onUseQuestion={!selected.finalResult&&selected.status!=="replied"&&!busy ? useVerificationQuestion : undefined}/></div></details>}
       {!selected.finalResult&&selected.status!=="replied"&&replyResult?.write!=="confirmed"&&
         <details key={selected.id} className="rounded-xl border border-slate-200 p-4" open={replyDraftNotice ? true : undefined}>
           <summary className="cursor-pointer text-sm font-medium text-brand-hover">{selected.consentVersion === "application-team-v3" ? "继续沟通 · 求职者可见" : "发送站内回复 · 求职者可见"}</summary>
@@ -1145,6 +1144,14 @@ function Workspace({jobId,ownerId,reviewId,onUnverified}:{jobId:string;ownerId:s
           <ApplicationHandoff application={selected} disabled={busy || printBusy || replyNeedsRead}
             saving={handoffBusy} onConfirm={confirmHandoff} onRefreshSelected={refreshSelectedAfterRequest}
             stateStore={reviewStore.current} />}>
+        <details className="rounded-xl border border-slate-200 p-4">
+          <summary className="cursor-pointer text-sm font-medium text-brand-hover">面试追问与代码依据</summary>
+          <div className="mt-4">
+            <ApplicationVerification key={`${selected.id}:${report.id}`} applicationId={selected.id} report={report}
+              requirementComparison={selected.requirementComparison} onUnavailable={verificationUnavailable}
+              onUseQuestion={!selected.finalResult && selected.status !== "replied" && !busy ? useVerificationQuestion : undefined} />
+          </div>
+        </details>
         {reportActions}
         {<details><summary>投递时的完整报告</summary>
           <CompleteFixedRequirements report={report} />

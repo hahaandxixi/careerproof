@@ -641,8 +641,7 @@ function CareerPlanWorkspace({ initialResumeVersionId, initialProjectVersionIds,
   </div>;
 
   const planning = <form className={styles.planning} hidden={!!result} onSubmit={submit}>
-    <div className={styles.planHead}><h2>AI 职业规划</h2>
-      <p className={styles.meta}>适合哪个方向、为什么、下一步先学什么。</p>
+    <div className={styles.planHead}><h2>推荐方向与学习重点</h2>
     </div>
     <fieldset disabled={loading || busy || historyLoading}>
       <div className="rec-consent"><label className="material-consent"><input type="checkbox" checked={externalAiConsent} onChange={event => setExternalAiConsent(event.target.checked)} /><span>同意将岗位要求和相关材料片段发给 AI。未通过检查的岗位最多再问一次，可能增加费用。</span></label>
@@ -678,7 +677,7 @@ function CareerPlanWorkspace({ initialResumeVersionId, initialProjectVersionIds,
     return <>
       {advice ? <div className="space-y-1 text-sm leading-6">
         {reason && <p><strong>为什么适合</strong>　<span>{careerComparisonText(reason, result.recommendations)}</span></p>}
-        {task && <p><strong>下一步学什么</strong>　<span>{careerComparisonText(task, result.recommendations)}</span></p>}
+        {task && <p><strong>优先学什么</strong>　<span>{careerComparisonText(task, result.recommendations)}</span></p>}
       </div> : !failed && <p className={styles.meta}>仅作岗位参考，暂无学习建议。</p>}
       <div data-plan-advice><details>
         <summary className="disclosure">查看推荐依据</summary>
@@ -757,8 +756,8 @@ function CareerPlanWorkspace({ initialResumeVersionId, initialProjectVersionIds,
               <p className="mt-2 text-base text-brand-ink"><strong>建议方向</strong>　{focusJob.companyName} · {focusJob.jobTitle}</p>
               {partial && <p className={styles.meta}>已核对 {partial.length} 个岗位的学习建议。其他内容未通过检查，已隐藏。</p>}
               {why && <p className="mt-3 leading-7"><strong>为什么适合</strong>　{careerComparisonText(why, result.recommendations)}</p>}
-              {study && <section aria-label="下一步学什么" className="mt-3 leading-7">
-                <strong>下一步学什么</strong>　{careerComparisonText(study, result.recommendations)}
+              {study && <section aria-label="优先学什么" className="mt-3 leading-7">
+                <strong>优先学什么</strong>　{careerComparisonText(study, result.recommendations)}
               </section>}
               {comparisonDetails}
             </>}

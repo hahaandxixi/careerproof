@@ -344,12 +344,10 @@ test("browser Back and report return restore the same merged link, then Escape r
   }
   const calls = [];
   const action = {
-    closest: () => ({ querySelector: () => ({ focus: options => calls.push(["card", options.preventScroll]) }) }),
     focus: options => calls.push(["evidence", options.preventScroll]),
     getBoundingClientRect: () => ({ top: 220, bottom: 256 }),
   };
   const fake = {
-    getComputedStyle: () => ({ visibility: "hidden" }),
     document: { querySelector: () => null, getElementById: id => id === "skill-evidence-python" && action },
     location: { search: "" },
     window: { scrollY: 420, innerHeight: 900, scrollTo: options => calls.push(["scroll", options.top]),
@@ -411,7 +409,7 @@ test("browser Back and report return restore the same merged link, then Escape r
   returned.props.onClose();
   assert.equal(fake.location.search, "");
   returned.props.onClose();
-  assert.deepEqual(calls, [["scroll", 420], ["card", true], ["evidence", true], ["card", true], ["evidence", true]]);
+  assert.deepEqual(calls, [["scroll", 420], ["evidence", true], ["evidence", true]]);
   calls.length = 0;
   link.props.onNavigate();
   const other = { ...saved, id: "other-report", candidateId: "other-owner" };
@@ -423,7 +421,7 @@ test("browser Back and report return restore the same merged link, then Escape r
   assert.deepEqual(calls, []);
   find(otherView, node => node.props.id === "skill-evidence-python").props.onClick();
   otherDialog.props.onClose();
-  assert.deepEqual(calls, ["open", ["card", true], ["evidence", true]]);
+  assert.deepEqual(calls, ["open", ["evidence", true]]);
 });
 
 test("restoring the second page and an older same-name job keeps source links scoped to that report, filter and overview", () => {
@@ -647,9 +645,9 @@ test("rereading leaves unclassified records unselected until the user chooses th
   ]);
   const first = await h.arrive("unclassified");
   assert.equal(first.selected, null);
-  assert.match(render(first), /aria-pressed="false">未标注技能的要求/);
+  assert.match(render(first), /id="skill-evidence-" aria-haspopup="dialog" aria-controls="skill-evidence-drawer"><span>未标注技能的要求/);
   const manual = h.choose("");
-  assert.match(render(manual), /aria-pressed="true">未标注技能的要求/);
+  assert.match(render(manual), /data-selected="true"><span>未标注技能的要求/);
   const last = await h.arrive("named");
   assert.equal(last.selected, "");
   assert.match(render(last), /Original requirement blank/);
@@ -679,11 +677,14 @@ test("two requirements from one report stay together and show separate review co
   assert.doesNotMatch(html, /该岗位其他/);
 });
 
-test("skill selection and evidence are separate sibling controls with distinct accessibility semantics", () => {
+test("one keyboard action selects a skill and opens its evidence, preserving the status and scope descriptions", () => {
   const html = render({ selected: "python" });
-  assert.match(html, /<button type="button" class="skillCardSelect" aria-pressed="true">/);
-  assert.match(html, /<\/button><button type="button" class="cardEvidence" aria-haspopup="dialog" aria-controls="skill-evidence-drawer" id="skill-evidence-python" aria-label="查看依据：Python"/i);
-  assert.doesNotMatch(html, /aria-pressed="(?:true|false)" aria-haspopup="dialog"/);
+  const list = html.split('<section class="records"')[1].split("<dialog")[0];
+  assert.equal(list.match(/<button /g).length, 2); // Python and unclassified
+  assert.match(list, /<button type="button" class="record" data-selected="true" id="skill-evidence-python" aria-haspopup="dialog" aria-controls="skill-evidence-drawer" aria-label="查看依据：Python"/);
+  assert.match(list, /aria-describedby="counts-skill-evidence-python scope-skill-evidence-python"/);
+  assert.match(list, /id="counts-skill-evidence-python".*id="scope-skill-evidence-python"/);
+  assert.doesNotMatch(list, /aria-pressed|skillCardSelect|cardEvidence/);
 });
 
 test("statistics keep one evidence action per visible skill and restore older overview links to that skill", () => {
@@ -700,7 +701,7 @@ test("statistics keep one evidence action per visible skill and restore older ov
     assert.doesNotMatch(stats, /<svg|占比|技能记录概览|currentBar|[0-9]%/);
     assert.equal(stats.split(`id="skill-evidence-${key}"`).length, 2);
     assert.equal((stats.match(/aria-haspopup="dialog"/g) ?? []).length, 3);
-    assert.match(stats, /aria-pressed="true"><span class="skillCardBody"/);
+    assert.match(stats, new RegExp(`class="record" data-selected="true" id="skill-evidence-${key}"`));
   }
   const filtered = renderCurrent(records, { selected: "python", filter: "supported" });
   assert.doesNotMatch(filtered, /id="skill-evidence-sql"/);
@@ -708,7 +709,7 @@ test("statistics keep one evidence action per visible skill and restore older ov
   for (const restoredInOverview of [true, false]) {
     const html = renderCurrent(records, { selected: "sql", restoredKey: JSON.stringify(["mixed", "b"]), restoredInOverview });
     assert.match(html, /<details class="statistics" open=""/);
-    const cards = html.split('<section class="cards"')[1];
+    const cards = html.split('<section class="records"')[1];
     assert.equal(cards.match(/id="skill-evidence-sql"/g)?.length, 1);
     const reportHref = cards.match(/href="(\/reports\/mixed[^"]*)"/)[1];
     const origin = new URL(reportHref, "https://test.invalid").searchParams.get("from");
@@ -722,7 +723,7 @@ test("skill panorama lists assessed skills while leaving saved unsupported requi
     item("d","pytest","supported"), item("e","Git","gap"),
   ],1)];
   const html=render({state:{...state,reports:rows,summaries:rows,total:1,hasMore:false}});
-  assert.match(html, /aria-label="工程与协作" data-multiple="true"/);
+  assert.match(html, /aria-label="工程与协作"><div/);
   assert.match(html, /aria-label="编程语言"><div/);
   assert.doesNotMatch(html, /未评估技能（|查看依据：测试用例|查看依据：接口测试/);
   assert.match(html, /aria-label="查看依据：pytest"/);
@@ -743,7 +744,8 @@ test("comparison picker needs two current jobs even when an older report is visi
   const current = body([first, { ...previous, isLatestForJob: true }]);
   assert.match(current, /岗位技能对照.*1 项技能 · 2 条岗位要求/);
   assert.doesNotMatch(current, /任选两个/);
-  assert.match(current, /当前涉及 2 个岗位/);
+  assert.match(current, /2 项要求 · 2 个岗位/);
+  assert.doesNotMatch(current, /当前涉及 2 个岗位/);
 });
 
 function renderCurrent(rows, options = {}) {
@@ -767,7 +769,7 @@ test("latest skills table separates diagnosis from support, and keeps the two de
   assert.match(table, /skill-table-gantt.*?材料支持/);
   assert.doesNotMatch(table, /Rust|test_tasks.py|预计提升|能力评分|<aside|<g data-active/);
   assert.match(html, /<details class="comparison"><summary>岗位技能对照/);
-  assert.match(html, /<details class="statistics"><summary>详细统计与筛选/);
+  assert.match(html, /<details class="statistics"><summary>按原报告筛选<span>3 份报告 · 含历史记录/);
   assert.match(table, /<details><summary>怎么算的？<\/summary>.*先在岗位内平均，再按岗位平均/);
 });
 
@@ -844,12 +846,16 @@ test("native row button opens evidence independently of the supplement link, bro
   assert.equal(row.props["aria-controls"], "skill-evidence-drawer");
   row.props.onClick();
   assert.equal(selected, "redis"); assert.equal(opened, 1);
-  const supplement = find(markup,node=>node.props.className==="rowSupplement");
-  const name = find(markup,node=>node.props.className==="skillJump");
-  const priority = find(markup,node=>node.props.className==="priority");
-  assert.equal(name.props.href, supplement.props.href);
-  assert.equal(priority.props.href, supplement.props.href);
-  assert.match(name.props.href, /#supplement-a1$/);
+  const supplement = find(markup,node=>node.props.className==="skillJump");
+  assert.equal(find(markup,node=>node.props.className==="priority").type, "p");
+  assert.match(supplement.props.href, /#supplement-a1$/);
+  const tableHtml = renderToStaticMarkup(markup);
+  assert.equal(tableHtml.match(/#supplement-a1"/g)?.length, 1);
+  assert.equal(tableHtml.match(/aria-haspopup="dialog"/g)?.length, 1);
+  const drawer = renderCurrent(rows, { selected: "redis", restoredInTable: true }).split("<dialog")[1];
+  assert.doesNotMatch(drawer, /按岗位查看记录|选择要补充的要求/);
+  assert.equal(drawer.match(/#supplement-a1"/g)?.length, 1);
+  assert.match(drawer, /补充 Redis 材料/);
   supplement.props.onNavigate();
   const from = new URL(supplement.props.href,"https://test.invalid").searchParams.get("from");
   assert.equal(origin, reportNavigation.reportBackLink(from).href);

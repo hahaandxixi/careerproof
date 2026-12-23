@@ -507,10 +507,25 @@ test("a late print denial does not clear a different selected report", async () 
  assert.equal(h.printCount(), 0);
 });
 
+test("HR can still read authorized reports without mounting technical interview prompts",async()=>{
+ for(const canTransfer of [false,true]){
+  const h=fixture(2,row=>({...row,canTransfer}));
+  let tree=await h.settle();h.button(tree,"候选人a").props.onClick();tree=await h.settle();
+  assert.equal(walk(tree).find(node=>node.type?.name==="ApplicationFixedReport")?.props.application.report.id,"report-a");
+  assert.ok(!walk(tree).some(node=>node.type?.testName==="verification"));
+  assert.doesNotMatch(text(tree),/面试追问与代码依据/);
+  h.unmount();
+ }
+});
+
 test("verification questions preserve the selected reply type and stay with the fixed recipient",async()=>{
  const question={requirementId:"r1",requirementIndex:0,requirementTitle:"Python要求",question:"请说明测试范围。",citationIds:["R1-E1"]};
- const h=fixture(2,value=>value,{fixedItems:()=>[{requirementId:"r1",requirementTitle:"Python要求",skill:"Python",evidenceList:[]}]});
- let tree=await h.settle();h.button(tree,"候选人a").props.onClick();tree=await h.settle();
+ const first="a8ca7fea-b85a-40e4-8b65-83493f2ea164",second="b8ca7fea-b85a-40e4-8b65-83493f2ea164";
+ const workspace=id=>fixture(2,reviewed,{role:"reviewer",search:"?applicationId="+id,
+   fixedItems:()=>[{requirementId:"r1",requirementTitle:"Python要求",skill:"Python",evidenceList:[]}]});
+ const h=workspace(first);
+ let tree=await h.settle();
+ assert.match(text(tree),/面试追问与代码依据/);
  const kind=()=>walk(tree).find(node=>node.type==="select"&&walk(node).some(child=>child.type==="option"&&child.props.value==="continue"));
  const editor=()=>walk(tree).find(node=>node.type==="textarea");
  const confirmation=()=>walk(walk(tree).find(node=>node.type==="label"&&text(node).includes("我已核对正文"))).find(node=>node.type==="input");
@@ -525,7 +540,7 @@ test("verification questions preserve the selected reply type and stay with the 
  }
  assert.equal(kind().props.value,"continue");
  assert.deepEqual(walk(kind()).filter(node=>node.type==="option").map(node=>node.props.value),["continue","declined"]);
- assert.equal(verification().props.report.id,"report-a");
+ assert.equal(verification().props.report.id,"report-"+first);
  for(const replyKind of ["continue","declined"]){
   kind().props.onChange({target:{value:replyKind}});
   editor().props.onChange({target:{value:"招聘者原稿"}});
@@ -553,9 +568,9 @@ test("verification questions preserve the selected reply type and stay with the 
   assert.equal(confirmation().props.checked,true);
   assert.ok(walk(tree).some(node=>node.props?.role==="status"&&text(node).includes("2000 字上限")));
  }
- h.button(tree,"返回核对视图").props.onClick();tree=await h.settle();
- h.button(tree,"候选人b").props.onClick();tree=await h.settle();
- assert.equal(verification().props.report.id,"report-b");
+ h.unmount();
+ tree=await workspace(second).settle();
+ assert.equal(verification().props.report.id,"report-"+second);
  assert.equal(kind().props.value,"continue");
  assert.equal(editor().props.value,"");
  assert.equal(confirmation().props.checked,false);
@@ -624,6 +639,7 @@ test("single screening keeps judgments distinct and changes one question without
  assert.deepEqual(rows().map(text),["01要求0有证据支持","02要求1部分支持","03要求2证据不足","04要求3未评估",
    "05要求4仅简历声明","06要求5本人已驳回","07要求6本人标记修正"]);
  assert.match(text(reason()),/是否覆盖整项要求仍需核对/);
+ assert.match(text(question()[0]), /和同事协调分工/);
  const reads={...h.counts};
  for(const [index,match] of [[1,/一部分/],[2,/不足以确认/],[3,/人工核对/],[5,/驳回/],[6,/修正/]]){
   rows()[index].props.onClick();tree=await h.settle();
@@ -655,8 +671,8 @@ test("technical review opens only the chosen fixed item and restores its focus a
  assert.doesNotMatch(text(profile()),/入库练习|外部资料/);
  row().props.onClick();tree=h.render();
  assert.equal(h.counts.open,0);
- h.button(tree,"技术核验").props.onClick();tree=await h.settle();
- assert.equal(h.button(tree,"技术核验").props["aria-pressed"],true);
+ h.button(tree,"材料与依据").props.onClick();tree=await h.settle();
+ assert.equal(h.button(tree,"材料与依据").props["aria-pressed"],true);
  assert.equal(h.nodes(tree).find(n=>n.type?.name==="ApplicationFixedReport").props.requirementId,"r2");
  h.radar(tree).props.onRequirementChange("r1");tree=h.render();
  h.button(tree,"候选人概览").props.onClick();tree=await h.settle();
@@ -684,7 +700,7 @@ test("an unrecorded requirement never opens a different requirement's evidence o
    buckets:Object.fromEntries([...evidenceCounts.primaryEvidenceBuckets,...evidenceCounts.otherEvidenceBuckets].map(key=>[key,key==="unrecorded"?["a"]:[]]))});
   const row=h.nodes(tree).find(n=>n.props?.["data-overview-requirement"]===requirementId);
   row.props.onClick();tree=h.render();
-  h.button(tree,"技术核验").props.onClick();tree=await h.settle();
+  h.button(tree,"材料与依据").props.onClick();tree=await h.settle();
   assert.equal(h.nodes(tree).find(n=>n.type?.name==="ApplicationFixedReport").props.requirementId,requirementId);
   assert.equal(h.radar(tree),undefined);
  }

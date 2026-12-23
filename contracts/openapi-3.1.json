@@ -8279,6 +8279,7 @@
               "decline",
               "cancel",
               "no_show",
+              "finish_interview",
               "score"
             ],
             "title": "Action",

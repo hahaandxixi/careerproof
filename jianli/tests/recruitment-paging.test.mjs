@@ -1109,6 +1109,27 @@ test("待评分仅显示已到时间且本人未提交的面试，选中后再�
   assert.equal(h.calls.update.length, 0);
 });
 
+test("HR 双评待办先引导完成面试，交分后退出待办并显示等候提示", async t => {
+  const env = environment();
+  env.windowMock.location.hash = "#score";
+  const round = { roundNumber: 1, status: "pending", startsAt: "2020-06-01T09:00:00Z",
+    ratings: { technical: { status: "pending" }, hr: { status: "pending" } } };
+  const page = () => pageResult([makeEntry(1, { teamReview: true, rounds: [round] })], { total: 1 });
+  const h = createHarness({ read: async () => page(), access: async () => accessFor(page()) });
+  t.after(() => { h.unmount(); env.restore(); });
+  let tree = await h.settle();
+  assert.match(text(tree), /待确认面试结束/);
+  rosterButton(tree, "候选人1").props.onClick();
+  tree = await h.settle();
+  round.status = "draft";
+  round.ratings.hr = { status: "submitted", interviewFinished: true };
+  panelsNode(tree, h.Panels).props.onUpdated();
+  tree = await h.settle();
+  assert.match(text(tree), /HR 评分已提交。等待技术部评分/);
+  assert.equal(rosterButton(tree, "候选人1"), undefined);
+  assert.equal(panelsNode(tree, h.Panels), undefined);
+});
+
 test("默认只读我负责，无任务时能切到团队认领，切回后名单和权限一起刷新", async t => {
   const env = environment();
   const claimable = { ...teamOnly, applicationId: "a4", archived: false, stage: "feedback", awaitingHrClaim: true };

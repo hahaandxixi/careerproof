@@ -165,17 +165,18 @@ test("四维均分按整数总和四舍五入至一位小数，标记保留原�
 function dualRound() {
   return {
     id: "rq1", applicationId: "a1", startsAt: "2025-01-01T00:00:00Z", roundNumber: 1,
+    status: "confirmed", interviewerId: "examiner", assigneeHrId: "hr",
     ratings: {
-      technical: { axes: [{ label: "Python", base: 15 }, { label: "SQL", base: null }],
+      technical: { interviewFinished: true, axes: [{ label: "Python", base: 15 }, { label: "SQL", base: null }],
         scores: null, status: "pending", note: "" },
-      hr: { axes: ["协作", "应变", "学习", "责任"].map(label => ({ label, base: 60 })),
+      hr: { interviewFinished: true, axes: ["协作", "应变", "学习", "责任"].map(label => ({ label, base: 60 })),
         scores: null, status: "pending", note: "" },
     },
   };
 }
 function editor(meeting, side) {
   return renderToStaticMarkup(createElement(ratingCards.default, {
-    meeting, side, buffer: [null, () => {}], onSaved: () => {},
+    meeting, side, buffer: [null, () => {}, side === "technical" ? "examiner" : "hr"], onSaved: () => {},
   }));
 }
 
@@ -290,6 +291,8 @@ test("单方提交不会进入分轮对比，双方提交后保留 0 分并隐�
   assert.match(waiting, /待 HR 评分/);
   assert.doesNotMatch(waiting, /SQL 93|部门意见/);
   assert.match(text(editor(meeting, "technical")), /等待HR评分/);
+  assert.doesNotMatch(editor(meeting, "hr"), /SQL|部门意见|待提交/);
+  assert.equal(ratingCards.RatingResults({ ratings: meeting.ratings }), null);
   round.status = "submitted";
   assert.equal(list()[0].ratings, undefined);
   Object.assign(meeting.ratings.hr, { status: "submitted", scores: [60, 70, 90, 100], note: "内部意见" });

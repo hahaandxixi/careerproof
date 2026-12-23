@@ -630,6 +630,9 @@ function MemberDesk({ userId, step }: { userId: string; step: RecruitmentStep })
   const roster = step === "schedule" && !view.applicationId
     ? team.filter(row => !row.teamReview && !row.archived && !row.finalResult) : visible;
   const selected = visible.find(item => item.applicationId === picked);
+  const submittedByMe = step === "score" && taskView && !inHistory && !selected
+    ? owned.find(item => item.applicationId === picked && item.teamReview && item.rounds.at(-1)?.ratings?.hr.status === "submitted")
+    : null;
   const bounds = pagination ? pageBounds(pagination) : null;
   const hrQueueActive = workspace?.role === "hr" && Boolean(workspace.id) && step === "schedule"
     && entries !== null && !checking && (!view.applicationId || Boolean(selected));
@@ -919,6 +922,11 @@ function MemberDesk({ userId, step }: { userId: string; step: RecruitmentStep })
               <strong>{item.name}</strong><span>{item.jobTitle}</span>{claimFeedback(item)}
             </div>)}
           </section>}
+          {submittedByMe && <p role="status" className={styles.notice}>
+            {submittedByMe.name} · HR 评分已提交。{submittedByMe.rounds.at(-1)?.status === "submitted"
+              ? <a className="action-link" href={`/recruitment?applicationId=${encodeURIComponent(submittedByMe.applicationId)}#results`}>查看双方评分</a>
+              : "等待技术部评分，双方提交后可互看。"}
+          </p>}
           {taskView && !visible.length ? feedbackQueue.length ? null : (
             <section className={styles.empty} role="status">
               <h2>{paged ? "本页" : activeFilters ? "当前筛选下" : ""}{step === "score" ? "暂无待评分的面试" : "暂无待处理的结果"}</h2>
@@ -946,11 +954,11 @@ function MemberDesk({ userId, step }: { userId: string; step: RecruitmentStep })
             </div>
           ) : step === "score" && selected && view.applicationId && !hrScoreDue(selected, clock) ? (
             <div className={styles.empty} role="status">
-              <h2>{selected.name} · 本轮无需评分</h2>
+              <h2>{selected.name} · {selected.rounds.at(-1)?.ratings?.hr.status === "submitted" ? "HR 评分已提交" : "本轮无需评分"}</h2>
               {selected.archived || selected.finalResult || selected.rounds.at(-1)?.status === "submitted"
                 ? <a className="action-link" href="#results">查看结果</a>
                 : selected.rounds.at(-1)?.ratings?.hr.status === "submitted"
-                  ? <p>已提交 HR 评分，等待技术部评分。</p>
+                  ? <p>等待技术部评分，双方提交后可互看。</p>
                   : <a className="action-link" href="#schedule">查看面试安排</a>}
             </div>
           ) : step === "score" && inHistory ? (
@@ -998,6 +1006,8 @@ function MemberDesk({ userId, step }: { userId: string; step: RecruitmentStep })
                         <span>{item.jobTitle}</span>
                         <small>
                           {item.archived ? "已归档" : step === "archive" && readyToArchive(item) ? "待归档" : item.finalResult ? finalResultLabels[item.finalResult.kind]
+                            : step === "score" && item.teamReview && !item.rounds.at(-1)?.ratings?.hr.interviewFinished
+                              ? "待确认面试结束"
                             : item.stage && ["arrange", "verify", "feedback"].includes(item.stage) ? recruitmentStages[item.stage]
                             : rosterProgress(item.rounds)}
                           {!view.mine && managedByMe(item) && "　我负责"}

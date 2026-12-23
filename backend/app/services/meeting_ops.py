@@ -13,7 +13,12 @@ from app.models.recruitment import Application, ApplicationEvent, HiringRound, J
 from app.models.scheduling import SchedulingRequest as Meeting
 from app.models.scheduling import SchedulingRequestEvent
 from app.services.application_scope import TEAM_CONSENT, iso_utc
-from app.services.interview_assessments import has_submission, save_card, uses_two_cards
+from app.services.interview_assessments import (
+    finish_interview,
+    has_finished_interview,
+    save_card,
+    uses_two_cards,
+)
 from app.services.meeting_read import OPEN, active_hr_ids
 
 
@@ -53,8 +58,8 @@ async def reserve_slot(session, item, job, req, starts_at, location):
     if current:
         _check(
             current.enterprise_id == job.enterprise_id and current.status != "submitted"
-            and not has_submission(current),
-            "已提交评分或归属不符，不能改约",
+            and not has_finished_interview(current),
+            "本轮已确认面试完成或归属不符，不能改约",
         )
     end = start + timedelta(minutes=req.duration_min)
     conditions = [
@@ -133,7 +138,7 @@ async def change_slot(session, req, action, now, *, student):
         and slot.interviewer_id == req.interviewer_id,
         "面试安排已更新，请刷新后核对",
     )
-    _check(not has_submission(slot), "本轮已有正式评分，不能更改面试安排")
+    _check(not has_finished_interview(slot), "本轮已确认面试完成，不能更改面试安排")
     if student:
         _check(_utc(slot.starts_at) > now, "已到面试时间，不能再回复原邀请")
     if action == "no_show":
@@ -154,7 +159,7 @@ def candidate_time(slots, now, previous_start):
     return iso_utc(value)
 
 
-async def submit_scores(session, item, req, actor, scores, submit, *, hr, note):
+async def _rating_round(session, item, req, actor, *, hr):
     slot = await _round(session, req)
     _check(
         slot
@@ -165,6 +170,17 @@ async def submit_scores(session, item, req, actor, scores, submit, *, hr, note):
         "只有本轮面试官可以评分",
     )
     _check(_utc(slot.starts_at) <= datetime.now(UTC), "面试尚未开始")
+    return slot
+
+
+async def finish_own_interview(session, item, req, actor, *, hr):
+    slot = await _rating_round(session, item, req, actor, hr=hr)
+    _check(uses_two_cards(item, slot), "这轮历史面试请沿用原评分方式")
+    finish_interview(slot, actor.id, "hr" if hr else "technical")
+
+
+async def submit_scores(session, item, req, actor, scores, submit, *, hr, note):
+    slot = await _rating_round(session, item, req, actor, hr=hr)
     if uses_two_cards(item, slot):
         save_card(item, slot, actor.id, "hr" if hr else "technical", scores, note, submit)
         return slot.status == "submitted"
@@ -225,7 +241,7 @@ async def record_transition(session, item, req, actor, action, previous_status):
             details=details,
         )
     )
-    if action == "score" and req.status != "completed":
+    if action in {"finish_interview", "score"} and req.status != "completed":
         await session.flush()
         return
     recipients = {req.interviewer_id, req.assignee_hr_id}

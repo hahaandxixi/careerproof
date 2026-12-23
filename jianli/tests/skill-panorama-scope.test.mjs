@@ -43,6 +43,7 @@ const complete = reports => ({ ...panorama.initialPanoramaState(), summaries: re
 function snapshot(html) {
   return {
     progress: html.match(/role="status"[^>]*><details class="loadDetails"><summary>([^<]+)<\/summary>/)?.[1],
+    completed: html.match(/<summary>按原报告筛选<span>([^<]+)<\/span>/)?.[1],
     progressDetail: html.match(/class="loadDetails"><summary>[^<]+<\/summary><p>([^<]+)<\/p>/)?.[1],
     scope: html.match(/<summary\b[^>]*>([^<]*统计范围[^<]*)<\/summary>/)?.[1],
     sql: html.match(/class="skillName">SQL<\/span>.*?class="statusCounts"[^>]*aria-label="([^"]+)"/)?.[1],
@@ -142,8 +143,9 @@ test("S35–S37: 12/13 reports, pending or failed last detail, then the same two
   assert.match(last.sql, /材料里有依据 2\/8 条.*材料待补充 4\/8 条/);
   assert.match(last.scope, /SQL.*2 个岗位.*2 项要求.*项目里有依据 2 项.*旧报告另有 6 条/);
   assert.match(last.card, /8 项要求.*2 个岗位/);
-  assert.equal(last.progress, "已统计 13 / 13 份报告");
-  assert.doesNotMatch(last.progressDetail, /未计入|正在读取/);
+  assert.equal(last.completed, "13 份报告 · 含历史记录");
+  assert.equal(last.progress, undefined);
+  assert.equal(last.progressDetail, undefined);
 });
 
 test("grouped skills count repeated jobs once, retain distinct same-title jobs and keep the denominator on filter", () => {
@@ -157,7 +159,7 @@ test("grouped skills count repeated jobs once, retain distinct same-title jobs a
   assert.match(view.scope, /SQL.*2 个岗位.*2 项要求.*项目里有依据 1 项.*旧报告另有 1 条/);
   assert.match(view.scope, /未识别或未核对 1 条/);
   assert.match(view.card, /4 项要求.*2 个岗位/);
-  assert.equal(view.progress, "已统计 3 / 3 份报告");
+  assert.equal(view.completed, "3 份报告 · 含历史记录");
   assert.match(html, /暂未自动识别 1\/4 条/);
   assert.doesNotMatch(html.split('<details class="statistics"')[1], /<svg/);
 });

@@ -3,7 +3,7 @@
 import { useCallback, useContext, useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import type { MatchReport, ReportItem } from "@/lib/api/domain";
 import { effectiveReportStatus, reportStatusTone } from "@/lib/evidence-workspace";
-import { applicantGuidance, specificAdvice } from "@/lib/applicant-guidance";
+import { additionalReportText, applicantGuidance, repeatsRequestedMaterial, specificAdvice } from "@/lib/applicant-guidance";
 import type { ApplicantBrief } from "@/lib/applicant-brief";
 import { requirementConclusion } from "@/lib/report-workspace";
 import { followUpGuidance } from "@/lib/report-follow-up";
@@ -195,20 +195,23 @@ export function RequirementActionPanel({ report, item, continuousReading = false
   const actionable = tone === "gap";
   const status = effectiveReportStatus(item);
   const guidance = actionable ? followUpGuidance(report, item, continuousReading) : null;
-  const conclusion = guidance?.gap ?? (continuousReading
+  const savedConclusion = guidance?.gap ?? (continuousReading
     ? applicantGuidance(requirementConclusion(item, false))
     : requirementConclusion(item, !supported));
   // Do not replace an absent suggestion with generic instructions. Keep real
   // task details and source links even when the reminder itself is redundant.
   const explanation = explanationVisible ? item.aiExplanation : null;
+  const shown = [explanation, brief?.finding, brief?.question, brief?.action];
+  const conclusion = continuousReading ? additionalReportText(savedConclusion, ...shown) : savedConclusion;
   const specificConclusion = specificAdvice(conclusion, explanation);
   const savedAction = guidance?.action?.source === "ai_suggestion" && !explanationVisible
     ? null : [guidance?.text?.advice, explanationVisible ? guidance?.plan?.deliverable : null]
+      .map(value => continuousReading ? additionalReportText(value, ...shown, conclusion) : value)
       .find(value => specificAdvice(value, explanation, conclusion));
   const gapIsAction = continuousReading && actionable && !savedAction && specificConclusion
     && /^(?:请|建议|核对|补充|添加|提供|上传|提交)/.test(conclusion);
   const nextAction = gapIsAction ? conclusion : savedAction;
-  const showConclusion = (actionable || !explanationVisible) && (continuousReading ? specificConclusion
+  const showConclusion = (actionable || !explanationVisible) && (continuousReading ? specificConclusion && !repeatsRequestedMaterial(conclusion, nextAction)
     : Boolean(conclusion) && conclusion !== "核对候选与要求的对应关系，补充直接相关的材料或经校验的 AI 引用解释。");
   const leftFr = customLeftPct !== null ? customLeftPct : preset === "35-65" ? 35 : 44;
   const rightFr = 100 - leftFr;
@@ -308,7 +311,7 @@ export function RequirementActionPanel({ report, item, continuousReading = false
       </details>}
     </> : reasoning}
     {!continuousReading && status === "unsupported" && <p className="text-sm leading-6 text-slate-700">暂未自动识别，请人工核对岗位要求和已保存材料。</p>}
-    {!report.aiFallbackUsed && item.aiStatus && !["validated", "not_used", "not_requested", "rules_only", "skipped"].includes(item.aiStatus) && <p className="text-sm leading-6 text-amber-900">本项未采用 AI 解释。</p>}
+    {!continuousReading && !report.aiFallbackUsed && item.aiStatus && !["validated", "not_used", "not_requested", "rules_only", "skipped"].includes(item.aiStatus) && <p className="text-sm leading-6 text-amber-900">本项未采用 AI 解释。</p>}
     {continuousReading && !item.evidenceList.length && <div id={sourceContextId} className="requirement-source-context min-w-0">{sourcePanel}</div>}
     {sourceLinks}
     {showSource && evidenceVerification}

@@ -1,7 +1,7 @@
 "use client";
 
 import { useStarted } from "./InterviewRatings";
-import { interviewName, ratingStage } from "@/lib/interview-rounds";
+import { interviewLocked, interviewName, ratingStage } from "@/lib/interview-rounds";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   actRequest,
@@ -57,6 +57,7 @@ function statusLabel(request: MeetingRequest, started: boolean) {
   }
   if (request.status === "reschedule" && request.suggestedAt) return "候选人申请改期";
   if (started && (request.status === "invited" || request.status === "confirmed") && request.ratings) {
+    if (!request.ratings.hr.interviewFinished && request.ratings.hr.status !== "submitted") return "待确认面试结束";
     return ratingStage(request.ratings);
   }
   return STATUS_LABELS[request.status] ?? request.status;
@@ -219,7 +220,7 @@ function RequestDetail({ request, userId, hrStaff, busy, onAct }: DetailProps) {
   const canRelease = mine && request.status === "claimed" && otherHrs.length > 0;
   const canReassign = mine && ["claimed", "needs_update"].includes(request.status) && otherHrs.length > 0;
   const started = useStarted(request.startsAt);
-  const canCancel = mine && request.ratings?.technical.status !== "submitted" && request.ratings?.hr.status !== "submitted";
+  const canCancel = mine && !interviewLocked(request.ratings);
   const canMarkAbsent = canCancel && started && (request.status === "invited" || request.status === "confirmed");
   const focusLabels = Array.isArray(request.focusLabels)
     ? request.focusLabels.filter((label): label is string => typeof label === "string" && label.trim().length > 0)
@@ -446,10 +447,12 @@ function RequestDetail({ request, userId, hrStaff, busy, onAct }: DetailProps) {
         </p>
       )}
 
-      {mine && started && request.ratings && (
+      {mine && started && (request.status === "invited" || request.status === "confirmed") && request.ratings && (
         request.ratings.hr.status === "submitted"
           ? <p className={styles.muted}>HR 评分已提交，等待技术部评分。</p>
-          : <a className="btn" href={`/recruitment?applicationId=${encodeURIComponent(request.applicationId)}#score`}>填写 HR 评分</a>
+          : <a className="btn" href={`/recruitment?applicationId=${encodeURIComponent(request.applicationId)}#score`}>
+              {request.ratings.hr.interviewFinished ? "填写 HR 评分" : "去完成面试"}
+            </a>
       )}
       {canInvite && (
         <form className={styles.form} aria-label={request.status === "reschedule" ? "重新发送面试邀请" : "发送面试邀请"} onSubmit={invite}>

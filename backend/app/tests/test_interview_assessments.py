@@ -59,7 +59,26 @@ def test_legacy_hr_defaults_stay_out_of_views_without_rewriting_signed_card():
     assert view["hr"]["scores"] == [60]
     assert view["technical"]["axes"][0]["base"] == 100
     assert view["technical"]["scores"] == [0]
+    assert all(card["interviewFinished"] for card in view.values())
+    assert "interviewFinished" not in hr and "interviewFinished" not in tech
     assert hr["axes"][0]["base"] == 60
+
+
+def test_historical_one_sided_submission_is_finished_but_only_its_author_can_read_it():
+    item = SimpleNamespace(consent_version=TEAM_CONSENT, report_snapshot={})
+    hr = {
+        "actorId": "author", "status": "submitted", "axes": [{"label": "沟通", "base": 60}],
+        "scores": [72], "note": "以前提交的评价",
+    }
+    slot = SimpleNamespace(status="draft", scores=None, assessments={"hr": hr})
+    own = rating_view(item, slot, "author")["hr"]
+    assert own["status"] == "submitted" and own["interviewFinished"] is True
+    assert own["scores"] == [72] and own["note"] == hr["note"]
+    for viewer in (None, "someone-else"):
+        other = rating_view(item, slot, viewer)["hr"]
+        assert other["interviewFinished"] is True and other["status"] == "pending"
+        assert other["scores"] is None and other["note"] == "" and "actorId" not in other
+    assert "interviewFinished" not in hr
 
 
 def test_only_complete_levels_or_unchanged_historical_scores_finish_the_round():

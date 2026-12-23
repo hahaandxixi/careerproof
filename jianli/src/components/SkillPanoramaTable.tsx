@@ -55,12 +55,6 @@ export default function SkillPanoramaTable({ summary, labels, onEvidence, supple
   const { rows, priority, rawReports } = summary;
   const reviews = rows.filter(row => row.status === "review").length;
   if (!rows.length) return <p className={styles.noRecords}>当前报告没有标注技能。可以在下方查看已保存的要求。</p>;
-  const priorityHint = priority && <>
-    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-      <circle cx="11" cy="13" r="9"/><circle cx="11" cy="13" r="5"/><path d="M11 13 21 3m-1 0h-4v4h4z"/>
-    </svg>
-    <span>优先补充 <b>{priority.skill.name}</b> · {priority.pendingJobs} 个岗位的 {priority.pending.length} 条要求待完善</span>
-  </>;
   return <section aria-labelledby="skill-material-heading" className={styles.materialSummary}>
     <h2 id="skill-material-heading">技能体检总览</h2>
     <div className={styles.materialOverview}>
@@ -70,19 +64,18 @@ export default function SkillPanoramaTable({ summary, labels, onEvidence, supple
         </span>)}
         {reviews > 0 && <small>另有 {reviews} 项待核对</small>}
       </div>
-      {priority && (priority.pending.length === 1
-        ? <Link className={styles.priority} {...supplementLink(priority.pending[0])}>{priorityHint}</Link>
-        : <button type="button" className={styles.priority} onClick={() => onEvidence(priority.skill.key)}
-          aria-haspopup="dialog" aria-controls="skill-evidence-drawer">{priorityHint}</button>)}
+      {priority && <p className={styles.priority}>优先补充 <b>{priority.skill.name}</b>
+        {priority.pending.length > 1 && ` · ${priority.pendingJobs} 个岗位的 ${priority.pending.length} 条要求待完善`}
+      </p>}
     </div>
     <table className={styles.materialTable} aria-label="各岗位最新报告的技能与材料" aria-describedby="support-scope">
       <thead><tr>
         <th scope="col">技能 / 关联岗位</th>
-        <th scope="col">证据支持度（0% – 100%）
+        <th scope="col">证据支持度
           <span aria-hidden="true" className={styles.scale}>{[0, 25, 50, 75, 100].map(value => <span key={value}>{value}%</span>)}</span>
         </th>
         <th scope="col">材料诊断</th>
-        <th scope="col">行动建议</th>
+        <th scope="col">下一步</th>
       </tr></thead>
       <tbody>{rows.map(row => {
         const { skill, jobs, pending, status } = row;
@@ -93,25 +86,23 @@ export default function SkillPanoramaTable({ summary, labels, onEvidence, supple
           <th scope="row">
             <div className={styles.rowAction}>
               <button type="button" className={styles.rowEvidence} id={"skill-table-" + encodeURIComponent(skill.key)}
-                aria-label={skill.name + "，" + titles + "，查看材料依据"} onClick={() => onEvidence(skill.key)}
+                aria-label={pending.length > 1 ? "选择要补充的 " + skill.name + " 要求，查看材料依据" : skill.name + "，" + titles + "，查看材料依据"}
+                onClick={() => onEvidence(skill.key)}
                 aria-haspopup="dialog" aria-controls="skill-evidence-drawer">
                 <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                   strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d={icons[skill.category] ?? icons.other} /></svg>
               </button>
               {direct ? <Link {...direct} className={styles.skillJump} aria-label={skill.name + "，去补充材料"}>
-                <strong>{skill.name}</strong>
+                <strong>{skill.name}</strong> ＋补充
               </Link> : <strong>{skill.name}</strong>}
               <small title={titles}>{scope}</small>
             </div>
           </th>
           <td><SupportBar row={row} /></td>
           <td><div className={styles.diagnosis}><b aria-hidden="true">{symbols[status]}</b><span>{diagnosis(row)}</span></div></td>
-          <td>{direct ? <Link className={styles.rowSupplement} aria-label={"补充 " + skill.name + " 材料"}
-              {...direct}>＋ 补充材料</Link>
-            : pending.length > 1 ? <button type="button" className={styles.rowSupplement}
-              aria-label={"选择要补充的 " + skill.name + " 要求"} onClick={() => onEvidence(skill.key)}
-              aria-haspopup="dialog" aria-controls="skill-evidence-drawer">＋ 选择{row.pendingJobs > 1 ? "岗位" : "要求"}</button>
-            : <span className={styles.showSources}>{status === "review" ? "核对原文" : "查看依据"}</span>}</td>
+          <td><span className={styles.showSources} aria-hidden="true">{pending.length > 1
+            ? row.pendingJobs > 1 ? "选择岗位补充" : "选择要求补充"
+            : status === "review" ? "核对原文" : "查看依据"}</span></td>
         </tr>;
       })}</tbody>
     </table>

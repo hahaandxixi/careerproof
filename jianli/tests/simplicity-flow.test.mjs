@@ -189,8 +189,14 @@ test("reading saved enterprise advice is not presented as generation and only ex
  const state={task:null,loading:false,error:"",notice:""};
  const session={activate(){},dispose(){},clear(){},load(){calls.read++;publish({...state,loading:true});},generate(consent){assert.equal(consent,true);calls.generate++;publish({...state,loading:true});}};
  const h=mount("ApplicationVerification",{"@/lib/api/client":{api:{},ApiError:Error,errorMessage:String},"./SourceIdentity":{__esModule:true,default:()=>null,SourceIdentityDetails:()=>null},"@/lib/application-verification-session":{initialApplicationVerificationState:state,createApplicationVerificationSession:(_api,set)=>{publish=set;return session;},verificationMatchesReport:()=>true,verificationReadingSources:()=>({cited:false,sources:[]})}},{applicationId:"app",report:{items:[],materials:[]},requirementComparison:{status:"same"},onUnavailable(){}},false);
- let tree=await h.settle();assert.match(text(tree),/正在读取已保存建议/);assert.doesNotMatch(text(tree),/正在生成核验建议/);assert.equal(calls.generate,0);
- publish(state);tree=await h.settle();nodes(tree).find(n=>n.type==="input").props.onChange({target:{checked:true}});tree=h.render();
- nodes(tree).find(n=>n.type==="button"&&text(n)==="生成核验建议").props.onClick();tree=await h.settle();assert.match(text(tree),/正在生成核验建议/);assert.equal(calls.generate,1);
- publish(state);tree=await h.settle();nodes(tree).find(n=>n.type==="button"&&text(n)==="刷新结果").props.onClick();tree=await h.settle();assert.match(text(tree),/正在读取已保存建议/);assert.equal(calls.generate,1);
+ let tree=await h.settle();assert.match(text(tree),/正在读取已保存的追问/);assert.doesNotMatch(text(tree),/正在生成面试追问/);assert.equal(calls.generate,0);
+ const generate=()=>nodes(tree).find(n=>n.type==="button"&&text(n)==="生成追问");
+ publish(state);tree=await h.settle();
+ assert.match(text(tree),/不参与评分.*同意本次.*当前和投递时.*逐项判断.*候选人说明.*已授权的材料片段.*DeepSeek.*可能产生费用/s);
+ assert.equal(generate().props.disabled,true);
+ nodes(tree).find(n=>n.type==="input").props.onChange({target:{checked:true}});tree=h.render();
+ assert.equal(generate().props.disabled,false);
+ generate().props.onClick();tree=await h.settle();assert.match(text(tree),/正在生成面试追问/);assert.equal(calls.generate,1);
+ publish(state);tree=await h.settle();assert.equal(generate().props.disabled,true);
+ nodes(tree).find(n=>n.type==="button"&&text(n)==="刷新结果").props.onClick();tree=await h.settle();assert.match(text(tree),/正在读取已保存的追问/);assert.equal(calls.generate,1);
 });

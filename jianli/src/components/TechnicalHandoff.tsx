@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { actRequest, createRequest, type MeetingRequest, type RequestForm } from "@/lib/scheduling";
 import { api, errorMessage, type ApplicationView } from "@/lib/api/client";
-import { interviewName, ratingStage } from "@/lib/interview-rounds";
+import { interviewLocked, interviewName, ratingStage } from "@/lib/interview-rounds";
 import styles from "./TechnicalReview.module.css";
 
 const modes = { video: "视频面试", onsite: "现场面试", phone: "电话面试" } as const;
@@ -18,7 +18,8 @@ const decisions = {
 } satisfies Record<Decision, string>;
 
 function InterviewProgress({ row, scoring }: { row: MeetingRequest; scoring: boolean }) {
-  const status = scoring ? ratingStage(row.ratings) : {
+  const needsFinish = row.ratings && !row.ratings.technical.interviewFinished && row.ratings.technical.status !== "submitted";
+  const status = scoring ? (needsFinish ? "待确认面试结束" : ratingStage(row.ratings)) : {
     queued: "已转交，等待 HR 认领", claimed: "已转交 HR，等待发送邀请", needs_update: "HR 请你补充时间",
     invited: "已邀请，求职者未回复", confirmed: "求职者已确认", reschedule: "原时间已暂停，等待 HR 改期",
     completed: "已评分", cancelled: "已取消", revoked: "已撤回",
@@ -59,7 +60,7 @@ export default function TechnicalHandoff({ application, current, nextRound, scor
   const needsTime = current?.status === "needs_update";
   const invited = !!current && ["invited", "confirmed"].includes(current.status);
   const locked = disabled || saving;
-  const submitted = current?.ratings?.technical.status === "submitted" || current?.ratings?.hr.status === "submitted";
+  const scheduleLocked = interviewLocked(current?.ratings);
   const version = current?.version ?? application.workflowVersion;
 
   async function recommend() {
@@ -80,7 +81,7 @@ export default function TechnicalHandoff({ application, current, nextRound, scor
 
   async function send(event: { preventDefault(): void }, cancelling = false) {
     event.preventDefault();
-    if (locked || !version) return;
+    if (locked || !version || scheduleLocked) return;
     setError("");
     const entered = times.filter(Boolean).map(value => new Date(value));
     if (!cancelling && entered.some(date => !Number.isFinite(date.getTime()) || date.getTime() <= Date.now())) {
@@ -139,7 +140,7 @@ export default function TechnicalHandoff({ application, current, nextRound, scor
 
   if (current) {
     const existingSlots = current.preferredSlots ?? [];
-    const canCancel = activeStatuses.includes(current.status) && !submitted;
+    const canCancel = activeStatuses.includes(current.status) && !scheduleLocked;
     const canMarkAbsent = invited && started;
     const summary = needsTime ? "补充时间" : canMarkAbsent ? "未出席或取消本轮" : invited ? "改期或取消" : "取消约面";
     return <div className={styles.handoff}>

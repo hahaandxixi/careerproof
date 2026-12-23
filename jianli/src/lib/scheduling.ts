@@ -35,6 +35,7 @@ export type TechnicalAxis = {
 };
 export type RatingCard = {
   status: "pending" | "draft" | "submitted";
+  interviewFinished?: boolean;
   axes: { label: string; base: number | null; requirementId?: string; title?: string }[];
   scores: (number | null)[] | null;
   levels?: (HrLevel | null)[];
@@ -45,7 +46,7 @@ export type TeamRatings = { technical: RatingCard; hr: RatingCard };
 export type RequestAction = {
   version: number;
   action: "claim" | "release" | "reassign" | "ask_update" | "update" | "invite" |
-    "confirm" | "reschedule" | "decline" | "cancel" | "no_show" | "score";
+    "confirm" | "reschedule" | "decline" | "cancel" | "no_show" | "finish_interview" | "score";
   hrId?: string;
   feedback?: string;
   preferredSlots?: string[];

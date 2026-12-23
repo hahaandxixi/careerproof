@@ -172,7 +172,7 @@
 }
 @container main (max-width: 765px) {
   .profile,.scoring { grid-template-columns: minmax(0, 1fr); }
-  .scoring > section:not(.handoffSection) { position: static; max-height: none; }
+  .scoring > section:not(.handoffSection) { position: static; max-height: none; order: -1; }
   .person { grid-template-columns: 72px 1fr; }
   .avatar { display: grid; }
 }

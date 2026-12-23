@@ -139,7 +139,7 @@ export default function JobWorkspaceNextStep({ refreshVersion, workspaceHref, on
     </div>
     <footer className={styles.footer}>
       <Link id="workspace-career-plan" className="action-link scroll-mt-24" href={`/recommendations?${planQuery}`}
-        onNavigate={() => history.replaceState({ ...history.state, workspacePlanFocus: true }, "")}>职业推荐 <span aria-hidden="true">→</span></Link>
+        onNavigate={() => history.replaceState({ ...history.state, workspacePlanFocus: true }, "")}>职业规划 <span aria-hidden="true">→</span></Link>
     </footer>
   </section>;
 }
