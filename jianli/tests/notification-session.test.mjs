@@ -1,6 +1,9 @@
 import test from "node:test";
+import { createRequire } from "node:module";
+import { readFileSync } from "node:fs";
+import * as session from "../src/lib/notification-session.ts";
 import assert from "node:assert/strict";
-import { notificationGroups, notificationTopic, notificationHref, applicationAnchorId, clearApplicationAnchor, includeApplicationTarget } from "../src/lib/notification-session.ts";
+import { unreadApplications, showsNotice, notificationGroups, notificationTopic, notificationHref, applicationAnchorId, clearApplicationAnchor, includeApplicationTarget } from "../src/lib/notification-session.ts";
 test("notification destinations permit only authorized application pages", () => {
   const id = "b7095e9d-b1d7-4dc5-bb74-a9961eec999f";
   assert.ok(notificationHref(`/applications#application-${id}`));
@@ -62,4 +65,107 @@ test("按业务分组，失效消息不提供跳转，组内保留时间顺序",
   ]);
   assert.equal(notificationTopic(items.at(-1), true).action, "");
   assert.equal(notificationGroups([items[3]], false)[0].label, "投递动态");
+});
+
+test("student dots resolve exact submissions across pages without reading anything", async () => {
+  const old = "adadc1de-4da7-41cd-9d2b-ee604ee9c794";
+  const active = "57e69dcf-8c9c-4ebe-9ef7-20538d7055cd";
+  const prior = { id: old, jobId: "job", events: [{type: "withdrawn"}] };
+  const item = { id: active, jobId: "job", events: [{type: "scheduled:7"}], finalResult: {kind: "passed"} };
+  const notice = (id, type, fields) => ({ id, jobId: "job", type, accessible: true, readAt: null, ...fields });
+  const pages = [
+    [notice("ignored", "scheduled:7", { readAt: "already" }), notice("hidden", "final_result", {accessible:false}),
+      notice("expired", "scheduled:7"), notice("alien", "scheduled:7"), notice("result", "final_result")],
+    [notice("invite", "scheduled:7"), notice("withdraw", "withdrawn")],
+  ];
+  const targets = [];
+  const unread = await unreadApplications([prior, item], {
+    async notifications(page, unreadOnly, size) {
+      assert.equal(unreadOnly,true);assert.equal(size,50);
+      return {page, items:pages[page - 1], pageSize:5, total:7};
+    },
+    async notificationTarget(id) {
+      targets.push(id);
+      if (id === "expired") throw Object.assign(new Error(), {status:404});
+      if (id === "alien") return {href:"/jobs/"+old+"/applications#application-"+active};
+      return {href:"/applications#application-"+(id==="withdraw" ? old : active)};
+    },
+  }, () => true);
+  assert.deepEqual(targets,["expired","alien","result","withdraw"]);
+  assert.equal(unread.get(active).id,"result");
+  assert.equal(unread.get(old).id,"withdraw");
+  assert.equal(showsNotice(prior,unread.get(active)),false);
+  assert.equal(showsNotice(item,notice("future","scheduled:8")),false);
+  assert.equal(showsNotice(item,notice("wrong job","scheduled:7",{jobId:"different"})),false);
+});
+
+test("loading unread messages stops on a stale page and propagates network failures", async () => {
+  const rows = [{id:"submission",jobId:"job",events:[{type:"viewed"}]}];
+  let active = true;
+  const api = {
+    async notifications() { return {page:1, total:2, pageSize:1, items:[{id:"msg",type:"viewed",jobId:"job",accessible:true}]}; },
+    async notificationTarget() { active = false; return {href:"/"}; },
+  };
+  assert.equal((await unreadApplications(rows,api,()=>active)).size,0);
+  await assert.rejects(unreadApplications(rows,{...api, async notificationTarget(){throw new Error("network");}},()=>true),/network/);
+});
+
+test("explicit row opens consume one notice only and never confirm an invitation", async () => {
+  const require = createRequire(import.meta.url);
+  const { code } = require("sucrase").transform(
+    readFileSync(new URL("../src/components/ApplicationUnread.tsx", import.meta.url), "utf8"),
+    { transforms: ["typescript", "jsx", "imports"], jsxRuntime: "automatic", production: true },
+  );
+  const id = "d381c8aa-b2d2-44a0-96bb-07943b34c733";
+  const item = {id, jobId:"job", events:[{type:"scheduled:2"},{type:"submitted"}], appointments:[{status:"pending"}]};
+  const notices = item.events.map(({type}, index) => ({id:String(index), type, jobId:"job",accessible:true}));
+  const calls = [];
+  const effects = [], state = [];
+  const dependencies = {
+    "react/jsx-runtime": require("react/jsx-runtime"),
+    react: {
+      useCallback: fn => fn, useRef: value => ({current:value}), useEffect: fn => effects.push(fn),
+      useState: value => { const index = state.push(value)-1; return [value, next => { state[index]=next; }]; },
+    },
+    "@/lib/api/client": { api: {
+      async notifications(){ return {page:1,pageSize:50,total:notices.length,items:notices}; },
+      async notificationTarget(){ return {href:"/applications#application-"+id}; },
+      async readNotification(key) { calls.push(key); if (calls.length === 1) throw new Error("offline"); notices.shift(); },
+    } },
+    "@/lib/notification-session": session,
+  };
+  const mod = {exports:{}};
+  new Function("require","module","exports",code)(key=>dependencies[key],mod,mod.exports);
+  const oldWindow = globalThis.window, oldDocument = globalThis.document;
+  globalThis.window = new EventTarget();
+  globalThis.document = {visibilityState:"visible"};
+  let changes = 0;
+  window.addEventListener("notifications-changed", () => ++changes);
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  try {
+    const {openUnread} = mod.exports.useApplicationUnread([item]);
+    const unmount = effects[0]();
+    await tick();
+    assert.deepEqual(calls,[]);
+    assert.equal(state[0].get(id).id,"0");
+    await openUnread({...item, id:"other"});
+    await openUnread({...item, events:[]});
+    assert.deepEqual(calls,[]);
+    await openUnread(item);
+    assert.equal(changes,0);
+    assert.match(state[1], /重新打开/);
+    assert.equal(state[0].get(id).id,"0");
+    await Promise.all([openUnread(item),openUnread(item)]);
+    await tick();
+    assert.equal(changes,1);
+    assert.deepEqual(calls,["0","0"]);
+    assert.equal(state[0].get(id).id,"1");
+    assert.equal(item.appointments[0].status,"pending");
+    unmount();
+    await openUnread(item);
+    assert.equal(calls.length,2);
+  } finally {
+    globalThis.window = oldWindow;
+    globalThis.document = oldDocument;
+  }
 });

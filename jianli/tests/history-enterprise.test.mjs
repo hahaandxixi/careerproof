@@ -120,8 +120,8 @@ test("history card displays server-wide history facts without repeating saved re
   assert.doesNotMatch(unknown, /最新报告|历史报告|后续报告|固定材料|版本对比/);
   assert.match(unknown, /材料版本未记录/);
   const latest = render(React.createElement(ReportHistoryCard, { report: { ...summary, isLatestForJob: true, jobReportCount: 1 } }));
-  assert.match(latest, /最新报告/);
-  assert.doesNotMatch(latest, /版本对比/);
+  assert.doesNotMatch(latest, /最新报告|点击查看详情|版本对比|版本历史/);
+  assert.match(latest, /<time dateTime="2026-10-22T10:00:00Z">\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}<\/time>/);
 });
 
 test("report history offers one group entry per job and candidate without changing individual links", () => {

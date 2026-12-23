@@ -54,7 +54,8 @@ function renderHeader({ role = null, status = role ? "authenticated" : "anonymou
     "next/link": { __esModule: true, default: Link },
     "next/navigation": { usePathname: () => pathname, useRouter: () => ({}) },
     "./AuthProvider": { useAuth: () => ({ user, status, logout() {}, reload() {} }) },
-    "./QuickCommandPalette": { __esModule: true, default: () => null },
+    "./RoleGuide": { __esModule: true, default: () => null },
+  "./QuickCommandPalette": { __esModule: true, default: () => null },
     "./NotificationLink": { __esModule: true, default: ({ render }) => render(2) },
     "./StudentAccountMenu": { __esModule: true, default: accountStub("求职者账户") },
     "./AccountMenu": { __esModule: true, default: accountStub("企业账户") },
@@ -211,7 +212,8 @@ test("report and application lists no longer duplicate the cross-page workbench 
   }
   const application = readFileSync(new URL("../src/components/ApplicationList.tsx", import.meta.url), "utf8");
   assert.match(application, /<EditorialPageHeader kicker="职证 \/ 求职者端" title="投递记录"/);
-  assert.match(application, /className="workbench-grid"/);
+  assert.match(application, /className=\{styles\.layout\}/);
+  assert.doesNotMatch(application, /workbench-rail|JobWorkspaceNextStep/);
   const reports = readFileSync(new URL("../src/components/ReportList.tsx", import.meta.url), "utf8");
   assert.match(reports, /className="report-searchbar"/);
   assert.match(reports, /<ListPagination/);

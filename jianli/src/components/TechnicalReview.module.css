@@ -58,8 +58,8 @@
 .panel { transition: border-color var(--tech-motion), box-shadow var(--tech-motion); }
 .rail { padding: clamp(16px, 1.25vw, 24px); position: sticky; top: 88px; max-height: calc(100dvh - 112px); display: flex; flex-direction: column; gap: 16px; }
 .rail nav { display: grid; gap: 8px; min-height: 0; overflow-y: auto; }
-.rail nav a { display: grid; gap: 6px; border-radius: var(--tech-inner-radius); padding: 12px 14px; border: 1px solid var(--line); color: inherit; overflow-wrap: anywhere; }
-.rail nav a[aria-current],.rail nav a:hover { border-color: var(--tech-ink); background: color-mix(in srgb, var(--tech-success) 7%, var(--bg-surface)); }
+.rail nav a { display: grid; gap: 6px; border-radius: 10px; padding: 12px; border: 1px solid var(--line); color: inherit; overflow-wrap: anywhere; }
+.rail nav a[aria-current] { border-color: var(--tech-ink); background: color-mix(in srgb, var(--tech-success) 7%, var(--bg-surface)); }
 .rail nav a:focus-visible { outline-offset: -3px; }
 .rail nav strong { font-size: 17px; }
 .rail nav span,.header .badge { color: var(--ink-secondary); background: color-mix(in srgb, var(--header-bg) 5%, var(--bg-surface)); border: 1px solid var(--line); padding: 3px 8px; line-height: 1.5; font-size: 13px; font-weight: 600; border-radius: 8px; }
@@ -106,7 +106,18 @@
 .formula p,.reference > p { font-size: 14px; color: var(--muted); line-height: 1.65; }
 .sourceList { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 8px; }
 .sourceButton { display: grid; gap: 2px; text-align: left; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--tech-inner-radius); background: var(--bg-surface); color: var(--tech-ink); }
-.sourceButton:hover { background: var(--tech-neutral); border-color: var(--tech-control); }
+.review .rail nav a, .review .sourceButton, .review .history summary {
+  transition: background-color 180ms ease-out, color 180ms ease-out;
+}
+.review .sourceButton, .review .history summary { border-radius: 10px; }
+.review .history summary { margin-inline: -12px; padding: 8px 12px; }
+.rail nav strong, .sourceFile { transition: color 180ms ease-out; }
+.rail nav a:not([aria-current]):is(:hover,:focus-visible),
+.sourceButton:enabled:not([aria-pressed=true]):is(:hover,:focus-visible),
+.review .history summary:is(:hover,:focus-visible) { background-color: var(--matched-row-hover); }
+.rail nav a:is(:hover,:focus-visible) strong,
+.sourceButton:enabled:is(:hover,:focus-visible) .sourceFile,
+.review .history summary:is(:hover,:focus-visible) { color: var(--matched-title-hover); }
 .sourceButton[aria-pressed=true] { border-color: color-mix(in srgb, var(--tech-success) 55%, var(--line)); background: color-mix(in srgb, var(--tech-success) 8%, var(--bg-surface)); box-shadow: inset 3px 0 0 var(--tech-success); }
 .sourceFile { font-size: 14px; font-weight: 700; overflow-wrap: anywhere; }
 .sourceMeta { color: var(--muted); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
@@ -188,7 +199,9 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .review :is(button,a,summary,input,select,textarea),
-  .panel,.radarAxis text,.radarHit { transition: none; animation: none; }
+  .panel,.radarAxis text,.radarHit,
+  .review .rail nav a, .review .sourceButton, .review .history summary,
+  .rail nav strong, .sourceFile { transition: none; animation: none; }
   .review { scroll-behavior: auto; }
 }
 

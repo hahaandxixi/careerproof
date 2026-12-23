@@ -252,9 +252,13 @@
   border-radius: .25rem;
   color: var(--ink-primary);
   text-align: start;
-  transition: background-color 160ms ease, border-color 160ms ease;
+  border-radius: 10px;
+  transition: background-color 180ms ease-out, color 180ms ease-out;
 }
-.fixed-project-file:hover { background: var(--brand-surface); }
+.fixed-project-file:enabled:not([aria-pressed="true"]):is(:hover, :focus-visible) {
+  background-color: var(--matched-row-hover);
+  color: var(--matched-title-hover);
+}
 .fixed-project-file[aria-pressed="true"] {
   border-inline-start-color: var(--ink-primary);
   background: var(--nav-current-bg);

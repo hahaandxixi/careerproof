@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useAuth } from "./AuthProvider";
 import NotificationLink from "./NotificationLink";
+import RoleGuide from "./RoleGuide";
 import StudentAccountMenu from "./StudentAccountMenu";
 import AccountMenu, { type AccountMoreLink } from "./AccountMenu";
 import LoginLink from "./LoginLink";
@@ -65,6 +66,10 @@ export default function SiteHeader({ workspaceTools, compactLinks = [], membersh
   const current = (href: string) => href === currentHref ? "page" as const : undefined;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const guideRole = status === "authenticated" ? user?.role === "student" ? "student" : user?.role === "enterprise" ? membership?.role : undefined : undefined;
+  const guideIdentity = guideRole && user ? [user.id, membership?.id, guideRole].join("/") : null;
+  const guide = useRef<(() => void) | null>(null);
+  const restart = guideIdentity ? () => guide.current?.() : undefined;
   const publicHome = pathname === "/" && !user;
   const hasSidebar = Boolean(workspaceTools);
   const primaryLinks = user ? primaryByRole[user.role] : publicHome ? [discoveryLink, ["/demo", "示例材料库"] as const] : publicLinks;
@@ -140,12 +145,14 @@ export default function SiteHeader({ workspaceTools, compactLinks = [], membersh
         <QuickCommandPalette membership={membership} />
         {status === "loading" ? <span className={styles.sessionStatus} role="status">确认会话中…</span> :
           status === "error" ? <button onClick={() => void reload()} className={`min-h-11 ${styles.connection}`}>连接异常 · 重试</button> :
-          user?.role === "student" ? <NotificationLink render={count => <StudentAccountMenu name={user.displayName} identityId={user.id} unreadCount={count} busy={busy} moreLinks={moreLinks} onLogout={() => void handleLogout()} />} /> :
-          user?.role === "enterprise" ? <NotificationLink render={count => <AccountMenu role="enterprise" name={user.displayName} identityId={user.id} unreadCount={count} busy={busy} moreLinks={moreLinks} onLogout={() => void handleLogout()} />} /> :
+          user?.role === "student" ? <NotificationLink render={count => <StudentAccountMenu onGuide={restart} name={user.displayName} identityId={user.id} unreadCount={count} busy={busy} moreLinks={moreLinks} onLogout={() => void handleLogout()} />} /> :
+          user?.role === "enterprise" ? <NotificationLink render={count => <AccountMenu role="enterprise" onGuide={restart} name={user.displayName} identityId={user.id} unreadCount={count} busy={busy} moreLinks={moreLinks} onLogout={() => void handleLogout()} />} /> :
           user ? <><span className={`${styles.adminName} truncate`} title={identityLabel(user.displayName, user.id)}>{identityLabel(user.displayName, user.id)}</span><button className="min-h-11" disabled={busy} onClick={handleLogout}>{busy ? "退出中…" : "退出"}</button></> :
           <><LoginLink className={styles.login}>登录</LoginLink>{!publicHome && <LoginLink register className={styles.register}>注册</LoginLink>}</>}
       </div>
     </div>
+    {user && guideRole && guideIdentity && <RoleGuide key={guideIdentity} userId={user.id} role={guideRole}
+      enterpriseId={membership?.id} ref={guide} />}
     {error && <p role="alert" className={`site-frame ${styles.error}`}>{error}</p>}
   </header>;
 }

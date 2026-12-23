@@ -38,6 +38,7 @@ backend/app/tools/cited_facts.py text eol=lf
 backend/app/tools/grounded_claims.py text eol=lf
 backend/app/tools/requirement_conditions.py text eol=lf
 backend/app/tools/hybrid_retrieval.py text eol=lf
+backend/app/tools/evidence_selection.py text eol=lf
 backend/app/tools/condition_evidence.py text eol=lf
 backend/app/tools/frontend_conditions.py text eol=lf
 backend/app/tools/python_conditions.py text eol=lf

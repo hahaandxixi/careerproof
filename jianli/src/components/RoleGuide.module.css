@@ -1,0 +1,37 @@
+.ring, .bubble, .status {
+  position: fixed;
+  z-index: 90;
+  border-radius: 12px;
+}
+.ring {
+  border: 1px dashed var(--matched-focus);
+  pointer-events: none;
+  box-shadow: 0 0 0 150vmax color-mix(in srgb, var(--ink-nav) 35%, transparent);
+  transition: left 240ms ease-out, top 240ms ease-out, width 240ms ease-out, height 240ms ease-out;
+}
+.bubble, .status {
+  z-index: 91;
+  inline-size: min(304px, 100vw - 24px);
+  max-block-size: calc(100dvh - 24px);
+  overflow: auto;
+  padding: 16px 18px;
+  color: var(--ink-primary);
+  background: var(--bg-surface);
+  box-shadow: 0 6px 24px color-mix(in srgb, var(--ink-nav) 14%, transparent);
+  font-size: 14px;
+  line-height: 1.55;
+}
+.status { inset-block-start: 72px; inset-inline-end: 14px; }
+.bubble { transition: left 240ms ease-out, top 240ms ease-out; }
+.line { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.line strong { font-size: 18px; font-weight: 650; }
+.line span { font-size: 13px; color: var(--ink-muted); font-variant-numeric: tabular-nums; }
+.bubble p { margin-block: 6px 14px; color: var(--ink-secondary); }
+.line button { min-block-size: 36px; cursor: pointer; color: var(--ink-muted); }
+.line button:first-child:hover { text-decoration: underline; }
+.line .next { padding-inline: 16px; border-radius: 7px; background: var(--ink-nav); color: var(--bg-surface); }
+.line .next:hover { background: var(--matched-title-hover); }
+.line button:focus-visible { outline: 2px solid var(--matched-focus); outline-offset: 3px; }
+@media (prefers-reduced-motion: reduce) {
+  .ring, .bubble { transition: none; }
+}

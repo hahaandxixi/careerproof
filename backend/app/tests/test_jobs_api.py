@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.agents.provider import DeepSeekProvider
 from app.core.database import Base, get_session
 from app.main import create_app
-from app.models.analysis import AnalysisTask, MatchReport
+from app.models.analysis import AiUsageLog, AnalysisTask, MatchReport
 from app.models.enums import MembershipRole, TaskStatus, UserRole
 from app.models.identity import EnterpriseMembership, User
 from app.models.recruitment import Job
@@ -479,3 +479,92 @@ async def test_updates_lock_requirements_with_match_history(jobs_db):
         assert (await owner.patch(path, json={"requirements": []})).status_code == 409
         async with factory() as session:
             assert await session.scalar(select(MatchReport.id))
+
+
+def _draft_row(skill, quote):
+    return dict(raw_text=quote, skill_name=skill, source_quote=quote, weight=3, is_required=True,
+                evidence_request="提供一段项目原文。", verification_question="如何验证输出？",
+                weight_reason="原文列为必要条件。")
+
+
+@pytest.mark.parametrize(("source", "tool", "category"), [
+    ("使用 pytest 为支付接口编写自动化测试，验证失败重试。", "pytest", "自动化测试"),
+    ("采用 Jest 编写组件测试，区分按钮加载及失败状态。", "Jest", "组件测试"),
+    ("运用 Pandas 完成数据清洗，去除重复商品编码。", "Pandas", "数据清洗"),
+    ("必须使用 Tableau 进行数据可视化，展示每日增量。", "Tableau", "数据可视化"),
+    ("具备 PostgreSQL 优化经验，能排查 Postgres 慢查询。", "Postgres", "PostgreSQL"),
+])
+def test_draft_detects_tool_task_and_alias_duplicates_in_both_orders(source, tool, category):
+    for labels in [(tool, category), (category, tool)]:
+        with pytest.raises(ValueError, match="duplicate requirements"):
+            validate_draft({"requirements": [_draft_row(x, source) for x in labels]},
+                           source, "test", None)
+
+
+@pytest.mark.parametrize(("source", "names"), [
+    ("使用 Python 和 FastAPI 编写查询接口，对接库存服务。", ["Python", "FastAPI"]),
+    ("用 Kotlin 编写业务服务，同时负责自动化测试和容灾演练。", ["Kotlin", "自动化测试"]),
+    ("用 SQL 完成订单检索，另需用图表软件进行数据可视化。", ["SQL", "数据可视化"]),
+    ("具备 C++ 和 C# 实践经验，负责客户端可视化工作。", ["C++", "C#"]),
+])
+def test_independent_skills_in_a_shared_sentence_are_not_coalesced(source, names):
+    draft = validate_draft({"requirements": [_draft_row(x, source) for x in names]},
+                           source, "test", None)
+    assert [r.skill_name for r in draft.requirements] == names
+
+
+@pytest.mark.parametrize("second", ["merged", "still_repeated", "lost_skill", "bad_quote"])
+async def test_duplicate_correction_is_bounded_and_each_request_accounted(
+    jobs_db, monkeypatch, second,
+):
+    from app.services import job_drafting
+
+    description = "使用 Playwright 为订单页编写端到端测试。用 SQL 检查写入结果。"
+    rows = [_draft_row("Playwright", "使用 Playwright"),
+            _draft_row("端到端测试", "编写端到端测试"),
+            _draft_row("SQL", "用 SQL 检查写入结果")]
+    calls = []
+
+    async def handler(request):
+        data = json.loads(json.loads(request.content)["messages"][1]["content"])
+        calls.append(data)
+        result = rows
+        if len(calls) == 2:
+            assert data["retainedSkills"] == ["Playwright", "SQL"]
+            if second == "merged":
+                result = [rows[0], rows[2]]
+            elif second == "lost_skill":
+                result = rows[:1]
+            elif second == "bad_quote":
+                result = [rows[0], _draft_row("SQL", "不存在的原文")]
+        assert len(calls) <= 2
+        return httpx.Response(200, json={
+            "choices": [{"message": {"content": json.dumps({"requirements": result})}}],
+            "usage": {"prompt_tokens": 43, "completion_tokens": 20},
+        })
+
+    monkeypatch.setattr(job_drafting, "get_ai_provider", lambda: DeepSeekProvider(
+        api_key="synthetic-key", base_url="https://api.deepseek.com", model="deepseek-flash",
+        timeout_seconds=5, transport=httpx.MockTransport(handler),
+    ))
+    app, factory = jobs_db
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as owner:
+        await register(owner, "draft-dedup@example.com")
+        await organization(owner)
+        result = await owner.post("/api/v1/jobs/ai-draft", json={
+            "description": description, "externalAiConsent": True,
+        })
+        assert len(calls) == 2
+        if second == "merged":
+            assert result.status_code == 200
+            draft = result.json()["data"]
+            assert [r["skillName"] for r in draft["requirements"]] == ["Playwright", "SQL"]
+            assert [r["weight"] for r in draft["requirements"]] == [3, 3]
+            assert draft["confirmed"] is False
+        else:
+            assert result.status_code == 503
+        assert (await owner.get("/api/v1/jobs/mine")).json()["data"]["total"] == 0
+    async with factory() as db:
+        ledger = list(await db.scalars(select(AiUsageLog)))
+        assert sorted(row.request_seq for row in ledger) == [1, 2]
+        assert sum(row.input_tokens for row in ledger) == 86

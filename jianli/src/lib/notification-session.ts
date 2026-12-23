@@ -1,4 +1,5 @@
-import type { NotificationItem } from "./api/domain";
+import type { NotificationItem, NotificationPage } from "./api/domain";
+import type { ApplicationView } from "./api/client";
 
 const topics = ["面试安排", "核验与转交", "回复与结果", "投递动态", "已失效"] as const;
 
@@ -74,6 +75,58 @@ export async function includeApplicationTarget<T extends { id: string; jobId: st
   return [...items, target];
 }
 
+function studentTarget(href: string) {
+  return href.startsWith("/applications#") && notificationHref(href)
+    ? applicationAnchorId(href.slice("/applications".length)) : null;
+}
+
+type VisibleApplication = Pick<ApplicationView, "id" | "jobId" | "events" | "finalResult">;
+
+export function showsNotice(item: VisibleApplication, notice: NotificationItem) {
+  return item.jobId === notice.jobId && (notice.type === "final_result"
+    ? Boolean(item.finalResult)
+    : item.events.some(event => event.type === notice.type));
+}
+
+/** The same job may have several submissions. Only a notification's authorized
+ * target identifies which one it belongs to. Find the newest unread event per
+ * visible submission, without requesting any material or changing read state. */
+export async function unreadApplications(
+  items: VisibleApplication[],
+  api: {
+    notifications(page: number, unread: boolean, size: number): Promise<NotificationPage>;
+    notificationTarget(id: string): Promise<{ href: string }>;
+  },
+  current: () => boolean,
+) {
+  const pending = new Map(items.map(item => [item.id, item]));
+  const unread = new Map<string, NotificationItem>();
+  for (let page = 1; pending.size && current(); page++) {
+    const result = await api.notifications(page, true, 50);
+    if (!current() || result.page !== page) break;
+    for (const notice of result.items) {
+      if (!notice.accessible || notice.readAt ||
+        !items.some(item => pending.has(item.id) && showsNotice(item, notice))) continue;
+      let href: string;
+      try {
+        ({ href } = await api.notificationTarget(notice.id));
+      } catch (error) {
+        if (error && typeof error === "object" && "status" in error && error.status === 404) continue;
+        throw error;
+      }
+      if (!current()) return unread;
+      const target = studentTarget(href);
+      const item = target && pending.get(target);
+      if (item && showsNotice(item, notice)) {
+        unread.set(item.id, notice);
+        pending.delete(item.id);
+      }
+    }
+    if (!result.items.length || page * result.pageSize >= result.total) break;
+  }
+  return unread;
+}
+
 /** Read and open only the authorized application. Each await may outlive the drawer. */
 export async function openStudentNotification<T extends { id: string }>(
   id: string,
@@ -87,8 +140,7 @@ export async function openStudentNotification<T extends { id: string }>(
 ): Promise<T | undefined> {
   const { href } = await api.notificationTarget(id);
   if (!current()) return;
-  const target = href.startsWith("/applications#") && notificationHref(href)
-    ? applicationAnchorId(href.slice("/applications".length)) : null;
+  const target = studentTarget(href);
   if (!target) throw new Error("通知目的地无效，请刷新。");
   const item = await api.applicationDetail(target);
   if (!current()) return;

@@ -54,7 +54,12 @@ function visibleMeetingLabel(row: MeetingRequest, withdrawn = false) {
   return candidateStatusLabel(row.status, withdrawn);
 }
 
-export type CandidateProgress = { applicationId: string; version: number; label: string };
+export type CandidateProgress = {
+  applicationId: string;
+  version: number;
+  label: string;
+  rounds?: Pick<MeetingRequest, "roundNumber" | "status" | "invitedAt" | "confirmedAt" | "cancellationReason">[];
+};
 
 function progressOf(row: MeetingRequest): CandidateProgress {
   const label = row.status === "invited" ? "已收到面试邀请"
@@ -65,8 +70,14 @@ function progressOf(row: MeetingRequest): CandidateProgress {
 }
 
 export function candidateMeetingProgress(rows: MeetingRequest[], applicationId: string) {
-  const last = candidateMeetingRequests(rows, applicationId).at(-1);
-  return last && progressOf(last);
+  const visible = candidateMeetingRequests(rows, applicationId);
+  const last = visible.at(-1);
+  if (!last) return;
+  return {
+    ...progressOf(last),
+    rounds: visible.map(({ roundNumber, status, invitedAt, confirmedAt, cancellationReason }) =>
+      ({ roundNumber, status, invitedAt, confirmedAt, cancellationReason })),
+  };
 }
 
 // The legacy appointment status cannot distinguish a time change from a
@@ -268,12 +279,8 @@ type CandidateMeetingProps = {
 export default function CandidateMeeting({
   applicationId, version, withdrawn, closed, onRefresh, legacyAppointments, onProgress, headingStatus,
 }: CandidateMeetingProps) {
-  const meeting = useCandidateMeeting({ applicationId, version, withdrawn, closed, onRefresh });
+  const meeting = useCandidateMeeting({ applicationId, version, withdrawn, closed, onRefresh, onProgress });
   const entries = meeting.entries;
-  const latest = entries.at(-1);
-  useEffect(() => {
-    if (latest && !withdrawn) onProgress?.(progressOf(latest));
-  }, [latest, withdrawn, onProgress]);
   const loadError = !withdrawn ? meeting.loadError : "";
   const hasNewContent = entries.length > 0 || Boolean(loadError || (!withdrawn && meeting.notice))
     || (legacyAppointments?.length ?? 0) > 0;
@@ -326,7 +333,7 @@ export function WorkbenchInvitation({ request, onRefresh }: { request: MeetingRe
   </>;
 }
 
-function useCandidateMeeting({ applicationId, version, withdrawn, closed, onRefresh }: CandidateMeetingProps, invitation?: MeetingRequest) {
+function useCandidateMeeting({ applicationId, version, withdrawn, closed, onRefresh, onProgress }: CandidateMeetingProps, invitation?: MeetingRequest) {
   const fromList = !!invitation;
   const [requests, setRequests] = useState<MeetingRequest[] | null>(() => invitation ? [invitation] : null);
   const [loadError, setLoadError] = useState("");
@@ -375,6 +382,11 @@ function useCandidateMeeting({ applicationId, version, withdrawn, closed, onRefr
   }, [applicationId, version, withdrawn, fromList]);
 
   const entries = candidateMeetingRequests(requests, applicationId);
+  useEffect(() => {
+    if (!onProgress || !requests) return;
+    const progress = candidateMeetingProgress(requests, applicationId);
+    if (progress) onProgress(progress);
+  }, [requests, applicationId, onProgress]);
 
   const triggerParentRefresh = useCallback(() => {
     const refresh = onRefreshRef.current;

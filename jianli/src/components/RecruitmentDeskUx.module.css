@@ -62,17 +62,17 @@
   align-items: flex-start;
   gap: 8px;
   min-width: 0;
-  padding: 8px;
+  padding: 8px 12px;
   color: var(--workbench-ink);
   border: 1px solid transparent;
-  border-radius: 12px;
+  border-radius: 10px;
   cursor: pointer;
-  transition: background-color 200ms ease, border-color 200ms ease;
+  transition: background-color 180ms ease-out, border-color 180ms ease-out;
 }
 
-.item:hover {
-  background: var(--bg-surface);
-}
+.item:not([data-selected="true"]):has(input:enabled):is(:hover, :focus-within) { background-color: var(--matched-row-hover); }
+.item .itemText strong { transition: color 180ms ease-out; }
+.item:has(input:enabled):is(:hover, :focus-within) strong { color: var(--matched-title-hover); }
 
 .item[data-selected="true"] {
   background: var(--bg-surface);
@@ -127,7 +127,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .item {
+  .item, .item .itemText strong {
     transition: none;
   }
 }

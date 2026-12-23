@@ -156,7 +156,8 @@ test("applicationTimeline tracks real invitations and feedback in order and keep
     "./CandidateMeeting": { __esModule: true, default: () => React.createElement("div") },
     "./AuthProvider": { useAuth: () => ({ user: { id: "u1" } }) },
     "./EditorialPageHeader": { __esModule: true, default: () => React.createElement("div") },
-    "./JobWorkspaceNextStep": { __esModule: true, default: () => React.createElement("div") },
+    "./ApplicationList.module.css": { __esModule: true, default: {} },
+    "./ApplicationUnread": { useApplicationUnread: () => ({hasUnread: () => false, openUnread() {}}), ApplicationUnreadDot: () => null },
     "@/lib/report-navigation": {
       reportVersionHref: id => `/reports/${id}`,
       applicationWorkspaceHref: () => "/applications",
@@ -189,7 +190,7 @@ test("applicationTimeline tracks real invitations and feedback in order and keep
     ],
   });
   assert.deepEqual(decided.map(stage => stage.key), ["submitted", "viewed", "replied", "result"]);
-  assert.equal(decided[3].label, "面试未通过");
+  assert.equal(decided[3].label, "招聘结果");
 
   const plain = applicationTimeline({ status: "submitted", finalResult: null, appointments: [], events: [{ type: "submitted", at: "2026-12-01T08:00:00Z", detail: "" }] });
   assert.deepEqual(plain.map(stage => [stage.key, stage.state]), [["submitted", "recorded"], ["viewed", "pending"], ["replied", "pending"]]);
@@ -221,7 +222,7 @@ test("compact matched jobs keep one short reason and a single 查看岗位 prima
       workbenchMaterials: () => ({}),
       workbenchRecommendationError: () => "",
     },
-    "@/lib/demo-display-identity.js": identity,
+    "@/lib/demo-display-identity.js": await import("../src/lib/demo-display-identity.js"),
     "@/lib/recommendation-selection": { jobAnalysisHref: id => `/jobs/${id}`, resolveInitialMaterialSelection: () => ({}), unavailableRequestedMaterials: () => [] },
     "@/lib/report-navigation": { WORKBENCH_RECOMMENDATIONS: "workbench-recommendations" },
     "./AccessGate": { __esModule: true, ErrorNotice: () => React.createElement("div") },
@@ -246,7 +247,7 @@ test("compact matched jobs keep one short reason and a single 查看岗位 prima
   const result = {
     materials: [{ kind: "resume", id: "resume-v1", title: "个人简历", versionNumber: 1 }],
     recommendations: [{
-      jobId: "job-9", jobTitle: "数据专员", companyName: "示例企业", city: "", priority: "high",
+      jobId: "job-9", jobTitle: "Python 后端开发实习生（场地预约）", companyName: "示例企业", city: "广州", priority: "high",
       requirementCount: 5, assessedCount: 5, supportedCount: 4, partialCount: 0, claimedCount: 0,
       matchedSkills: ["SQL"], gaps: [],
     }],
@@ -257,4 +258,11 @@ test("compact matched jobs keep one short reason and a single 查看岗位 prima
   assert.doesNotMatch(html, /<details/);
   assert.doesNotMatch(html, /匹配详情/);
   assert.doesNotMatch(html, /查看岗位要求/);
+  assert.match(html, /优先推荐/);
+  for (const list of [html, renderToStaticMarkup(React.createElement(matched.MatchedJobs, { result, compact: false }))]) {
+    assert.match(list, /<h3>Python 后端开发实习生/);
+    assert.match(list, /<\/h3><p class="company">示例企业 · 广州/);
+    assert.doesNotMatch(list, /job-scenario|项目场景|场地预约/);
+    assert.match(list, /SQL/);
+  }
 });

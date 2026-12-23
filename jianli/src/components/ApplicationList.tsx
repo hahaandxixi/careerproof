@@ -10,13 +10,14 @@ import type { ApplicationView } from "@/lib/api/client";
 import { applicationAnchorId } from "@/lib/notification-session";
 import { createApplicationListSession, type ApplicationListState } from "@/lib/application-list-session";
 import { createRefreshGate } from "@/lib/refresh-gate";
-import { applicationNextAction, applicationStatusText, RESULT_LABELS } from "@/lib/application-display";
+import { applicationNextAction, applicationStatusText } from "@/lib/application-display";
 import AccessGate from "./AccessGate";
 import ApplicationReply from "./ApplicationReply";
 import CandidateMeeting, { useCandidateProgress, type CandidateProgress } from "./CandidateMeeting";
 import { useAuth } from "./AuthProvider";
 import EditorialPageHeader from "./EditorialPageHeader";
-import JobWorkspaceNextStep from "./JobWorkspaceNextStep";
+import { ApplicationUnreadDot, useApplicationUnread } from "./ApplicationUnread";
+import styles from "./ApplicationList.module.css";
 import { applicationWorkspaceHref, reportVersionHref } from "@/lib/report-navigation";
 import { isMaterialGap } from "@/lib/verdict-display.js";
 
@@ -24,12 +25,6 @@ const EVENT_LABELS: Record<string, string> = {
   submitted: "授权投递", viewed: "企业查看", downloaded: "企业下载", replied: "企业回复", withdrawn: "撤回授权",
   scheduled: "面试安排更新",
 };
-
-function shortDateTime(value: string) {
-  const date = new Date(value);
-  const pad = (part: number) => String(part).padStart(2, "0");
-  return `${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
 
 export type ApplicationTimelineStage = {
   key: string;
@@ -39,17 +34,67 @@ export type ApplicationTimelineStage = {
   state: "recorded" | "pending" | "stopped";
 };
 
+function currentProgress(item: Partial<Pick<ApplicationView, "id" | "workflowVersion">>, meeting?: CandidateProgress) {
+  return meeting && meeting.applicationId === item.id && meeting.version >= (item.workflowVersion ?? 0) ? meeting : undefined;
+}
+
 export function publicProgress(item: ApplicationView, meeting?: CandidateProgress) {
   if (item.status === "withdrawn") return applicationStatusText(item.status);
   if (item.finalResult) return item.finalResult.message?.trim() ? "已有招聘结果 · 含留言" : "已有招聘结果";
-  if (meeting?.applicationId === item.id && meeting.version >= (item.workflowVersion ?? 0)) return meeting.label;
-  if (item.appointments?.some(row => row.status === "pending" && Date.parse(row.startsAt) > Date.now())) return "已收到面试邀请";
+  const progress = currentProgress(item, meeting);
+  if (progress) return progress.label;
+  const appointment = item.appointments?.at(-1);
+  if (appointment?.status === "submitted") return "面试已完成";
+  if (appointment?.status === "pending" || appointment?.status === "draft") return "面试已安排";
   return applicationStatusText(item.status);
 }
 
-/** Invitations and replies have their own actions above this chronological record. */
-export function applicationTimeline(item: Pick<ApplicationView, "status" | "events" | "finalResult" | "appointments">) {
-  const events = item.events.filter(event => Number.isFinite(Date.parse(event.at)));
+type TimelineItem = Pick<ApplicationView, "status" | "events" | "finalResult" | "appointments">
+  & Partial<Pick<ApplicationView, "id" | "workflowVersion">>;
+
+function validTime(value?: string | null) {
+  return value && Number.isFinite(Date.parse(value)) ? value : null;
+}
+
+// Use the public reply, never the scheduled start time, for confirmation and completion.
+function interviewStages(item: TimelineItem, meeting?: CandidateProgress) {
+  const stages: ApplicationTimelineStage[] = [];
+  const rounds = currentProgress(item, meeting)?.rounds ?? [];
+  const lastSchedule = item.events.findLast(event => event.type.startsWith("scheduled:") && validTime(event.at));
+  const legacy = (item.appointments ?? []).filter(row => !rounds.some(r => r.roundNumber === row.roundNumber));
+  for (const row of legacy) {
+    if (row.status === "submitted") {
+      stages.push({ key: `completed-${row.roundNumber}`, label: `第 ${row.roundNumber} 轮已完成`, at: null, state: "recorded" });
+    }
+  }
+  const latest = legacy.at(-1);
+  if (!rounds.length && lastSchedule && (!latest || latest.status === "pending" || latest.status === "draft")) {
+    stages.push({ key: "invitation", label: latest ? `第 ${latest.roundNumber} 轮面试邀请` : "面试安排更新",
+      at: lastSchedule.at, detail: lastSchedule.detail?.trim() || undefined, state: "recorded" });
+  }
+  for (const row of rounds) {
+    const { roundNumber, status } = row;
+    const round = `第 ${roundNumber} 轮`;
+    const invited = validTime(row.invitedAt);
+    const confirmed = validTime(row.confirmedAt);
+    if (invited || status === "invited") {
+      stages.push({ key: `invitation-${roundNumber}`, label: `${round}面试邀请`, at: invited, state: "recorded" });
+    }
+    if (status === "confirmed" || confirmed) {
+      stages.push({ key: `confirmed-${roundNumber}`, label: "已确认参加", at: confirmed, state: "recorded" });
+    }
+    const label = status === "completed" ? `${round}已完成`
+      : status === "reschedule" ? "待重新安排"
+      : status === "cancelled" || status === "revoked"
+        ? row.cancellationReason === "decline" ? "已放弃本轮" : row.cancellationReason === "no_show" ? "未出席" : `${round}已取消`
+        : null;
+    if (label) stages.push({ key: `${status}-${roundNumber}`, label, at: null, state: "recorded" });
+  }
+  return stages;
+}
+
+export function applicationTimeline(item: TimelineItem, meeting?: CandidateProgress) {
+  const events = item.events.filter(event => validTime(event.at));
   const withdrawn = item.status === "withdrawn";
   const stages: ApplicationTimelineStage[] = [];
   for (const key of ["submitted", "viewed", "replied"] as const) {
@@ -57,20 +102,13 @@ export function applicationTimeline(item: Pick<ApplicationView, "status" | "even
     if (!event && (withdrawn || (key === "replied" && !!item.finalResult))) continue;
     stages.push({ key, label: EVENT_LABELS[key], at: event?.at ?? null, state: event ? "recorded" : "pending" });
   }
-  const lastSchedule = events.findLast(event => event.type.startsWith("scheduled:"));
-  const lastRound = item.appointments?.filter(a => a.status !== "cancelled")
-    .reduce<number>((current, a) => Math.max(current, a.roundNumber), 0);
-  if (lastSchedule && (!item.appointments?.length || lastRound)) {
-    const invitation: ApplicationTimelineStage = {
-      key: "invitation", label: lastRound ? `第 ${lastRound} 轮面试邀请` : "面试邀请", at: lastSchedule.at,
-      detail: lastSchedule.detail?.trim() || undefined, state: "recorded",
-    };
-    const reply = stages.findIndex(stage => stage.key === "replied" &&
-      (!stage.at || Date.parse(stage.at) >= Date.parse(lastSchedule.at)));
-    stages.splice(reply < 0 ? stages.length : reply, 0, invitation);
-  }
-  if (item.finalResult && Number.isFinite(Date.parse(item.finalResult.at))) {
-    stages.push({ key: "result", label: RESULT_LABELS[item.finalResult.kind] ?? "招聘结果", at: item.finalResult.at, state: "recorded" });
+  const interviews = interviewStages(item, meeting);
+  const invitationAt = interviews.find(stage => stage.at)?.at;
+  const reply = stages.findIndex(stage => stage.key === "replied" &&
+    (!stage.at || (invitationAt && Date.parse(stage.at) >= Date.parse(invitationAt))));
+  stages.splice(reply < 0 ? stages.length : reply, 0, ...interviews);
+  if (item.finalResult) {
+    stages.push({ key: "result", label: "招聘结果", at: validTime(item.finalResult.at), state: "recorded" });
   }
   if (withdrawn) {
     const event = events.find(event => event.type === "withdrawn");
@@ -97,22 +135,38 @@ export function ApplicationItemCard({item, confirming, busy, reportOrigin, onRef
   const applicationHref = reportOrigin ?? applicationWorkspaceHref("", "all", 1, `application-${item.id}`);
   const jobHref = `/jobs/${encodeURIComponent(item.jobId)}?${new URLSearchParams({ from: applicationHref })}`;
   const withdrawn = item.status === "withdrawn";
-  const headingStatus = publicProgress(item, meeting);
-  const timeline = applicationTimeline(item);
+  const progress = currentProgress(item, meeting);
+  const headingStatus = publicProgress(item, progress);
+  const timeline = applicationTimeline(item, progress);
+  const currentStage = timeline.findLast(stage => stage.state !== "pending");
+  const completed = progress?.rounds?.at(-1)?.status === "completed" || (!progress && item.appointments?.at(-1)?.status === "submitted");
+  const closed = withdrawn || !!item.finalResult;
   const otherRecentEvents = item.events.filter(event =>
     event.detail?.trim() && !event.type.startsWith("scheduled:") &&
     !timeline.some(stage => stage.key === event.type && stage.at === event.at)
   ).slice(-3);
-  return <article id={`application-${item.id}`} className="workspace-row application-record" tabIndex={-1}>
-    <div className="application-record-head">
-      <div className="min-w-0"><h2 className="text-xl font-semibold break-words"><Link tabIndex={0} className="application-title-link text-brand-ink" href={jobHref}>{displayJobTitle(item.jobTitle, item.jobId)}</Link></h2><p className="mt-1 break-words text-sm text-slate-600">{displayJobCompany(item.companyName, item.jobId)}</p></div>
-      <span className="status-chip application-status">{headingStatus}</span>
-    </div>
-    {!item.finalResult && !item.replyText && !withdrawn && !meeting && !item.appointments?.length && <p className="text-sm leading-6 text-slate-600"><span className="font-medium text-slate-700">下一步：</span>{applicationNextAction(item.status)}</p>}
-    <ApplicationReply application={item}/>
+  return <article id={`application-${item.id}`} className={styles.record} tabIndex={-1}>
+    <header className={styles.heading}>
+      <div className="min-w-0">
+        <h2><Link className="application-title-link text-brand-ink" href={jobHref}>{displayJobTitle(item.jobTitle, item.jobId)}</Link></h2>
+        <p>{displayJobCompany(item.companyName, item.jobId)}</p>
+      </div>
+      {(!item.finalResult || withdrawn) && <span className="status-chip application-status">{headingStatus}</span>}
+    </header>
+    <ol className={styles.flow} aria-label="投递进度" role="list">
+      {timeline.map(stage => <li key={stage.key} data-state={stage.state}
+        aria-current={stage === currentStage ? "step" : undefined} title={stage.at ? new Date(stage.at).toLocaleString("zh-CN") : undefined}>
+        <strong>{stage.label}</strong>
+        <span className="sr-only">{stage.state === "stopped" ? "，已终止" : stage.state === "recorded" ? "，已记录" : "，暂无记录"}</span>
+      </li>)}
+    </ol>
+    {closed && <ApplicationReply application={item} />}
     <CandidateMeeting applicationId={item.id} version={item.workflowVersion} headingStatus={headingStatus}
-      withdrawn={withdrawn} closed={!!item.finalResult || confirming} onRefresh={onRefresh}
+      withdrawn={withdrawn} closed={closed || confirming} onRefresh={onRefresh}
       onProgress={onProgress} legacyAppointments={item.appointments} />
+    {!closed && completed && <p className={styles.note}>等待企业反馈。</p>}
+    {!closed && !item.replyText && !progress && !item.appointments?.length && <p className={styles.note}>{applicationNextAction(item.status)}</p>}
+    {!closed && <ApplicationReply application={item} />}
     {!!item.replyReferences?.length && <div className="rounded-lg bg-slate-50 p-3 text-sm">
       <p className="font-medium">企业回复对应的原报告位置</p>
       <ul className="mt-2 space-y-2">{item.replyReferences.map(reference => {
@@ -134,27 +188,33 @@ export function ApplicationItemCard({item, confirming, busy, reportOrigin, onRef
     {withdrawn && <p className="text-sm text-slate-600">本次授权已撤回。{item.jobAcceptingApplications === false
       ? "该岗位当前不可投递。"
       : <><Link className="ml-2 text-brand-ink underline" href={`${reportHref}#application-submit`}>重新确认授权并投递</Link>；也可从新版报告投递，原记录与企业回复不会被覆盖。</>}</p>}
-    <div className="card-actions application-actions"><Link className="btn-secondary" href={reportHref}>查看关联报告</Link>{item.status!=="withdrawn"&&!confirming&&<button type="button" disabled={busy} className="btn-ghost btn-ghost-danger" onClick={()=>onRequestWithdraw(item.id)}>撤回授权</button>}</div>
-    {item.status!=="withdrawn"&&confirming&&<div className="space-y-2 rounded-lg bg-rose-50 p-3"><p className="text-sm text-rose-900">撤回会取消未完成的面试，企业不能再查看报告或下载材料。已下载副本无法追回。重新授权会创建新投递，保留旧记录。</p><div className="flex flex-wrap gap-2"><button type="button" className="btn-danger-quiet border border-rose-300" disabled={busy} onClick={()=>onConfirmWithdraw(item.id)}>确认撤回授权</button><button type="button" className="btn-secondary" disabled={busy} onClick={onCancelWithdraw}>取消</button></div></div>}
-    <div className="application-progress">
-      <ol className="application-event-flow" aria-label="投递进度" role="list">
-        {timeline.map(stage => <li key={stage.key} data-state={stage.state}>
-          <span className="application-event-dot" aria-hidden="true" />
-          <div>
-            <strong>{stage.label}</strong>
-            <span className="sr-only">{stage.state === "stopped" ? "，已终止" : stage.state === "recorded" ? "，已记录" : "，暂无记录"}</span>
-            {stage.at && <time dateTime={stage.at} title={new Date(stage.at).toLocaleString("zh-CN")}>{shortDateTime(stage.at)}</time>}
-            {stage.detail && <span className="application-event-detail">{stage.detail}</span>}
-          </div>
-        </li>)}
-      </ol>
-      {otherRecentEvents.length > 0 && <ul className="application-event-recent" aria-label="其他近期投递事件" role="list">
+    <div className={styles.actions}>
+      <Link className="btn-secondary" href={reportHref}>查看关联报告</Link>
+      <details className={styles.consent}>
+        <summary>投递材料与授权</summary>
+        {item.sharedMaterialIds?.length ? <p>投递时授权了 {item.sharedMaterialIds.length} 份材料。</p> : null}
+        {item.consentAt && validTime(item.consentAt) && <p>授权时间　<time dateTime={item.consentAt}>{new Date(item.consentAt).toLocaleString("zh-CN")}</time></p>}
+        {withdrawn ? <p>企业已无法查看或下载。</p> : item.canDownloadResume !== undefined &&
+          <p>{item.canDownloadResume ? "企业可下载当时授权的简历。" : "企业不可下载简历。"}</p>}
+      </details>
+      {!withdrawn && !confirming && <details className={styles.more}>
+        <summary>更多操作</summary>
+        <button type="button" disabled={busy} className="btn-ghost btn-ghost-danger" onClick={() => onRequestWithdraw(item.id)}>撤回授权</button>
+      </details>}
+    </div>
+    {item.status!=="withdrawn"&&confirming&&<div className="space-y-2 rounded-lg bg-rose-50 p-3"><p className="text-sm text-rose-900">撤回会取消未完成的面试，企业不能再查看报告或下载材料。已下载副本无法追回。重新授权会创建新投递，保留旧记录。</p><div className="flex flex-wrap gap-2"><button type="button" className="btn-danger-quiet border border-rose-300" disabled={busy} onClick={()=>onConfirmWithdraw(item.id)}>{busy ? "正在撤回…" : "确认撤回授权"}</button><button type="button" className="btn-secondary" disabled={busy} onClick={onCancelWithdraw}>取消</button></div></div>}
+    {(timeline.some(stage => stage.at) || otherRecentEvents.length > 0) && <details className={styles.times}>
+      <summary>查看进展时间</summary>
+      <ul>{timeline.map(stage => stage.at && <li key={stage.key}>
+        {stage.label}<time dateTime={stage.at}>{new Date(stage.at).toLocaleString("zh-CN")}</time>
+      </li>)}</ul>
+      {otherRecentEvents.length > 0 && <ul aria-label="其他近期投递事件">
         {otherRecentEvents.map((event, index) => <li key={index}>
           {EVENT_LABELS[event.type.split(":")[0]] ?? "投递记录"}
-          {Number.isFinite(Date.parse(event.at)) && <time dateTime={event.at} title={new Date(event.at).toLocaleString("zh-CN")}>{shortDateTime(event.at)}</time>}
+          {validTime(event.at) && <time dateTime={event.at}>{new Date(event.at).toLocaleString("zh-CN")}</time>}
         </li>)}
       </ul>}
-    </div>
+    </details>}
   </article>;
 }
 
@@ -188,7 +248,7 @@ function Workspace() {
   const [state, setState] = useState<ApplicationListState>({ items: [], loading: true, error: "" });
   const [detail, setDetail] = useState<Detail | null>(null);
   const [revokeId, setRevokeId] = useState<string | null>(null);
-  const [overviewRevision, setOverviewRevision] = useState(0);
+  const { hasUnread, openUnread, readError } = useApplicationUnread(state.items);
   const selected = useRef<string | null>(null);
   const detailTicket = useRef(0);
 
@@ -221,20 +281,22 @@ function Workspace() {
 
   const invalidateDetail = useCallback(() => { ++detailTicket.current; }, []);
 
-  const loadDetail = useCallback(async (id: string, focus = false) => {
+  const loadDetail = useCallback(async (id: string, focus = false, explicit = false) => {
     const ticket = ++detailTicket.current;
     selected.current = id;
-    setDetail({ id });
+    setDetail(previous => previous?.id === id && previous.item ? previous : { id });
     try {
       const item = await api.applicationDetail(id);
       if (ticket !== detailTicket.current) return;
+      if (item.id !== id) throw new Error("投递信息不一致，请重试。");
       setDetail({ id, item, focus });
+      if (explicit && selected.current === id) void openUnread(item);
     } catch (error) {
       if (ticket !== detailTicket.current) return;
       const unavailable = error instanceof ApiError && [403, 404].includes(error.status);
       setDetail({ id, error: unavailable ? "这条投递当前不可访问。" : errorMessage(error), unavailable, focus: focus && unavailable });
     }
-  }, []);
+  }, [openUnread]);
 
   function storeSelection(id: string) {
     const url = new URL(location.href);
@@ -266,21 +328,15 @@ function Workspace() {
   useEffect(() => {
     session.activate();
     const openAnchor = () => {
-      const returnToPlan = location.hash === "#workspace-career-plan" || history.state?.workspacePlanFocus === true;
-      if (returnToPlan) {
-        document.getElementById("workspace-career-plan")?.focus();
-        if (history.state?.workspacePlanFocus) history.replaceState({ ...history.state, workspacePlanFocus: false }, "");
-      }
       const id = applicationAnchorId();
       if (!id || document.visibilityState === "hidden") return;
       setRevokeId(null);
-      void loadDetail(id, !returnToPlan);
+      void loadDetail(id, true);
     };
     const refresh = () => {
       if (document.visibilityState === "hidden") return;
       setRevokeId(null);
       void session.refresh();
-      setOverviewRevision(value => value + 1);
       if (selected.current) void loadDetail(selected.current);
     };
     const gate = createRefreshGate(refresh);
@@ -315,11 +371,16 @@ function Workspace() {
     const alreadyRead = appliedPageCorrection.current && sameCriteria(criteria.current, next);
     appliedPageCorrection.current = false;
     if (alreadyRead) return;
+    if (!sameCriteria(criteria.current, next) && !applicationAnchorId()) {
+      selected.current = null;
+      invalidateDetail();
+      setDetail(null);
+    }
     criteria.current = next;
     setQuery(savedQuery);
     setRevokeId(null);
     if (document.visibilityState !== "hidden") void session.refresh();
-  }, [page, savedQuery, view, session]);
+  }, [page, savedQuery, view, session, invalidateDetail]);
 
   useEffect(() => {
     if (selected.current || !state.items.length || document.visibilityState === "hidden") return;
@@ -334,8 +395,11 @@ function Workspace() {
       if (value) url.searchParams.set(key, value);
       else url.searchParams.delete(key);
     }
-    if (url.href !== location.href) history.pushState(null, "", url);
-    else if (!busy) void session.refresh();
+    if (url.href !== location.href) {
+      url.hash = "";
+      url.searchParams.set("tab", "tracking");
+      history.pushState(null, "", url);
+    } else if (!busy) void session.refresh();
   }
 
   const { items, error, loading: busy } = state;
@@ -348,38 +412,36 @@ function Workspace() {
   const refresh = () => {
     setRevokeId(null);
     void session.refresh();
-    setOverviewRevision(value => value + 1);
     if (selected.current) void loadDetail(selected.current);
   };
 
   return <div className="application-workspace student-job-workspace">
     <EditorialPageHeader kicker="职证 / 求职者端" title="投递记录" />
-    <div className="workbench-grid">
-      <section className="workbench-card job-workspace-applications" aria-labelledby="workspace-applications-title">
-        <header className="workbench-card-head">
-          <h2 id="workspace-applications-title" className="section-title">面试安排与企业回复</h2>
-          {state.pagination ? <span className="workbench-card-meta">共 {state.pagination.total} 条</span> : null}
-        </header>
-        <form className="application-toolbar" onSubmit={event => { event.preventDefault(); filter(query, view); }}>
-          <div className="application-search-actions">
-            <label className="min-w-0"><span className="sr-only">查找岗位或企业</span><input className="field" placeholder="查找岗位或企业" type="search" value={query} maxLength={200} onChange={event => setQuery(event.target.value)} /></label>
-            <div className="flex flex-wrap gap-1.5">
-              <button className="btn btn-compact whitespace-nowrap" disabled={busy && query.trim() === savedQuery.trim()}>搜索</button>
-              <button className="btn-ghost whitespace-nowrap" type="button" disabled={busy} onClick={() => { setQuery(""); filter("", "all"); }}>重置</button>
-              <button type="button" className="btn-ghost whitespace-nowrap" disabled={busy} onClick={refresh}>刷新</button>
-            </div>
-          </div>
-          <div role="group" aria-label="投递状态" className="application-view-actions">
-            {applicationViews.map(([value, label]) => <button key={value} type="button" className="selection-toggle" aria-pressed={view === value} disabled={busy} onClick={() => filter(query, value)}>{label}</button>)}
-          </div>
-        </form>
-        <div className="application-master-detail">
-          <div className="application-record-list">
+    <section className={styles.panel} aria-label="投递记录">
+      <form className={styles.toolbar} onSubmit={event => { event.preventDefault(); filter(query, view); }}>
+        <div role="group" aria-label="投递状态" className={styles.options}>
+          {applicationViews.map(([value, label]) => <button key={value} type="button" aria-pressed={view === value}
+            disabled={busy} onClick={() => filter(query, value)}>{label}</button>)}
+        </div>
+        <div className={styles.search}>
+          <label className="min-w-0"><span className="sr-only">查找岗位或企业</span><input className="field" placeholder="岗位或企业" type="search" value={query} maxLength={200} onChange={event => setQuery(event.target.value)} /></label>
+          <button aria-label="搜索" title="搜索" disabled={busy && query.trim() === savedQuery.trim()}>
+            <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+          </button>
+          {(query || filtered || page > 1) && <button type="button" disabled={busy} onClick={() => { setQuery(""); filter("", "all"); }}>重置</button>}
+          <button type="button" aria-label="刷新" title="刷新" disabled={busy} onClick={refresh}>
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 5v5h-5m4.5 0a8 8 0 1 0 0 4"/></svg>
+          </button>
+        </div>
+      </form>
+      <div className={styles.layout}>
+          <div className={styles.list}>
+            {readError && <p role="alert">{readError}</p>}
             {error && <div role="alert" className="job-workspace-list-message space-y-2">
               <p className="text-rose-700">{error}</p>
               <button type="button" className="btn-secondary" disabled={busy} onClick={refresh}>重新读取</button>
             </div>}
-            {busy && <p role="status" className="job-workspace-list-message">正在读取投递…</p>}
+            {busy && <p role="status" className={items.length ? "sr-only" : "job-workspace-list-message"}>正在读取投递…</p>}
             {!items.length && !busy && !error && <div className="job-workspace-list-message space-y-2">
               <p>{filtered ? "没有符合条件的投递。" : "暂无投递记录。"}</p>
               {!filtered && !detail?.item && <Link className="action-link" href="/jobs">去选择岗位</Link>}
@@ -387,16 +449,21 @@ function Workspace() {
             {!!items.length && <nav aria-label="投递记录">
               {items.map(item => {
                 const isSelected = detail?.id === item.id;
-                return <button key={item.id} type="button" data-status={item.status} className={`application-record-summary ${isSelected ? "is-selected" : ""}`} aria-pressed={isSelected}
+                const updated = validTime(item.events.at(-1)?.at);
+                const result = validTime(item.finalResult?.at);
+                const at = result && (!updated || Date.parse(result) >= Date.parse(updated)) ? result : updated ?? validTime(item.createdAt);
+                return <button key={item.id} type="button" data-status={item.status} className={styles.summary} aria-pressed={isSelected}
                   onClick={() => {
                     storeSelection(item.id);
                     setRevokeId(null);
-                    void loadDetail(item.id);
+                    void loadDetail(item.id, false, true);
                   }}>
-                  <strong className="application-summary-title">{displayJobTitle(item.jobTitle, item.jobId)}</strong>
-                  <time className="application-summary-date" dateTime={item.finalResult?.at ?? item.events.at(-1)?.at ?? item.createdAt}>{new Date(item.finalResult?.at ?? item.events.at(-1)?.at ?? item.createdAt).toLocaleDateString("zh-CN")}</time>
-                  <span className="application-summary-company">{displayJobCompany(item.companyName, item.jobId)}</span>
-                  <span className="application-summary-status">{publicProgress(item, progressFor(item))}</span>
+                  <strong>{hasUnread(item.id) && <ApplicationUnreadDot />}{displayJobTitle(item.jobTitle, item.jobId)}</strong>
+                  <span>{displayJobCompany(item.companyName, item.jobId)}</span>
+                  <span className={styles.summaryMeta}>
+                    <span>{publicProgress(item, progressFor(item))}</span>
+                    {at && <time dateTime={at}>{new Date(at).toLocaleDateString("zh-CN")}</time>}
+                  </span>
                 </button>;
               })}
             </nav>}
@@ -404,7 +471,7 @@ function Workspace() {
               <ListPagination label="投递分页" value={state.pagination} busy={busy} onPage={value => filter(savedQuery, view, value)} />
             </div>}
           </div>
-          {(detail || (!busy && !error && (items.length > 0 || !filtered))) && <div className="application-record-detail">
+          {(detail || (!busy && !error && (items.length > 0 || !filtered))) && <div className={styles.detail}>
             {!detail && <p className="reading-copy">{items.length ? "选择一条投递查看详情。" : "核对报告后，你可以决定是否向企业投递。"}</p>}
             {detail && !detail.item && !detail.error && <p role="status">正在读取投递详情…</p>}
             {detail?.error && <div role="alert" className="space-y-2"
@@ -419,22 +486,14 @@ function Workspace() {
               onRefresh={refresh}
               onRequestWithdraw={setRevokeId} onCancelWithdraw={() => setRevokeId(null)}
               onConfirmWithdraw={async id => {
-                setRevokeId(null);
                 await session.withdraw(id);
-                setOverviewRevision(value => value + 1);
-                if (selected.current === id && document.visibilityState !== "hidden") await loadDetail(id);
+                if (selected.current === id && document.visibilityState !== "hidden") {
+                  await loadDetail(id);
+                  if (selected.current === id) setRevokeId(null);
+                }
               }} />}
           </div>}
         </div>
       </section>
-      <aside className="workbench-rail" aria-label="企业回复与下一步">
-        <JobWorkspaceNextStep openedApplication={detail?.item} workspaceHref={applicationWorkspaceHref(savedQuery, view, effectivePage)}
-          refreshVersion={overviewRevision} onViewReplies={() => filter("", "action")} onOpenReply={id => {
-          storeSelection(id);
-          setRevokeId(null);
-          void loadDetail(id, true);
-        }} />
-      </aside>
-    </div>
   </div>;
 }

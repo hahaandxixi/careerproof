@@ -186,15 +186,14 @@ test("the report title opens its snapshot and only the in-place version toggle r
   const open = render(ReportHistoryCard({ report, origin, onToggle() {}, expanded: true }));
   assert.match(open, /aria-expanded="true".*收起历史/);
   assert.doesNotMatch(open, /版本对比|同岗位共/);
-  const hint = elements.find(node => node.type === "span" && text(node) === "点击查看详情");
-  assert.equal(hint?.props["aria-hidden"], "true");
+  assert.doesNotMatch(text(tree), /点击查看详情|最新报告/);
   const chevron = elements.find(node => node.type === "svg" && node.props.viewBox === "0 0 20 20");
   assert.equal(chevron.props["aria-hidden"], "true");
   assert.equal(chevron.props.focusable, "false");
   assert.doesNotMatch(text(tree), /查看报告|报告详情|原摘要/);
 });
 
-test("the report row has a visible chevron, larger text and a hint specific to its main link", () => {
+test("report rows align evidence states, keep history above the link and only tint the background on hover", () => {
   const css = parse(readFileSync(path.join(SRC, "components/ReportList.module.css"), "utf8"));
   const declarations = (scope, selector) => {
     const rules = scope.nodes.filter(node => node.type === "rule" && node.selectors.includes(selector));
@@ -211,26 +210,26 @@ test("the report row has a visible chevron, larger text and a hint specific to i
     assert.equal(declarations(css, selector).get("z-index"), "2");
   }
 
-  assert.equal(declarations(css, ".card").get("grid-template-columns"), "auto minmax(0, 1fr) auto");
-  for (const selector of [".meta", ".card :global(.report-verdict-counts)"]) {
+  assert.equal(declarations(css, ".card").get("grid-template-columns"), "subgrid");
+  assert.equal(declarations(css, ".verdicts").get("grid-template-columns"), "subgrid");
+  for (const [index, tone] of ["supported", "partial", "claimed", "gap", "unsupported"].entries()) {
+    assert.equal(declarations(css, `.verdicts [data-tone="${tone}"]`).get("grid-column"), String(index + 1));
+  }
+  for (const selector of [".meta", ".verdicts"]) {
     assert.equal(declarations(css, selector).get("font-size"), ".9375rem");
   }
   assert.equal(declarations(css, ".chevron").get("pointer-events"), "none");
-  assert.equal(declarations(css, ".cardHint").get("visibility"), "hidden");
-  const hover = css.nodes.find(node => node.type === "atrule" && node.params === "(hover: hover)");
-  assert.ok(hover);
-  for (const [scope, pseudoClass, linkState] of [[hover, ":hover", ":hover"], [css, ":focus-within", ":focus-visible"]]) {
-    const card = declarations(scope, `.card${pseudoClass}`);
-    const hint = declarations(scope, `.card:has(.cardLink${linkState}) .cardHint`);
-    assert.equal(card.get("transform"), "translateY(-2px)");
-    assert.equal(card.get("box-shadow"), "var(--surface-hover-shadow)");
-    assert.equal(hint.get("visibility"), "visible");
-    assert.equal(hint.get("opacity"), "1");
-  }
+  const active = ".card:has(.cardLink:is(:hover, :focus-visible))";
+  const card = declarations(css, active);
+  assert.equal(card.get("background-color"), "var(--matched-row-hover)");
+  assert.ok(!card.has("transform") && !card.has("box-shadow"));
+  assert.equal(declarations(css, ".card").get("transition"), "background-color 180ms ease-out");
+  assert.equal(declarations(css, ".card").get("border-radius"), "10px");
+  assert.equal(declarations(css, ".cardLink:is(:hover, :focus-visible)").get("color"), "var(--matched-title-hover)");
+  assert.equal(declarations(css, `${active} .chevron`).get("transform"), "translateX(3px)");
 
   const reduced = css.nodes.find(node => node.type === "atrule" && node.params === "(prefers-reduced-motion: reduce)");
   assert.ok(reduced);
-  assert.equal(declarations(reduced, ".card:is(:hover, :focus-within)").get("transform"), "none");
   assert.equal(declarations(reduced, ".card").get("transition"), "none");
-  assert.equal(declarations(reduced, ".cardHint").get("transition"), "none");
+  assert.equal(declarations(reduced, `${active} .chevron`).get("transform"), "none");
 });

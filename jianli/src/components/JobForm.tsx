@@ -254,7 +254,7 @@ export default function JobForm({ jobId, managementHref = "/jobs/mine" }: { jobI
           </div>}
         </div></details>}
         <div className="panel space-y-4">
-          <h2 className="section-title">岗位要求</h2>{!requirementsLocked && <p className="text-sm leading-6 text-slate-500">每条要求单独填写技能名称和重要程度。可使用自定义技能；超出规则支持范围的技能会标注“暂未支持”，不按零分处理。</p>}
+          <h2 className="section-title">岗位要求</h2>{!requirementsLocked && <p className="text-sm leading-6 text-slate-500">可自填技能。暂不支持的技能不计零分。</p>}
           <div ref={errorSummary} tabIndex={-1} hidden={!error && !requirementsLocked} className="scroll-mt-28">
             {error ? <ErrorNotice message={error} /> : requirementsLocked && <p className="text-sm text-slate-600">岗位要求已锁定。</p>}
             {needsRequirementRestore && <button type="button" className="btn-secondary btn-compact mt-2" onClick={restoreRequirements}>还原岗位要求</button>}

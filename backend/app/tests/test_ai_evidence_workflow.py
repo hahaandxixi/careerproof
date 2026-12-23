@@ -391,6 +391,8 @@ def test_retrieval_prefers_new_source_lines_over_overlapping_context() -> None:
 
     assert event["citationId"] == "R1-E3"
     assert updated[0].evidence[-1].file_path == "test_app.py"
+    assert "assert response.status_code == 200" in updated[0].evidence[-1].snippet
+    assert 'client.get("/health")' in updated[0].evidence[-1].snippet
 
 
 def test_grounding_rejects_unknown_citation() -> None:

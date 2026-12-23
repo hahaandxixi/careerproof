@@ -1,5 +1,6 @@
 """Exercise static, source-exact adjudication. Never execute uploaded Python or SQL."""
 
+from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -187,3 +188,107 @@ def test_test_fragments_anchor_the_assertions_then_the_request_helper():
 def test_detached_or_mismatched_requests_cannot_complete_both_cases(source):
     item, _ = _review("pytest", TESTS, {"api.py": SERVICE, "test_api.py": source})
     assert item.verdict != "supported"
+
+
+def test_model_prefers_portfolio_test_over_document_only_context():
+    def source(name, text, kind="retrieved_context", origin="portfolio"):
+        return SimpleNamespace(file_path=name, snippet=text, provenance=origin, evidence_type=kind)
+
+    docs = [source(path, "pytest", "semantic_document_candidate")
+            for path in ("changes.md", "README.md")]
+    code = source("src/test_api.py", "def test_register():\n    assert register() == 201")
+    others = [source("test_other.py", "assert 1", origin="reference"),
+              source("test_setup.py", "# assert ok"), source("service.py", "assert ok")]
+    entries = docs + others + [code]
+    assert select_test_context(entries, 2) == docs
+    assert select_test_context(entries, 3, direct_limit=0) == []
+    assert select_test_context(entries[:-1], 3, direct_limit=2) == docs
+    chosen = select_test_context(entries, 3, direct_limit=2)
+    assert EvidenceQuotaPolicy(direct_limit=2).select(chosen) == [code, docs[0]]
+    assert code.evidence_type == "retrieved_context"
+    assert entries[:2] == docs
+
+
+@pytest.mark.parametrize("noise", [
+    "assert True", "assert 1 == 1", "assert False", "assert 2 + 3 == 5",
+    "assert total == total", "assert total > 0 or True", "assert (result, expected)",
+    "passed = True\n    assert passed", "return\n    assert reserve()",
+    "if False:\n        assert reserve()", "assert 'status_code == 409'",
+])
+@pytest.mark.parametrize("kind", ["retrieved_context", "pytest_test"])
+def test_uninformative_assertions_cannot_displace_real_tests(noise, kind):
+    def row(name, content):
+        return SimpleNamespace(file_path=name, provenance="portfolio", evidence_type=kind,
+                               snippet=content)
+    bad = row("test_report.py", "def test_report(total):\n    " + noise)
+    wrong = row("test_ping.py", "def test_ping(client):\n"
+                "    assert client.get('/ping').status_code == 200")
+    good = row("test_report.py", "def test_upload(client):\n"
+               "    result = client.post('/reports')\n    assert result.status_code == 201")
+    original = [bad, wrong, good]
+    assert select_test_context(
+        original, 3, direct_limit=2, requirement_title="用 pytest 检查 POST /reports 的正常响应",
+    ) == [good]
+    assert original == [bad, wrong, good]
+
+
+@pytest.mark.parametrize("body", [
+    "with pytest.raises(ValueError):\n        parse('abc')",
+    "pytest.raises(KeyError, find, 'lost')",
+    "assert apply_discount(100) == 95",
+    "actual = normalize(text)\n    assert actual == expected",
+])
+def test_unit_and_exception_assertions_are_available_without_http(body):
+    item = SimpleNamespace(file_path="lib/test_transform.py", provenance="portfolio",
+                           evidence_type="retrieved_context",
+                           snippet="def test_transform(text):\n    " + body)
+    assert select_test_context([item], 2, direct_limit=2,
+                               requirement_title="使用 pytest 编写单元测试") == [item]
+
+
+def test_followup_retrieval_cannot_reintroduce_empty_checks():
+    from app.agents.contracts import RetrievalToolCall
+    from app.agents.evidence_workflow import (
+        build_evidence_contexts,
+        execute_retrieval_tool,
+        has_retrieval_candidate,
+    )
+
+    files = [ProjectFileSnapshot("tests/test_ledger.py", "def test_entry():\n    assert True")]
+    req = RequirementInput(uuid4(), "使用 pytest 测试记账接口和异常输入", "pytest", 1)
+    matched = enrich_evidence(match_candidate([req], [], files), files)
+    assert any("assert True" in e.snippet for e in matched.items[0].evidence_list)
+    contexts = build_evidence_contexts(matched)
+    assert contexts[0].evidence == []
+    assert not has_retrieval_candidate(matched, contexts)
+    updated, event = execute_retrieval_tool(
+        matched, contexts, RetrievalToolCall(requirement_id=str(req.id), query="assert True")
+    )
+    assert updated is contexts and event["status"] == "no_result"
+
+
+@pytest.mark.parametrize("route", ["/transfers", "/drafts", "/shipments"])
+def test_partial_suite_selects_same_operation_without_promoting_rule_score(route):
+    from app.agents.evidence_workflow import build_evidence_contexts
+
+    service = ProjectFileSnapshot("routes.py", "from fastapi import FastAPI\napi = FastAPI()\n"
+                                  f"@api.post('{route}')\n"
+                                  "def create(item: dict):\n    return item\n")
+    wrong = ProjectFileSnapshot("test_noise.py", "def test_noise(client):\n"
+                                f"    assert client.get('{route}').status_code == 200\n"
+                                "def test_other(client):\n"
+                                "    assert client.post('/unrelated').status_code == 201\n")
+    actual = ProjectFileSnapshot("test_actual.py", "def test_save(client):\n"
+                                 f"    response = client.post('{route}', json={{'x': 1}})\n"
+                                 "    assert response.status_code == 201\n")
+    req = RequirementInput(uuid4(), f"用 pytest 为 POST {route} 测试正常和无效输入", "pytest", 2)
+    files = [wrong, service, actual]
+    base = match_candidate([req], [], files)
+    enriched = enrich_evidence(base, files)
+    ctx = build_evidence_contexts(enriched, quota=EvidenceQuotaPolicy(direct_limit=2))[0]
+    assert ctx.evidence[0].file_path == actual.path
+    assert ctx.evidence[0].snippet == actual.content.rstrip()
+    assert ctx.evidence[0].strength == "low"
+    assert all(e.file_path != wrong.path for e in ctx.evidence)
+    assert ctx.rule_score == base.items[0].rule_base_score
+    assert ctx.verdict == base.items[0].verdict != "supported"

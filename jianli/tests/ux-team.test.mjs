@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { transform } from "sucrase";
+import { parse } from "postcss";
 
 const read = path => readFileSync(new URL(`../src/components/${path}`, import.meta.url), "utf8");
 
@@ -173,4 +174,33 @@ test("team views keep token-only styles, reduced motion, and no candidate data c
   const panel = read("HrTeamPanel.tsx");
   const list = read("JobList.tsx");
   assert.doesNotMatch(panel + list, /candidate|applicant|候选人详情/i);
+});
+
+test("招聘可操作列表只过渡底色和标题，键盘、选中与减弱动效保持独立", () => {
+  for (const name of ["RecruitmentDesk", "RecruitmentDeskUx", "HrInterviewQueue", "HrTeamPanel",
+    "ReviewQueue", "CandidateOverview", "TechnicalReview", "ApplicationBoard", "EnterpriseWorkspace", "JobAssignments"]) {
+    const raw = read(name + ".module.css");
+    const sheet = parse(raw);
+    const rowHovers = [];
+    sheet.walkRules(rule => {
+      if (!rule.selector.includes(":hover")) return;
+      rule.walkDecls(decl => {
+        if (decl.value === "var(--matched-row-hover)") rowHovers.push(rule.selector);
+        if (decl.value === "translateX(3px)") {
+          assert.match(rule.selector, /small > span|> span\[aria-hidden\]/);
+          assert.ok(raw.includes("transform: none;"));
+        }
+        assert.doesNotMatch(decl.value, /translateY|scale\(|--surface-hover-shadow/);
+      });
+    });
+    assert.ok(rowHovers.length > 0, name);
+    for (const hover of rowHovers) assert.match(hover, /:focus-(visible|within)/, name);
+    assert.match(raw, /var\(--matched-title-hover\)/, name);
+    assert.match(raw, /background-color 180ms ease-out/, name);
+    assert.match(raw, /color 180ms ease-out/, name);
+    assert.match(raw, /@media \(prefers-reduced-motion: reduce\)\s*\{[^@]*transition: none/, name);
+  }
+  assert.match(read("RecruitmentDesk.module.css"), /\.teamProgress:has\(a,button:enabled\)/);
+  assert.match(read("HrInterviewQueue.module.css"), /button:enabled:not\(\[aria-pressed="true"\]\)/);
+  assert.match(read("RecruitmentDesk.tsx"), /查看结果 <span aria-hidden="true">→<\/span>/);
 });

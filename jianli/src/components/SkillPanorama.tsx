@@ -267,7 +267,7 @@ function JobSkillComparison({ jobs, skills, unclassified, origin, pages }: {
       </div>)}
     </section>;
   return <details className={styles.comparison} open={expanded} onToggle={event => setExpanded(event.currentTarget.open)}>
-    <summary>岗位技能对照<span>{rows.length} 项技能 · {requirements} 条岗位要求</span></summary>
+    <summary>岗位技能对照{expanded && <span>{rows.length} 项技能 · {requirements} 条岗位要求</span>}</summary>
     {expanded && <>
       {jobs.length > 2 && <div className={styles.jobPickers}>{selectJob("A", left)}{selectJob("B", right)}</div>}
       <div aria-live="polite">

@@ -1,6 +1,7 @@
 """Explicit bounded DeepSeek calls through real routes and isolated PostgreSQL.
 
-Default: two calls. Frozen-draft reuse: one student call, no enterprise generation.
+Default: one call per role. Frozen-draft reuse skips enterprise generation.
+One bounded student correction may be attempted. Any extra call fails the clean-run check.
 
 Only generated accounts, a synthetic job, resume and code are used. The generated
 schema is dropped after records are collected; no production rows or user service
@@ -31,7 +32,12 @@ from app.core.database import Base, get_session
 from app.main import create_app
 from app.models.analysis import AiUsageLog, AnalysisTask
 from app.schemas.analysis import CareerPlanAnalysis, JobRecommendationView
-from app.services.career_planning import PLAN_VERSION, _planning_input, validate_plan
+from app.services.career_planning import (
+    PLAN_VERSION,
+    _planning_input,
+    validate_learning_guidance,
+    validate_plan,
+)
 from app.services.job_drafting import validate_draft
 from evals.verify_deepseek_tool_report import data
 
@@ -228,10 +234,11 @@ def evaluate_checks(record):
     consistent = False
     if plan.get("aiPlan"):
         try:
+            analysis = CareerPlanAnalysis.model_validate(plan["aiPlan"])
             validate_plan(
-                CareerPlanAnalysis.model_validate(plan["aiPlan"]),
-                [JobRecommendationView.model_validate(j) for j in plan["recommendations"]],
+                analysis, [JobRecommendationView.model_validate(j) for j in plan["recommendations"]]
             )
+            validate_learning_guidance(analysis)
             consistent = True
         except ValueError:
             pass
@@ -261,12 +268,12 @@ def evaluate_checks(record):
         "onlySyntheticJobAndMaterials": set(by_job) == {job["id"]}
         and {(m["kind"], m["id"]) for m in plan["materials"]}
         == {("resume", record["resumeVersionId"]), ("project", record["projectVersionId"])},
-        "citedActionableTasks": {a["jobId"] for a in advice} == set(by_job)
+        "citedLearningPriorities": consistent
+        and len(advice) == len(by_job)
+        and {a["jobId"] for a in advice} == set(by_job)
         and all(
-            bool(a["taskPlan"])
-            and a["taskPlan"]["deliverable"]
-            and a["taskPlan"]["steps"]
-            and a["taskPlan"]["acceptanceChecks"]
+            a.get("taskPlan") is None
+            and all(a[name].strip() for name in ("reason", "keyGap", "nextTask"))
             and set(a["citationIds"]).issubset(allowed[a["jobId"]])
             and len(a["citationIds"]) == len(set(a["citationIds"]))
             and (bool(a["citationIds"]) or not allowed[a["jobId"]])
@@ -608,7 +615,8 @@ def main():
         parser.error("Live verification requires --allow-paid")
     if not args.live:
         calls = "one student" if args.reuse_draft_record else "two"
-        print(f"Plan only; --live --allow-paid makes {calls} one-attempt synthetic model calls.")
+        print(f"Plan only; --live --allow-paid requests {calls} synthetic model calls "
+              "plus at most one student correction.")
         return 0
     if args.output.exists():
         parser.error("Use a new output; do not overwrite acceptance evidence")

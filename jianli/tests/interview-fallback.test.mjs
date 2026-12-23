@@ -141,7 +141,7 @@ test("switching to text and denied dictation preserve the draft through failed f
   let tree = render();
   const stage = tree.find(node => node.type === "article");
   const basis = nodes(stage).find(node => node.type === "details" &&
-    children(node).some(child => child.type === "summary" && content(child) === "本轮题目依据"));
+    children(node).some(child => child.type === "summary" && content(child) === "出题依据"));
   assert.ok(basis, "question citations stay in the question's own article");
   assert.equal(basis.props.open, undefined);
   assert.ok(nodes(basis).some(node => node.type === "pre" && content(node) === source.snippet));
@@ -182,7 +182,7 @@ test("switching to text and denied dictation preserve the draft through failed f
   assert.equal(focusAnswer.mock.callCount(), 2);
   const textarea = tree.find(node => node.type === "textarea");
   const hint = tree.find(node => node.props.id === textarea.props["aria-describedby"]);
-  assert.match(content(hint), /可.*输入并提交回答/);
+  assert.match(content(hint), /草稿仅保存在当前标签页/);
   assert.equal(textarea.props.disabled, false);
   assert.equal(textarea.props.value, draftAfterDictation);
   const answerText = "原来的草稿，加上键盘输入的回答。";

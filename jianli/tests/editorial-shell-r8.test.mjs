@@ -132,17 +132,19 @@ test("a workbench without an employer reply titles the rail by its next step", (
 test("the workbench and interview hub place their content in two calm columns", () => {
   const applications = readFileSync(path.join(SRC, "components/ApplicationList.tsx"), "utf8");
   assert.match(applications, /<EditorialPageHeader kicker="职证 \/ 求职者端" title="投递记录"/);
-  assert.ok(applications.indexOf('className="workbench-grid"') < applications.indexOf('className="workbench-card job-workspace-applications"'));
-  assert.ok(applications.indexOf('className="workbench-rail"') > applications.indexOf('className="workbench-card job-workspace-applications"'));
+  assert.match(applications, /className=\{styles\.list\}[\s\S]+className=\{styles\.detail\}/);
+  assert.doesNotMatch(applications, /workbench-rail|JobWorkspaceNextStep|面试安排与企业回复/);
+  const tracking = readFileSync(path.join(SRC, "components/ApplicationList.module.css"), "utf8");
+  assert.match(tracking, /\.layout\s*\{[^}]+grid-template-columns:\s*clamp\([^)]+\)\s*minmax\(0,\s*1fr\)/);
   assert.match(applications, /data-status=\{item\.status\}/, "列表状态使用胶囊色阶");
 
   const practice = readFileSync(path.join(SRC, "components/InterviewPractice.tsx"), "utf8");
-  assert.match(practice, /<EditorialPageHeader kicker="职证 \/ 求职者端" title="面试练习"/);
+  assert.match(practice, /<EditorialPageHeader kicker="职证 \/ 求职者端" title="模拟面试"/);
   assert.doesNotMatch(practice, /<h1\b/, "练习页只保留一个报头标题");
 
   const globals = readFileSync(path.join(SRC, "app/globals.css"), "utf8");
   assert.match(globals, /@media \(min-width: 1180px\) \{\s*\.workbench-grid \{ grid-template-columns: minmax\(0, 2fr\) minmax\(0, 1fr\)/, "工作台在桌面端分成主列与回复栏");
-  assert.match(globals, /@media \(min-width: 1024px\) \{\s*\.interview-hub-grid \{ grid-template-columns: minmax\(0, 2fr\) minmax\(0, 1fr\)/, "面试中心在桌面端分成练习与开练两栏");
+  assert.match(globals, /@media \(min-width: 1024px\) \{\s*\.interview-hub-grid \{ grid-template-columns: minmax\(0, 3fr\) minmax\(340px, 2fr\)/, "面试中心在桌面端分成练习与开练两栏");
   assert.match(globals, /\.application-record-summary\[data-status="replied"\] \.application-summary-status \{ background: var\(--tone-amber-bg\)/, "待处理状态使用琥珀胶囊");
 });
 

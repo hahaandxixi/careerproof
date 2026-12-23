@@ -1,5 +1,6 @@
 .page {
   overflow-anchor: none;
+  width: min(100%, 960px);
   display: grid;
   gap: 16px;
   min-width: 0;
@@ -66,7 +67,7 @@
   font-size: 11px;
   line-height: 1;
 }
-.roundButton[data-answered="true"] .roundMarker { border-color: var(--sem-verified-fg); color: var(--sem-verified-fg); }
+.roundButton[data-answered="true"] .roundMarker { border-color: var(--brand-primary); color: var(--brand-primary); }
 .roundButton[aria-pressed="true"][data-answered="false"] .roundMarker { border: 5px solid var(--brand-primary); }
 .turnTrack button:focus-visible, .issueLine:focus-visible { outline: 2px solid var(--brand-primary); outline-offset: 2px; }
 .thread { display: grid; gap: 0; min-width: 0; margin: 0; padding: 0; list-style: none; }
@@ -82,15 +83,15 @@
   background: var(--paper-bg);
 }
 .turnState { padding: 2px 8px; border-radius: 99px; background: var(--brand-surface); color: var(--ink-secondary); font-size: 13px; }
-.turnState[data-saved="true"] { background: var(--sem-verified-bg); color: var(--sem-verified-fg); }
+.turnState[data-saved="true"] { background: var(--bg-subtle); color: var(--brand-primary); }
 .turnActions { margin-inline: 0; }
 .feedback { margin-inline: 0; }
 .nextTurn { justify-self: start; }
-.prompt { display: grid; gap: 8px; min-width: 0; padding: 16px; border-radius: 12px; background: var(--bg-subtle); }
+.prompt { display: grid; gap: 12px; min-width: 0; padding: 4px 0 12px; }
 .promptHead { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .promptHead h2, .promptHead h3 { margin-right: auto; font-size: 15px; font-weight: 600; line-height: 1.45; }
 .context { font-size: 15px; line-height: 1.7; color: var(--ink-secondary); white-space: pre-wrap; overflow-wrap: anywhere; }
-.question { font-size: clamp(16px, 1.6vw, 20px); font-weight: 650; line-height: 1.65; overflow-wrap: anywhere; }
+.question { font-size: clamp(18px, 1.6vw, 22px); font-weight: 600; line-height: 1.65; text-wrap: pretty; overflow-wrap: anywhere; }
 .focusRow, .focus { display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px 8px; }
 .focusRow > span { color: var(--ink-muted); font-size: 13px; }
 .focus { min-width: 0; padding: 0; margin: 0; list-style: none; }
@@ -111,14 +112,12 @@
   display: grid;
   gap: 8px;
   min-width: 0;
-  padding: 14px 16px 16px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 12px;
-  background: var(--bg-subtle);
+  padding-top: 16px;
+  border-top: 1px solid var(--border-subtle);
 }
 .composerHeader { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; justify-content: space-between; }
 .composerHeader label { font-size: 15px; font-weight: 700; }
-.answerBox { min-height: 108px; width: 100%; padding: 10px 12px; border: 1px solid var(--control-line); border-radius: 8px; background: var(--bg-surface); font-size: 15px; line-height: 1.65; color: var(--ink-primary); resize: vertical; }
+.answerBox { min-height: 144px; width: 100%; padding: 10px 12px; border: 1px solid var(--control-line); border-radius: 8px; background: var(--bg-surface); font-size: 15px; line-height: 1.65; color: var(--ink-primary); resize: vertical; }
 .answerBox:focus { outline: 2px solid var(--brand-primary); outline-offset: 1px; }
 .composerActions { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 8px 14px; }
 .composerActions > .voiceRow { display: grid; justify-items: start; gap: 4px; }
@@ -165,7 +164,7 @@
 .summaryPoints { display: grid; gap: 8px; padding-left: 20px; list-style: disc; }
 .summary .takeaway h3 { font-size: 15px; color: var(--ink-nav); font-weight: 700; }
 .summaryHeader h2 { color: var(--ink-primary); font-size: 18px; font-weight: 700; }
-.summaryHeader span { color: var(--ink-muted); font-size: 14px; }
+
 .issueTrail { list-style: none; margin: 0; padding: 0; }
 .issueTrail > li { border-top: 1px solid var(--ink-line); }
 .issueLine { display: flex; width: 100%; align-items: baseline; justify-content: space-between; gap: 8px 12px; padding: 10px 4px; text-align: start; overflow-wrap: anywhere; }
@@ -207,7 +206,7 @@ button.issueLine:hover, button.issueLine[aria-pressed="true"] { background: var(
 @media (max-width: 620px) {
   .page { gap: 12px; }
   .turn { gap: 12px; }
-  .prompt { padding: 8px 12px 12px; }
+  .prompt { padding: 0; }
   .composerActions { grid-template-columns: minmax(0, 1fr); }
   .composerActions > button { justify-self: stretch; }
 }
@@ -247,4 +246,15 @@ button.issueLine:hover, button.issueLine[aria-pressed="true"] { background: var(
 @media (max-width: 620px) {
   .voiceBtn { min-height: 44px; padding: 6px 12px; }
   .voiceRow { gap: 6px; }
+}
+
+.turn { border-top: 3px solid var(--brand-primary); }
+.promptHead h2 { color: var(--brand-primary); }
+.turnTrack button { border-radius: 999px; }
+.turnTrack button[aria-pressed="true"] { background: var(--brand-primary); color: var(--paper-bg); }
+.roundButton[aria-pressed="true"] .roundMarker { color: inherit; border-color: currentColor; }
+@media (prefers-reduced-motion: no-preference) {
+  .turnTrack button { transition: background-color 160ms ease, color 160ms ease; }
+  .threadItem { animation: revealTurn 180ms ease-out; }
+  @keyframes revealTurn { from { opacity: .65; transform: translateY(4px); } }
 }

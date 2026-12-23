@@ -223,14 +223,14 @@
   display: grid;
   gap: 2px;
   width: 100%;
-  padding: 11px 14px;
+  padding: 11px 12px;
   color: var(--workbench-ink);
   text-align: start;
   background: transparent;
   border: 1px solid transparent;
-  border-radius: 9px;
+  border-radius: 10px;
   cursor: pointer;
-  transition: transform 200ms ease, box-shadow 200ms ease, background-color 200ms ease;
+  transition: background-color 180ms ease-out;
 }
 
 .list button > span {
@@ -254,20 +254,19 @@
 }
 
 .list button[aria-pressed="true"] {
-  background: var(--bg-surface);
-  border-color: var(--workbench-line);
-  box-shadow: inset 3px 0 var(--header-bg);
+  background: var(--brand-surface);
+  border-inline-start: 3px solid var(--header-bg);
+  padding-inline-start: 10px;
 }
 
-.list button:enabled:hover {
-  background: var(--bg-surface);
-  transform: translateY(-1px);
-  box-shadow: var(--surface-hover-shadow);
+.list button:focus-visible { outline: 2px solid var(--matched-focus); outline-offset: -3px; }
+.list button:enabled:not([aria-pressed="true"]):is(:hover, :focus-visible),
+.history li:has(a,button:enabled):not([aria-current]):is(:hover, :focus-within) {
+  background-color: var(--matched-row-hover);
 }
-
-.list button[aria-pressed="true"]:enabled:hover {
-  box-shadow: inset 3px 0 var(--header-bg), var(--surface-hover-shadow);
-}
+.list strong, .history strong { transition: color 180ms ease-out; }
+.list button:enabled:is(:hover, :focus-visible) strong,
+.history li:has(a,button:enabled):is(:hover, :focus-within) strong { color: var(--matched-title-hover); }
 
 .urgentBadge,
 .overdueBadge {
@@ -501,15 +500,22 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px 16px;
-  padding: 12px;
+  padding: 12px 18px;
+  border-radius: 10px;
+  transition: background-color 180ms ease-out;
   scroll-margin-top: 6rem;
 }
 
 .history li + li { border-block-start: 1px solid var(--workbench-line); }
+.history li > :is(a, button):is(:hover, :active):not(:disabled):not([aria-disabled="true"]) {
+  transform: none;
+  box-shadow: none;
+}
 
 .history li[aria-current] {
   background: var(--bg-paper);
-  box-shadow: inset 3px 0 var(--header-bg);
+  border-inline-start: 3px solid var(--header-bg);
+  padding-inline-start: 15px;
 }
 
 .history p {
@@ -620,13 +626,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .list button {
-    transition: none;
-  }
-
-  .list button:enabled:hover {
-    transform: none;
-  }
+  .list button, .list strong, .history li, .history strong { transition: none; }
 }
 
 @media (forced-colors: active) {

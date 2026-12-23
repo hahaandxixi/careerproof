@@ -55,9 +55,8 @@ export function readAttempt(storage: Storage, userId: string): ProjectAttempt | 
         || typeof value.project?.name !== "string" || typeof value.project?.description !== "string"))) {
       return null;
     }
-    if (value.materialRole !== "portfolio" && value.materialRole !== "reference") {
-      value.materialRole = "portfolio";
-    }
+    // A malformed recovery entry cannot grant personal-work provenance.
+    if (value.materialRole !== "portfolio" && value.materialRole !== "reference") return null;
     return value as ProjectAttempt;
   } catch {
     return null;

@@ -1074,7 +1074,8 @@ for (const step of ["score", "results", "feedback"]) {
       assert.equal(input(tree), undefined);
       assert.ok(flat(tree).some(n => n.props?.href === "/recruitment?team=1#preview" && text(n) === "查看团队进度"));
     } else {
-      assert.ok(select(tree) && input(tree));
+      assert.equal(select(tree), undefined);
+      assert.equal(input(tree), undefined);
     }
     assert.doesNotMatch(text(tree), /何\*\*|候选人5|请选择一位|2 份投递/);
     assert.equal(panelsNode(tree, h.Panels), undefined);
@@ -1086,6 +1087,7 @@ for (const step of ["score", "results", "feedback"]) {
       assert.ok(select(tree) && input(tree));
       assert.ok(flat(tree).some(n => n.props?.href === "/recruitment?applicationId=a5#results"));
     } else {
+      assert.ok(select(tree) && input(tree));
       assert.deepEqual(flat(tree).find(n => n.props?.entries).props.entries, [completed]);
     }
     assert.doesNotMatch(text(tree), /何\*\*/);
@@ -1233,6 +1235,7 @@ test("归档查询在分页前限定本人已归档，搜索和清除筛选不�
   t.after(() => { h.unmount(); env.restore(); });
   let tree = await h.settle();
   assert.match(text(tree), /已归档 1 份.*候选人5/);
+  assert.doesNotMatch(text(rosterButton(tree, "候选人5")), /已归档/);
   assert.equal(button(tree, "清除筛选"), undefined);
   input(tree).props.onChange({ target: { value: "不存在" } });
   env.runTimers(300);
@@ -1240,6 +1243,7 @@ test("归档查询在分页前限定本人已归档，搜索和清除筛选不�
   button(tree, "清除筛选").props.onClick();
   tree = await h.settle();
   assert.match(text(tree), /已归档 1 份.*候选人5/);
+  assert.doesNotMatch(text(rosterButton(tree, "候选人5")), /已归档/);
   assert.deepEqual(h.calls.read.map(call => call.query.q), ["", "不存在", ""]);
   assert.ok(h.calls.read.every(call => call.query.mine && call.query.stage === "archived"));
   assert.deepEqual(h.calls.read.map(call => call.query), h.calls.access.map(call => call.query));

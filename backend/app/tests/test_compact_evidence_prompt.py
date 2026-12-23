@@ -79,6 +79,21 @@ def test_repair_omits_only_transport_metadata(context, previous):
     assert "synthetic-old-model" not in messages[1]["content"]
 
 
+def test_repair_distinguishes_current_source_from_reference_and_candidate(context, previous):
+    source = context.evidence[0]
+    reference = source.model_copy(update={"citation_id": "R1-E2", "provenance": "reference"})
+    clue = source.model_copy(update={
+        "citation_id": "R1-E3", "evidence_type": "retrieved_context",
+    })
+    mixed = context.model_copy(update={"evidence": [source, reference, clue]})
+    payload = json.loads(repair_messages(mixed, previous)[1]["content"])
+    caps = payload["citationCeilings"]
+    assert set(caps) == {source.citation_id, clue.citation_id}
+    assert caps[source.citation_id] == context.rating_ceiling
+    assert caps[clue.citation_id] == 1
+    assert "citationCeilings" not in json.loads(evidence_analysis_messages([mixed])[1]["content"])
+
+
 def test_compact_repair_keeps_personal_data_filtering(context, previous):
     raw_email = "synthetic.person@example.com"
     raw_phone = "13800138000"

@@ -100,7 +100,8 @@
 .queue {
   width: 100%;
   min-width: 610px;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   text-align: left;
   font-variant-numeric: tabular-nums;
 }
@@ -123,7 +124,20 @@
 
 .queue thead th:last-child { text-align: right; }
 .queue tbody:last-child tr:last-child > * { border-bottom: none; }
-.queue tbody:is(:hover, :focus-within) { background: var(--bg-paper); }
+.queue tr > :first-child { padding-inline-start: 18px; border-radius: 10px 0 0 10px; }
+.queue tr > :last-child { padding-inline-end: 18px; border-radius: 0 10px 10px 0; }
+.queue tbody tr:first-child > * { transition: background-color 180ms ease-out; }
+.queue tbody :is(.candidateName, .jobTitle) { transition: color 180ms ease-out; }
+.queue tbody tr:first-child:has(a,button:enabled):is(:hover,:focus-within) > * { background-color: var(--matched-row-hover); }
+.queue tbody tr:first-child:has(a,button:enabled):is(:hover,:focus-within) :is(.candidateName,.jobTitle) { color: var(--matched-title-hover); }
+.completed li { padding-inline: 12px; border-radius: 10px; transition: background-color 180ms ease-out; }
+.completed li a { transition: color 180ms ease-out; }
+.completed li:is(:hover,:focus-within) { background-color: var(--matched-row-hover); }
+.completed li:is(:hover,:focus-within) a { color: var(--matched-title-hover); }
+@media (prefers-reduced-motion: reduce) {
+  .queue tbody tr:first-child > *, .queue tbody :is(.candidateName, .jobTitle),
+  .completed li, .completed li a { transition: none; }
+}
 
 .number {
   width: 1%;
@@ -168,6 +182,10 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+}
+.queue .actions > :is(a, button):is(:hover, :active):not(:disabled) {
+  transform: none;
+  box-shadow: none;
 }
 
 .transfer {

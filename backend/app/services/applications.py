@@ -17,6 +17,7 @@ from app.models.analysis import MatchReport
 from app.models.audit import AuditLog
 from app.models.enums import MembershipRole, UserRole
 from app.models.identity import StudentProfile, User
+from app.models.notification import Notification
 from app.models.portfolio import Resume, ResumeVersion
 from app.models.recruitment import Application, ApplicationEvent, HiringRound, Job, JobRequirement
 from app.schemas.applications import ApplicationCreate, ApplicationReply
@@ -397,7 +398,7 @@ class ApplicationService:
         final = select(ApplicationEvent.id).where(
             ApplicationEvent.application_id == Application.id,
             ApplicationEvent.event_type == FINAL_RESULT_EVENT,
-        ).exists()
+        ).correlate(Application).exists()
         order_by = ()
         if view in ("priority", "action", "waiting"):
             # Rank before pagination. A future invitation on an older application must not
@@ -427,6 +428,26 @@ class ApplicationService:
                 or_(Application.status == "replied", final, upcoming.is_not(None)),
             ])
             if view == "priority":
+                # A read earlier reply must never hide a newer, unread decision.
+                # Keep the full history in the applications view.
+                closing_event = case(
+                    (final, FINAL_RESULT_EVENT),
+                    (or_(Application.reply_kind == "declined",
+                         Application.hr_archived_at.is_not(None)), "replied"),
+                )
+                read_result = (
+                    select(Notification.id)
+                    .join(ApplicationEvent, ApplicationEvent.id == Notification.event_id)
+                    .where(
+                        ApplicationEvent.application_id == Application.id,
+                        ApplicationEvent.event_type == closing_event,
+                        Notification.recipient_id == user.id,
+                        Notification.read_at.is_not(None),
+                    )
+                    .correlate(Application)
+                    .exists()
+                )
+                conditions.append(or_(upcoming.is_not(None), ~read_result))
                 newest = select(func.max(ApplicationEvent.created_at)).where(
                     ApplicationEvent.application_id == Application.id,
                     ApplicationEvent.event_type.in_(("replied", FINAL_RESULT_EVENT)),

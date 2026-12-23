@@ -285,13 +285,20 @@ test("report cards render a compact verdict distribution only when counts exist"
   const html = renderToStaticMarkup(React.createElement(ReportHistoryCard, {
     report: { ...report, verdictCounts: { supported: 3, partial: 2, claimedOnly: 1, gap: 0, unsupported: 0, total: 6 } },
   }));
-  assert.match(html, /role="img" aria-label="证据分布：材料里有依据 3，待补充 2，简历提过，项目佐证不足 1，共 6 项"/);
-  assert.match(html, /材料里有依据 <strong>3<\/strong>/);
-  assert.match(html, /待补充 <strong>2<\/strong>/);
+  assert.match(html, /role="group" aria-label="证据分布：材料里有依据 3 项，待补充 2 项，简历提过，项目佐证不足 1 项，共 6 项"/);
+  assert.doesNotMatch(html, /report-verdict-bar|report-verdict-segment|role="img"|width:/);
+  assert.match(html, />有依据 <strong>3<\/strong> 项/);
+  assert.match(html, /待补充 <strong>2<\/strong> 项/);
   assert.match(html, /data-tone="supported"/);
   assert.match(html, /data-tone="partial"/);
   assert.match(html, /data-tone="claimed"/);
   assert.doesNotMatch(html, /缺口|未覆盖/);
+  const sparse = renderToStaticMarkup(React.createElement(ReportHistoryCard, {
+    report: { ...report, verdictCounts: { supported: 1, partial: 0, claimedOnly: 0, gap: 2, unsupported: 3, total: 6 } },
+  }));
+  assert.match(sparse, /缺口 <strong>2<\/strong> 项/);
+  assert.match(sparse, /未覆盖 <strong>3<\/strong> 项/);
+  assert.doesNotMatch(sparse, /待补充|简历写过/);
 
   const legacy = renderToStaticMarkup(React.createElement(ReportHistoryCard, { report }));
   assert.doesNotMatch(legacy, /report-verdict-strip|证据分布：/);

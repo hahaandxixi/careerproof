@@ -241,7 +241,6 @@ main [id^="requirement-"], main [id^="citation-"], main [id^="rule-source-"], ma
 .workspace-toolbar { @apply flex flex-wrap items-start justify-between gap-3; }
 .workspace-list > * + * { border-top: 1px solid var(--ink-line); }
 .workspace-row { @apply min-w-0 px-4 py-4 sm:px-5; }
-.workspace-row:hover { background: var(--desk-bg); }
 .workspace-meta { @apply text-sm leading-6 text-slate-600; }
 .home-opening { @apply grid min-w-0 items-start gap-6 border-b border-slate-200 pb-7 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-12; }
 .home-copy { @apply min-w-0 lg:pt-7; }
@@ -1797,25 +1796,33 @@ svg [role="button"]:focus-visible > .radar-label-frame { fill: var(--brand-surfa
 /* Mock interview hub: saved practice on the left, quick start on the right. */
 .interview-hub-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px 24px; align-items: start; }
 @media (min-width: 1024px) {
-  .interview-hub-grid { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+  .interview-hub-grid { grid-template-columns: minmax(0, 3fr) minmax(340px, 2fr); }
 }
 .interview-hub-main, .interview-hub-rail { display: grid; gap: 20px; align-content: start; min-width: 0; }
 .interview-start-card .interview-start-submit { width: 100%; }
+.interview-start-card { border-top: 3px solid var(--brand-primary); }
+@media (max-width: 1023px) { .interview-hub-rail { order: -1; } }
 
 .interview-filter-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
 .interview-filter-pills { display: flex; flex-wrap: wrap; gap: 8px; }
-.interview-filter-pills :is(.selection-toggle) { min-height: 36px; padding: 4px 12px; }
+.interview-filter-pills :is(.selection-toggle) { min-height: 36px; padding: 4px 16px; border-radius: 999px; }
+.interview-filter-pills .selection-toggle[aria-pressed="true"] { background: var(--brand-primary); border-color: var(--brand-primary); color: white; box-shadow: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .interview-filter-pills .selection-toggle { transition: color 160ms ease, background-color 160ms ease; }
+}
 .interview-skill-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; color: var(--ink-muted); font-size: 14px; }
 .interview-skill-filter .field { width: auto; min-width: 9rem; min-height: 38px; }
 
-.interview-session-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
-.interview-session-list > li { padding: 16px; border: 1px solid var(--border-subtle); border-radius: 12px; }
+.interview-session-list { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.interview-session-list > li { padding-block: 18px; }
+.interview-session-list > li + li { border-top: 1px solid var(--border-subtle); }
+.interview-session-list > li:last-child { padding-bottom: 0; }
 .interview-session-row { display: grid; align-items: start; grid-template-columns: minmax(0, 1fr) auto; gap: 0 8px; }
-.interview-session-title { font-size: 15px; font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; }
+.interview-session-title { color: var(--brand-primary); font-size: 16px; font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; }
 .interview-session-job { grid-column: 1; margin-top: 4px; }
 .interview-session-date { justify-self: end; white-space: nowrap; }
 .interview-session-status { grid-column: 1; justify-self: start; margin-top: 8px; padding: 2px 8px; border-radius: 999px; background: var(--bg-subtle); color: var(--ink-muted); font-size: 12px; font-weight: 500; }
-.interview-session-row > a { grid-area: 2 / 2 / span 2; align-self: end; }
+.interview-session-row > a { grid-area: 2 / 2 / span 2; align-self: end; justify-self: end; margin-top: 6px; }
 .interview-session-earlier { display: grid; gap: 2px; margin: 8px 0 0; padding: 0 0 0 12px; border-left: 1px solid var(--ink-line); list-style: none; }
 .interview-start-field { display: grid; gap: 6px; color: var(--ink-secondary); font-size: 14px; font-weight: 600; }
 .interview-start-utilities { display: flex; flex-wrap: wrap; align-items: start; gap: 2px 12px; color: var(--ink-muted); font-size: 13px; }
@@ -1910,23 +1917,23 @@ html:has(.job-description-field:focus-visible) { scroll-padding-block-end: min(2
 }
 .report-workspace .report-record:hover { background: var(--bg-subtle); }
 
-:is(.job-discovery .workspace-row, .job-discovery .discovery-job-card, .report-workspace .report-record, .career-tier .career-job-card, .managed-job-card) {
-  transition: var(--surface-hover-transition);
+/* Limit pointer feedback to actionable rows. Never turn a nested control into a row link. */
+:is(a.workspace-row, .workspace-row:has(a[href], button:enabled), .interview-session-row:has(a[href])) {
+  border-radius: 10px;
+  transition: background-color 180ms ease-out;
 }
-
-@media (hover: hover) {
-  :is(.job-discovery .workspace-row, .job-discovery .discovery-job-card, .report-workspace .report-record, .career-tier .career-job-card, .managed-job-card):hover {
-    border-color: var(--brand-border);
-    box-shadow: var(--surface-hover-shadow);
-    transform: translateY(-2px);
-  }
+:is(.job-discovery, .job-workspace) .workspace-list > .workspace-row { padding-inline: clamp(12px, 3vw, 18px); }
+.interview-session-row:has(a[href]) { margin-inline: -12px; padding-inline: 12px; }
+:is(a.workspace-row, .workspace-row:has(a[href], button:enabled), .interview-session-row:has(a[href])):not([aria-current], .is-selected, [aria-disabled=true]):is(:hover, :focus-within) {
+  background-color: var(--matched-row-hover);
 }
-
+:is(.workspace-row, .interview-session-row) :is(h2, h3, .interview-session-title, a.text-lg) {
+  transition: color 180ms ease-out;
+}
+:is(a.workspace-row, .workspace-row:has(a[href], button:enabled), .interview-session-row:has(a[href])):not([aria-current], .is-selected, [aria-disabled=true]):is(:hover, :focus-within) :is(h2, h3, .interview-session-title, a.text-lg) {
+  color: var(--matched-title-hover);
+}
 @media (prefers-reduced-motion: reduce) {
-  :is(.job-discovery .workspace-row, .job-discovery .discovery-job-card, .report-workspace .report-record, .career-tier .career-job-card, .managed-job-card) {
-    transition: none;
-  }
-  :is(.job-discovery .workspace-row, .job-discovery .discovery-job-card, .report-workspace .report-record, .career-tier .career-job-card, .managed-job-card):hover {
-    transform: none;
-  }
+  :is(a.workspace-row, .workspace-row:has(a[href], button:enabled), .interview-session-row:has(a[href])),
+  :is(.workspace-row, .interview-session-row) :is(h2, h3, .interview-session-title, a.text-lg) { transition: none; }
 }

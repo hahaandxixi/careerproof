@@ -27,7 +27,7 @@ class ApiError extends Error {
 }
 
 async function withSessions(path, check, {
-  itemsForPage = () => [], ownerId = "student-a", entryState = null, document,
+  itemsForPage = () => [], skills = ["Python", "C++", "SQL"], ownerId = "student-a", entryState = null, document,
 } = {}) {
   let url = new URL(path, "http://localhost");
   let cursor = 0;
@@ -71,7 +71,7 @@ async function withSessions(path, check, {
     "next/navigation": { useSearchParams: () => url.searchParams },
     "@/lib/api/client": { api: { async listInterviewSessions(page, pageSize, status, skill) {
       reads.push({ page, pageSize, status, skill });
-      return { page, pageSize, total: 30, items: itemsForPage(page), skills: ["Python", "C++", "SQL"] };
+      return { page, pageSize, total: 30, items: itemsForPage(page), skills };
     } }, ApiError, errorMessage: error => error.message },
     "@/lib/demo-display-identity.js": { displayJobTitle }, "@/lib/report-workspace": {}, "@/lib/list-pagination.js": {},
     "@/lib/interview-practice": { practiceStatusLabel },
@@ -120,14 +120,14 @@ for (const status of ["pending", "completed"]) {
       assert.equal(groups.length, 1);
       const entries = children(groups[0]);
       assert.deepEqual(links(entries.filter(node => node.type !== "details").flatMap(nodes)), [
-        ["/interview/first", status === "pending" ? "继续练习" : "查看结果"],
+        ["/interview/first", status === "pending" ? "继续练习" : "查看小结"],
       ]);
       const disclosure = entries.find(node => node.type === "details");
       assert.ok(disclosure, "同组第二笔练习需要可展开的入口");
       assert.ok(!disclosure.props.open);
       assert.equal(children(disclosure)[0].type, "summary");
       const history = nodes(disclosure);
-      assert.deepEqual(links(history), [["/interview/older", status === "pending" ? "读取保存状态" : "查看结果"]]);
+      assert.deepEqual(links(history), [["/interview/older", status === "pending" ? "读取保存状态" : "查看小结"]]);
       const time = history.find(node => node.type === "time");
       assert.equal(time.props.dateTime, older.updatedAt);
       assert.equal(time.props.children, new Date(older.updatedAt).toLocaleString("zh-CN"));
@@ -140,7 +140,7 @@ test("missing requirements and identical job names on different jobs still produ
     savedPractice("job-b", { jobId: "job-b" }), savedPractice("no-requirement-2", { requirementId: null, requirementTitle: null })];
   await withSessions("/interview?practiceStatus=completed", async ({ settle }) => {
     const { groups } = await settle();
-    assert.deepEqual(groups.map(group => links(nodes(group))), items.map(item => [[`/interview/${item.id}`, "查看结果"]]));
+    assert.deepEqual(groups.map(group => links(nodes(group))), items.map(item => [[`/interview/${item.id}`, "查看小结"]]));
     assert.ok(groups.flatMap(nodes).every(node => node.type !== "details"));
   assert.ok(groups.every(group => nodes(group).filter(node => node.type === "time").length === 1));
   }, { itemsForPage: () => items });
@@ -165,7 +165,7 @@ test("saved practice opens the exact filtered page from its URL and pagination k
     assert.equal(url().searchParams.get("practicePage"), "3");
     assert.equal(url().searchParams.get("other"), "1");
     assert.equal(url().hash, "#saved-interviews");
-    assert.deepEqual(links(next.groups.flatMap(nodes)), [["/interview/page-3", "查看结果"]]);
+    assert.deepEqual(links(next.groups.flatMap(nodes)), [["/interview/page-3", "查看小结"]]);
     assert.ok(next.groups.flatMap(nodes).every(node => node.type !== "details"));
   }, { itemsForPage: page => page === 2 ? secondPage : thirdPage });
 });
@@ -265,4 +265,24 @@ test("a temporary list failure preserves the saved return target for a retry", a
     entryState: { interviewPracticeReturn: returnTarget },
     document: { getElementById() { assert.fail("a failed list read reached the DOM lookup"); } },
   });
+});
+
+
+test("completed practice lists one skill mention, no duplicate status, and only useful filters", async () => {
+  const completed = savedPractice("summary", { requirementTitle: "用 Python 清洗输入" });
+  await withSessions("/interview?practiceStatus=completed", async ({ settle }) => {
+    const { groups, filter } = await settle();
+    assert.equal(filter, undefined);
+    const rows = nodes(groups[0]);
+    assert.equal(rows.find(node => node.props?.className === "interview-session-status"), undefined);
+    assert.deepEqual(links(rows), [["/interview/summary", "查看小结"]]);
+    const job = rows.find(node => node.type === "p");
+    assert.equal(children(job).join(""), "后端实习生");
+  }, { skills: ["Python"], itemsForPage: () => [completed] });
+  await withSessions("/interview?practiceStatus=completed&practiceSkill=SQL", async ({ settle }) => {
+    const { groups, filter } = await settle();
+    assert.equal(filter.props.value, "SQL");
+    const job = nodes(groups[0]).find(node => node.type === "p");
+    assert.equal(children(job).join(""), "后端实习生 · SQL");
+  }, { skills: ["SQL"], itemsForPage: () => [savedPractice("one", { skill: "SQL", requirementTitle: "查询 MySQL" })] });
 });

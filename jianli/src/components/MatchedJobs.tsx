@@ -8,7 +8,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { api, errorMessage, request, type ProjectHistory, type ResumeHistory } from "@/lib/api/client";
 import type { JobRecommendation, JobRecommendationResult } from "@/lib/api/domain";
 import { skippedProjectNotice, workbenchMaterials, workbenchRecommendationError } from "@/lib/applicant-workbench";
-import { displayFixtureText, displayJobCompany, displayJobTitle, jobScenario, displayMaterialTitle } from "@/lib/demo-display-identity.js";
+import { displayFixtureText, displayJobCompany, displayJobTitle, displayMaterialTitle } from "@/lib/demo-display-identity.js";
 import { jobAnalysisHref, resolveInitialMaterialSelection, unavailableRequestedMaterials } from "@/lib/recommendation-selection";
 import { WORKBENCH_RECOMMENDATIONS } from "@/lib/report-navigation";
 import { ErrorNotice } from "./AccessGate";
@@ -131,7 +131,6 @@ export function MatchedJobs({ result, workbenchOrigin, jobsContext = "", compact
         return <li key={job.jobId} id={`recommendation-job-${job.jobId}`} tabIndex={-1}>
           <div className={styles.info}>
             <h3>{title}{compact && first && job.priority === "high" && <span className={styles.priority}>优先推荐</span>}</h3>
-            {jobScenario(job.jobTitle, job.jobId) && <span className="status-chip job-scenario">项目场景 · {jobScenario(job.jobTitle, job.jobId)}</span>}
             <p className={styles.company}>{[displayJobCompany(job.companyName, job.jobId), job.city, compact && skills].filter(Boolean).join(" · ")}</p>
             {compact ? first && <MatchSummary job={job} /> : first ? <p className={styles.reason}>{firstJobReason(job, skills)}</p> : <>
               {skills && <p className={styles.reason}>相关技能　{skills}</p>}

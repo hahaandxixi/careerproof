@@ -70,12 +70,18 @@ class StubProvider:
     def __init__(self, responses):
         self.responses = list(responses)
         self.calls: list[dict] = []
+        self.usage_records = []
         self.usage = SimpleNamespace(
             input_tokens=120, output_tokens=80, cache_hit_tokens=0, latency_ms=90
         )
 
-    async def generate_bounded_json(self, *, system, data, max_tokens=1400):
-        self.calls.append({"system": system, "data": data, "maxTokens": max_tokens})
+    async def generate_bounded_json(
+        self, *, system, data, max_tokens=1400, input_token_limit, single_attempt,
+    ):
+        assert single_attempt is True
+        self.calls.append({"system": system, "data": data, "maxTokens": max_tokens,
+                           "inputs": input_token_limit})
+        self.usage_records.append(SimpleNamespace(usage=self.usage, usage_present=True))
         if not self.responses:
             raise AssertionError("unexpected model call")
         item = self.responses.pop(0)
@@ -90,6 +96,7 @@ class StubProvider:
 def question(text, citation_ids=(), knowledge_ids=(), focus="实现细节"):
     return {
         "question": text,
+        "basisQuote": "def test_clean():" if citation_ids else "",
         "focus": focus,
         "citationIds": list(citation_ids),
         "knowledgeIds": list(knowledge_ids),
@@ -113,6 +120,7 @@ def feedback(
         ],
         "reviewSuggestion": "补充一条边界输入，并写出期望结果。",
         "followUp": follow_up,
+        "followUpPoint": missing[0] if missing else "",
         "citationIds": list(citation_ids),
         "knowledgeIds": list(knowledge_ids),
     }
@@ -1208,7 +1216,8 @@ async def test_slow_feedback_duplicate_retry_and_late_result(practice_db, monkey
         entered, release = asyncio.Event(), asyncio.Event()
         provider = use_provider(
             monkeypatch,
-            [question("这条测试覆盖什么情况？"), feedback(["旧迟到点评"]), feedback(["新点评"])],
+            [question("这条测试覆盖什么情况？", ["R3-E1"]),
+             feedback(["旧迟到点评"], ["R3-E1"]), feedback(["新点评"], ["R3-E1"])],
         )
         original = provider.generate_bounded_json
 
@@ -1375,3 +1384,179 @@ async def test_interview_index_is_paginated_private_and_read_only(practice_db, m
         await session.commit()
     assert (await owner.get(endpoint)).json()["data"]["total"] == 0
     assert provider.calls == []
+
+
+@pytest.mark.parametrize("invalid", ["这是一次普通的陈述。", "追问：如何避免重复报名？"])
+def test_followup_requires_a_new_question(invalid):
+    with pytest.raises(practice.PracticeOutputError, match="追问"):
+        practice.validate_feedback(
+            feedback(["说明了唯一约束"], follow_up=invalid),
+            allowed_citations=set(), allowed_knowledge=set(), has_evidence=True,
+            answer="使用唯一约束", question="如何避免重复报名？", previous_issues=[],
+        )
+
+
+def test_optional_feedback_links_still_require_verified_resolution():
+    options = dict(
+        allowed_citations=set(), allowed_knowledge=set(), has_evidence=True,
+        answer="名额保持为零，记录未变化", question="如何证明没有额外占位？",
+        previous_issues=[{"issueId": "0:missing:0"}], needs_follow_up=False,
+    )
+    raw = feedback(["名额不变", "原记录不变", "额外说明"], follow_up="")
+    for item in raw["findings"][:2]:
+        item["previousIssueId"] = "0:missing:0"
+    raw["findings"][2]["previousIssueId"] = " "
+    with pytest.raises(ValueError, match="缺少本轮回答原文"):
+        practice.validate_feedback(raw, **options)
+    raw["resolvedIssues"] = [{"issueId": "0:missing:0", "answerQuote": options["answer"]}]
+    saved = practice.validate_feedback(raw, **options)
+    assert len(saved["resolvedIssues"]) == 1
+    raw["findings"][2]["previousIssueId"] = "unknown"
+    with pytest.raises(ValueError, match="关联无效"):
+        practice.validate_feedback(raw, **options)
+
+
+@pytest.mark.parametrize("bad", [
+    "参考答案是按时间去重。你会如何处理重复消息？",
+    "如果合并时保留最后一份，最终应该以哪一份为准？",
+    "两次提交的内容不同，规则采用第一次的内容，哪一次提交会生效？",
+    "如何检测重复消息？如何验证过期策略？",
+    "如果同一订单号重复出现且金额为空，你会如何确定保留哪条记录并处理空值？",
+    "你会怎样选择队列长度同时设计重试策略？",
+    "你会如何调整查询，使重复记录只计一次且空金额不导致汇总出错？",
+    "怎样调整任务队列，既不遗漏消息又能防止限流？",
+    "如何验证导入结果，并解释如何恢复失败记录？",
+    "你没有实现重试逻辑，准备怎么修改？",
+    "你的项目未接入身份校验，为什么？",
+    "请介绍一下你的项目？",
+])
+def test_project_question_rejects_hint_bundle_or_unsupported_claim(bad):
+    with pytest.raises(practice.PracticeOutputError):
+        practice.validate_question(
+            question(bad, ["E"]), allowed_citations={"E"},
+            allowed_knowledge=set(), has_evidence=True,
+        )
+
+
+@pytest.mark.parametrize("follow", [
+    "追问: 你会如何校验导入的记录？", " 请问，怎么校验导入的记录?",
+    "如果两条数据不同，汇总会采用哪一条，可能带来什么偏差？",
+    "如果始终保留第一个值，你会选择哪一个值？",
+    "为什么选择这种写法？如果为空怎么处理？", "标准答案：丢弃空记录。会如何处理？",
+])
+def test_followup_cannot_rephrase_first_or_reveal_solution(follow):
+    with pytest.raises(practice.PracticeOutputError, match="追问"):
+        practice.validate_feedback(
+            feedback(["说明了去重"], follow_up=follow), allowed_citations=set(),
+            allowed_knowledge=set(), has_evidence=True, answer="先按主键去重。",
+            previous_issues=[], question="如何校验导入的记录？",
+        )
+
+
+def test_question_requires_verbatim_support_from_its_own_citation():
+    data = {"evidence": [
+        {"citationId": "E1", "snippet": "value = normalize(key)"},
+        {"citationId": "E2", "snippet": "return value.strip()"},
+    ], "knowledge": []}
+    raw = question("如果 key 是空串，normalize 调用前应该如何处理？", ["E1"])
+    for ids, quote in (([], "normalize(key)"), (["E1"], "value.strip()"),
+                       (["E1"], "unavailable()"), (["E2", "E1"], "normalize(key)")):
+        with pytest.raises(practice.PracticeOutputError):
+            practice._checked_practice({**raw, "basisQuote": quote, "citationIds": ids}, data, True)
+    accepted = practice._checked_practice({**raw, "basisQuote": "normalize(key)"}, data, True)
+    assert accepted["citationIds"] == ["E1"] and "basisQuote" not in accepted
+
+
+def test_reference_files_never_supply_personal_practice():
+    service = practice.InterviewPracticeService(None)
+    row = InterviewSession(evidence_snapshot=[
+        {"provenance": "reference", "citationId": "R", "snippet": "not mine"},
+        {"provenance": "portfolio", "citationId": "P", "snippet": "mine"},
+    ])
+    data, present = service._question_data(row)
+    assert present and [item["citationId"] for item in data["evidence"]] == ["P"]
+    turn = InterviewAnswer(turn_index=0, basis_citation_ids=["P", "R"])
+    critique = service._feedback_data(row, turn, [])
+    assert critique["questionCitations"] == ["P"]
+    assert "not mine" not in str(critique)
+    assert len(row.evidence_snapshot) == 2
+
+
+def test_followup_must_use_an_open_point_and_the_same_project():
+    raw = feedback(["选择了分批导入"], ["A"], missing=["批次中断时的处理"],
+                   question_quote="导入中断后如何处理",
+                   follow_up="如果只写入半批数据，你从哪里恢复？")
+    args = dict(allowed_citations={"A", "B"}, allowed_knowledge=set(), source_ids={"A"},
+                question="导入中断后如何处理？", answer="采用分批导入。",
+                previous_issues=[], has_evidence=True)
+    for updates in ({"followUpPoint": "选择了分批导入"}, {"followUpPoint": ""},
+                    {"citationIds": ["B"]}, {"citationIds": []}):
+        with pytest.raises(practice.PracticeOutputError, match="追问"):
+            practice.validate_feedback({**raw, **updates}, **args)
+    assert practice.validate_feedback(raw, **args)["followUp"] == raw["followUp"]
+
+
+async def test_one_quality_correction_per_turn_and_no_lost_answer(practice_db, monkeypatch):
+    app, factory = practice_db
+    async with await client_for(app, factory) as student:
+        user = await register(student, "practice-repair@example.com", "student")
+        report_id, requirement_id, _ = await seed(
+            factory, user["id"], item_snapshot=PYTEST_ITEM, skill="pytest", verdict="supported"
+        )
+        first = "如何验证 clean 对空行的处理？"
+        echo = feedback(["提到空行"], ["R3-E1"], follow_up="追问: " + first)
+        provider = use_provider(monkeypatch, [
+            question("参考答案是先转小写。如何做清洗？", ["R3-E1"]),
+            question(first, ["R3-E1"]), echo, echo,
+            feedback(["提到空行"], ["R3-E1"], follow_up="如果输入中间包含制表符会怎样？"),
+        ])
+        opened = await open_session(student, report_id, requirement_id)
+        route = f"/api/v1/interview-sessions/{opened['id']}"
+        started = (await student.post(route + "/start", json={"externalAiConsent": True})).json()
+        assert started["data"]["turns"][0]["question"] == first and len(provider.calls) == 2
+        assert provider.calls[1]["inputs"] == provider.calls[0]["inputs"] - 120
+        assert "先转小写" not in str(provider.calls[1])
+        payload = {"answerText": "我会先使用空行。", "clientToken": "repair-once"}
+        await student.post(route + "/turns/0/answers", json=payload)
+        reread = (await student.get(route)).json()["data"]
+        assert len(provider.calls) == 4 and len(reread["turns"]) == 1
+        turn = reread["turns"][0]
+        assert turn["state"] == "failed" and turn["answerText"] == payload["answerText"]
+        assert turn["feedback"] is None
+        async with factory() as db:
+            ledger = list(await db.scalars(select(AiUsageLog)))
+            assert sorted(row.request_seq for row in ledger) == [1, 1, 2, 2]
+            assert sum(row.input_tokens for row in ledger) == 480
+        retry = (await student.post(route + "/turns/0/retry")).json()["data"]
+        assert retry["turns"][1]["question"] == "如果输入中间包含制表符会怎样？"
+        assert len(provider.calls) == 5
+
+
+def test_project_feedback_needs_actual_counterevidence_not_absence():
+    answer = "读取文件时会校验每一行。"
+    raw = feedback([], ["R3-E1"])
+    finding = {"kind": "inconsistent", "point": "数据校验", "text": "汇总时没有看到校验。",
+               "basisId": "R3-E1", "answerQuote": answer, "basisQuote": "return sum(values)"}
+    raw["findings"] = [finding]
+    options = dict(allowed_citations={"R3-E1"}, allowed_knowledge=set(), has_evidence=True,
+                   answer=answer, previous_issues=[], snippets={"R3-E1": "return sum(values)"})
+    with pytest.raises(practice.QuestionQualityError, match="直接反证"):
+        practice.validate_feedback(raw, **options)
+    finding.update(text="但汇总时直接计算总数，并未在汇总中校验每一行。")
+    with pytest.raises(practice.QuestionQualityError, match="直接反证"):
+        practice.validate_feedback(raw, **options)
+    finding.update(text="这里直接跳过异常。", basisQuote="except Exception: pass")
+    with pytest.raises(practice.QuestionQualityError, match="直接反证"):
+        practice.validate_feedback(raw, **options)
+
+
+def test_follow_up_does_not_recycle_an_entire_hypothesis():
+    from app.services.interview.contracts import QuestionQualityError, _check_question
+
+    first = "在导出测试中，如果下载接口返回成功但导出的文件实际只有一行，测试会怎样暴露问题？"
+    with pytest.raises(QuestionQualityError, match="重复"):
+        _check_question(
+            "如果下载接口返回成功但导出的文件实际只有一行，测试会在哪一步失败？",
+            previous=first,
+        )
+    _check_question("你提到逐条核对，如何区分合法空表和数据丢失？", previous=first)
