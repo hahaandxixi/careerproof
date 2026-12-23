@@ -126,6 +126,19 @@ test("仅展示本投递且候选人可见的状态，并去掉同轮旧记录�
   }
 });
 
+test("标题已确认参加时仅省略当轮重复状态，保留时间地点、留言、改期与放弃", () => {
+  const current = fixture({ status: "confirmed", roundNumber: 2, startsAt: "2099-03-01T03:00:00Z" });
+  const prior = fixture({ id: "past", status: "completed" });
+  const headingStatus = meeting.candidateMeetingProgress([prior, current], current.applicationId).label;
+  assert.equal(headingStatus, "已确认参加面试");
+  const html = renderList([prior, current], { headingStatus, onReply() {} });
+  assert.doesNotMatch(html, /已确认参加|>确认参加</);
+  assert.match(html, /一面.*已完成.*二面.*11:00.*线上会议链接.*请提前十分钟上线.*申请改期.*放弃面试/s);
+  assert.match(renderList([current], { headingStatus: "企业已查看" }), /已确认参加/);
+  assert.match(renderList([current], { headingStatus, withdrawn: true }), /已取消/);
+  assert.match(renderList([{ ...current, status: "reschedule" }], { headingStatus }), /待重新安排/);
+});
+
 test("未开始的邀请允许回复，确认后仍可改期，过期、撤回及冲突时停用", () => {
   const future = fixture({ startsAt: "2099-03-01T03:00:00Z" });
   const active = { onReply() {} };

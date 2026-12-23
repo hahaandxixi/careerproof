@@ -1070,7 +1070,11 @@ for (const step of ["score", "results", "feedback"]) {
     assert.doesNotMatch(text(tree), /待评分 0 份|待处理结果 0 份/);
     if (step === "score") {
       assert.match(text(tree), /暂无待评分的面试/);
+      assert.equal(select(tree), undefined);
+      assert.equal(input(tree), undefined);
       assert.ok(flat(tree).some(n => n.props?.href === "/recruitment?team=1#preview" && text(n) === "查看团队进度"));
+    } else {
+      assert.ok(select(tree) && input(tree));
     }
     assert.doesNotMatch(text(tree), /何\*\*|候选人5|请选择一位|2 份投递/);
     assert.equal(panelsNode(tree, h.Panels), undefined);
@@ -1079,6 +1083,7 @@ for (const step of ["score", "results", "feedback"]) {
     button(heading, "查看历史 1 份").props.onClick();
     tree = await h.settle();
     if (step === "score") {
+      assert.ok(select(tree) && input(tree));
       assert.ok(flat(tree).some(n => n.props?.href === "/recruitment?applicationId=a5#results"));
     } else {
       assert.deepEqual(flat(tree).find(n => n.props?.entries).props.entries, [completed]);
@@ -1087,6 +1092,58 @@ for (const step of ["score", "results", "feedback"]) {
     assert.equal(h.calls.update.length, 0);
   });
 }
+
+test("评分页只有同事投递时隐藏筛选，本人有待确认面试时恢复，输入期间任务消失仍可清除筛选", async t => {
+  const env = environment();
+  Object.assign(env.windowMock.location, { hash: "#score", search: "?team=1" });
+  const round = { roundNumber: 1, status: "pending", startsAt: "2020-06-01T09:00:00Z" };
+  const colleague = { ...teamOnly, archived: false, rounds: [round] };
+  let page = pageResult([colleague], { total: 1 });
+  const h = createHarness({ read: async () => page, access: async () => accessFor(page) });
+  t.after(() => { h.unmount(); env.restore(); });
+  let tree = await h.settle();
+  assert.match(text(tree), /暂无待评分的面试/);
+  assert.equal(select(tree), undefined);
+  assert.equal(input(tree), undefined);
+
+  page = pageResult([colleague, makeEntry(1, { teamReview: true, rounds: [round] })], { total: 2 });
+  h.watchers.at(-1).accept(accessFor(page));
+  tree = await h.settle();
+  assert.match(text(tree), /待确认结束 1 份/);
+  assert.ok(select(tree) && input(tree));
+  input(tree).props.onChange({ target: { value: "不存在" } });
+  page = pageResult([], { total: 0 });
+  h.watchers.at(-1).accept(accessFor(page));
+  tree = await h.settle();
+  assert.equal(h.calls.read.at(-1).query.q, "");
+  assert.equal(input(tree).props.value, "不存在");
+  env.runTimers(300);
+  tree = await h.settle();
+  assert.match(text(tree), /当前筛选下暂无待评分的面试/);
+  assert.ok(select(tree) && input(tree));
+  button(tree, "清除筛选").props.onClick();
+  tree = await h.settle();
+  assert.equal(select(tree), undefined);
+  assert.equal(input(tree), undefined);
+  assert.equal(h.calls.update.length, 0);
+});
+
+test("评分页本页没有任务但还有其他页或已筛选岗位时保留筛选", async t => {
+  const env = environment();
+  env.windowMock.location.hash = "#score";
+  const result = query => query.jobId ? pageResult([], { total: 0 })
+    : pageResult(Array.from({ length: 25 }, (_, i) => makeEntry(i + 1)), { total: 26 });
+  const h = createHarness({ read: async (_, q) => result(q), access: async (_, q) => accessFor(result(q)) });
+  t.after(() => { h.unmount(); env.restore(); });
+  let tree = await h.settle();
+  assert.match(text(tree), /本页暂无待评分的面试/);
+  assert.ok(select(tree) && input(tree) && button(tree, "下一页"));
+  select(tree).props.onChange({ target: { value: "job-2" } });
+  tree = await h.settle();
+  assert.equal(select(tree).props.value, "job-2");
+  assert.ok(input(tree) && button(tree, "清除筛选"));
+  assert.equal(h.calls.update.length, 0);
+});
 
 test("待评分仅显示已到时间且本人未提交的面试，选中后再出现表单", async t => {
   const env = environment();
@@ -1105,6 +1162,7 @@ test("待评分仅显示已到时间且本人未提交的面试，选中后再�
   t.after(() => { h.unmount(); env.restore(); });
   let tree = await h.settle();
   assert.match(text(tree), /待评分 1 份/);
+  assert.ok(select(tree) && input(tree));
   assert.doesNotMatch(text(tree), /何\*\*|候选人[3456]|请选择一位/);
   assert.equal(panelsNode(tree, h.Panels), undefined);
   rosterButton(tree, "候选人1").props.onClick();

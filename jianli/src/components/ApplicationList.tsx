@@ -97,6 +97,7 @@ export function ApplicationItemCard({item, confirming, busy, reportOrigin, onRef
   const applicationHref = reportOrigin ?? applicationWorkspaceHref("", "all", 1, `application-${item.id}`);
   const jobHref = `/jobs/${encodeURIComponent(item.jobId)}?${new URLSearchParams({ from: applicationHref })}`;
   const withdrawn = item.status === "withdrawn";
+  const headingStatus = publicProgress(item, meeting);
   const timeline = applicationTimeline(item);
   const otherRecentEvents = item.events.filter(event =>
     event.detail?.trim() && !event.type.startsWith("scheduled:") &&
@@ -105,11 +106,13 @@ export function ApplicationItemCard({item, confirming, busy, reportOrigin, onRef
   return <article id={`application-${item.id}`} className="workspace-row application-record" tabIndex={-1}>
     <div className="application-record-head">
       <div className="min-w-0"><h2 className="text-xl font-semibold break-words"><Link tabIndex={0} className="application-title-link text-brand-ink" href={jobHref}>{displayJobTitle(item.jobTitle, item.jobId)}</Link></h2><p className="mt-1 break-words text-sm text-slate-600">{displayJobCompany(item.companyName, item.jobId)}</p></div>
-      <span className="status-chip application-status">{publicProgress(item, meeting)}</span>
+      <span className="status-chip application-status">{headingStatus}</span>
     </div>
     {!item.finalResult && !item.replyText && !withdrawn && !meeting && !item.appointments?.length && <p className="text-sm leading-6 text-slate-600"><span className="font-medium text-slate-700">下一步：</span>{applicationNextAction(item.status)}</p>}
     <ApplicationReply application={item}/>
-    <CandidateMeeting applicationId={item.id} version={item.workflowVersion} withdrawn={withdrawn} closed={!!item.finalResult || confirming} onRefresh={onRefresh} onProgress={onProgress} legacyAppointments={item.appointments} />
+    <CandidateMeeting applicationId={item.id} version={item.workflowVersion} headingStatus={headingStatus}
+      withdrawn={withdrawn} closed={!!item.finalResult || confirming} onRefresh={onRefresh}
+      onProgress={onProgress} legacyAppointments={item.appointments} />
     {!!item.replyReferences?.length && <div className="rounded-lg bg-slate-50 p-3 text-sm">
       <p className="font-medium">企业回复对应的原报告位置</p>
       <ul className="mt-2 space-y-2">{item.replyReferences.map(reference => {

@@ -185,6 +185,7 @@ export function candidateActionFailure(error: unknown): {
 }
 
 type MeetingListProps = {
+  headingStatus?: string;
   requests: readonly MeetingRequest[];
   withdrawn: boolean;
   notice?: CandidateMeetingNotice | null;
@@ -195,7 +196,7 @@ type MeetingListProps = {
 };
 
 export function CandidateMeetingList({
-  requests, withdrawn, notice = null, legacyAppointments, onRefresh, onReply, busy = false,
+  requests, withdrawn, headingStatus, notice = null, legacyAppointments, onRefresh, onReply, busy = false,
 }: MeetingListProps) {
   const visible = requests.filter(request => isCandidateVisibleStatus(request.status));
   const legacy = legacyAppointmentsWithoutMeetingRequests(legacyAppointments, visible);
@@ -213,14 +214,17 @@ export function CandidateMeetingList({
       {visible.map(request => {
         const cancelled = isCancelledLike(request, withdrawn);
         const reason = !withdrawn && request.status === "cancelled" ? request.cancellationReason : null;
-        const statusLabel = visibleMeetingLabel(request, withdrawn);
+        const confirmedInHeading = !withdrawn && request.status === "confirmed" &&
+          request === visible.at(-1) && headingStatus === progressOf(request).label;
         const time = meetingTime(request.startsAt);
         const proposed = meetingTime(request.suggestedAt);
         const message = request.candidateMessage?.trim();
         return <li key={request.id} className="space-y-1 py-2 last:pb-0">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <strong className="font-medium text-brand-ink">{interviewName(request.roundNumber)}</strong>
-            <span className={cancelled ? "font-medium text-amber-800" : "font-medium text-brand-hover"}>{statusLabel}</span>
+            {!confirmedInHeading && <span className={cancelled ? "font-medium text-amber-800" : "font-medium text-brand-hover"}>
+              {visibleMeetingLabel(request, withdrawn)}
+            </span>}
           </div>
           {reason === "decline" && <p>仅取消本轮面试，投递和材料授权仍然保留。</p>}
           {reason === "no_show" && <p>企业已将本轮标记为未出席。如有误，请联系招聘方。</p>}
@@ -252,6 +256,7 @@ export function CandidateMeetingList({
 
 type CandidateMeetingProps = {
   applicationId: string;
+  headingStatus?: string;
   closed?: boolean;
   version?: number;
   withdrawn: boolean;
@@ -261,7 +266,7 @@ type CandidateMeetingProps = {
 };
 
 export default function CandidateMeeting({
-  applicationId, version, withdrawn, closed, onRefresh, legacyAppointments, onProgress,
+  applicationId, version, withdrawn, closed, onRefresh, legacyAppointments, onProgress, headingStatus,
 }: CandidateMeetingProps) {
   const meeting = useCandidateMeeting({ applicationId, version, withdrawn, closed, onRefresh });
   const entries = meeting.entries;
@@ -285,6 +290,7 @@ export default function CandidateMeeting({
       </div>}
       <CandidateMeetingList
         requests={entries}
+        headingStatus={headingStatus}
         withdrawn={withdrawn}
         busy={meeting.busy}
         notice={withdrawn ? null : meeting.notice}
@@ -445,7 +451,7 @@ function useCandidateMeeting({ applicationId, version, withdrawn, closed, onRefr
       }
       setRequests(previous => previous?.map(item => item.id === row.id ? saved : item) ?? [saved]);
       const text = {
-        confirm: "已确认参加，企业已收到回执。",
+        confirm: "企业已收到回执。",
         reschedule: "改期申请已送达，请等待新邀请。",
         decline: "已通知企业你放弃本轮面试。",
       }[payload.action];

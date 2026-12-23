@@ -651,6 +651,8 @@ function MemberDesk({ userId, step }: { userId: string; step: RecruitmentStep })
   const showRoster = step !== "schedule" || roster.some(item => !item.teamReview);
   const showDirectory = !selected || selected.managedByAnotherHr || !roster.includes(selected);
   const paged = !!bounds && (bounds.previous || bounds.next);
+  const showFilters = !view.applicationId &&
+    (step !== "score" || visible.length > 0 || activeFilters || queryInput !== "" || paged);
   const awaitingFinish = step === "score" && !inHistory ? tasks.filter(item => {
     const round = item.rounds.at(-1);
     return round && hrFinishDue(round, item.teamReview, clock);
@@ -883,7 +885,7 @@ function MemberDesk({ userId, step }: { userId: string; step: RecruitmentStep })
       )}
       {entries && showRoster && !checking && (taskView || entries.length > 0 || activeFilters || (pagination?.total ?? 0) > 0) && (
         <div>
-          {!view.applicationId && <div className={styles.filters}>
+          {showFilters && <div className={styles.filters}>
             <label>
               <span className="sr-only">筛选岗位</span>
               <select className="field" value={view.jobId} disabled={busy}
