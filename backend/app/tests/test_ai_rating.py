@@ -385,4 +385,5 @@ def test_prompt_keeps_operation_separate_from_task_completeness():
     contexts, _answer = sample()
     system = evidence_analysis_messages(contexts)[0]["content"]
     assert "不能据此把已经明确展示的实质操作判为operation=false" in system
-    assert "避免使用满足岗位要求或不满足岗位要求" in system
+    assert "criterion.reason只说证据充分与否" in system
+    assert "不判断是否满足岗位" in system

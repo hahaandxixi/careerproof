@@ -29,9 +29,10 @@ from app.tests.test_real_matching import matching_db  # noqa: F401
 SYNTHETIC_KEY = "sk-synthetic-verification-key-000001"
 
 
-def citation(identifier, snippet, *, provenance="portfolio", path="analysis.py"):
+def citation(identifier, snippet, *, project_version_id, provenance="portfolio", path="analysis.py"):
     return {
         "citationId": identifier,
+        "projectVersionId": project_version_id,
         "provenance": provenance,
         "contextComplete": True,
         "contextNote": "完整合成片段",
@@ -172,7 +173,14 @@ async def case(matching_db, tmp_path, monkeypatch):  # noqa: F811
     async with factory() as session:
         item = await session.scalar(select(MatchItem).where(MatchItem.report_id == report_id))
         item.verdict = "supported"
-        first = citation("R1-E1", "def total(values):\n    return sum(values)\n")
+        report = await session.get(MatchReport, report_id)
+        version = str(uuid4())
+        report.materials_snapshot = [*report.materials_snapshot, {
+            "id": version, "kind": "project", "title": "数据处理", "versionNumber": 1,
+            "contentHash": "b" * 64,
+        }]
+        first = citation("R1-E1", "def total(values):\n    return sum(values)\n",
+                         project_version_id=version)
         item.evidence_snapshot = {
             **item.evidence_snapshot,
             "evidence": first,
@@ -181,8 +189,9 @@ async def case(matching_db, tmp_path, monkeypatch):  # noqa: F811
         for skill, text, verdict, evidence in (
             ("SQL", "能够编写SQL查询", "gap", []),
             ("Python", "能够实现数据导出", "partial", [
-                citation("R3-E1", "导出功能已全部完成。", path="README.md"),
-                citation("R3-E2", "def export():\n    raise NotImplementedError\n"),
+                citation("R3-E1", "导出功能已全部完成。", path="README.md", project_version_id=version),
+                citation("R3-E2", "def export():\n    raise NotImplementedError\n",
+                         project_version_id=version),
             ]),
         ):
             requirement = JobRequirement(
@@ -220,7 +229,9 @@ async def case(matching_db, tmp_path, monkeypatch):  # noqa: F811
     snapshot["items"].sort(key=lambda value: {"Excel": 0, "SQL": 1, "Python": 2}[value["skill"]])
     async with factory() as session:
         application = await session.get(Application, UUID(application_id))
-        application.report_snapshot = deepcopy(snapshot)
+        assert application.report_snapshot["screening"] == "pending"
+        assert "screening" not in snapshot
+        application.report_snapshot = {**application.report_snapshot, "items": deepcopy(snapshot["items"])}
         await session.commit()
     try:
         yield Case(
@@ -450,7 +461,7 @@ async def test_saved_advice_is_revalidated_on_read_and_not_reused(case, monkeypa
         original = await session.get(AnalysisTask, UUID(started["taskId"]))
         assert original.input_snapshot == saved
         application = await session.get(Application, UUID(case.application_id))
-        assert application.report_snapshot == case.snapshot
+        assert application.report_snapshot == {**case.snapshot, "screening": "pending"}
 
 
 @pytest.mark.parametrize("invalid", ["unknown", "cross_requirement"])
@@ -507,7 +518,7 @@ async def test_snapshot_change_invalidates_old_result_and_cache(case, monkeypatc
     changed["items"][0]["explanation"] = "快照内容改变必须重新授权核验结果口径"
     async with case.factory() as session:
         application = await session.get(Application, UUID(case.application_id))
-        application.report_snapshot = changed
+        application.report_snapshot = {**application.report_snapshot, **changed}
         await session.commit()
     assert (await case.hr.get(f"{case.path}/{first['taskId']}")).status_code == 409
     assert (await case.hr.get(case.path)).json()["data"] is None
@@ -786,7 +797,7 @@ async def test_outbound_context_and_saved_diagnostics_redact_credentials(case, m
     )
     async with case.factory() as session:
         application = await session.get(Application, UUID(case.application_id))
-        application.report_snapshot = changed
+        application.report_snapshot = {**application.report_snapshot, **changed}
         await session.commit()
     requests = []
 

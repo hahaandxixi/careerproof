@@ -135,8 +135,11 @@ async def test_enterprise_uses_frozen_process_without_retrofilling_or_live_repor
         assert latest.json()["data"]["aiProcess"]["skippedReason"] == "consent_not_granted"
         opened = await hr.post(f"/api/v1/applications/{application_id}/view")
         assert opened.status_code == 200, opened.text
-        fixed = opened.json()["data"]["report"]
-        assert fixed == before
+        view = opened.json()["data"]
+        fixed = view["report"]
+        assert view["screening"] == before["screening"] == "pending"
+        assert "screening" not in fixed
+        assert fixed == {key: value for key, value in before.items() if key != "screening"}
         if legacy_without_process:
             assert "aiProcess" not in fixed
         else:
