@@ -15,10 +15,9 @@ const EMPTY_REVIEWS = "当前没有进行中的投递，已归档记录不在这
 const TABS = [
   { key: "available", label: "待认领" },
   { key: "mine", label: "我负责的" },
-  { key: "rating", label: "待评分" },
 ] as const;
 
-type Tab = (typeof TABS)[number]["key"];
+type Tab = (typeof TABS)[number]["key"] | "rating" | "interviews";
 
 type InterviewProgress = { completed: number; request: MeetingRequest | null };
 
@@ -200,7 +199,7 @@ function interviewHint(request: MeetingRequest | null, now: number, userId: stri
 
 function queueTab(): Tab | null {
   const hash = window.location.hash;
-  return hash === "#rating" ? "rating" : hash === "#mine" ? "mine" : hash === "#available" ? "available" : null;
+  return hash === "#interviews" ? "interviews" : hash === "#rating" ? "rating" : hash === "#mine" ? "mine" : hash === "#available" ? "available" : null;
 }
 
 export default function ReviewQueue({
@@ -459,20 +458,31 @@ export default function ReviewQueue({
   const groups = {
     available: pending.filter(ticket => ticket.state === "available"),
     mine: mineTickets,
-    rating: progress && progress !== "error" ? mineTickets.filter(ticket =>
-      interviewHint(progress.get(ticket.applicationId)?.request ?? null, now, userId).scoreStep === "rate"
-    ) : [],
+    interviews: [] as ReviewTicket[],
+    rating: [] as ReviewTicket[],
   };
+  if (progress && progress !== "error") {
+    for (const ticket of mineTickets) {
+      const request = progress.get(ticket.applicationId)?.request;
+      if (!request || !["queued", "claimed", "needs_update", "invited", "confirmed", "reschedule"].includes(request.status)) continue;
+      if (request.ratings?.technical.status === "submitted") continue;
+      if (interviewHint(request, now, userId).scoreStep === "rate") groups.rating.push(ticket);
+      else groups.interviews.push(ticket);
+    }
+  }
   // Only an unselected landing page follows the available work. A chosen
   // tab, including an empty department queue, survives refresh and Back.
   const tab = chosenTab ?? (!groups.available.length && mineTickets.length ? "mine" : "available");
   const visible = groups[tab];
+  const roster = tab === "mine" || tab === "available";
+  const title = tab === "interviews" ? "面试安排" : tab === "rating" ? "面试评分" : "候选人核验";
+  const loadingProgress = mineTickets.length > 0 && !progress;
 
   function ticketHref(ticket: ReviewTicket, score = false): string {
     const applicationId = encodeURIComponent(ticket.applicationId);
     const jobId = encodeURIComponent(ticket.jobId);
     const section = score ? "technical-score" : `application-${applicationId}`;
-    const origin = tab === "rating" ? (job ? "job-rating" : "rating") : job ? "job-mine" : "";
+    const origin = roster ? (job ? "job-mine" : "") : job ? `job-${tab}` : tab;
     return `/jobs/${jobId}/applications?applicationId=${applicationId}${origin ? `&queue=${origin}` : ""}#${section}`;
   }
 
@@ -665,11 +675,12 @@ export default function ReviewQueue({
     <section className={styles.desk} aria-labelledby="review-queue-title" data-review-queue>
       <header className={styles.head}>
         <div>
-          <h1 id="review-queue-title" className="page-title">面试与核验</h1>
+          <h1 id="review-queue-title" className="page-title">{title}</h1>
           <p className={styles.jobSummary}>
             {job ? <>{job.departmentName || "用人部门"} · {jobStatus[job.status] || "已分配"}</>
               : <>{workspace.name} · {workspace.departmentName || "用人部门"}</>}
-            {tickets && <> · 当前可处理 {pending.length} 条投递</>}
+            {tickets && roster && <> · 当前可处理 {pending.length} 条投递</>}
+            {tickets && !roster && !!visible.length && <> · {visible.length} 场</>}
           </p>
         </div>
         <div className={styles.tools}>
@@ -699,11 +710,10 @@ export default function ReviewQueue({
         </div>
       </header>
 
-      <div className={styles.tabs} role="tablist" aria-label="核验待办" data-active={tab}>
+      {roster && <div className={styles.tabs} role="tablist" aria-label="核验待办" data-active={tab}>
         {TABS.map((item, index) => {
           const selected = item.key === tab;
-          const missingProgress = item.key === "rating" && mineTickets.length > 0 && (progress === null || progress === "error");
-          const count = !tickets || missingProgress ? "—" : groups[item.key].length;
+          const count = tickets ? groups[item.key].length : "—";
           return (
             <button
               key={item.key}
@@ -713,7 +723,6 @@ export default function ReviewQueue({
               role="tab"
               aria-selected={selected}
               aria-controls="review-queue-panel"
-              aria-description={item.key === "rating" ? "仅含我负责的待评分面试" : undefined}
               tabIndex={selected ? 0 : -1}
               disabled={busy}
               onClick={() => selectTab(item.key)}
@@ -723,12 +732,12 @@ export default function ReviewQueue({
             </button>
           );
         })}
-      </div>
+      </div>}
 
       <div
         id="review-queue-panel"
-        role="tabpanel"
-        aria-labelledby={`review-queue-tab-${tab}`}
+        role={roster ? "tabpanel" : "region"}
+        aria-labelledby={roster ? `review-queue-tab-${tab}` : "review-queue-title"}
         className={styles.panel}
       >
         {actionError && <p role="alert" className={styles.alert}>{actionError}</p>}
@@ -750,7 +759,10 @@ export default function ReviewQueue({
           <p role="status" className={styles.empty}>正在读取待办…</p>
         )}
         {tickets && !visible.length && (
-          jobId && !pending.length ? (
+          !roster ? <p className={styles.empty} role="status">
+            {progress === "error" ? "面试进度读取失败，请刷新待办。" : loadingProgress ? "正在读取面试进度…"
+              : tab === "rating" ? "暂无待评分的面试" : "暂无面试安排"}
+          </p> : jobId && !pending.length ? (
             <div className={styles.empty}>
               <h2 className="section-title">这个岗位暂无待处理投递</h2>
               <p role="status">已归档记录不在这里显示。</p>
@@ -772,21 +784,18 @@ export default function ReviewQueue({
             </div>
           ) : (
             <p role="status" className={styles.empty}>
-              {tab === "rating" ?
-                progress === "error" ? "评分进度读取失败，请刷新待办。" :
-                progress === null && mineTickets.length > 0 ? "正在读取评分进度…" : "暂无待评分的面试，已归档记录不在这里显示。"
-                : groups.available.length ? "请到「待认领」认领投递。已归档记录不在这里显示。" : EMPTY_REVIEWS}
+              {groups.available.length ? "请到「待认领」认领投递。已归档记录不在这里显示。" : EMPTY_REVIEWS}
             </p>
           )
         )}
         {visible.length > 0 && (
           <div className={styles.tableWrap}>
-            <table className={styles.queue} aria-label={mine ? "我负责的投递" : "待认领"}>
+            <table className={styles.queue} aria-label={!roster ? title : mine ? "我负责的投递" : "待认领"}>
               <thead>
                 <tr>
                   <th scope="col">候选人</th>
                   <th scope="col">岗位</th>
-                  <th scope="col">投递时间</th>
+                  <th scope="col">{roster ? "投递时间" : "面试时间"}</th>
                   {mine && <th scope="col">面试进度</th>}
                   <th scope="col">操作</th>
                 </tr>
@@ -794,7 +803,8 @@ export default function ReviewQueue({
               {visible.map((ticket, index) => {
                 const state = progress && progress !== "error" ? progress.get(ticket.applicationId) : null;
                 const hint = state ? interviewHint(state.request, now, userId) : null;
-                const open = mine && transferId === ticket.applicationId && peers.length > 0;
+                const date = roster ? ticket.submittedAt : state?.request?.startsAt;
+                const open = roster && mine && transferId === ticket.applicationId && peers.length > 0;
                 return (
                   <tbody key={ticket.applicationId}>
                     <tr>
@@ -807,7 +817,7 @@ export default function ReviewQueue({
                         <strong className={styles.jobTitle}>{ticket.jobTitle?.trim() || "未命名岗位"}</strong>
                         <span className={styles.meta}>{ticket.departmentName?.trim()}</span>
                       </td>
-                      <td><time dateTime={ticket.submittedAt}>{formatTime(ticket.submittedAt)}</time></td>
+                      <td>{date ? <time dateTime={date}>{formatTime(date)}</time> : "待安排"}</td>
                       {mine && (
                         <td>
                           {state && hint ? <>
@@ -815,7 +825,7 @@ export default function ReviewQueue({
                               <strong>{state.request && `${interviewName(state.request.roundNumber)} · `}{hint.label}</strong>
                               {state.completed > 0 && <span className={styles.meta}>{completedLabel(state.completed)}</span>}
                             </>}
-                            {hint.detail && !hint.action && <span className={styles.meta}>{hint.detail}</span>}
+                            {roster && hint.detail && !hint.action && <span className={styles.meta}>{hint.detail}</span>}
                           </> : progress === "error" ? "请进入投递查看" : "正在读取…"}
                         </td>
                       )}
@@ -834,12 +844,11 @@ export default function ReviewQueue({
                           </div>
                         ) : (
                           <div className={styles.actions}>
-                            {hint?.action && (
-                              <a className="btn btn-compact" data-guide={hint.scoreStep === "rate" ? "opinion" : !state?.request && !state?.completed ? "verify" : undefined}
-                                href={ticketHref(ticket, !!hint.scoreStep)}>{hint.action}</a>
-                            )}
-                            {!hint?.action && <a className="btn-secondary btn-compact" href={ticketHref(ticket)}>查看投递</a>}
-                            {peers.length > 0 && <button
+                            {roster ? <a className="btn btn-compact" data-guide={hint && !state?.request && !state?.completed ? "verify" : undefined}
+                              href={ticketHref(ticket)}>核验证据</a> :
+                              <a className="btn btn-compact" data-guide={tab === "rating" ? "opinion" : undefined}
+                                href={ticketHref(ticket, !!hint?.scoreStep)}>{hint?.action || "查看面试"}</a>}
+                            {roster && peers.length > 0 && <button
                               className="btn-secondary btn-compact"
                               type="button"
                               aria-expanded={open}
@@ -916,7 +925,7 @@ export default function ReviewQueue({
           </div>
         )}
       </div>
-      {completed.length > 0 && <details className={styles.completed}>
+      {roster && completed.length > 0 && <details className={styles.completed}>
         <summary>已完成核验 · {completed.length} 份</summary>
         <ul>{completed.map(ticket => <li key={ticket.applicationId}>
           <a className="action-link" href={ticketHref(ticket)}>

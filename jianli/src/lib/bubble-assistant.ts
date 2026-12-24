@@ -107,9 +107,10 @@ export function assistantCommands(
       jobs,
     ];
     if (access === "reviewer") return [
-      { id: "review", label: "面试与核验", group: "技术核验", href: "/", aliases: "部门待办 认领 候选人" },
+      { id: "review", label: "候选人核验", group: "技术核验", href: "/", aliases: "部门待办 认领 候选人" },
       { id: "mine-review", label: "我负责的", group: "技术核验", href: "/#mine", aliases: "约面 查看材料" },
-      { id: "rating", label: "待评分", group: "技术核验", href: "/#rating", aliases: "面试评分 打分 评分草稿" },
+      { id: "interviews", label: "面试安排", group: "技术核验", href: "/#interviews", aliases: "确认结束 约面" },
+      { id: "rating", label: "面试评分", group: "技术核验", href: "/#rating", aliases: "待评分 打分 评分草稿" },
       { ...managedJobs, label: "全部岗位", href: "/", aliases: "负责的岗位 岗位投递" },
       jobs,
     ];
@@ -395,9 +396,9 @@ export async function answerAssistant(
     if (access === "reviewer") {
       if (scoring) return {
         text: operation.includes("草稿")
-          ? "在「待评分」打开本轮，填写分数后点「保存草稿」。双方提交后才能互看。"
-          : "在「我负责的」点「查看面试」。面试后点「确认结束」，按岗位要求打分。可以先存草稿，双方提交后才能互看。",
-        actions: actions(operation.includes("草稿") ? "rating" : "mine-review"),
+          ? "在「面试评分」打开本轮，填写分数后点「保存草稿」。双方提交后才能互看。"
+          : "在「面试安排」点「查看面试」。面试后点「确认结束」，按岗位要求打分。可以先存草稿，双方提交后才能互看。",
+        actions: actions(operation.includes("草稿") ? "rating" : "interviews"),
       };
       if (scheduling) return {
         text: "在「我负责的」打开已认领的投递，核对项目后向 HR 提交约面请求。由 HR 向候选人发邀请。",
@@ -438,7 +439,7 @@ export async function answerAssistant(
       if (!access) return { text: "请先确认企业身份，再查看你能处理的任务。", actions: actions("workspace") };
       return access === "owner"
         ? { text: "请由负责招聘的同事处理。企业管理员可在「团队成员与分工」核对分工。", actions: actions("team") }
-        : { text: "这项操作由 HR 负责。你可以在面试与核验查看自己的任务。", actions: actions("review") };
+        : { text: "这项操作由 HR 负责。你可以在候选人核验查看自己的任务。", actions: actions("review") };
     }
     if (access === "hr" && (verify || compare)) {
       const onBoard = applicationBoardPath.test(pathname);

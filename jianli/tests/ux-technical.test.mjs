@@ -164,3 +164,39 @@ test("每条技术雷达轴都能从对应扇区点选，相邻扇区连续且�
     }
   }
 });
+
+test("核验与评分共用首屏档案和一张画像，各宽度都保留首字人像", () => {
+  const source = read("TechnicalReview.tsx");
+  assert.equal(source.match(/<JobPortrait /g)?.length, 1);
+  assert.ok(source.indexOf("<CandidateProfile ") < source.indexOf("<MaterialEvidence "));
+  assert.ok(source.indexOf("<JobPortrait ") < source.indexOf("<MaterialEvidence "));
+  assert.doesNotMatch(source, /查看个人档案和岗位画像|填写核验意见|提交本轮意见.*↓/);
+  assert.doesNotMatch(read("TechnicalReview.module.css"), /\.avatar\s*\{[^}]*display:\s*none/);
+  const { code } = transform(read("TechnicalEvidence.tsx"), {
+    transforms: ["jsx", "typescript", "imports"], jsxRuntime: "automatic", production: true,
+  });
+  const require = createRequire(import.meta.url);
+  const mod = { exports: {} };
+  new Function("require", "module", "exports", code)(id => {
+    if (id === "react" || id === "react/jsx-runtime") return require(id);
+    if (id === "@/lib/demo-display-identity.js") return {
+      identityLabel: x => x, displayMaterialTitle: x => x, displayJobTitle: x => x,
+    };
+    return {};
+  }, mod, mod.exports);
+  const profile = renderToStaticMarkup(mod.exports.CandidateProfile({
+    application: { candidateName: "杜乔", jobTitle: "数据分析", createdAt: "2026-01-01", email: "hidden@example.org" },
+    report: { items: [], materials: [{ kind: "project", title: "销售分析" },
+      { kind: "project", materialRole: "reference", title: "第三方模板" }] }, state: "待核验",
+  }));
+  assert.match(profile, /data-avatar.*<span>杜<\/span>.*<h1[^>]*>杜乔.*数据分析.*待核验.*销售分析.*项目 1 份 · 参考资料 1 份/);
+  assert.doesNotMatch(profile, /hidden@|第三方模板|项目 2 份/);
+  for (const size of [1, 2, 3, 5, 9]) {
+    const axes = Array.from({length: size}, (_, i) => ({ requirementId: String(i), label: "技能" + i, base: null }));
+    const chart = renderToStaticMarkup(mod.exports.JobPortrait({ axes, selectedId: "0", onChoose() {} }));
+    assert.equal(chart.includes("<svg"), size >= 3 && size <= 8);
+    assert.equal(chart.match(/aria-pressed=/g)?.length, size);
+    assert.equal(chart.match(/aria-pressed="true"/g)?.length, 1);
+    assert.doesNotMatch(chart, /<meter/);
+  }
+});

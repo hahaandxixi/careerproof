@@ -3,8 +3,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { ApplicationView } from "@/lib/api/client";
 import type { MatchReport } from "@/lib/api/domain";
-import { completedCount, completedLabel, interviewName, ratingStage } from "@/lib/interview-rounds";
-import { displayJobTitle, identityLabel } from "@/lib/demo-display-identity.js";
+import { completedCount, completedLabel, interviewName } from "@/lib/interview-rounds";
 import { scoreLabels } from "@/lib/recruitment";
 import type { MeetingRequest } from "@/lib/scheduling";
 import { CandidateProfile, CandidateRail, JobPortrait, MaterialEvidence, reviewQueueOrigin } from "./TechnicalEvidence";
@@ -60,23 +59,37 @@ export default function TechnicalReview({ application, report, disabled, onRefre
     (current.status === "invited" || current.status === "confirmed") && current.interviewerId === buffer[2];
   const waiting = current?.ratings?.technical.status === "submitted";
   const needsFinish = scoring && current?.ratings && !waiting && !current.ratings.technical.interviewFinished;
-  const state = application.finalResult ? "已结束" : application.reviewDecision ? "待 HR 反馈" : scoring && current
-    ? needsFinish ? "待确认结束" : ratingStage(current.ratings)
-    : current?.startsAt ? "已安排面试" : current ? "已转交 HR"
-    : completedLabel(completedCount(completed)) ?? (application.transferredToHr ? "已转交 HR" : "待核验");
   const ready = !!rows;
+  const entry = reviewQueueOrigin();
+  // Appointment and scoring notifications share a URL. Resolve the active list
+  // only after reading this interviewer's actual completion status.
+  const origin = scoring && window.location.hash === "#technical-score"
+    ? (entry.startsWith("job-") ? "job-" : "") + (needsFinish ? "interviews" : "rating")
+    : entry;
+  useEffect(() => {
+    if (entry === origin) return;
+    const url = new URL(window.location.href);
+    url.searchParams.set("queue", origin);
+    window.history.replaceState(null, "", url);
+  }, [entry, origin]);
   useEffect(() => {
     if (!ready) return;
     const target = window.location?.hash?.slice(1);
     if (target && ["technical-score", "technical-handoff", "technical-history"].includes(target)) {
-      document.getElementById(target)?.scrollIntoView?.({ block: "start" });
+      const section = document.getElementById(target);
+      if (section && (target !== "technical-score" || section.getBoundingClientRect().top > window.innerHeight - 240)) {
+        section.scrollIntoView({ block: "start" });
+      }
     }
   }, [scoring, ready]);
 
   function chooseRequirement(id: string) {
     setChosen(id);
-    const element = typeof document !== "undefined" ? document.getElementById("technical-evidence") : null;
-    element?.scrollIntoView?.({ block: "start" });
+    const element = document.getElementById("technical-evidence");
+    if (element) {
+      const { top } = element.getBoundingClientRect();
+      if (top < 72 || top > window.innerHeight - 275) element.scrollIntoView({ block: "start" });
+    }
   }
   function update(text?: string) {
     setNotice(text || (current ? "面试安排已更新。" : "已通知 HR 约面。"));
@@ -88,10 +101,10 @@ export default function TechnicalReview({ application, report, disabled, onRefre
     application={application} disabled={disabled} current={current} nextRound={nextRound} scoring={scoring} started={started}
     onChange={update} />);
   const feedbackDue = !current && !!completed.length && application.canRecommend;
-  const historyOnly = !current && completed.length > 0 && !feedbackDue;
-  const target = historyOnly ? "technical-history" : "technical-handoff";
-  const action = current ? "面试安排"
-    : historyOnly ? "查看评分" : feedbackDue ? "提交本轮意见" : application.reviewDecision ? "查看意见" : "填写核验意见";
+  const state = application.finalResult ? "已结束" : application.reviewDecision ? "待 HR 反馈"
+    : !rows || scoring ? "" : feedbackDue ? "待提交本轮意见"
+    : current?.startsAt ? "已安排面试" : current ? "已转交 HR"
+    : completedLabel(completedCount(completed)) ?? (application.transferredToHr ? "已转交 HR" : "待核验");
   const cancelled = rows?.filter(row => row.status === "cancelled") ?? [];
   const changed = application.requirementComparison?.status === "changed" &&
     <p role="status">岗位要求已更新，仍按投递时的要求核验。</p>;
@@ -103,77 +116,47 @@ export default function TechnicalReview({ application, report, disabled, onRefre
       }</p>)}
   </details>;
 
-  const origin = reviewQueueOrigin();
   const queue = origin.startsWith("job-") ? `/jobs/${encodeURIComponent(application.jobId)}/applications` : "/";
   return <article className={styles.detail}>
-    <header className={styles.title}>
-      <h1><span className={styles.candidateName}>{identityLabel(application.candidateName, application.candidateId)}</span> · {needsFinish ? "面试" : scoring ? "面试评分" : "技术核验"}</h1>
-      <div><a href={`${queue}#${origin.endsWith("rating") ? "rating" : "mine"}`} className="action-link">返回待办</a>
-        {!scoring && (handoff || historyOnly) && <button className={historyOnly ? "btn-secondary" : "btn"} type="button" onClick={() => {
-          const section = document.getElementById(target);
-          if (historyOnly) {
-            const rounds = section?.querySelectorAll("details");
-            const latest = rounds?.item(rounds.length - 1);
-            if (latest) latest.open = true;
-          }
-          section?.scrollIntoView?.({ block: "start" });
-        }}>{action} ↓</button>}
-      </div>
-    </header>
-        {scoring && current ? <>
-          {changed}
-          {notice && <p role="status" className={styles.saved}>{notice}</p>}
-          <section className={styles.scoreView} id="technical-score" tabIndex={-1} aria-label={needsFinish ? "查看面试" : "技术评分"}>
-            <div className={styles.scoreHead}>
-              <div>
-                <h2>{interviewName(current.roundNumber)} · {needsFinish ? "待确认结束" : waiting ? "已提交评分" : "独立评分"}</h2>
-                {!needsFinish && !waiting && <p>双方交齐才算完成本轮。</p>}
-              </div>
-              {!needsFinish && <span className={styles.badge}>{state}</span>}
-            </div>
-            <div className={styles.scoring}>
-              <div className={styles.panel}>
-                <MaterialEvidence axes={axes} application={application} report={report}
-                  scoring onChoose={chooseRequirement} chosen={selectedId} />
-                {handoff && <section id="technical-handoff" className={styles.handoffSection}>{handoff}</section>}
-              </div>
-              <section className={styles.panel} aria-label={needsFinish ? "确认面试结束" : "填写技术评分"}>
-                <InterviewRatings key={current.id} meeting={current} side="technical" buffer={buffer} busy={disabled}
-                  onEvidence={chooseRequirement}
-                  onRecheck={lost => { refresh(); if (lost) void onRefresh(); }}
-                  onSaved={() => { setNotice(""); refresh(); void onRefresh(); }} />
-              </section>
-            </div>
+    <div className={styles.profile}>
+      <CandidateProfile application={application} report={report} state={state}>
+        <a href={`${queue}#${origin.endsWith("rating") ? "rating" : origin.endsWith("interviews") ? "interviews" : "mine"}`} className="action-link">返回待办</a>
+      </CandidateProfile>
+      <JobPortrait axes={axes} onChoose={chooseRequirement} selectedId={selectedId} />
+    </div>
+    {changed}
+    {error ? <p role="alert">{error} <button className="action-link" type="button" onClick={refresh}>重新读取</button></p>
+      : !rows && <p role="status">正在读取面试安排…</p>}
+    {notice && <p role="status" className={styles.saved}>{notice}</p>}
+    {scoring && current ? (
+      <section className={styles.scoreView} id="technical-score" tabIndex={-1} aria-label={needsFinish ? "查看面试" : "技术评分"}>
+        <div className={styles.scoreHead}>
+          <div>
+            <h2>{interviewName(current.roundNumber)} · {needsFinish ? "待确认结束" : waiting ? "已提交评分" : "独立评分"}</h2>
+            {!needsFinish && !waiting && <p>双方交齐才算完成本轮。</p>}
+          </div>
+        </div>
+        <div className={styles.scoring}>
+          <div className={styles.panel}>
+            <MaterialEvidence axes={axes} application={application} report={report}
+              scoring onChoose={chooseRequirement} chosen={selectedId} />
+            {handoff && <section id="technical-handoff" className={styles.handoffSection}>{handoff}</section>}
+          </div>
+          <section className={styles.panel} aria-label={needsFinish ? "确认面试结束" : "填写技术评分"}>
+            <InterviewRatings key={current.id} meeting={current} side="technical" buffer={buffer} busy={disabled}
+              onEvidence={chooseRequirement}
+              onRecheck={lost => { refresh(); if (lost) void onRefresh(); }}
+              onSaved={() => { setNotice(""); refresh(); void onRefresh(); }} />
           </section>
-          {!!completed.length && <History rounds={completed} />}
-          {cancelledBlock}
-          <section className={styles.tools}>{children}</section>
-        </> : <>
-          <div className={styles.header}>
-            <p>{displayJobTitle(application.jobTitle, application.jobId)}</p>
-            <span className={styles.badge}>{feedbackDue ? "待提交本轮意见" : state}</span>
-          </div>
-          {changed}
-          {error ? <p role="alert">{error} <button className="action-link" type="button" onClick={refresh}>重新读取</button></p>
-            : !rows && <p role="status">正在读取面试安排…</p>}
-          {notice && <p role="status" className={styles.saved}>{notice}</p>}
-          <div className={styles.stack} id="technical-review">
-            <div className={styles.panel}>
-              <MaterialEvidence axes={axes} application={application} report={report}
-                scoring={false} onChoose={setChosen} chosen={selectedId} />
-              <details className={styles.reference}>
-                <summary>查看个人档案和岗位画像</summary>
-                <div className={styles.profile}>
-                  <CandidateProfile application={application} report={report} state={feedbackDue ? "待提交本轮意见" : state} />
-                  <JobPortrait axes={axes} onChoose={chooseRequirement} selectedId={selectedId} />
-                </div>
-              </details>
-              <section id="technical-handoff">{handoff}</section>
-            </div>
-          </div>
-          {rows && !!completed.length && <History rounds={completed} />}
-          {cancelledBlock}
-          <section className={styles.tools}>{children}</section>
-        </>}
+        </div>
+      </section>
+    ) : <div className={styles.panel} id="technical-review">
+      <MaterialEvidence axes={axes} application={application} report={report}
+        scoring={false} onChoose={setChosen} chosen={selectedId} />
+      <section id="technical-handoff">{handoff}</section>
+    </div>}
+    {!!completed.length && <History rounds={completed} />}
+    {cancelledBlock}
+    <section className={styles.tools}>{children}</section>
   </article>;
 }

@@ -11,7 +11,7 @@ import AccountMenu, { type AccountMoreLink } from "./AccountMenu";
 import LoginLink from "./LoginLink";
 import { errorMessage } from "@/lib/api/client";
 import { identityLabel } from "@/lib/demo-display-identity.js";
-import { currentSiteHref, studentCompactMore, studentCompactPrimary } from "@/lib/site-navigation";
+import { currentSiteHref, reviewerLinks, studentCompactMore, studentCompactPrimary } from "@/lib/site-navigation";
 import QuickCommandPalette from "./QuickCommandPalette";
 import type { AssistantMembership } from "@/lib/bubble-assistant";
 import styles from "./SiteHeader.module.css";
@@ -62,7 +62,7 @@ export default function SiteHeader({ workspaceTools, compactLinks = [], membersh
   const hashAt = locationSuffix.indexOf("#");
   const hash = hashAt === -1 ? "" : locationSuffix.slice(hashAt);
   const search = locationSuffix.startsWith("?") ? locationSuffix.slice(1, hashAt === -1 ? undefined : hashAt) : "";
-  const currentHref = currentSiteHref(pathname, new URLSearchParams(search), hash);
+  const currentHref = currentSiteHref(pathname, new URLSearchParams(search), hash, membership?.role === "reviewer" ? "reviewer" : undefined);
   const current = (href: string) => href === currentHref ? "page" as const : undefined;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -72,7 +72,7 @@ export default function SiteHeader({ workspaceTools, compactLinks = [], membersh
   const restart = guideIdentity ? () => guide.current?.() : undefined;
   const publicHome = pathname === "/" && !user;
   const hasSidebar = Boolean(workspaceTools);
-  const primaryLinks = guideRole === "reviewer" ? [["/", "面试与核验"]] as const
+  const primaryLinks = guideRole === "reviewer" ? reviewerLinks.map(link => [link.href, link.label] as const)
     : user ? primaryByRole[user.role] : publicHome ? [discoveryLink, ["/demo", "示例材料库"] as const] : publicLinks;
   const otherLinks: readonly (readonly [string, string])[] = user ? otherByRole[user.role] : [];
   const moreLinks: AccountMoreLink[] = user?.role === "student"
@@ -139,7 +139,7 @@ export default function SiteHeader({ workspaceTools, compactLinks = [], membersh
         </Link>
         <nav ref={primaryNav} aria-label="主导航" className={styles.primary}>
           <span className={styles.activeIndicator} aria-hidden="true" />
-          {primaryLinks.map(([href, label]) => <Link href={href} aria-current={current(href)} key={href}>{label}</Link>)}
+          {primaryLinks.map(([href, label]) => guideRole === "reviewer" ? <a key={href} href={href} aria-current={current(href)}>{label}</a> : <Link href={href} aria-current={current(href)} key={href}>{label}</Link>)}
         </nav>
       </>}
       <div className={styles.account}>

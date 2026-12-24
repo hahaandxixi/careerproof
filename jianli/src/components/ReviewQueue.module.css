@@ -27,8 +27,8 @@
 
 .tabs {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  width: min(100%, 25rem);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: min(100%, 18rem);
   margin-top: 16px;
   padding: 4px;
   position: relative;
@@ -41,14 +41,13 @@
   content: "";
   position: absolute;
   inset: 4px auto 4px 4px;
-  width: calc((100% - 8px) / 3);
+  width: calc((100% - 8px) / 2);
   border-radius: inherit;
   background: var(--header-bg);
   transition: transform 220ms ease-out;
   z-index: -1;
 }
 .tabs[data-active="mine"]::before { transform: translateX(100%); }
-.tabs[data-active="rating"]::before { transform: translateX(200%); }
 @media (prefers-reduced-motion: reduce) {
   .tabs::before { transition: none; }
 }

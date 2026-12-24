@@ -47,6 +47,6 @@ export default async function JobDetailPage({
   });
   const managementBackHref = typeof query.manage === "string" ? managedJobListHref(query.manage) : undefined;
   const applicationBackHref = !(workbenchOrigin && recommendationBackHref) && typeof query.from === "string" ? applicationWorkspaceOrigin(query.from) ?? undefined : undefined;
-  const reviewTab = query.review === "mine" || query.review === "available" || query.review === "rating" ? query.review : undefined;
+  const reviewTab = query.review === "mine" || query.review === "available" || query.review === "rating" || query.review === "interviews" ? query.review : undefined;
   return <JobDetailView id={id} reviewTab={reviewTab} initialResumeVersionId={initialResumeVersionId} initialProjectVersionIds={initialProjectVersionIds} compareTo={compareTo} sourceRequirement={sourceRequirement} discoveryBackHref={discoveryBackHref} managementBackHref={managementBackHref} recommendationBackHref={recommendationBackHref} applicationBackHref={applicationBackHref} />;
 }

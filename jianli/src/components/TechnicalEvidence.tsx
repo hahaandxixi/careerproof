@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { useEffect, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useEffect, useState, type ReactNode, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { ApplicationView } from "@/lib/api/client";
 import type { MatchReport, ReportEvidence, ReportItem } from "@/lib/api/domain";
 import { sourceRelativePath } from "@/lib/source-label";
@@ -17,7 +17,7 @@ const dayOf = (value: string) => new Date(value).toLocaleDateString("zh-CN", { m
 
 export function reviewQueueOrigin() {
   const origin = typeof window !== "undefined" && new URLSearchParams(window.location?.search).get("queue");
-  return origin === "job-mine" || origin === "job-rating" || origin === "rating" ? origin : "";
+  return origin === "job-mine" || origin === "job-rating" || origin === "rating" || origin === "job-interviews" || origin === "interviews" ? origin : "";
 }
 
 type RailPerson = { id: string; name: string; day: string };
@@ -86,28 +86,40 @@ export function CandidateRail({ jobId, selected, onSelect }: {
   </aside>;
 }
 
-export function CandidateProfile({ application, report, state }: Props & { state: string }) {
-  const name = nameOf(application);
-  const files = report.materials.filter(m => m.kind === "project");
+export function CandidateProfile({ application, report, state, children }: Props & { state: string; children: ReactNode }) {
+  const name = String(nameOf(application) ?? "").trim() || "候选人";
+  const projects = report.materials.filter(m => m.kind === "project" && m.materialRole !== "reference");
+  const references = report.materials.filter(m => m.materialRole === "reference");
   const resume = report.materials.find(m => m.kind === "resume");
   const count = report.items.filter(row => row.evidenceList?.length || row.evidence).length;
-  return <section className={styles.panel}>
-    <div className={styles.header}>
-      <div><h2>个人档案</h2><p>应聘岗位　{jobOf(application)}</p></div>
-      <span className={styles.badge}>{state}</span>
-    </div>
+  const materials = [
+    resume && "简历 1 份",
+    projects.length > 0 && `项目 ${projects.length} 份`,
+    references.length > 0 && `参考资料 ${references.length} 份`,
+  ].filter(Boolean).join(" · ");
+  return <section className={styles.panel} aria-label="个人档案">
+    <div className={styles.header}><h2>个人档案</h2>{children}</div>
     <div className={styles.person}>
-      <div className={styles.avatar} aria-hidden="true">{Array.from(String(name))[0]}</div>
-      <dl>
-        <div><dt>姓名</dt><dd>{name}</dd></div>
-        <div><dt>投递时间</dt><dd>{new Date(application.createdAt).toLocaleDateString("zh-CN")}</dd></div>
-        <div><dt>授权材料</dt><dd>{resume ? "简历 1 份 · " : ""}项目 {files.length} 份</dd></div>
-        <div><dt>可核对的引用</dt><dd>{count} 项要求</dd></div>
-        {files.length > 0 && <div className={styles.wide}><dt>项目作品</dt>
-          <dd>{files.map(m => displayMaterialTitle(m.title, m.id)).join("、")}</dd></div>}
-        {resume && <div className={styles.wide}><dt>简历</dt><dd>{displayMaterialTitle(resume.title, resume.id)}</dd></div>}
-      </dl>
+      <div className={styles.avatar} data-avatar aria-hidden="true">
+        <span>{Array.from(name)[0]}</span>
+      </div>
+      <div className={styles.identity}>
+        <h1 className={styles.candidateName} title={name}>{name}</h1>
+        <p>{jobOf(application)}</p>
+        {state && <span className={styles.badge}>{state}</span>}
+      </div>
     </div>
+    {projects.length > 0 && <p className={styles.projectNames}>
+      {projects.map(m => displayMaterialTitle(m.title, m.id)).join("、")}
+    </p>}
+    <details className={styles.profileDetails}>
+      <summary>{materials || "个人档案"}</summary>
+      <dl>
+        <div><dt>投递时间</dt><dd>{new Date(application.createdAt).toLocaleDateString("zh-CN")}</dd></div>
+        <div><dt>可核对的引用</dt><dd>{count} 项要求</dd></div>
+        {resume && <div><dt>简历</dt><dd>{displayMaterialTitle(resume.title, resume.id)}</dd></div>}
+      </dl>
+    </details>
   </section>;
 }
 
@@ -166,26 +178,29 @@ function Radar({ axes, selectedId, onChoose }: Pick<Axes, "axes"> & {
   </svg>;
 }
 
-export function JobPortrait({ axes, onChoose, embedded, selectedId }: Axes & {
-  embedded?: boolean; selectedId?: string;
-}) {
+export function JobPortrait({ axes, onChoose, selectedId }: Axes & { selectedId?: string }) {
   const plot = axes.length >= 3 && axes.length <= 8
     && axes.every(a => a.label.replace(/[^\x00-\xff]/g, "xx").length <= 11);
-  return <section className={embedded ? styles.chart : styles.panel}>
-    {!embedded && <div className={styles.header}><h2>岗位画像</h2><span>{axes.length ? `${axes.length} 项岗位要求` : "暂无岗位要求"}</span></div>}
+  const selected = axes.find(axis => axis.requirementId === selectedId);
+  return <section aria-label="岗位画像" className={styles.panel}>
+    <div className={styles.header}><h2>岗位画像</h2>
+      {!!axes.length && <span>{axes.length} 项岗位要求</span>}
+    </div>
     {!axes.length ? <p className={styles.empty}>暂无可核验的岗位要求。</p> : <>
-      {plot && <Radar axes={axes} selectedId={selectedId} onChoose={onChoose} />}
-      <ul className={plot ? styles.scale : styles.bars}>
-        {axes.map(axis => {
-          const active = axis.requirementId === selectedId;
-          return <li key={axis.requirementId}><button type="button" title={axis.title} aria-pressed={active}
-            onClick={() => onChoose(axis.requirementId)}>
-            {axis.label} {!plot && axis.base !== null && <meter min={0} max={100} value={axis.base} aria-hidden="true" />}
-            <b>{axis.base ?? "—"}</b>
-          </button></li>;
-        })}
-      </ul>
-      <p className={styles.caption}>材料参考分 · 满分 100{axes.some(a => a.base === null) && "　— 表示无材料分"}</p>
+      {plot ? <Radar axes={axes} selectedId={selectedId} onChoose={onChoose} /> :
+        <ul className={styles.bars}>
+          {axes.map(axis => <li key={axis.requirementId}>
+            <button type="button" title={axis.title} aria-pressed={axis.requirementId === selectedId}
+              onClick={() => onChoose(axis.requirementId)}>
+              <span>{axis.label}</span>
+              {axis.base !== null && <meter min={0} max={100} value={axis.base} aria-hidden="true" />}
+              <b>{axis.base ?? "—"}</b>
+            </button>
+          </li>)}
+        </ul>}
+      <p className={styles.caption}>{plot && selected && `${selected.label} · `}材料参考分 · {plot && selected
+        ? selected.base === null ? "无材料分" : `${selected.base} / 100`
+        : <>满分 100{axes.some(a => a.base === null) && "　— 表示无材料分"}</>}</p>
     </>}
   </section>;
 }
@@ -282,8 +297,8 @@ export function MaterialEvidence({ axes, onChoose, application, report, chosen, 
       </li>)}</ul> : <p>本次未授权可查看的材料。</p>}
       <p>{application.canDownloadResume ? "可下载这版简历。" : "未授权下载简历。"}项目只展示本次授权的片段。</p>
     </details></div>
-    <div className={styles.correspondence}>
-    {!!axes.length && <div className={styles.tabs} role="group" aria-label="按岗位要求核验">
+    <div className={axes.length > 1 ? styles.correspondence : undefined}>
+    {axes.length > 1 && <div className={styles.tabs} role="group" aria-label="按岗位要求核验">
       {axes.map(a => <button type="button" key={a.requirementId} title={a.title}
         aria-pressed={axis?.requirementId === a.requirementId}
         onClick={() => onChoose(a.requirementId)}>{a.label}</button>)}
@@ -296,7 +311,6 @@ export function MaterialEvidence({ axes, onChoose, application, report, chosen, 
     {scoring && !!axes.length && <details className={styles.reference}>
       <summary>材料参考分</summary>
       <p>只反映投递时的材料，不计入面试分。</p>
-      <JobPortrait axes={axes} onChoose={onChoose} selectedId={axis?.requirementId} embedded />
       {axis && item && axis.base !== null && <p>{axis.label} · {item.finalScore} ÷ 65 × 100，取整为 {axis.base} 分
         {item.verdict === "claimed_only" && " · 仅简历声明"}</p>}
     </details>}
