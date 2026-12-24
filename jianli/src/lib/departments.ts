@@ -17,6 +17,8 @@ export type JoinCode = Omit<CodeSettings, "validHours"> & {
   status: "active" | "expired" | "revoked" | "full" | "paused";
 };
 export type ReviewTicket = {
+  coverage?: number;
+  analysisState?: string;
   applicationId: string;
   candidateName?: string;
   jobId: string;
@@ -27,6 +29,15 @@ export type ReviewTicket = {
   state: "available" | "mine";
   completed?: boolean;
 };
+
+/** Only compare assigned submissions against the same job's current requirements. */
+export function rankedTickets(source: ReviewTicket[], top: number) {
+  const rows = source.filter(row => !row.completed);
+  rows.sort((a, b) => (b.coverage ?? -1) - (a.coverage ?? -1)
+    || a.submittedAt.localeCompare(b.submittedAt)
+    || a.applicationId.localeCompare(b.applicationId));
+  return top ? rows.filter(row => row.coverage !== undefined).slice(0, top) : rows;
+}
 
 function post<T>(url: string, data: object, binding?: ReturnType<typeof bindApiSession>) {
   return request<T>(url, {

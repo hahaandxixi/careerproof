@@ -1,9 +1,26 @@
 from typing import Literal
 from uuid import UUID
 
-from pydantic import ConfigDict, Field, field_validator, model_validator
+from pydantic import ConfigDict, Field, StrictBool, field_validator, model_validator
 
+from app.schemas.analysis import MaterialSelection
 from app.schemas.common import APIModel
+
+
+class ResumeSubmission(MaterialSelection):
+    model_config = ConfigDict(extra="forbid")
+
+    job_id: UUID
+    requirement_ids: list[UUID] = Field(min_length=1)
+    share_consent: StrictBool
+    external_ai_consent: StrictBool = False
+
+    @field_validator("share_consent")
+    @classmethod
+    def require_share(cls, value):
+        if not value:
+            raise ValueError("请先确认本次投递授权")
+        return value
 
 
 class ApplicationCreate(APIModel):

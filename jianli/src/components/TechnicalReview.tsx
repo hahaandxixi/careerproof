@@ -7,7 +7,8 @@ import type { MatchReport } from "@/lib/api/domain";
 import { completedCount, completedLabel, interviewLocked, interviewName, outdatedScoreLink } from "@/lib/interview-rounds";
 import { scoreLabels } from "@/lib/recruitment";
 import type { MeetingRequest } from "@/lib/scheduling";
-import { CandidateProfile, CandidateRail, JobPortrait, MaterialEvidence, reviewQueueOrigin } from "./TechnicalEvidence";
+import { CandidateProfile, CandidateRail, JobPortrait, MaterialEvidence, rankQuery, reviewQueueOrigin } from "./TechnicalEvidence";
+import ResumePortrait from "./ResumePortrait";
 import TechnicalHandoff from "./TechnicalHandoff";
 import InterviewRatings, { RatingResults, useMeetings, useStarted, type RatingBuffer } from "./InterviewRatings";
 import styles from "./TechnicalReview.module.css";
@@ -123,13 +124,18 @@ export default function TechnicalReview({ application, report, disabled, onRefre
     return <p role="status">此轮评分提醒已失效。 <Link className="action-link" href="/#rating">查看待评分面试</Link></p>;
   }
   const queue = origin.startsWith("job-") ? `/jobs/${encodeURIComponent(application.jobId)}/applications` : "/";
+  const top = application.directResume ? rankQuery() : null;
+  const returnUrl = queue + (top === null ? "" : `?top=${top}&focus=${application.id}`)
+    + (origin.endsWith("rating") ? "#rating" : origin.endsWith("interviews") ? "#interviews" : "#mine");
   return <article className={styles.detail}>
-    <div className={styles.profile}>
+    {application.directResume ? <ResumePortrait application={application} report={report} state={state} selected={selectedId} onSelect={setChosen}>
+      <a href={returnUrl} className="action-link">返回待办</a>
+    </ResumePortrait> : <div className={styles.profile}>
       <CandidateProfile application={application} report={report} state={state}>
         <a href={`${queue}#${origin.endsWith("rating") ? "rating" : origin.endsWith("interviews") ? "interviews" : "mine"}`} className="action-link">返回待办</a>
       </CandidateProfile>
       <JobPortrait axes={axes} onChoose={chooseRequirement} selectedId={selectedId} />
-    </div>
+    </div>}
     {changed}
     {error ? <p role="alert">{error} <button className="action-link" type="button" onClick={refresh}>重新读取</button></p>
       : !rows && <p role="status">正在读取面试安排…</p>}
@@ -144,8 +150,8 @@ export default function TechnicalReview({ application, report, disabled, onRefre
         </div>
         <div className={styles.scoring}>
           <div className={styles.panel}>
-            <MaterialEvidence axes={axes} application={application} report={report}
-              scoring onChoose={chooseRequirement} chosen={selectedId} />
+            {!application.directResume && <MaterialEvidence axes={axes} application={application} report={report}
+              scoring onChoose={chooseRequirement} chosen={selectedId} />}
             {handoff && <section id="technical-handoff" className={styles.handoffSection}>{handoff}</section>}
           </div>
           <section className={styles.panel} aria-label={needsFinish ? "确认面试结束" : "填写技术评分"}>
@@ -157,8 +163,8 @@ export default function TechnicalReview({ application, report, disabled, onRefre
         </div>
       </section>
     ) : <div className={styles.panel} id="technical-review">
-      <MaterialEvidence axes={axes} application={application} report={report}
-        scoring={false} onChoose={setChosen} chosen={selectedId} />
+      {!application.directResume && <MaterialEvidence axes={axes} application={application} report={report}
+        scoring={false} onChoose={setChosen} chosen={selectedId} />}
       <section id="technical-handoff">{handoff}</section>
     </div>}
     {!!completed.length && <History rounds={completed} />}

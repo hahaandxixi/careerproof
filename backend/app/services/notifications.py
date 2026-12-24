@@ -70,7 +70,8 @@ async def notify_application_event(session, item, event):
             )
         )
         recipients.update(managers)
-        if item.consent_version == TEAM_CONSENT and event.event_type == "submitted":
+        if (item.consent_version == TEAM_CONSENT and event.event_type == "submitted"
+                and not (item.report_snapshot or {}).get("directResume")):
             recipients.update(await active_hr_ids(session, job.enterprise_id))
     session.add_all([Notification(event_id=event.id, recipient_id=uid) for uid in recipients])
 

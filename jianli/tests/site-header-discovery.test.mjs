@@ -87,7 +87,7 @@ test("applicant primary navigation keeps the four compact workflows and overflow
   assert.deepEqual(links(html, "更多页面"), [
     ["/jobs", "岗位发现"],
     ["/skills", "技能全景"],
-    ["/interview", "模拟面试"],
+    ["/interview", "面试练习"],
     ["/reports", "我的报告"],
   ]);
   assert.doesNotMatch(navigation(html, "主导航"), /aria-current="page"/);
@@ -156,7 +156,7 @@ test("the applicant capsule drops the example link and the header renders one me
   assert.deepEqual(links(html, "更多页面"), [
     ["/jobs", "岗位发现"],
     ["/skills", "技能全景"],
-    ["/interview", "模拟面试"],
+    ["/interview", "面试练习"],
     ["/reports", "我的报告"],
   ]);
   assert.doesNotMatch(navigation(html, "更多页面"), /aria-current="page"/);

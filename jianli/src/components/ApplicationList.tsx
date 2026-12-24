@@ -187,9 +187,10 @@ export function ApplicationItemCard({item, confirming, busy, reportOrigin, onRef
     </div>}
     {withdrawn && <p className="text-sm text-slate-600">本次授权已撤回。{item.jobAcceptingApplications === false
       ? "该岗位当前不可投递。"
+      : item.directResume ? <Link className="action-link" href={`/jobs/${item.jobId}#job-match`}>重新选择简历</Link>
       : <><Link className="ml-2 text-brand-ink underline" href={`${reportHref}#application-submit`}>重新确认授权并投递</Link>；也可从新版报告投递，原记录与企业回复不会被覆盖。</>}</p>}
     <div className={styles.actions}>
-      <Link className="btn-secondary" href={reportHref}>查看关联报告</Link>
+      {!item.directResume && <Link className="btn-secondary" href={reportHref}>查看关联报告</Link>}
       <details className={styles.consent}>
         <summary>投递材料与授权</summary>
         {item.sharedMaterialIds?.length ? <p>投递时授权了 {item.sharedMaterialIds.length} 份材料。</p> : null}

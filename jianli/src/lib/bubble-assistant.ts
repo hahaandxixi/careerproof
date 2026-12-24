@@ -195,7 +195,7 @@ export function assistantCommands(
     },
     {
       id: "interview",
-      label: "模拟面试",
+      label: "面试练习",
       group: "报告",
       href: "/interview",
       aliases: "模拟面试 面试 面试练习",
@@ -522,7 +522,7 @@ export async function answerAssistant(
         actions: actions("tracking"),
       };
       if (/^(?:开始|做|练习|参加|进入|打开|继续|查看)?(?:AI)?(?:模拟面试|面试练习|练习|练习记录|面试点评|练习结果|模拟面试结果)(?:开始|练习)?$/i.test(operation)) return {
-        text: "在「模拟面试」选岗位和要求，点「开始练习」，确认发送范围后再出题。已完成的点评在「我的练习」里，练习不会发给企业。",
+        text: "在「面试练习」选岗位和要求，点「开始练习」，确认发送范围后再出题。已完成的点评在「我的练习」里，练习不会发给企业。",
         actions: actions("interview"),
       };
     }

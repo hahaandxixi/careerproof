@@ -16,11 +16,11 @@ from app.core.exceptions import AppError
 from app.models.analysis import MatchReport
 from app.models.audit import AuditLog
 from app.models.enums import MembershipRole, UserRole
-from app.models.identity import StudentProfile, User
+from app.models.identity import EnterpriseMembership, StudentProfile, User
 from app.models.notification import Notification
 from app.models.portfolio import Resume, ResumeVersion
 from app.models.recruitment import Application, ApplicationEvent, HiringRound, Job, JobRequirement
-from app.schemas.applications import ApplicationCreate, ApplicationReply
+from app.schemas.applications import ApplicationCreate, ApplicationReply, ResumeSubmission
 from app.schemas.common import PaginatedData
 from app.services.analysis import AnalysisService
 from app.services.application_evidence_counts import application_evidence_counts
@@ -48,7 +48,8 @@ from app.services.recruitment_result import (
     final_result_view,
     has_final_result,
 )
-from app.services.staffing import job_staffing, staffing_status
+from app.services.resume_screening import analysis_state, freeze_submission
+from app.services.staffing import active_members, job_staffing, staffing_status
 from app.services.workspace import lock_enterprise
 from app.tools.fixture_provenance import fixture_job_ids, is_fixture_job
 from app.tools.requirement_versions import compare_requirements
@@ -118,26 +119,34 @@ class ApplicationService:
                 action=f"application.{event_type}",
                 resource_type="application",
                 resource_id=str(item.id),
-                details={"reportId": str(item.report_id)},
+                details={"reportId": str(item.report_id) if item.report_id else None},
             )
         )
         item.version += 1
 
-    async def create(self, request: ApplicationCreate, user):
+    async def create(self, request: ApplicationCreate | ResumeSubmission, user):
         student = await self._student(user)
         # Ownership and all evidence are read under the shared report lock. Keep
         # the lock through snapshot commit; review writes use the exclusive lock.
-        report_view = await AnalysisService(self.session).get_report(request.report_id, user)
-        report = await self.session.get(MatchReport, request.report_id)
+        direct = isinstance(request, ResumeSubmission)
+        if direct:
+            job_id = request.job_id
+            report_id = None
+        else:
+            report_view = await AnalysisService(self.session).get_report(request.report_id, user)
+            report = await self.session.get(MatchReport, request.report_id)
+            job_id, report_id = report.job_id, report.id
         # Join, reassignment and suspension lock the enterprise before the job.
-        eid = await self.session.scalar(select(Job.enterprise_id).where(Job.id == report.job_id))
+        eid = await self.session.scalar(select(Job.enterprise_id).where(Job.id == job_id))
         if eid is not None:
             await lock_enterprise(self.session, eid)
         # Serialize submissions and job closure against the same job row lock.
         job = await self.session.scalar(
-            select(Job).where(Job.id == report.job_id).with_for_update()
+            select(Job).where(Job.id == job_id).with_for_update()
             .execution_options(populate_existing=True)
         )
+        if not job or (direct and is_fixture_job(job)):
+            raise AppError("岗位不存在", status_code=404, code=4049)
         existing = await self.session.scalar(
             select(Application).where(
                 Application.job_id == job.id, Application.student_id == student.id,
@@ -145,7 +154,7 @@ class ApplicationService:
             ).execution_options(populate_existing=True)
         )
         if existing:
-            if existing.report_id == report.id:
+            if not direct and existing.report_id == report_id:
                 if existing.consent_version != TEAM_CONSENT or not full_report(existing):
                     raise AppError(
                         "投递的查看范围已不同，请先撤回原授权", status_code=409, code=4098
@@ -153,16 +162,16 @@ class ApplicationService:
                 # Idempotent retry returns the already-consented snapshot, even
                 # after a later review; it never refreshes or replaces consent.
                 return await self.view(existing, job)
-            raise AppError("该岗位已有有效投递；如需分享另一份报告，请先撤回原投递授权",
+            raise AppError("该岗位已有有效投递，更换材料前请先撤回原授权",
                            status_code=409, code=4098)
         if job.status != "published":
             raise AppError("岗位已关闭，不能投递", status_code=409, code=4098)
         if await job_staffing(self.session, job.id) != "ready":
             raise AppError(
-                "企业正在安排招聘人员，暂不接收新投递。报告已保留，请稍后再试。",
+                "企业正在安排招聘人员，暂不接收新投递，请稍后再试。",
                 status_code=409, code=4097,
             )
-        if request.expected_review_revision != report_view.review_revision:
+        if not direct and request.expected_review_revision != report_view.review_revision:
             raise AppError(
                 "报告已更新，请重新读取并核对最新版本后再授权投递", status_code=409, code=4098
             )
@@ -181,11 +190,22 @@ class ApplicationService:
         if count >= 20:
             raise AppError("24小时内最多投递20次（含撤回后重新投递），请稍后再试",
                            status_code=429, code=4298)
-        snapshot = freeze_report(report_view, report.job_snapshot.get("requirements"))
+        reviewer = None
+        if direct:
+            snapshot = await freeze_submission(self.session, job, user, request)
+            reviewers = list(await self.session.scalars(
+                active_members(job.enterprise_id, MembershipRole.REVIEWER, job.department_id)
+                .with_only_columns(EnterpriseMembership.user_id).distinct().limit(2)
+            ))
+            if len(reviewers) == 1:
+                reviewer = reviewers[0]
+        else:
+            snapshot = freeze_report(report_view, report.job_snapshot.get("requirements"))
         item = Application(
             job_id=job.id,
             student_id=student.id,
-            report_id=report.id,
+            report_id=report_id,
+            assigned_reviewer_id=reviewer,
             report_snapshot=snapshot,
             status="submitted",
             consent_at=datetime.now(UTC),
@@ -198,7 +218,8 @@ class ApplicationService:
                 item,
                 user,
                 "submitted",
-                "求职者授权该企业 HR 和认领本次投递的部门成员查看本次完整报告及全部引用片段"
+                "已授权负责初筛的部门成员及通过后负责约面的 HR 查看本次材料并下载简历"
+                if direct else "求职者授权该企业 HR 和认领本次投递的部门成员查看本次完整报告及全部引用片段"
                 + ("并获取本次简历文件" if shared_resume(snapshot) else ""),
             )
             await self.session.commit()
@@ -270,7 +291,7 @@ class ApplicationService:
             "jobAcceptingApplications": job.status == "published" and staffing == "ready",
             "candidateId": str(user.id),
             "candidateName": user.display_name,
-            "reportId": str(item.report_id),
+            "reportId": str(item.report_id or item.id),
             "status": item.status,
             "workflowVersion": item.version,
             "canTransfer": bool(department and item.status != "withdrawn"),
@@ -303,9 +324,22 @@ class ApplicationService:
             result["canRecommend"] = not (
                 item.review_decision or result["finalResult"] or item.hr_archived_at
             )
-        result.update(project_application_report(item.report_snapshot))
+        snapshot = item.report_snapshot
+        if snapshot.get("directResume"):
+            result["directResume"] = True
+            if department or hr:
+                result["screening"] = snapshot["screening"]
+            if not (department or hr):
+                snapshot = {"requirementBasis": saved_requirements}
+                result["overallScore"] = None
+        result.update(project_application_report(snapshot))
         if include_report:
-            result["report"] = item.report_snapshot
+            result["report"] = snapshot
+            if snapshot.get("directResume"):
+                # Direct receipts use the application ID for their frozen enterprise view.
+                result["report"] = {**snapshot, "id": str(item.id),
+                                    "analysisState": analysis_state(snapshot)}
+                result["technicalAxes"] = technical_axes(snapshot)
             if department and item.consent_version == TEAM_CONSENT:
                 result["technicalAxes"] = technical_axes(item.report_snapshot)
         return result
@@ -595,6 +629,19 @@ class ApplicationService:
             raise AppError("投递不存在或无权访问", status_code=404, code=4049)
         return await self.view(item, job, viewer=user)
 
+    async def retry_screening(self, application_id, user):
+        item, _ = await self._access(application_id, user, enterprise=True, lock=True)
+        snapshot = item.report_snapshot
+        if (not snapshot.get("directResume") or analysis_state(snapshot) != "failed"
+                or item.review_decision or item.hr_archived_at
+                or await has_final_result(self.session, item.id)):
+            raise AppError("当前无法重新分析，请刷新后核对", status_code=409, code=4098)
+        item.report_snapshot = {**snapshot, "analysisState": "pending",
+                                "analysisAt": datetime.now(UTC).isoformat()}
+        self.session.add(AuditLog(actor_id=user.id, action="screening.retry",
+                                  resource_type="application", resource_id=str(item.id), details={}))
+        await self.session.commit()
+
     async def open(self, application_id, user):
         item, job = await self._access(application_id, user, enterprise=True, lock=True)
         if item.consent_version == TEAM_CONSENT and item.assigned_reviewer_id == user.id:
@@ -603,7 +650,8 @@ class ApplicationService:
                 actor_id=user.id, action="review.open", resource_type="application",
                 resource_id=str(item.id), details={"version": item.version},
             ))
-        await self._event(item, user, "viewed", "企业请求查看已授权报告；不代表进入面试或录用")
+        await self._event(item, user, "viewed", "企业已查看授权材料" if item.report_id is None
+                          else "企业请求查看已授权报告；不代表进入面试或录用")
         if item.status == "submitted":
             item.status = "viewed"
         # Assemble the fixed report while the application lock still serializes

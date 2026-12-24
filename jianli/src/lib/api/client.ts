@@ -521,6 +521,8 @@ export interface McpGrant {
 }
 
 export interface ApplicationView {
+  directResume?: boolean;
+  screening?: "pending" | "passed" | "declined";
   technicalAxes?: import("../scheduling").TechnicalAxis[];
   id: string; jobId: string; jobTitle: string; companyName: string; candidateId: string; candidateName: string;
   jobAcceptingApplications?: boolean;
@@ -563,6 +565,14 @@ export const api = {
   submitReviewDecision(id: string, version: number, kind: NonNullable<ApplicationView["reviewDecision"]>) {
     return applicationEvent(request<ApplicationView>(`/applications/${encodeURIComponent(id)}/review-decision`, {
       method: "POST", ...jsonBody({ version, kind, confirmed: true }),
+    }));
+  },
+  retryResumeAnalysis(id: string) {
+    return request<{state: string}>(`/applications/${encodeURIComponent(id)}/resume-analysis`, {method: "POST"});
+  },
+  submitResume(jobId: string, requirementIds: string[], resumeVersionId: string, projectVersionIds: string[], externalAiConsent: boolean) {
+    return applicationEvent(request<ApplicationView>("/applications/resume", {
+      method: "POST", ...jsonBody({ jobId, requirementIds, resumeVersionId, projectVersionIds, shareConsent: true, externalAiConsent }),
     }));
   },
   createApplication(reportId: string, expectedReviewRevision: number) {

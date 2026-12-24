@@ -82,6 +82,7 @@ export interface FileSourceCoverage {
   covered_line_count: number; fully_covered: boolean; citation_ids: string[];
 }
 export interface ReportItem {
+  quote?: string; reason?: string; check?: string;
   functionSourceCoverage?: FunctionSourceCoverage[]; fileSourceCoverage?: FileSourceCoverage[];
     evidenceLevelSource?: string; skillPath?: string[];
     ratingCriteria?: { criterion: string; supported: boolean; citation_ids: string[]; reason: string }[];
@@ -118,6 +119,9 @@ export interface GuardAudit {
   interceptions: GuardInterception[];
 }
 export interface MatchReport extends ReportSummary {
+  resumeText?: string;
+  analysisState?: "pending" | "running" | "manual" | "failed" | "completed";
+  previews?: Record<string, { file: string; excerpt: string }>;
   reviewRevision?: number | null;
   aiProcess?: { planningSkippedReason?: string | null; skippedReason?: string | null; fallbackReason?: string | null; failureStage?: string | null };
   retrievalSummary?: RetrievalSummary | null;

@@ -36,7 +36,7 @@ const { default: Panels, scheduleAction, RoundPicker } = load("components/Recrui
   "@/lib/recruitment-review": load("lib/recruitment-review.ts", { "./recruitment": desk }),
   "@/lib/application-display": labels,
   "./InterviewRatings": ratings,
-  "./ApplicationFixedReport": {},
+  "./TechnicalReview.module.css": {}, "./ResumePortrait": {}, "./ApplicationFixedReport": {},
   "./ApplicationReply": load("components/ApplicationReply.tsx", { "@/lib/application-display": labels }),
   "./RecruitmentDeskFinalResult": resultEditor,
 });
@@ -176,7 +176,7 @@ test("HR 评分仅在面试开始且双方尚未确认完成时，提供同一�
     "@/lib/scheduling":{},"@/lib/interview-rounds":interviewRounds,"@/lib/recruitment":desk,
     "@/lib/recruitment-review":{},"@/lib/application-display":labels,
     "./InterviewRatings":{__esModule:true,default:()=>null,useMeetings:()=>({rows:[current],current})},
-    "./ApplicationFixedReport":{},"./ApplicationReply":{},"./RecruitmentDeskFinalResult":resultEditor,
+    "./TechnicalReview.module.css": {}, "./ResumePortrait": {}, "./ApplicationFixedReport":{},"./ApplicationReply":{},"./RecruitmentDeskFinalResult":resultEditor,
   }).default;
   const body=()=>renderToStaticMarkup(React.createElement(view,{entry:{...entry,teamReview:true},step:"score",busy:false}));
   assert.match(body(),/href="\/recruitment\?applicationId=private-application#schedule".*未出席/);

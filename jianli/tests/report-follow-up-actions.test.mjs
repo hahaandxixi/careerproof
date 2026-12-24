@@ -260,7 +260,7 @@ test("job detail keeps one local submit, no upfront AI/history choice, and requi
  assert.equal(inputs(tree,"radio").length,0,"no upfront analysis mode radio");
  assert.equal(inputs(tree,"checkbox").length,0,"no upfront history consent checkbox");
  const html=renderToStaticMarkup(tree);
- assert.ok(html.includes("先在站内核对材料，不发送给外部 AI。") && html.includes("生成报告不会自动投递。"));
+ assert.ok(html.includes("先在站内核对材料，不发送给外部 AI。") && html.includes("个人匹配报告"));
  assert.ok(!html.includes("DeepSeek")&&!html.includes("分析方式")&&!html.includes("仅用站内规则")&&!html.includes("查看发送范围")&&!html.includes("同时参考同岗位上份报告"));
  assert.ok(nodes(tree).some(node=>node.type==="form"),"native form keeps submission keyboard-operable");
  assert.equal(submitButton(tree).props.disabled,true,"no resume disables submit");

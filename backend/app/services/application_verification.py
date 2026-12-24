@@ -309,6 +309,7 @@ async def _authorized(
         or not item
         or not item.consent_at
         or not item.report_snapshot
+        or item.report_snapshot.get("directResume")
         or item.status == "withdrawn"
         or not job
         or is_fixture_job(job)

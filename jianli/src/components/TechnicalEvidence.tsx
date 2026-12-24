@@ -3,7 +3,7 @@ import { useEffect, useState, type ReactNode, type KeyboardEvent as ReactKeyboar
 import type { ApplicationView } from "@/lib/api/client";
 import type { MatchReport, ReportEvidence, ReportItem } from "@/lib/api/domain";
 import { sourceRelativePath } from "@/lib/source-label";
-import { reviewTickets } from "@/lib/departments";
+import { rankedTickets, reviewTickets } from "@/lib/departments";
 import type { TechnicalAxis } from "@/lib/scheduling";
 import { displayJobTitle, displayMaterialTitle, identityLabel } from "@/lib/demo-display-identity.js";
 import EvidenceSnippet from "./EvidenceSnippet";
@@ -20,12 +20,18 @@ export function reviewQueueOrigin() {
   return origin === "job-mine" || origin === "job-rating" || origin === "rating" || origin === "job-interviews" || origin === "interviews" ? origin : "";
 }
 
+export function rankQuery() {
+  const value = typeof window === "undefined" ? null : new URLSearchParams(window.location?.search).get("top");
+  return value && ["0","3","5","10"].includes(value) ? value : null;
+}
+
 type RailPerson = { id: string; name: string; day: string };
 
 export function CandidateRail({ jobId, selected, onSelect }: {
   jobId: string; selected: string; onSelect: (id: string) => void;
 }) {
   const origin = reviewQueueOrigin();
+  const top = rankQuery();
   const [people, setPeople] = useState<RailPerson[]>([]);
   const [failed, setFailed] = useState(false);
   const [limit, setLimit] = useState(20);
@@ -38,7 +44,8 @@ export function CandidateRail({ jobId, selected, onSelect }: {
       try {
         const tickets = await reviewTickets(jobId);
         if (attempt !== seq || document.hidden) return;
-        const mine = tickets.filter(ticket => ticket.state === "mine" && ticket.jobId === jobId);
+        const rows = tickets.filter(ticket => ticket.state === "mine" && ticket.jobId === jobId);
+        const mine = top === null ? rows : rankedTickets(rows, Number(top));
         setMore(mine.length > limit);
         setPeople(mine.slice(0, limit).map((row, index) => ({
           id: row.applicationId, name: row.candidateName?.trim() || `候选人 ${index + 1}`,
@@ -62,13 +69,13 @@ export function CandidateRail({ jobId, selected, onSelect }: {
       window.removeEventListener("pageshow", read);
       window.removeEventListener("pagehide", hide);
     };
-  }, [jobId, limit]);
+  }, [jobId, limit, top]);
   return <aside className={styles.rail}>
-    <div className={styles.header}><h2>候选人</h2><span>同岗位</span></div>
+    <div className={styles.header}><h2>候选人</h2><span>{Number(top) ? `Top ${top}` : "同岗位"}</span></div>
     <nav aria-label="我负责的候选人">
       {people.map(row =>
         <a key={row.id} aria-current={row.id === selected ? "page" : undefined}
-          href={`/jobs/${jobId}/applications?applicationId=${row.id}${origin ? `&queue=${origin}` : ""}#application-${row.id}`}
+          href={`/jobs/${jobId}/applications?applicationId=${row.id}${origin ? `&queue=${origin}` : ""}${top === null ? "" : `&top=${top}`}#application-${row.id}`}
           onClick={event => {
             if (event.button !== 0 || event.ctrlKey || event.shiftKey || event.metaKey || event.altKey) return;
             event.preventDefault();
@@ -82,7 +89,7 @@ export function CandidateRail({ jobId, selected, onSelect }: {
       {more && <button type="button" className="action-link" onClick={() => setLimit(n => n + 20)}>查看更多</button>}
     </nav>
     {failed && <p role="status">名单暂时无法读取。</p>}
-    <Link className="action-link" href="/#mine">全部负责的投递 →</Link>
+    {top === null && <Link className="action-link" href="/#mine">全部负责的投递 →</Link>}
   </aside>;
 }
 
@@ -134,8 +141,8 @@ function sourceVersion(source: ReportEvidence, materials: MatchReport["materials
   return `${kind} · ${displayMaterialTitle(material.title, material.id)} · 第 ${material.versionNumber} 版`;
 }
 
-function Radar({ axes, selectedId, onChoose }: Pick<Axes, "axes"> & {
-  selectedId?: string; onChoose: (id: string) => void;
+function Radar({ axes, selectedId, onChoose, onHover }: Pick<Axes, "axes"> & {
+  onHover?: (id: string) => void; selectedId?: string; onChoose: (id: string) => void;
 }) {
   const point = (index: number, radius: number) => {
     const angle = index * Math.PI * 2 / axes.length;
@@ -163,6 +170,7 @@ function Radar({ axes, selectedId, onChoose }: Pick<Axes, "axes"> & {
       const active = axis.requirementId === selectedId;
       return <g key={axis.requirementId} className={styles.radarAxis} data-active={active ? "true" : undefined}
         role="button" tabIndex={0} aria-label={`${axis.label} ${axis.base ?? "无材料分"}`} aria-pressed={active}
+        onMouseEnter={() => onHover?.(axis.requirementId)} onMouseLeave={() => onHover?.("")}
         onClick={() => onChoose(axis.requirementId)} onKeyDown={event => activate(event, axis.requirementId)}>
         <title>{axis.title}</title>
         <path d={`M205 124 L${start.join(" ")} A98 98 0 0 1 ${end.join(" ")} Z`} fill="transparent" />
@@ -178,10 +186,12 @@ function Radar({ axes, selectedId, onChoose }: Pick<Axes, "axes"> & {
   </svg>;
 }
 
-export function JobPortrait({ axes, onChoose, selectedId }: Axes & { selectedId?: string }) {
+export function JobPortrait({ axes, onChoose, selectedId, onHover, embedded }: Axes & { selectedId?: string; embedded?: boolean; onHover?: (id: string) => void }) {
   const plot = axes.length >= 3 && axes.length <= 8
     && axes.every(a => a.label.replace(/[^\x00-\xff]/g, "xx").length <= 11);
   const selected = axes.find(axis => axis.requirementId === selectedId);
+  if (embedded) return axes.length >= 3 && axes.length <= 8
+    ? <Radar axes={axes.map((a,i) => a.label.length > 7 ? {...a,label: "要求 " + (i+1)} : a)} selectedId={selectedId} onChoose={onChoose} onHover={onHover} /> : null;
   return <section aria-label="岗位画像" className={styles.panel}>
     <div className={styles.header}><h2>岗位画像</h2>
       {!!axes.length && <span>{axes.length} 项岗位要求</span>}

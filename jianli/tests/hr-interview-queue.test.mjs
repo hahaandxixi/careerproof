@@ -763,7 +763,7 @@ test("用人部门提醒仅打开对应轮次，交齐后能继续给建议，�
     "./TechnicalReview.module.css": { __esModule: true, default: cssModule },
     "./TechnicalEvidence": { reviewQueueOrigin: () => "rating", CandidateProfile: () => null,
       JobPortrait: () => null, MaterialEvidence: () => null },
-    "./TechnicalHandoff": { __esModule: true, default: () => "提交建议" },
+    "./ResumePortrait": {}, "./TechnicalHandoff": { __esModule: true, default: () => "提交建议" },
     "./InterviewRatings": { __esModule: true, default: ({meeting}) => "填写评分 " + meeting.roundNumber,
       useMeetings: () => queue, useStarted: () => true, RatingResults: () => null },
   });

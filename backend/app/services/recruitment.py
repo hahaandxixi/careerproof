@@ -520,6 +520,15 @@ class RecruitmentService:
             payload.kind in result_options(rounds) and submitted_rounds_started(rounds, _now()),
             "请核对面试进度。面试后需等双方交齐评分，才能提交通过或未通过建议。",
         )
+        if item.report_snapshot.get("screening") == "pending":
+            _require(payload.kind == "closed_without_interview", "请先完成部门初筛。")
+            item.report_snapshot = {**item.report_snapshot, "screening": "declined"}
+            item.review_decision = payload.kind
+            item.result_message = "本次申请未通过部门初筛，感谢你的投递。"
+            await self._record(item, actor, FINAL_RESULT_EVENT, notice=payload.kind)
+            result = await self.applications.view(item, job, viewer=actor)
+            await self.session.commit()
+            return result
         recipients = await assign_feedback(self.session, item, job)
         item.review_decision = payload.kind
         await self._record(item, actor, "team_decision", notice="请核对招聘结果",

@@ -1144,7 +1144,7 @@ function Workspace({jobId,ownerId,reviewId,onUnverified}:{jobId:string;ownerId:s
           <ApplicationHandoff application={selected} disabled={busy || printBusy || replyNeedsRead}
             saving={handoffBusy} onConfirm={confirmHandoff} onRefreshSelected={refreshSelectedAfterRequest}
             stateStore={reviewStore.current} />}>
-        <details className="rounded-xl border border-slate-200 p-4">
+        {!selected.directResume && <><details className="rounded-xl border border-slate-200 p-4">
           <summary className="cursor-pointer text-sm font-medium text-brand-hover">面试追问与材料依据</summary>
           <div className="mt-4">
             <ApplicationVerification key={`${selected.id}:${report.id}`} applicationId={selected.id} report={report}
@@ -1155,7 +1155,7 @@ function Workspace({jobId,ownerId,reviewId,onUnverified}:{jobId:string;ownerId:s
         {reportActions}
         {<details><summary>投递时的完整报告</summary>
           <CompleteFixedRequirements report={report} />
-        </details>}
+        </details>}</>}
       </TechnicalReview>
     </div>;
   }

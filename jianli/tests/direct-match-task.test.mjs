@@ -173,7 +173,8 @@ test("job detail defaults to one local direct-match submit with no automatic sha
   assert.equal(nodes(tree).filter(node => node.type === "input" && node.props.type === "checkbox").length, 0);
   assert.doesNotMatch(html, /DeepSeek|分析方式|仅用站内规则|同时参考同岗位上份报告|查看发送范围/);
   assert.ok(html.includes("先在站内核对材料，不发送给外部 AI"), "reassures no external send");
-  assert.ok(html.includes("不会自动投递"), "reassures no auto apply");
+  assert.ok(html.includes("投递简历") && !html.includes("确认授权并投递"), "sharing needs a separate confirmation");
+  assert.doesNotMatch(html, /生成报告不会自动投递|查看匹配示例/);
   assert.equal(f.button(tree).props.children, "生成岗位匹配报告");
   assert.equal(f.button(tree).props.disabled, true, "disabled until a resume is selected");
 

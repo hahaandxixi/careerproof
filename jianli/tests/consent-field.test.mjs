@@ -38,7 +38,7 @@ test("opening, reading and closing terms is independent of choosing consent", ()
 test("all authorizations use the shared field and their own controlled choice", () => {
   for (const [name, title] of Object.entries({
     JobDetailView: "AI 分析授权", GrowthWorkspace: "AI 分析授权",
-    CareerRecommendations: "职业规划分析授权", InterviewPractice: "模拟面试授权",
+    CareerRecommendations: "职业规划分析授权", InterviewPractice: "面试练习授权",
     ApplicationSubmit: "投递授权书", ApplicationVerification: "AI 核验授权",
     VisualEvidencePanel: "图片分析授权", JobForm: "岗位要求提取授权",
     McpAccessPanel: "外部工具授权", QuickCommandPalette: "提问授权",

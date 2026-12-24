@@ -55,6 +55,8 @@ def hr_roster_scope(user_id):
         Application.status != "withdrawn",
         Application.consent_at.is_not(None),
         full_report_clause(),
+        Application.report_snapshot["screening"].as_string().is_distinct_from("pending"),
+        Application.report_snapshot["screening"].as_string().is_distinct_from("declined"),
         Application.report_snapshot.is_not(None),
         # Imported empty snapshots may be stored as JSON null or an empty object.
         cast(Application.report_snapshot, Text).notin_(
@@ -88,6 +90,8 @@ def granted_to_hr(enterprise_id, user_id):
     )
     return and_(
         Application.hr_enterprise_id == enterprise_id,
+        Application.report_snapshot["screening"].as_string().is_distinct_from("pending"),
+        Application.report_snapshot["screening"].as_string().is_distinct_from("declined"),
         or_(Application.assigned_hr_id == user_id, legacy_before_interview),
     )
 

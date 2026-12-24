@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { claimReview, reviewTickets, transferReview, type ReviewTicket } from "@/lib/departments";
+import { claimReview, rankedTickets, reviewTickets, transferReview, type ReviewTicket } from "@/lib/departments";
 import { listRequests, staff, workspaceJobs, type Assignment, type MeetingRequest, type StaffMember } from "@/lib/scheduling";
 import { appointmentRange, appointmentTime, completedCount, completedLabel, interviewLocked, interviewName, ratingStage } from "@/lib/interview-rounds";
 import type { Workspace } from "@/lib/workspace";
@@ -216,6 +216,17 @@ export default function ReviewQueue({
 
   const [assignments, setAssignments] = useState<Assignment[] | null>(null);
   const job = assignments?.find(row => row.jobId === jobId);
+  const [top, setTop] = useState(0);
+  const [focused, setFocused] = useState("");
+  function rememberRank(limit: number, focus = "") {
+    const url = new URL(window.location.href);
+    url.searchParams.set("top", String(limit));
+    if (focus) url.searchParams.set("focus", focus);
+    else url.searchParams.delete("focus");
+    window.history.replaceState(window.history.state, "", url);
+    setTop(limit);
+    setFocused(focus);
+  }
   const [tickets, setTickets] = useState<ReviewTicket[] | null>(null);
   const [staffList, setStaffList] = useState<StaffMember[]>([]);
   const [chosenTab, setTab] = useState<Tab | null>(null);
@@ -440,7 +451,15 @@ export default function ReviewQueue({
   }, [active, enterpriseId, userId, refresh]);
 
   useEffect(() => {
+    function readRank() {
+      const params = new URLSearchParams(window.location?.search);
+      const n = Number(params.get("top"));
+      setTop([3, 5, 10].includes(n) ? n : 0);
+      setFocused(params.get("focus") ?? "");
+    }
+    readRank();
     function syncTab() {
+      readRank();
       setTab(queueTab());
       setTransferId("");
     }
@@ -478,7 +497,9 @@ export default function ReviewQueue({
   // Only an unselected landing page follows the available work. A chosen
   // tab, including an empty department queue, survives refresh and Back.
   const tab = chosenTab ?? (!groups.available.length && mineTickets.length ? "mine" : "available");
-  const visible = groups[tab];
+  const source = groups[tab];
+  const ranking = tab === "mine" && new Set(source.map(t => t.jobId)).size === 1 && source.some(t => t.analysisState);
+  const visible = ranking ? rankedTickets(source, top) : source;
   const roster = tab === "mine" || tab === "available";
   const title = tab === "interviews" ? "面试安排" : tab === "rating" ? "面试评分" : "候选人核验";
   const loadingProgress = mineTickets.length > 0 && !progress;
@@ -488,7 +509,7 @@ export default function ReviewQueue({
     const jobId = encodeURIComponent(ticket.jobId);
     const section = score ? "technical-score" : `application-${applicationId}`;
     const origin = roster ? (job ? "job-mine" : "") : job ? `job-${tab}` : tab;
-    return `/jobs/${jobId}/applications?applicationId=${applicationId}${origin ? `&queue=${origin}` : ""}#${section}`;
+    return `/jobs/${jobId}/applications?applicationId=${applicationId}${origin ? `&queue=${origin}` : ""}${ranking ? `&top=${top}` : ""}#${section}`;
   }
 
   useEffect(() => {
@@ -794,6 +815,14 @@ export default function ReviewQueue({
             </p>
           )
         )}
+        {ranking && <div className="flex flex-wrap items-center justify-between gap-3 p-4 text-sm">
+          <strong>AI 简历分析 · 按岗位要求加权排序</strong>
+          <label>显示　<select aria-label="同岗排名范围" className="rounded-lg border p-2" value={top} onChange={e => rememberRank(Number(e.target.value))}>
+            <option value={0}>全部 {source.length} 人</option>
+            {[3, 5, 10].map(n => <option key={n} value={n}>Top {n}</option>)}
+          </select></label>
+          {!visible.length && <span>暂无可排名的简历。<button className="action-link" onClick={() => rememberRank(0)}>查看全部</button></span>}
+        </div>}
         {visible.length > 0 && (
           <div className={styles.tableWrap}>
             <table className={styles.queue} aria-label={!roster ? title : mine ? "我负责的投递" : "待认领"}>
@@ -813,12 +842,16 @@ export default function ReviewQueue({
                 const date = roster ? ticket.submittedAt : appointmentTime(meeting) !== null ? meeting?.startsAt : null;
                 const open = roster && mine && transferId === ticket.applicationId && peers.length > 0;
                 return (
-                  <tbody key={ticket.applicationId}>
+                  <tbody key={ticket.applicationId} aria-current={ranking && ticket.applicationId === focused ? "true" : undefined}
+                    className={ranking && ticket.applicationId === focused ? "bg-brand-surface ring-1 ring-inset ring-brand-line" : undefined}>
                     <tr>
                       <th scope="row" className={styles.number}>
                         {ticket.state === "mine" && ticket.candidateName?.trim()
                           ? <strong className={styles.candidateName}>{ticket.candidateName.trim()}</strong>
                           : <span>候选人 {index + 1}<small className={styles.meta}>{ticket.state === "mine" ? "姓名未提供" : "认领后显示姓名"}</small></span>}
+                        {ranking && <span className={styles.meta}>{ticket.coverage !== undefined ? `第 ${index + 1} 名 · 材料覆盖 ${ticket.coverage}%`
+                          : ticket.analysisState === "failed" ? "分析失败 · 人工核对" : ticket.analysisState === "changed" ? "岗位已更新 · 单独核对"
+                          : ["pending","running"].includes(ticket.analysisState ?? "") ? "分析中" : "待人工核对"}</span>}
                       </th>
                       <td>
                         <strong className={styles.jobTitle}>{ticket.jobTitle?.trim() || "未命名岗位"}</strong>
@@ -853,7 +886,8 @@ export default function ReviewQueue({
                         ) : (
                           <div className={styles.actions}>
                             {roster ? <a className="btn btn-compact" data-guide={hint && !state?.request && !state?.completed ? "verify" : undefined}
-                              href={ticketHref(ticket)}>核验证据</a> :
+                              onClick={() => { if (ranking) rememberRank(top, ticket.applicationId); }}
+                              href={ticketHref(ticket)}>{ticket.analysisState ? "查看画像" : "核验证据"}</a> :
                               <a className="btn btn-compact" data-guide={tab === "rating" ? "opinion" : undefined}
                                 href={ticketHref(ticket, !!hint?.scoreStep)}>{hint?.action || "查看面试"}</a>}
                             {roster && peers.length > 0 && <button

@@ -22,7 +22,7 @@ function current(href) {
 test("求职者投递记录紧跟我的材料独立展示，子页只匹配一项", () => {
   const groups = siteNavigation("student").groups;
   assert.deepEqual(groups.map(group => group.title ?? group.links[0].label),
-    ["工作台", "我的材料", "投递记录", "岗位中心", "能力中心", "模拟面试"]);
+    ["工作台", "我的材料", "投递记录", "岗位中心", "能力中心", "面试练习"]);
   assert.deepEqual(hrefs("student"), ["/applications", "/portfolio", "/applications?tab=tracking", "/jobs", "/recommendations",
     "/skills", "/reports", "/interview"]);
   assert.equal(groups[1].title, undefined);

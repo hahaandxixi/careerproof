@@ -12,6 +12,8 @@ import {
 import type { RecruitmentAction } from "@/lib/recruitment-api";
 import { archiveReview, scoreReview } from "@/lib/recruitment-review";
 import { CompleteFixedRequirements, FixedReportOverview, frozenReport } from "./ApplicationFixedReport";
+import profileStyles from "./TechnicalReview.module.css";
+import ResumePortrait from "./ResumePortrait";
 import ApplicationReply from "./ApplicationReply";
 import RecruitmentDeskFinalResult from "./RecruitmentDeskFinalResult";
 import styles from "./RecruitmentDesk.module.css";
@@ -196,7 +198,7 @@ function Preview({ entry, application, busy, act }: PanelProps) {
       <RoundHistory entry={entry} now={now} />
       <div className={styles.actions}>
         {!report && <button type="button" className={reportPrimary ? "btn" : "btn-secondary"} disabled={busy} onClick={() => void act({ kind: "view" })}>
-          查看授权报告
+          查看授权材料
         </button>}
         {feedback && (entry.finalResult
           ? <a className="btn" href={`/recruitment?applicationId=${encodeURIComponent(entry.applicationId)}#archive`}>核对归档</a>
@@ -204,7 +206,8 @@ function Preview({ entry, application, busy, act }: PanelProps) {
         <ScheduleLink entry={entry} now={now} />
         {!feedback && entry.rounds.some(round => round.status === "submitted") && <a className="action-link" href={`/recruitment?applicationId=${encodeURIComponent(entry.applicationId)}#results`}>面试结果</a>}
       </div>
-      {application && report ? (
+      {application?.directResume && report ? <div className={`${profileStyles.review} ${profileStyles.hrPortrait}`}><div className={profileStyles.main}><ResumePortrait application={application} report={report}
+        state={entry.rounds.some(r => r.status === "submitted") ? "已完成评分" : "待面试评价"} /></div></div> : application && report ? (
         <>
           <FixedReportOverview application={application} />
           <details><summary className="action-link">查看岗位要求与代码证据</summary>

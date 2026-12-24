@@ -46,6 +46,7 @@ type Props = {
 };
 
 export default function TechnicalHandoff({ application, current, nextRound, scoring, started, disabled, onChange }: Props) {
+  const initialScreen = application.screening === "pending";
   const [note, setNote] = useState("");
   const [format, setFormat] = useState<RequestForm["format"]>("video");
   const [duration, setDuration] = useState(45);
@@ -73,7 +74,7 @@ export default function TechnicalHandoff({ application, current, nextRound, scor
         throw new Error("未能核对已提交的意见，请刷新查看。");
       }
       setSent(choice);
-      onChange("意见已交给 HR，尚未通知求职者。");
+      onChange(initialScreen ? "初筛结果已通知求职者。" : "意见已交给 HR，尚未通知求职者。");
     } catch (reason) {
       setError(errorMessage(reason) + " 请刷新核对后再操作。");
     } finally { setSaving(false); }
@@ -176,6 +177,7 @@ export default function TechnicalHandoff({ application, current, nextRound, scor
   }
 
   const recorded = application.reviewDecision ?? sent;
+  if (recorded && (initialScreen || application.screening === "declined")) return <p role="status">初筛未通过</p>;
   if (recorded) return <div className={styles.handoff} role="status">
     <strong>{decisions[recorded]} · 已交 HR</strong>
     <p className={styles.hint}>HR 核对后发送结果，求职者看不到内部意见。</p>
@@ -184,15 +186,15 @@ export default function TechnicalHandoff({ application, current, nextRound, scor
 
   if (choice) return <div className={styles.handoff} role="group" aria-label="核对提交给 HR 的意见">
     <strong>{application.candidateName} · {application.jobTitle}</strong>
-    <p>将「{decisions[choice]}」交给 HR？
+    {initialScreen ? <p>确认初筛未通过？这将结束申请并通知求职者。</p> : <p>将「{decisions[choice]}」交给 HR？
       {choice === "closed_without_interview" ? "本次不安排面试。" : "提交后本次不再安排复试。"}
-      HR 确认后才会通知求职者。</p>
+      HR 确认后才会通知求职者。</p>}
     {error && <p role="alert">{error}</p>}
     <div className={styles.actionLine}>
       <button className="btn-ghost" type="button" disabled={locked}
         onClick={() => { setChoice(null); setError(""); }}>返回核对</button>
       <button className="btn" type="button" disabled={locked || !version}
-        onClick={() => void recommend()}>{saving ? "正在提交…" : "确认交给 HR"}</button>
+        onClick={() => void recommend()}>{saving ? "正在提交…" : initialScreen ? "确认未通过" : "确认交给 HR"}</button>
     </div>
   </div>;
 
@@ -230,9 +232,9 @@ export default function TechnicalHandoff({ application, current, nextRound, scor
       <div className={styles.actions}>
         {nextRound === 1 && application.canRecommend && <button type="button" className="btn-secondary"
           disabled={locked || !version} onClick={() => { setError(""); setChoice("closed_without_interview"); }}>
-          暂不匹配，交 HR 婉拒
+          {initialScreen ? "初筛未通过" : "暂不匹配，交 HR 婉拒"}
         </button>}
-        <button type="submit" className="btn" disabled={locked || !version}>{saving ? "正在通知…" : "通知 HR 约面"}</button>
+        <button type="submit" className="btn" disabled={locked || !version}>{saving ? "正在通知…" : initialScreen ? "初筛通过，通知 HR 约面" : "通知 HR 约面"}</button>
       </div>
     </div>
   </form>;

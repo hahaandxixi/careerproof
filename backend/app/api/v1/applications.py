@@ -10,7 +10,7 @@ from app.api.dependencies import get_current_user
 from app.core.database import get_session
 from app.models.identity import User
 from app.schemas.application_verification import ApplicationVerificationRequest
-from app.schemas.applications import ApplicationCreate, ApplicationReply
+from app.schemas.applications import ApplicationCreate, ApplicationReply, ResumeSubmission
 from app.schemas.common import ApiResponse, PaginatedData, success
 from app.schemas.recruitment import (
     FinalResultEdit,
@@ -27,6 +27,7 @@ from app.services.application_verification import (
 from app.services.applications import ApplicationService
 from app.services.recruitment import RecruitmentService
 from app.services.recruitment_stage import RecruitmentStage
+from app.services.resume_screening import analyze_resume
 from app.services.task_runner import FastAPIBackgroundTaskRunner, TaskSubmissionService
 
 router = APIRouter()
@@ -34,6 +35,30 @@ CandidateStatus = Literal["submitted", "viewed", "downloaded", "replied"]
 CandidateVerdict = Literal[
     "supported", "claimed_only", "gap", "unsupported", "supported_only", "needs_material"
 ]
+
+
+@router.post("/applications/resume", response_model=ApiResponse[dict], status_code=201)
+async def submit_resume(
+    payload: ResumeSubmission, background: BackgroundTasks,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    receipt = await ApplicationService(session).create(payload, user)
+    if payload.external_ai_consent:
+        background.add_task(analyze_resume, UUID(receipt["id"]))
+    return success(receipt)
+
+
+@router.post("/applications/{application_id}/resume-analysis", response_model=ApiResponse[dict],
+             status_code=202)
+async def retry_resume_analysis(
+    application_id: UUID, background: BackgroundTasks,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    await ApplicationService(session).retry_screening(application_id, user)
+    background.add_task(analyze_resume, application_id)
+    return success({"state": "pending"})
 
 
 @router.post("/applications", response_model=ApiResponse[dict], status_code=201)

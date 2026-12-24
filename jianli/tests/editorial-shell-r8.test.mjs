@@ -139,7 +139,7 @@ test("the workbench and interview hub place their content in two calm columns", 
   assert.match(applications, /data-status=\{item\.status\}/, "列表状态使用胶囊色阶");
 
   const practice = readFileSync(path.join(SRC, "components/InterviewPractice.tsx"), "utf8");
-  assert.match(practice, /<EditorialPageHeader kicker="职证 \/ 求职者端" title="模拟面试"/);
+  assert.match(practice, /<EditorialPageHeader kicker="职证 \/ 求职者端" title="面试练习"/);
   assert.doesNotMatch(practice, /<h1\b/, "练习页只保留一个报头标题");
 
   const globals = readFileSync(path.join(SRC, "app/globals.css"), "utf8");
@@ -174,7 +174,7 @@ test("the interview hub renders one masthead and the saved-practice / quick-star
   assert.equal(tree.props.className, "interview-hub");
   const [masthead, grid] = React.Children.toArray(tree.props.children);
   assert.equal(masthead.props.kicker, "职证 / 求职者端");
-  assert.equal(masthead.props.title, "模拟面试");
+  assert.equal(masthead.props.title, "面试练习");
   assert.equal(grid.props.className, "interview-hub-grid");
   const [main, rail] = React.Children.toArray(grid.props.children);
   assert.equal(main.props.className, "interview-hub-main");

@@ -78,6 +78,14 @@ export function RequirementScope({ report, item, applicant = false }: SavedRepor
   const sources = counts(roles, "处");
   const collaboration = roles.includes("协作说明") || (item.skill === "Git" && roles.includes("检索线索"));
   const reference = roles.includes("第三方参考");
+  const booking = /预约/.test(item.requirementTitle) && /冲突|重复/.test(item.requirementTitle);
+  const pythonOnly = booking && !reference && /python/i.test(item.skill + item.requirementTitle)
+    && item.evidenceList.some(s => /\.py$/i.test(s.filePath) && s.snippet?.trim())
+    && !item.evidenceList.some(s => /预约|reserv|booking|slot/i.test(s.snippet)
+      && /冲突|重复|conflict|duplicate|overlap|409|unique/i.test(s.snippet));
+  if (pythonOnly) return <p className="mt-1 text-sm leading-6 text-amber-900">
+    片段可核对 Python 的使用。预约时段如何判重、冲突时如何处理，仍需核实。
+  </p>;
   if (applicant) {
     if (!collaboration && !reference) return null;
     return <p className="mt-1 text-sm leading-6 text-slate-700">

@@ -65,6 +65,14 @@
 .identity .badge { background: var(--sem-guardrail-bg); color: var(--sem-guardrail-fg); border-color: var(--sem-guardrail-border); white-space: nowrap; }
 .profile { grid-template-columns: minmax(0, 1.06fr) minmax(0, 1fr); align-items: start; }
 .profile > section { align-self: stretch; }
+.review.hrPortrait { padding: 0; margin: 16px 0; width: 100%; justify-self: stretch; }
+.profile.portrait { gap: 22px; grid-template-columns: repeat(2,minmax(0,1fr)); }
+.portrait .header { min-height: 40px; align-items: center; }
+.portrait .header h2 { margin: 0; }
+.portrait button { white-space: normal; overflow-wrap: anywhere; }
+@container main (max-width: 700px) {
+  .profile.portrait { grid-template-columns: minmax(0,1fr); gap: 14px; }
+}
 .profile .header { align-items: center; }
 .profile .header a { font-size: 14px; }
 .person {

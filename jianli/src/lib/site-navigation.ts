@@ -17,7 +17,7 @@ const recommendations: SiteLink = { href: "/recommendations", label: "推荐岗�
 const tracking: SiteLink = { href: TRACKING_HREF, label: "投递记录", icon: "send" };
 const skills: SiteLink = { href: "/skills", label: "技能全景", icon: "radar" };
 const reports: SiteLink = { href: "/reports", label: "我的报告", icon: "report" };
-const interview: SiteLink = { href: "/interview", label: "模拟面试", icon: "mic" };
+const interview: SiteLink = { href: "/interview", label: "面试练习", icon: "mic" };
 const studentGroups: SiteGroup[] = [
   { links: [workbench] },
   { links: [portfolio] },

@@ -16,12 +16,13 @@ from app.models.enums import MembershipRole, UserRole
 from app.models.identity import EnterpriseDepartment as Department
 from app.models.identity import EnterpriseMembership as Member
 from app.models.identity import StudentProfile, User
-from app.models.recruitment import Application, ApplicationEvent, Job
+from app.models.recruitment import Application, ApplicationEvent, Job, JobRequirement
 from app.schemas.common import APIModel, ApiResponse, success
 from app.services.application_scope import department_jobs, full_report_clause, iso_utc
 from app.services.meeting_team import assign_review
 from app.services.recruitment_result import FINAL_RESULT_EVENT
 from app.services.workspace import lock_enterprise, require_workspace
+from app.tools.requirement_versions import compare_requirements
 from app.tools.fixture_provenance import fixture_job_ids, retired_demo_job_ids
 
 router = APIRouter(prefix="/workspace/reviews", dependencies=[Depends(no_store)])
@@ -108,20 +109,43 @@ async def reviews(
             ApplicationEvent.event_type == FINAL_RESULT_EVENT,
         ).exists(),
     )
+    direct = and_(shared, Application.report_snapshot["directResume"].as_boolean().is_(True))
     tickets = _tickets(
         eid, user.id, Application.id, Job.id, Job.title, Department.name, Application.created_at,
         Application.version, Application.assigned_reviewer_id, candidate, completed,
+        case((direct, Application.report_snapshot["analysisState"].as_string())),
+        case((direct, Application.report_snapshot["overallScore"].as_integer())),
+        case((direct, Application.report_snapshot["requirementBasis"])),
     )
     if job_id is not None:
-        # The detail rail is a name-only directory for this reviewer's own assignments.
+        # Only this reviewer's own assignments participate in the detail rail.
         tickets = tickets.where(Job.id == job_id, Application.assigned_reviewer_id == user.id)
     else:
         tickets = tickets.where(or_(
             and_(Application.assigned_reviewer_id.is_(None), ~completed),
             Application.assigned_reviewer_id == user.id,
         ))
-    rows = await session.execute(tickets.order_by(Application.created_at.desc(), Application.id))
-    return success([_ticket(*row) for row in rows])
+    rows = (await session.execute(tickets.order_by(Application.created_at.desc(), Application.id))).all()
+    ranked_jobs = {row[1] for row in rows if row[-3] == "completed"}
+    criteria = {}
+    if ranked_jobs:
+        for r in await session.scalars(select(JobRequirement).where(JobRequirement.job_id.in_(ranked_jobs))):
+            criteria.setdefault(r.job_id, []).append({
+                "id": str(r.id), "title": r.raw_text, "skill": r.skill_name,
+                "weight": r.weight, "isRequired": r.is_required,
+            })
+    results = []
+    for *base, state, score, basis in rows:
+        ticket = _ticket(*base)
+        if state and not ticket.get("completed"):
+            ticket["analysisState"] = state
+            if state == "completed" and score is not None:
+                if compare_requirements(basis, criteria.get(base[1], []))["status"] == "same":
+                    ticket["coverage"] = score
+                else:
+                    ticket["analysisState"] = "changed"
+        results.append(ticket)
+    return success(results)
 
 
 async def _move(session, user, aid, payload):

@@ -114,7 +114,7 @@ test("the applicant header keeps four compact workflows and hands secondary page
  const more=html.match(/<nav aria-label="更多页面"[^>]*>([\s\S]*?)<\/nav>/)?.[1];
  assert.ok(more);
  assert.deepEqual([...more.matchAll(/href="([^"]+)"[^>]*>([^<]+)<\/a>/g)].map(match=>[match[1],match[2]]),[
-   ["/jobs","岗位发现"],["/skills","技能全景"],["/interview","模拟面试"],
+   ["/jobs","岗位发现"],["/skills","技能全景"],["/interview","面试练习"],
    ["/reports","我的报告"],
  ]);
  assert.doesNotMatch(html,/\/demo\/enterprise-scenario|企业对照示例/);

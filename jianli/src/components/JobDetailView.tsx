@@ -18,7 +18,6 @@ import AccessGate, { ErrorNotice } from "./AccessGate";
 import ProjectVersionPicker from "./ProjectVersionPicker";
 import ResumeVersionPicker from "./ResumeVersionPicker";
 import ScenarioMaterials from "./ScenarioMaterials";
-import PublicMatchExample from "./PublicMatchExample";
 
 export function JobRequirements({ requirements }: { requirements: JobDetail["requirements"] }) {
   return <section className="page-card" aria-labelledby="job-requirements-title">
@@ -218,6 +217,31 @@ function MatchForm({
   // 状态读取失败只影响提示行，不重置材料、不阻断生成报告。
   const [applicationStatus, setApplicationStatus] = useState<JobApplicationStatusState>({ kind: "loading" });
   const [allowAi, setAllowAi] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const [screenAi, setScreenAi] = useState(false);
+  function clearSharing() {
+    setSharing(false);
+    setScreenAi(false);
+    setAllowAi(false);
+  }
+  async function sendResume() {
+    if (!sharing || submitting.current || !resumeVersionId) return;
+    submitting.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      const item = await api.submitResume(job.id, job.requirements.map(row => row.id), resumeVersionId, projectVersionIds, screenAi);
+      if (mounted.current) router.push("/applications#application-" + item.id);
+    } catch (reason) {
+      if (mounted.current) {
+        setError(errorMessage(reason));
+        void statusSession.refresh(job.id);
+      }
+    } finally {
+      submitting.current = false;
+      if (mounted.current) { clearSharing(); setBusy(false); }
+    }
+  }
   const statusSession = useMemo(() => createJobApplicationStatusSession({ api: { myApplications: async () => (await api.myApplications(1, 20, job.id)).items, errorMessage }, publish: setApplicationStatus }), [job.id]);
   useEffect(() => bindJobApplicationStatusLifecycle(statusSession, job.id, { page: window, document }), [statusSession, job.id]);
   useEffect(() => {
@@ -246,7 +270,7 @@ function MatchForm({
   }, [job.id, initialProjectVersionIds, initialResumeVersionId, revision]);
   async function submit(event: React.FormEvent) {
     event.preventDefault();
-    if (submitting.current || !resumeVersionId) return;
+    if (sharing || submitting.current || !resumeVersionId) return;
     submitting.current = true; setBusy(true); setError("");
     // Consent belongs only to this request, even when its response is lost.
     setAllowAi(false);
@@ -267,7 +291,7 @@ function MatchForm({
     finally { submitting.current = false; if (mounted.current) setBusy(false); }
   }
   return <section ref={matchSection} tabIndex={-1} id="job-match" className="match-form-area" aria-labelledby="match-title">
-    <header><h2 id="match-title">选择匹配材料</h2>{applicationStatus.kind !== "active" && <p>生成报告不会自动投递。</p>}</header>
+    <header><h2 id="match-title">选择投递材料</h2></header>
     <JobApplicationStatusNotice state={applicationStatus} onRetry={() => void statusSession.refresh(job.id)} />
     {error && <ErrorNotice message={error} retry={() => setRevision(value => value + 1)} />}
     {loading ? <p role="status">正在读取材料…</p> : <form className="match-form-sheet" onSubmit={submit}>
@@ -275,9 +299,27 @@ function MatchForm({
         <legend className="sr-only">这次用哪些材料</legend>
         {unavailable.length > 0 && <p role="status" className="rec-empty">上次选的{unavailable.join("、")}未载入，请核对版本。</p>}
         <div className="rec-stack">
-          <ResumeVersionPicker compact resumes={resumes} selectedId={resumeVersionId} onChange={id => { setAllowAi(false); setResumeVersionId(id); }} returnJob={job.id} jobTitle={displayJobTitle(job.title, job.id)} projectVersionIds={projectVersionIds} />
-          <ProjectVersionPicker compact projects={projects} selectedIds={projectVersionIds} onChange={ids => { setAllowAi(false); setProjectVersionIds(ids); }} />
+          <ResumeVersionPicker compact resumes={resumes} selectedId={resumeVersionId} onChange={id => { clearSharing(); setResumeVersionId(id); }} returnJob={job.id} jobTitle={displayJobTitle(job.title, job.id)} projectVersionIds={projectVersionIds} />
+          <ProjectVersionPicker compact projects={projects} selectedIds={projectVersionIds} onChange={ids => { clearSharing(); setProjectVersionIds(ids); }} />
         </div>
+        {applicationStatus.kind !== "active" && (!job.staffingStatus || job.staffingStatus === "ready") && job.requirements.length > 0 && !job.isDemo &&
+          <div className="mt-4 space-y-3">
+            {sharing && <div className="space-y-3 rounded-xl border border-brand-line bg-brand-surface p-4 text-sm leading-6">
+              <strong>{job.companyName} · {job.title}</strong>
+              <p>负责初筛的部门成员和通过后负责约面的 HR 可查看本次简历{projectVersionIds.length ? "及所选作品的文字预览" : ""}、下载简历。撤回后停止访问，已下载副本无法收回。</p>
+              <ConsentField title="允许 DeepSeek 核对简历与岗位" checked={screenAi} onChange={setScreenAi}>
+                <p>发送脱敏简历文字和岗位要求，可能产生费用。脱敏可能遗漏个人信息。不勾选由企业人工核对。</p>
+              </ConsentField>
+            </div>}
+            <div className="flex flex-wrap items-center gap-3">
+              {sharing ? <>
+                <button className="btn" type="button" disabled={busy} onClick={sendResume}>{busy ? "正在投递…" : "确认授权并投递"}</button>
+                <button className="btn-secondary" type="button" onClick={clearSharing}>取消</button>
+              </> : <><button type="button" className="btn" disabled={!resumeVersionId || busy} onClick={() => {setAllowAi(false); setSharing(true);}}>投递简历</button>
+                <span className="text-sm text-slate-600">作品选填，无需匹配报告</span></>}
+            </div>
+          </div>}
+        {!sharing && <details className="mt-4"><summary className="action-link cursor-pointer">个人匹配报告</summary>
         <div className="match-form-actions">
           <div className="match-consent">
             {resumeVersionId && projectVersionIds.length > 0 ? <>
@@ -292,12 +334,8 @@ function MatchForm({
             </> : <p className="match-mode-note">先在站内核对材料，不发送给外部 AI。</p>}
           </div>
           <div className="match-submit"><button type="submit" className="btn" disabled={busy || !resumeVersionId}>{busy ? "正在创建任务…" : allowAi ? "确认发送并生成报告" : "生成岗位匹配报告"}</button></div>
-        </div>
+        </div></details>}
       </fieldset>
     </form>}
-    <details className="job-read-example">
-      <summary>查看匹配示例</summary>
-      <PublicMatchExample />
-    </details>
   </section>;
 }

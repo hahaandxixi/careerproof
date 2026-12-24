@@ -96,7 +96,7 @@ test("student compact navigation derives from the shared groups with exact label
   assert.deepEqual(studentCompactMore.map(({ href, label }) => [href, label]), [
     ["/jobs", "岗位发现"],
     ["/skills", "技能全景"],
-    ["/interview", "模拟面试"],
+    ["/interview", "面试练习"],
     ["/reports", "我的报告"],
   ]);
   assert.equal(TRACKING_HREF, "/applications?tab=tracking");
@@ -127,7 +127,7 @@ test("narrow student header keeps four primary links and four account overflow l
   assert.deepEqual(links(html, "更多页面"), [
     ["/jobs", "岗位发现"],
     ["/skills", "技能全景"],
-    ["/interview", "模拟面试"],
+    ["/interview", "面试练习"],
     ["/reports", "我的报告"],
   ]);
   assert.match(navigationHtml(html, "主导航"), /href="\/portfolio" aria-current="page">我的材料<\/a>/);

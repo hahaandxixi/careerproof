@@ -23,6 +23,8 @@ def complete_levels(values):
 
 def _material_base(entry):
     score = entry.get("finalScore")
+    if entry.get("formulaVersion") == "resume-coverage-v1":
+        return score if entry.get("quote") and score in (25, 60, 100) else None
     if (
         entry.get("formulaVersion") in {"evidence-v3", "evidence-v4", "evidence-v5", "evidence-v6"}
         and entry.get("verdict") in {"supported", "partial", "claimed_only", "verified"}

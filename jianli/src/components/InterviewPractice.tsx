@@ -339,7 +339,7 @@ function PracticeWorkspace({ id, userId, from }: { id: string; userId?: string; 
 
   return <div className={`interview-practice-page ${styles.page}`}>
     {loadError && <ErrorNotice message={loadError} retry={() => void load()} />}
-    <EditorialPageHeader kicker="职证 / 求职者端" title="模拟面试"
+    <EditorialPageHeader kicker="职证 / 求职者端" title="面试练习"
       subtitle={jobTitle || "岗位名称未记录"}
       aside={skillReturn.checking ? <span role="status">正在核对原报告…</span> :
         <Link className="action-link" href={reportHref}>{returnLabel} <span aria-hidden="true">→</span></Link>} />
@@ -387,7 +387,7 @@ function PracticeWorkspace({ id, userId, from }: { id: string; userId?: string; 
 
       {session.status === "draft" && !knowledgeOutdated && <section className={styles.consent} aria-labelledby="practice-consent">
         <h2 id="practice-consent">开始练习</h2>
-        <ConsentField title="模拟面试授权" checked={consent} onChange={setConsent}>
+        <ConsentField title="面试练习授权" checked={consent} onChange={setConsent}>
           <p>本次向 DeepSeek 发送以下内容，用于生成这项要求的练习问题与点评。</p>
           <ul className={styles.consentList}>
             {consentItems(session).map(item => <li key={item}>{item}</li>)}

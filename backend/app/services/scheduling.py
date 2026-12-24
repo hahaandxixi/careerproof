@@ -311,6 +311,8 @@ class SchedulingService:
             else:
                 item.hr_enterprise_id = None
                 item.assigned_hr_id = None
+            if item.report_snapshot.get("screening") == "pending":
+                item.report_snapshot = {**item.report_snapshot, "screening": "passed"}
             self.session.add(req)
             await self.session.flush()
             await record_transition(self.session, item, req, user, "create", None)
