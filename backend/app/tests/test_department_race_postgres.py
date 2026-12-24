@@ -16,7 +16,7 @@ from app.models.recruitment import Application, ApplicationEvent, Job
 from app.tests import test_real_matching as pg_fixtures
 from app.tests.submission_helpers import application_payload
 from app.tests.test_applications_api import close, setup
-from app.tests.test_jobs_api import login_as_test_admin, register, seed_member
+from app.tests.test_jobs_api import add_role, login_as_test_admin, register, seed_member
 from app.tests.test_recruitment_postgres import _race
 from app.tests.test_recruitment_v3 import _submit
 from app.tests.test_team_consent import (  # noqa: F401 - same grants exercised on PostgreSQL
@@ -538,9 +538,13 @@ async def test_department_reassignment_after_claim_revokes_previous_reviewer(
         async with factory() as session:
             department_id = (await session.get(Job, UUID(job["id"]))).department_id
         assert department_id is not None
+        # Keep the explicit claim path. A sole reviewer would already own this receipt.
+        await add_role(outsider, {"id": enterprise_id}, "reviewer")
         application_id = await _submit(student, report_id)
         async with factory() as session:
-            version = (await session.get(Application, UUID(application_id))).version
+            receipt = await session.get(Application, UUID(application_id))
+            assert receipt.assigned_reviewer_id is None
+            version = receipt.version
 
         claimed = await reviewer.post(
             f"{API}/workspace/reviews/{application_id}/claim",
