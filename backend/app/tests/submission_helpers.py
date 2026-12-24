@@ -13,8 +13,25 @@ async def application_payload(student, report_id, *, share_consent=True):
         "reportId": str(report_id),
         "shareConsent": share_consent,
         "includeHr": True,
+        "confirmedMaterialIds": [m["id"] for m in report["materials"] if m["kind"] == "resume"
+                                 or any(src and src.get("projectVersionId") == m["id"]
+                                        for row in report["items"]
+                                        for src in [row.get("evidence"), *row.get("evidenceList", [])])],
         "expectedReviewRevision": report["reviewRevision"],
     }
+
+
+async def resume_payload(student, report_id, job, factory):
+    from app.models.portfolio import ResumeSection
+
+    ids = (await application_payload(student, report_id))["confirmedMaterialIds"]
+    async with factory() as session:
+        session.add(ResumeSection(resume_version_id=UUID(ids[0]), section_type="experience",
+                                  content="使用 Excel 分析数据", page_number=1))
+        await session.commit()
+    return {"jobId": job["id"], "requirementIds": [r["id"] for r in job["requirements"]],
+            "resumeVersionId": ids[0], "projectVersionIds": [], "shareConsent": True,
+            "confirmedMaterialIds": ids}
 
 
 async def seed_legacy_consent(factory, application_id):
@@ -23,6 +40,7 @@ async def seed_legacy_consent(factory, application_id):
         item = await session.get(Application, UUID(str(application_id)))
         assert item.consent_version == "application-team-v3"
         item.consent_version = "application-report-v1"
+        item.report_snapshot = {k: v for k, v in item.report_snapshot.items() if k != "screening"}
         await session.commit()
 
 

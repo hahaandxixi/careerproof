@@ -13,12 +13,13 @@ from app.models.scheduling import SchedulingRequest
 from app.services.application_scope import (
     TEAM_CONSENT,
     access_role,
+    after_screening,
     department_jobs,
     member_role,
     memberships,
     visible_applications,
 )
-from app.services.meeting_read import OPEN, active_hr_ids
+from app.services.meeting_read import OPEN
 from app.services.recruitment_stage import recruitment_stage
 from app.tools.fixture_provenance import fixture_job_ids, is_fixture_job
 
@@ -70,9 +71,6 @@ async def notify_application_event(session, item, event):
             )
         )
         recipients.update(managers)
-        if (item.consent_version == TEAM_CONSENT and event.event_type == "submitted"
-                and not (item.report_snapshot or {}).get("directResume")):
-            recipients.update(await active_hr_ids(session, job.enterprise_id))
     session.add_all([Notification(event_id=event.id, recipient_id=uid) for uid in recipients])
 
 
@@ -144,7 +142,7 @@ class NotificationService:
                     and_(Job.enterprise_id.in_(memberships(user.id, MembershipRole.HR)),
                          or_(and_(ApplicationEvent.event_type == "submitted",
                                   Application.consent_version == TEAM_CONSENT,
-                                  Application.status != "withdrawn"),
+                                  after_screening(), Application.status != "withdrawn"),
                              ApplicationEvent.event_type.startswith("team_"),
                              ApplicationEvent.event_type.startswith("handoff:"))),
                 ))
@@ -262,7 +260,7 @@ class NotificationService:
                 or_(
                     visible_applications(user.id),
                     and_(Job.enterprise_id.in_(memberships(user.id, MembershipRole.HR)),
-                         Application.consent_version == TEAM_CONSENT),
+                         Application.consent_version == TEAM_CONSENT, after_screening()),
                     and_(department_jobs(user.id), Application.assigned_reviewer_id.is_(None)),
                     and_(Job.enterprise_id.in_(memberships(user.id, MembershipRole.HR)),
                          Application.id.in_(select(SchedulingRequest.application_id).where(

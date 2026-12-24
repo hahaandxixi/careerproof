@@ -26,6 +26,8 @@ async def test_review_and_submission_have_one_serial_order(
     consent_case, monkeypatch, first,  # noqa: F811 - imported pytest fixture
 ):
     (hr, student, outsider, job, rid, resume, raw, factory), req, _ = consent_case
+    from app.tests.test_submission_review_revision import material_ids
+    ids = await material_ids(student, rid)
     operation = contextvars.ContextVar("operation", default="")
     ready, release = asyncio.Event(), asyncio.Event()
     original_commit = AsyncSession.commit
@@ -48,7 +50,7 @@ async def test_review_and_submission_have_one_serial_order(
                 )
             return await student.post("/api/v1/applications", json={
                 "reportId": str(rid), "shareConsent": True, "includeHr": True,
-                "expectedReviewRevision": 1,
+                "expectedReviewRevision": 1, "confirmedMaterialIds": ids,
             })
         finally:
             operation.reset(token)

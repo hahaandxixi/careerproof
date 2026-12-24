@@ -561,9 +561,10 @@ export default function RecruitmentDeskPanels(props: PanelProps) {
         <section className={styles.feedback} aria-label="给求职者的反馈">
           <h3>给求职者的反馈</h3>
           {!props.entry.teamReview && !props.entry.finalResult && <Reply {...props} />}
-          {props.entry.directResume && !props.entry.finalResult && props.entry.rounds.some(
+          {props.entry.teamReview && !props.entry.finalResult && props.entry.rounds.some(
             r => r.status === "submitted" && !r.interviewReport?.confirmedAt)
-            ? <p className={styles.muted}>确认面试报告后，可单独发送结果。</p> : <RecruitmentDeskFinalResult {...props} />}
+            ? <>{!props.entry.reviewDecision && <p className={styles.muted}>等待{props.entry.departmentName || "用人部门"}提交面试意见。</p>}
+                <button type="button" className="btn" disabled>预览并发送结果</button></> : <RecruitmentDeskFinalResult {...props} />}
           {(props.entry.finalResult || props.entry.teamReview) && props.entry.replyKind && (
             <details className={styles.choose}>
               <summary>查看此前发送的站内回复</summary>

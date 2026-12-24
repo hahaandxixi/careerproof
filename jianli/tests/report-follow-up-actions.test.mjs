@@ -215,7 +215,7 @@ function matchFormFixture(){
  const projects=[{id:"project",name:"项目",versions:[{id:"old-project",versionNumber:1,status:"completed"},{id:"new-project",versionNumber:2,status:"completed"}]}];
  const ResumePicker=()=>null,ProjectPicker=()=>null;
  const modules={"@/lib/demo-display-identity.js":demoPresentation,
-  react:{useEffect(){},useMemo:fn=>fn(),useRef(initial){const i=refIndex++;return refs[i]??={current:initial};},useState(initial){const i=index++;if(!(i in values))values[i]=i===0?resumes:i===1?projects:i===4?false:i===9?{kind:"unknown"}:initial;return[values[i],value=>{values[i]=typeof value==="function"?value(values[i]):value;}];}},
+  react:{useEffect(){},useMemo:fn=>fn(),useRef(initial){const i=refIndex++;return refs[i]??={current:initial};},useState(initial){const i=index++;if(!(i in values))values[i]=i===0?resumes:i===1?projects:i===6?false:i===11?{kind:"unknown"}:initial;return[values[i],value=>{values[i]=typeof value==="function"?value(values[i]):value;}];}},
   "react/jsx-runtime":require("react/jsx-runtime"),"./ConsentField":consentModule,"next/link":{__esModule:true,default:()=>null},
   "next/navigation":{useRouter:()=>({push:value=>navigated.push(value)})},
   "@/lib/api/client":{errorMessage:String,api:new Proxy({async createMatch(payload){sent.push(payload);return{taskId:"new-analysis"};}},{get(target,key){if(key in target)return target[key];return()=>{throw Error(`unexpected API ${String(key)}`);};}})},
@@ -237,8 +237,8 @@ test("the original job form explicitly submits chosen new versions without creat
  const {render,submit,sent,navigated,resumes,projects,ResumePicker,ProjectPicker}=matchFormFixture();
  const frozen=JSON.stringify({resumes,projects});
  let tree=render();await submit(tree);assert.equal(sent.length,0,"no matching request before choosing a resume");
- nodes(tree).find(node=>node.type===ResumePicker).props.onChange("new-resume");
- nodes(tree).find(node=>node.type===ProjectPicker).props.onChange(["new-project"]);
+ nodes(tree).findLast(node=>node.type===ResumePicker).props.onChange("new-resume");
+ nodes(tree).findLast(node=>node.type===ProjectPicker).props.onChange(["new-project"]);
  tree=render();assert.equal(sent.length,0,"changing selections must not start analysis");
  await submit(tree);
  assert.deepEqual(sent,[{jobId:reportId,resumeVersionId:"new-resume",projectVersionIds:["new-project"],externalAiConsent:false,usePreviousReport:false}],"local success submits without external AI or previous report");
@@ -266,7 +266,7 @@ test("job detail keeps one local submit, no upfront AI/history choice, and requi
  assert.equal(submitButton(tree).props.disabled,true,"no resume disables submit");
  assert.equal(submitButton(tree).props.children,"生成岗位匹配报告");
  await submit(tree);assert.equal(sent.length,0,"no matching request before choosing a resume");
- nodes(tree).find(node=>node.type===ResumePicker).props.onChange("new-resume");
+ nodes(tree).findLast(node=>node.type===ResumePicker).props.onChange("new-resume");
  tree=render();
  assert.equal(submitButton(tree).props.disabled,false);
  assert.equal(submitButton(tree).props.children,"生成岗位匹配报告");
@@ -278,7 +278,7 @@ test("job detail keeps one local submit, no upfront AI/history choice, and requi
 test("a repeated submit while the first request is pending is ignored",async()=>{
  const {render,submit,sent,navigated,ResumePicker}=matchFormFixture();
  let tree=render();
- nodes(tree).find(node=>node.type===ResumePicker).props.onChange("new-resume");
+ nodes(tree).findLast(node=>node.type===ResumePicker).props.onChange("new-resume");
  tree=render();
  const first=submit(tree),second=submit(tree);
  assert.equal(sent.length,1);

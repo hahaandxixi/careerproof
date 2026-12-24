@@ -24,6 +24,7 @@ from app.schemas.applications import ApplicationCreate, ApplicationReply, Resume
 from app.schemas.common import PaginatedData
 from app.services.analysis import AnalysisService
 from app.services.application_evidence_counts import application_evidence_counts
+from app.services.application_materials import verify_manifest
 from app.services.application_materials import freeze_report, shared_ids, shared_resume
 from app.services.application_reply import read_reply_references, validate_reply_references
 from app.services.application_report import fixed_requirements, project_application_report
@@ -161,6 +162,7 @@ class ApplicationService:
                     )
                 # Idempotent retry returns the already-consented snapshot, even
                 # after a later review; it never refreshes or replaces consent.
+                verify_manifest(existing.report_snapshot, request.confirmed_material_ids)
                 return await self.view(existing, job)
             raise AppError("该岗位已有有效投递，更换材料前请先撤回原授权",
                            status_code=409, code=4098)
@@ -190,17 +192,17 @@ class ApplicationService:
         if count >= 20:
             raise AppError("24小时内最多投递20次（含撤回后重新投递），请稍后再试",
                            status_code=429, code=4298)
-        reviewer = None
+        reviewers = list(await self.session.scalars(
+            active_members(job.enterprise_id, MembershipRole.REVIEWER, job.department_id)
+            .with_only_columns(EnterpriseMembership.user_id).distinct().limit(2)
+        ))
+        reviewer = reviewers[0] if len(reviewers) == 1 else None
         if direct:
             snapshot = await freeze_submission(self.session, job, user, request)
-            reviewers = list(await self.session.scalars(
-                active_members(job.enterprise_id, MembershipRole.REVIEWER, job.department_id)
-                .with_only_columns(EnterpriseMembership.user_id).distinct().limit(2)
-            ))
-            if len(reviewers) == 1:
-                reviewer = reviewers[0]
         else:
             snapshot = freeze_report(report_view, report.job_snapshot.get("requirements"))
+        verify_manifest(snapshot, request.confirmed_material_ids)
+        snapshot["screening"] = "pending"
         item = Application(
             job_id=job.id,
             student_id=student.id,
@@ -219,7 +221,7 @@ class ApplicationService:
                 user,
                 "submitted",
                 "已授权负责初筛的部门成员及通过后负责约面的 HR 查看本次材料并下载简历"
-                if direct else "求职者授权该企业 HR 和认领本次投递的部门成员查看本次完整报告及全部引用片段"
+                if direct else "已授权负责初筛的部门成员和通过后负责约面的 HR 查看本次完整报告及全部引用片段"
                 + ("并获取本次简历文件" if shared_resume(snapshot) else ""),
             )
             await self.session.commit()
@@ -335,13 +337,15 @@ class ApplicationService:
                 item.review_decision or result["finalResult"] or item.hr_archived_at
             )
         snapshot = item.report_snapshot
+        if snapshot.get("screening") and (department or hr):
+            result["screening"] = snapshot["screening"]
         if snapshot.get("directResume"):
             result["directResume"] = True
-            if department or hr:
-                result["screening"] = snapshot["screening"]
             if not (department or hr):
                 snapshot = {"requirementBasis": saved_requirements}
                 result["overallScore"] = None
+        elif "screening" in snapshot:
+            snapshot = {k: v for k, v in snapshot.items() if k != "screening"}
         result.update(project_application_report(snapshot))
         if include_report:
             result["report"] = snapshot

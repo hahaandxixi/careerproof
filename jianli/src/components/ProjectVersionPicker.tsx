@@ -17,12 +17,13 @@ const GROUPS = [
   { key: "history", label: "历史项目" },
 ] as const;
 
-export default function ProjectVersionPicker({ projects, selectedIds, onChange, highlightedVersionId, compact = false, recommendation = false }: {
+export default function ProjectVersionPicker({ projects, selectedIds, onChange, highlightedVersionId, compact = false, limitId = "rec-project-limit", recommendation = false }: {
   projects: ProjectHistory[];
   selectedIds: string[];
   onChange: (ids: string[]) => void;
   highlightedVersionId?: string;
   compact?: boolean;
+  limitId?: string;
   recommendation?: boolean;
 }) {
   const [query, setQuery] = useState("");
@@ -57,8 +58,8 @@ export default function ProjectVersionPicker({ projects, selectedIds, onChange, 
     </summary>
     <div className="rec-columns">
       <section><div className="rec-tools"><h3>已选版本</h3>
-        <button type="button" popoverTarget="rec-project-limit" aria-label={`已选 ${selectedIds.length} 个版本，查看数量限制`}>已选 {selectedIds.length} 个</button>
-        <p className="rec-pop" popover="auto" id="rec-project-limit">最多可选 5 个版本。选满后，可在左侧移除一个版本，再选新版本。</p></div>
+        <button type="button" popoverTarget={limitId} aria-label={`已选 ${selectedIds.length} 个版本，查看数量限制`}>已选 {selectedIds.length} 个</button>
+        <p className="rec-pop" popover="auto" id={limitId}>最多可选 5 个版本。选满后，可在左侧移除一个版本，再选新版本。</p></div>
         <ul className="rec-list" aria-label="已选项目版本">{selected.map(v => <li key={v.id}>
           <MaterialName name={v.name} versions={[v]} />
           <button className="rec-version rec-remove" type="button" aria-label={`移除第 ${v.versionNumber} 版 · ${v.name}`} title="移除这个版本"

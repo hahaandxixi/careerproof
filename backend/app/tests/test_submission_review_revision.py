@@ -59,10 +59,15 @@ async def consent_case(jobs_db, tmp_path, monkeypatch):  # noqa: F811 - imported
         await close(hr, student, outsider)
 
 
-def submission(rid, revision):
+async def material_ids(student, rid):
+    report = (await student.get(f"/api/v1/match-reports/{rid}")).json()["data"]
+    return [m["id"] for m in report["materials"]]
+
+
+def submission(rid, revision, materials=None):
     return {
         "reportId": str(rid), "shareConsent": True, "includeHr": True,
-        "expectedReviewRevision": revision,
+        "expectedReviewRevision": revision, "confirmedMaterialIds": materials or [str(uuid4())],
     }
 
 
@@ -103,6 +108,7 @@ async def test_legacy_snapshot_remains_readable_without_inventing_revision(conse
 async def test_review_revision_stale_conflict_and_fresh_snapshot(consent_case):
     (hr, student, other, job, rid, _, _, factory), req, _ = consent_case
     before = (await student.get(f"/api/v1/match-reports/{rid}")).json()["data"]
+    ids = [m["id"] for m in before["materials"]]
     assert before["reviewRevision"] == 1
     reviewed = await student.patch(f"/api/v1/match-reports/{rid}/items/{req}/review",
                                    json={"status": "rejected", "note": "Synthetic correction"})
@@ -111,12 +117,12 @@ async def test_review_revision_stale_conflict_and_fresh_snapshot(consent_case):
     assert after["reviewRevision"] == 2
     assert after["items"][0]["confirmationStatus"] == "rejected"
     for invalid_revision in (1, 3):
-        stale = await student.post("/api/v1/applications", json=submission(rid, invalid_revision))
+        stale = await student.post("/api/v1/applications", json=submission(rid, invalid_revision, ids))
         assert stale.status_code == 409, stale.text
     async with factory() as session:
         assert await session.scalar(select(func.count()).select_from(Application)) == 0
         assert await session.scalar(select(func.count()).select_from(ApplicationEvent)) == 0
-    created = await student.post("/api/v1/applications", json=submission(rid, 2))
+    created = await student.post("/api/v1/applications", json=submission(rid, 2, ids))
     assert created.status_code == 201, created.text
     async with factory() as session:
         saved = await session.get(Application, UUID(created.json()["data"]["id"]))
@@ -128,7 +134,8 @@ async def test_authorized_retry_keeps_original_snapshot_after_review(
     consent_case, jobs_db,  # noqa: F811 - imported fixture
 ):
     (hr, student, other, job, rid, _, _, factory), req, _ = consent_case
-    created = await student.post("/api/v1/applications", json=submission(rid, 1))
+    ids = await material_ids(student, rid)
+    created = await student.post("/api/v1/applications", json=submission(rid, 1, ids))
     assert created.status_code == 201, created.text
     aid = UUID(created.json()["data"]["id"])
     async with factory() as session:
@@ -139,13 +146,13 @@ async def test_authorized_retry_keeps_original_snapshot_after_review(
                                    json={"status": "corrected", "note": "Later review"})
     assert reviewed.status_code == 200
     for revision in (1, 2):
-        repeated = await student.post("/api/v1/applications", json=submission(rid, revision))
+        repeated = await student.post("/api/v1/applications", json=submission(rid, revision, ids))
         assert repeated.status_code == 201, repeated.text
         assert repeated.json()["data"]["id"] == str(aid)
     app, _ = jobs_db
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as stranger:
         await register(stranger, "stranger-student@example.com", "student")
-        denied = await stranger.post("/api/v1/applications", json=submission(rid, 1))
+        denied = await stranger.post("/api/v1/applications", json=submission(rid, 1, ids))
         assert denied.status_code == 404
     async with factory() as session:
         item = await session.get(Application, aid)
@@ -157,7 +164,8 @@ async def test_authorized_retry_keeps_original_snapshot_after_review(
 
 async def test_withdrawn_consent_requires_fresh_revision(consent_case):
     (hr, student, other, job, rid, _, _, factory), req, _ = consent_case
-    response = await student.post("/api/v1/applications", json=submission(rid, 1))
+    ids = await material_ids(student, rid)
+    response = await student.post("/api/v1/applications", json=submission(rid, 1, ids))
     assert response.status_code == 201, response.text
     old_id = UUID(response.json()["data"]["id"])
     async with factory() as session:
@@ -165,8 +173,8 @@ async def test_withdrawn_consent_requires_fresh_revision(consent_case):
     assert (await student.post(f"/api/v1/applications/{old_id}/withdraw")).status_code == 200
     assert (await student.patch(f"/api/v1/match-reports/{rid}/items/{req}/review",
                                json={"status": "accepted"})).status_code == 200
-    assert (await student.post("/api/v1/applications", json=submission(rid, 1))).status_code == 409
-    fresh = await student.post("/api/v1/applications", json=submission(rid, 2))
+    assert (await student.post("/api/v1/applications", json=submission(rid, 1, ids))).status_code == 409
+    fresh = await student.post("/api/v1/applications", json=submission(rid, 2, ids))
     assert fresh.status_code == 201, fresh.text
     assert fresh.json()["data"]["id"] != str(old_id)
     async with factory() as session:

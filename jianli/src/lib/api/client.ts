@@ -578,13 +578,13 @@ export const api = {
   },
   submitResume(jobId: string, requirementIds: string[], resumeVersionId: string, projectVersionIds: string[], externalAiConsent: boolean) {
     return applicationEvent(request<ApplicationView>("/applications/resume", {
-      method: "POST", ...jsonBody({ jobId, requirementIds, resumeVersionId, projectVersionIds, shareConsent: true, externalAiConsent }),
+      method: "POST", ...jsonBody({ jobId, requirementIds, resumeVersionId, projectVersionIds, confirmedMaterialIds: [resumeVersionId, ...projectVersionIds], shareConsent: true, externalAiConsent }),
     }));
   },
-  createApplication(reportId: string, expectedReviewRevision: number) {
-    if (arguments.length !== 2) throw new Error("请刷新页面后重新核对完整报告授权");
+  createApplication(reportId: string, expectedReviewRevision: number, consent: { confirmedMaterialIds: string[] }) {
+    if (!Array.isArray(consent?.confirmedMaterialIds) || !consent.confirmedMaterialIds.length) throw new Error("请刷新页面后重新核对完整报告授权");
     return applicationEvent(request<ApplicationView>("/applications", {
-      method: "POST", ...jsonBody({ reportId, shareConsent: true, includeHr: true, expectedReviewRevision }),
+      method: "POST", ...jsonBody({ reportId, shareConsent: true, includeHr: true, expectedReviewRevision, confirmedMaterialIds: consent.confirmedMaterialIds }),
     }));
   },
   applicationDetail(id: string) { return request<ApplicationView>(`/applications/${id}?scope=product`); },

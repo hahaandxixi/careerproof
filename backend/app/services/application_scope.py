@@ -7,6 +7,7 @@ from sqlalchemy import Text, and_, cast, or_, select, update
 from app.models.enums import MembershipRole, UserRole
 from app.models.identity import EnterpriseMembership
 from app.models.recruitment import Application, HiringRound, Job
+from app.models.scheduling import SchedulingRequest
 from app.services.workspace import current_workspace
 from app.tools.fixture_provenance import fixture_job_ids
 
@@ -48,6 +49,22 @@ def full_report_clause():
     return Application.report_snapshot["partialShare"].as_boolean().is_not(True)
 
 
+def after_screening(enterprise_id=Job.enterprise_id):
+    # Missing status is not a pass. Older receipts need an actual handoff or meeting.
+    status = Application.report_snapshot["screening"].as_string()
+    return or_(
+        status == "passed",
+        and_(status.is_(None), or_(
+            Application.hr_enterprise_id == enterprise_id,
+            Application.review_decision.is_not(None),
+            select(SchedulingRequest.id).where(
+                SchedulingRequest.application_id == Application.id,
+                SchedulingRequest.enterprise_id == enterprise_id,
+            ).correlate(Application, Job).exists(),
+        )),
+    )
+
+
 def hr_roster_scope(user_id):
     """Apply the same progress rules to the roster and counts within HR-managed jobs."""
     return and_(
@@ -55,8 +72,7 @@ def hr_roster_scope(user_id):
         Application.status != "withdrawn",
         Application.consent_at.is_not(None),
         full_report_clause(),
-        Application.report_snapshot["screening"].as_string().is_distinct_from("pending"),
-        Application.report_snapshot["screening"].as_string().is_distinct_from("declined"),
+        after_screening(),
         Application.report_snapshot.is_not(None),
         # Imported empty snapshots may be stored as JSON null or an empty object.
         cast(Application.report_snapshot, Text).notin_(
@@ -90,8 +106,7 @@ def granted_to_hr(enterprise_id, user_id):
     )
     return and_(
         Application.hr_enterprise_id == enterprise_id,
-        Application.report_snapshot["screening"].as_string().is_distinct_from("pending"),
-        Application.report_snapshot["screening"].as_string().is_distinct_from("declined"),
+        after_screening(enterprise_id),
         or_(Application.assigned_hr_id == user_id, legacy_before_interview),
     )
 

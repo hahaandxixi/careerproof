@@ -6,7 +6,10 @@ import csv
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
+import pytest
 from sqlalchemy import select
+
+from app.tests.submission_helpers import resume_payload
 
 from app.models.scheduling import SchedulingRequest
 from app.tests.test_applications_api import close, setup
@@ -52,8 +55,9 @@ async def _check_stage(hr, aid, stage):
     assert (await hr.get(f"{API}/recruitment?page=1&stage={other}")).json()["data"]["total"] == 0
 
 
+@pytest.mark.parametrize("direct", [False, True])
 async def test_invited_without_confirm_start_gate_and_two_round_preservation(
-    jobs_db, tmp_path, monkeypatch
+    jobs_db, tmp_path, monkeypatch, direct
 ):
     reviewer, student, outsider, job, rid, _resume, _raw, factory = await setup(
         jobs_db, tmp_path, monkeypatch, claimed=False, with_hr=False
@@ -65,16 +69,22 @@ async def test_invited_without_confirm_start_gate_and_two_round_preservation(
         _use_scope(hr, job, "hr")
         hr_id = await _user_id(hr)
         requirement_id, _ = await _focus(student, rid)
-        app = await _team_submit(student, rid)
+        if direct:
+            payload = await resume_payload(student, rid, job, factory)
+            receipt = await student.post(f"{API}/applications/resume", json=payload)
+            assert receipt.status_code == 201, receipt.text
+            app = receipt.json()["data"]
+        else:
+            app = await _team_submit(student, rid)
         aid = app["id"]
         assert app["consentVersion"] == TEAM_CONSENT
-        await _check_stage(hr, aid, "verify")
+        assert await _recruitment_items(hr) == []
         assert (await hr.get(f"{API}/recruitment?stage=other")).status_code == 422
         assert (await reviewer.get(f"{API}/recruitment?stage=verify")).status_code == 403
         await _claim(reviewer, aid)
         opened = await _open(reviewer, aid)
         created = await _create_ok(
-            reviewer, aid, opened["workflowVersion"], focusEvidenceIds=[requirement_id]
+            reviewer, aid, opened["workflowVersion"], focusEvidenceIds=[] if direct else [requirement_id]
         )
         request_id, version = created["id"], created["version"]
         assert created["roundNumber"] == 1
@@ -213,7 +223,7 @@ async def test_invited_without_confirm_start_gate_and_two_round_preservation(
         assert (await _act(hr, request_id, version, "cancel")).status_code == 409
         assert (await _act(student, request_id, version, "reschedule")).status_code == 409
         premature = await _create(
-            reviewer, aid, version, roundNumber=2, focusEvidenceIds=[requirement_id]
+            reviewer, aid, version, roundNumber=2, focusEvidenceIds=[] if direct else [requirement_id]
         )
         assert premature.status_code == 409
         result_url = f"{API}/applications/{aid}/result"
@@ -237,7 +247,7 @@ async def test_invited_without_confirm_start_gate_and_two_round_preservation(
 
         # In round two HR goes first. Drafts remain private and the first round is immutable.
         second = await _create_ok(
-            reviewer, aid, done["version"], roundNumber=2, focusEvidenceIds=[requirement_id]
+            reviewer, aid, done["version"], roundNumber=2, focusEvidenceIds=[] if direct else [requirement_id]
         )
         assert second["roundNumber"] == 2 and second["status"] == "claimed"
         await _check_stage(hr, aid, "arrange")
@@ -328,6 +338,22 @@ async def test_invited_without_confirm_start_gate_and_two_round_preservation(
         feedback = (await _recruitment_items(hr))[0]
         assert feedback["reviewDecision"] == "passed" and not feedback["finalResult"]
         assert "reviewDecision" not in (await student.get(f"{API}/applications/{aid}")).text
+        for number in (2, 1):
+            notices = (await student.get(f"{API}/notifications")).json()["data"]["total"]
+            for kind in ("passed", "declined"):
+                blocked = await hr.post(result_url, json={**decision, "kind": kind})
+                assert blocked.status_code == 409 and "报告" in blocked.json()["message"]
+            assert (await student.get(f"{API}/notifications")).json()["data"]["total"] == notices
+            current = (await _recruitment_items(hr))[0]
+            assert not current["finalResult"] and current["version"] == decision["version"]
+            confirmed = await hr.post(f"{API}/applications/{aid}/rounds/{number}/report", json={
+                "action": "confirm", "confirmed": True, "comment": f"第{number}轮核对完成",
+                "version": decision["version"],
+            })
+            assert confirmed.status_code == 200, confirmed.text
+            decision["version"] = confirmed.json()["data"]["version"]
+        if direct:
+            decision["kind"] = "declined"
         result = await hr.post(result_url, json={**decision, "message": "感谢参加两轮面试。"})
         assert result.status_code == 200, result.text
         archived = await hr.post(

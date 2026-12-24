@@ -55,18 +55,29 @@ const MATERIALS = [
   { kind: "reference", id: "reference-internal-88", title: "接口规范", versionNumber: 1, contentHash: "hash-reference", materialRole: "reference" },
 ];
 
-function render(materials = MATERIALS, items) {
+function render(materials = MATERIALS, items = (materials ?? []).filter(m => m?.kind !== "resume")
+  .map(m => ({ evidence: {projectVersionId:m.id, filePath:"guide.md", lineStart:1, lineEnd:1} }))) {
   return renderToStaticMarkup(React.createElement(submit.default, { report: {
     id: "r-same-report", jobId: "job-1", candidateId: "student-1", jobTitle: "Python 后端开发实习生",
     createdAt: "2026-11-20T09:00:00+08:00", reviewRevision: 3, materials, items,
   } }));
 }
 
+test("授权只列简历和引用所指向的固定版本，私有材料不随报告投递", () => {
+  const all = [...MATERIALS, {kind:"project",id:"practice",title:"历史练习",versionNumber:3}];
+  const html = render(all, [{evidenceList:[{projectVersionId:MATERIALS[1].id,
+    filePath:"src/order.py",lineStart:1,lineEnd:2}]}]);
+  assert.match(html,/简历 1 份 · 引用作品 1 份 · 匹配报告 1 份/);
+  assert.match(html,/订单系统 · 第 4 版/);
+  assert.doesNotMatch(html,/接口规范|历史练习/);
+  assert.equal(all.length,4);
+});
+
 test("固定输入材料的名称和版本以紧凑中文展示，且不泄露内部 ID 或内容哈希", () => {
   const html = render();
   assert.match(html, /订单系统 · 第 4 版<small>项目证据/);
   assert.match(html, /接口规范 · 第 1 版<small>参考资料/);
-  for (const name of ["求职简历", "订单系统", "接口规范"]) assert.equal(html.split(name).length, 2);
+  for (const name of ["求职简历", "订单系统", "接口规范"]) assert.equal(html.split(name + " · 第").length, 2);
   assert.match(html, /求职简历 · 第 2 版/);
   for (const secret of ["resume-internal-2", "project-internal-77", "reference-internal-88", "hash-resume", "hash-project", "hash-reference"]) {
     assert.ok(!html.includes(secret), `授权明细不得显示内部标识：${secret}`);

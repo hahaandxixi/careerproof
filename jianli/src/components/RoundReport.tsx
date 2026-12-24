@@ -35,7 +35,8 @@ type Props = {entry: RecruitmentEntry; busy: boolean; onUpdated?: () => void};
 export default function RoundReport({entry,busy,onUpdated}: Props) {
   const rounds = entry.rounds.filter(validTeamRatings);
   const [number,setNumber] = useState(0);
-  const round = rounds.find(r => r.roundNumber === number) ?? rounds.at(-1);
+  const missing = rounds.find(r => !r.interviewReport?.confirmedAt);
+  const round = rounds.find(r => r.roundNumber === number) ?? missing ?? rounds.at(-1);
   if (!round || entry.managedByAnotherHr || entry.awaitingHrClaim) return null;
   return <section className={styles.panel} aria-label="面试报告">
     <div className={styles.row}><h3>面试报告</h3>
@@ -46,6 +47,15 @@ export default function RoundReport({entry,busy,onUpdated}: Props) {
     </div>
     <Editor key={entry.applicationId+":"+round.roundNumber+":"+entry.version}
       entry={entry} round={round} busy={busy} onUpdated={onUpdated} />
+    {missing && !entry.finalResult && !entry.archived && <button type="button" className="action-link"
+      disabled={busy} onClick={event => {
+        const panel = event.currentTarget.closest("section");
+        setNumber(missing.roundNumber);
+        requestAnimationFrame(() => {
+          panel?.scrollIntoView({block:"center"});
+          panel?.querySelector("textarea")?.focus({preventScroll:true});
+        });
+      }}>去确认面试报告 · 第 {missing.roundNumber} 轮</button>}
   </section>;
 }
 

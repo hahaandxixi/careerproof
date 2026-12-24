@@ -124,10 +124,20 @@ test("an account change after refresh confirmation still prevents replaying a wr
   assert.equal(writes, 1);
 });
 
+test("direct submission sends the exact confirmation manifest",async()=>{
+ const original=globalThis.fetch;const calls=[];
+ globalThis.fetch=async(url,init)=>{assert.ok(url.endsWith('/applications/resume'));calls.push(JSON.parse(init.body));return envelope({id:'a'});};
+ try{
+  await api.submitResume("job",["r"],"resume",[],false);
+  await api.submitResume("job",["r"],"resume",["project-v2"],false);
+  assert.deepEqual(calls.map(row=>row.confirmedMaterialIds),[["resume"],["resume","project-v2"]]);
+ }finally{globalThis.fetch=original;}
+});
+
 test("application creation transmits the viewed review revision and consent in one request",async()=>{
  const original=globalThis.fetch;let calls=0;
- globalThis.fetch=async(url,init)=>{calls++;assert.ok(url.endsWith('/applications'));assert.equal(init.method,'POST');assert.deepEqual(JSON.parse(init.body),{reportId:'r',shareConsent:true,includeHr:true,expectedReviewRevision:7});return envelope({id:'a'});};
- try{assert.deepEqual(await api.createApplication('r',7),{id:'a'});assert.equal(calls,1);}finally{globalThis.fetch=original;}
+ globalThis.fetch=async(url,init)=>{calls++;assert.ok(url.endsWith('/applications'));assert.equal(init.method,'POST');assert.deepEqual(JSON.parse(init.body),{reportId:'r',shareConsent:true,includeHr:true,expectedReviewRevision:7,confirmedMaterialIds:["rv","p1"]});return envelope({id:'a'});};
+ try{assert.deepEqual(await api.createApplication('r',7,{confirmedMaterialIds:['rv','p1']}),{id:'a'});assert.equal(calls,1);}finally{globalThis.fetch=original;}
 });
 
 test("technical recommendations send a confirmed JSON request for the viewed version", async () => {

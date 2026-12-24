@@ -39,6 +39,7 @@ def test_no_evidence_no_rank_and_invalid_citations_fail_closed():
 def test_consent_defaults_and_recovery():
     payload = dict(jobId=uuid4(), requirementIds=[uuid4()], resumeVersionId=uuid4(),
                    shareConsent=True)
+    payload["confirmedMaterialIds"] = [payload["resumeVersionId"]]
     req = ResumeSubmission.model_validate(payload)
     assert not req.external_ai_consent and not req.project_version_ids
     for override in [{"shareConsent": 1}, {"shareConsent": False}, {"externalAiConsent": "true"}]:

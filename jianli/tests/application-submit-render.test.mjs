@@ -25,7 +25,7 @@ class ApiError extends Error {
 
 function mount(overrides={}) {
   let cursor=0, calls=[], lookups=[], refreshes=0, props={blocked:false,onRefresh:()=>refreshes++};
-  let report={id:'r',jobId:overrides.reportJobId??'selected-job',candidateId:'owner',jobTitle:overrides.reportTitle??'同名岗位',reviewRevision:3,createdAt:overrides.reportDate??'2026-11-20T08:00:00Z',materials:overrides.noResume?[{kind:'project',id:'unrelated-project',title:'项目',versionNumber:5}]:[
+  let report={items:[{evidence:{projectVersionId:"unrelated-project",filePath:"main.py",lineStart:1,lineEnd:2}}],id:'r',jobId:overrides.reportJobId??'selected-job',candidateId:'owner',jobTitle:overrides.reportTitle??'同名岗位',reviewRevision:3,createdAt:overrides.reportDate??'2026-11-20T08:00:00Z',materials:overrides.noResume?[{kind:'project',id:'unrelated-project',title:'项目',versionNumber:5}]:[
     {kind:'resume',id:overrides.resumeId??'older-resume',title:'简历',versionNumber:2},
     {kind:'project',id:'unrelated-project',title:'项目',versionNumber:5},
   ]};
@@ -47,7 +47,8 @@ function mount(overrides={}) {
         enterpriseId: overrides.unassigned ? null : (overrides.organizationId ?? 'enterprise') };
     },
     async createApplication(...args) {
-      calls.push(args);
+      assert.deepEqual(args[2],{confirmedMaterialIds:report.materials.map(m => m.id)});
+      calls.push(args.slice(0,2));
       if (overrides.error) throw overrides.error;
       return { id: overrides.applicationId ?? 'a' };
     },
@@ -61,7 +62,7 @@ function mount(overrides={}) {
   new Function('require','module','exports',transform(source,{transforms:['typescript','jsx','imports'],jsxRuntime:'automatic',production:true}).code)(id=>{assert.ok(id in modules,id);return modules[id];},mod,mod.exports);
   const render=()=>{cursor=0;return mod.exports.default({...props,report});};
   const settle=async()=>{for(let i=0;i<6;i++){render();while(effects.length)effects.shift()();await Promise.resolve();}return render();};
-  return {render,settle,setProps(next){const {reviewRevision,materials,reportId,...other}=next;props={...props,...other};if ("reviewRevision" in next) report={...report,reviewRevision};if ("materials" in next) report={...report,materials};if ("reportId" in next) report={...report,id:reportId};},receipt(record){return mod.exports.ReportAuthorization({...props,report,delivery:{checking:false,record,reload(){}}});},get lookups(){return lookups;},get calls(){return calls;},get refreshes(){return refreshes;},check(tree){nodes(tree).find(n=>n.type==='input').props.onChange({target:{checked:true}});},submit(tree){return nodes(tree).find(n=>n.type==='button'&&text(n)==='确认投递');}};
+  return {render,settle,setProps(next){const {reviewRevision,materials,reportId,...other}=next;props={...props,...other};if ("reviewRevision" in next) report={...report,reviewRevision};if ("materials" in next) report={...report,materials,items:[]};if ("reportId" in next) report={...report,id:reportId};},receipt(record){return mod.exports.ReportAuthorization({...props,report,delivery:{checking:false,record,reload(){}}});},get lookups(){return lookups;},get calls(){return calls;},get refreshes(){return refreshes;},check(tree){nodes(tree).find(n=>n.type==='input').props.onChange({target:{checked:true}});},submit(tree){return nodes(tree).find(n=>n.type==='button'&&text(n)==='确认投递');}};
 }
 
 test('missing/null/nonpositive/noninteger revision fails closed even if event is invoked',async()=>{
@@ -108,7 +109,7 @@ test('the sharing section keeps explicit consent and actionable risks in the for
   const tree = await h.settle();
   assert.match(text(tree), /投递后内容固定/);
   assert.match(text(tree), /查看报告后可下载简历原件/);
-  assert.match(text(tree), /负责本次投递的 HR 和核验人可查看/);
+  assert.match(text(tree), /负责初筛的部门成员和初筛通过后负责约面的 HR 可查看/);
   assert.match(text(tree), /我同意向绑定企业分享以上内容/);
   assert.match(text(tree), /已下载的副本无法收回/);
   assert.doesNotMatch(text(tree), /其他分享说明与限制|打开求职工作台/);
@@ -124,7 +125,7 @@ test('the exact job shows every fixed material and only the resume is downloadab
   assert.match(text(tree),/简历 · 第 2 版/);
   assert.match(text(tree),/简历 · 第 2 版.*联系方式.*查看报告后可下载简历原件/);
   assert.match(text(tree),/项目 · 第 5 版.*项目证据.*仅看引用片段，不可下载/);
-  assert.match(text(tree),/负责本次投递的 HR 和核验人可查看完整报告、评分和引用片段，只能下载简历原件/);
+  assert.match(text(tree),/负责初筛的部门成员和初筛通过后负责约面的 HR 可查看完整报告、评分和引用片段，只能下载简历原件/);
   assert.match(text(tree),/匹配报告及评分.*可查看.*投递授权书.*全部报告评分/);
   assert.equal(nodes(tree).filter(n=>n.type==='button'&&n.props?.['aria-pressed']!==undefined).length,0);
   assert.equal(nodes(tree).filter(n=>n.type==='input'&&n.props.type==='checkbox').length,1);
@@ -137,7 +138,7 @@ test('the exact job shows every fixed material and only the resume is downloadab
 test("project-only consent does not promise resume downloads or warn about copies that cannot exist", async () => {
   const h = mount({ noResume: true });
   const shown = text(await h.settle());
-  assert.match(shown, /负责本次投递的 HR 和核验人可查看完整报告、评分和引用片段，不能下载材料/);
+  assert.match(shown, /负责初筛的部门成员和初筛通过后负责约面的 HR 可查看完整报告、评分和引用片段，不能下载材料/);
   assert.doesNotMatch(shown, /简历原件|联系方式|已下载的副本/);
 });
 
@@ -346,7 +347,7 @@ test('no material switches or partial choices remain; one explicit consent cover
   assert.match(text(tree), /简历 · 第 2 版.*联系方式.*查看报告后可下载简历原件/);
   assert.match(text(tree), /项目 · 第 5 版.*项目证据.*仅看引用片段，不可下载/);
   assert.match(text(tree), /匹配报告及评分.*可查看.*投递授权书.*全部报告评分/);
-  assert.match(text(tree), /负责本次投递的 HR 和核验人可查看/);
+  assert.match(text(tree), /负责初筛的部门成员和初筛通过后负责约面的 HR 可查看/);
   assert.match(text(tree), /投递后内容固定/);
   assert.match(text(tree), /已下载的副本无法收回.*重新授权/);
   assert.match(text(tree), /核对报告与引用范围/);
@@ -407,7 +408,7 @@ test('delivered receipt shows the complete fixed materials and never reports a p
   assert.match(shown, /已投递 · 查看授权/);
   assert.match(shown, /简历 · 第 2 版.*可下载原件，可能含联系方式/);
   assert.match(shown, /项目 · 第 5 版.*仅看引用片段，不可下载/);
-  assert.match(shown, /负责本次投递的 HR 和核验人可查看完整报告、评分和引用片段，只能下载简历原件/);
+  assert.match(shown, /负责初筛的部门成员和初筛通过后负责约面的 HR 可查看完整报告、评分和引用片段，只能下载简历原件/);
   assert.match(shown, /重新授权/);
   assert.doesNotMatch(shown, /未共享|部分授权|不共享/);
   assert.ok(nodes(tree).some(n => n.props?.href === `${TRACKING_HREF}#application-a1`));

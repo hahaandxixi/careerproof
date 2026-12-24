@@ -60,6 +60,25 @@ const both = { ...submitted, scores:null, ratings:{
 }};
 const team = { ...entry, teamReview:true, stage:"feedback", rounds:[both] };
 
+test("两种投递只有逐轮确认后才能发送，直达未确认轮次", () => {
+  const Report = load("components/RoundReport.tsx", {
+    "@/lib/api/client": {}, "@/lib/recruitment": desk, "react-dom": {},
+  }).default;
+  for (const directResume of [false,true]) {
+    const first = {...both,interviewReport:{comment:"已审核",confirmedAt:at}};
+    const last = {...both,roundNumber:2};
+    const item = {...team,directResume,reviewDecision:"passed",rounds:[first,last]};
+    assert.deepEqual(desk.finalResultOptions(item), []);
+    assert.match(render("feedback", item), /disabled=""[^>]*>预览并发送结果/);
+    const report = renderToStaticMarkup(React.createElement(Report, {entry:item,busy:false}));
+    assert.match(report,/去确认面试报告 · 第 2 轮/);
+    assert.deepEqual(desk.finalResultOptions({...item,rounds:[first,{...first,roundNumber:2}]}),
+      ["passed","declined"]);
+    assert.deepEqual(desk.finalResultOptions({...item,rounds:[cancelled],reviewDecision:null}),
+      ["closed_without_interview"]);
+  }
+});
+
 test("团队双评后等待部门建议，HR 核对报告后可独立决定，也不能用旧回复替代最终结果归档", () => {
   const waiting = {...team,replyKind:"continue",replyText:"此前发送的提醒"};
   assert.deepEqual(desk.finalResultOptions(waiting), []);
@@ -67,17 +86,18 @@ test("团队双评后等待部门建议，HR 核对报告后可独立决定，�
   const html = render("feedback", waiting);
   assert.match(html, /等待用人部门提交面试意见/);
   assert.match(html, /此前发送的提醒/);
-  assert.doesNotMatch(html, /发送站内回复|预览并发送结果|确认归档|textarea/);
+  assert.doesNotMatch(html, /发送站内回复|确认归档|textarea/);
+  assert.match(html, /disabled=""[^>]*>预览并发送结果/);
   for (const decision of ["passed","declined"]) {
     const ready = {...waiting, reviewDecision:decision};
-    assert.deepEqual(desk.finalResultOptions(ready), [decision]);
-    assert.deepEqual(desk.finalResultOptions({...ready,rounds:[both,cancelled]}),[decision]);
+    assert.deepEqual(desk.finalResultOptions(ready), []);
+    assert.deepEqual(desk.finalResultOptions({...ready,rounds:[both,cancelled]}),[]);
     assert.deepEqual(desk.finalResultOptions({...ready,rounds:[submitted]}),[]);
     assert.deepEqual(desk.finalResultOptions({...ready,stage:"arrange"}),[]);
     assert.deepEqual(desk.finalResultOptions({...ready,managedByAnotherHr:true}),[]);
-    assert.match(render("feedback", ready), /用人部门意见.*给求职者的留言.*预览并发送结果/s);
+    assert.match(render("feedback", ready), /disabled=""[^>]*>预览并发送结果/);
     assert.doesNotMatch(render("feedback", ready), /type="radio"|确认发送站内回复/);
-    const confirmed = {...ready,directResume:true,rounds:[{...both,interviewReport:{confirmedAt:at}}]};
+    const confirmed = {...ready,rounds:[{...both,interviewReport:{confirmedAt:at}}]};
     assert.deepEqual(desk.finalResultOptions({...ready,directResume:true}),[]);
     assert.deepEqual(desk.finalResultOptions(confirmed),["passed","declined"]);
     assert.match(render("feedback",confirmed),/用人部门意见.*选择最终结果.*面试通过.*面试未通过/s);
@@ -110,7 +130,7 @@ test("团队结果和留言一次预览，取消保留正文，拒绝超长，�
     }},
   }).default;
   const draw=(extra={})=>{
-    const result=editor({entry:{...team,reviewDecision:"declined",...extra},busy:false,act:async action=>actions.push(action)});
+    const result=editor({entry:{...team,rounds:[{...both,interviewReport:{confirmedAt:at}}],reviewDecision:"declined",...extra},busy:false,act:async action=>actions.push(action)});
     const option=React.Children.toArray(result.props.children).find(child=>typeof child.type==="function");
     if(option.key!==key){values=[];key=option.key;}
     index=0;
@@ -123,25 +143,29 @@ test("团队结果和留言一次预览，取消保留正文，拒绝超长，�
     visit(option.type(option.props));
     return controls;
   };
+  draw().input.onChange();
+  draw().input.onChange({target:{checked:true}});
   draw().textarea.onChange({target:{value:"文".repeat(501)}});
   assert.equal(draw().button.disabled,true);
   draw().button.onClick();
   assert.equal(prompts.length,0);
   draw().textarea.onChange({target:{value:"  感谢沟通\n祝顺利  "}});
+  draw().input.onChange({target:{checked:true}});
   draw().button.onClick();
   assert.equal(actions.length,0);
   assert.equal(draw().textarea.value,"  感谢沟通\n祝顺利  ");
+  draw().input.onChange({target:{checked:true}});
   draw().button.onClick();
   assert.match(prompts[0], /江辰.*开发工程师.*面试未通过.*感谢沟通\n祝顺利/s);
   assert.doesNotMatch(prompts[0], /内部技术评价|内部HR评价/);
   assert.deepEqual(actions,[{kind:"result",resultKind:"declined",message:"感谢沟通\n祝顺利",confirmed:true}]);
-  assert.equal(draw({version:28}).textarea.value,"");
+  assert.equal(draw({version:28}).textarea,undefined);
 });
 
 test("结果留言限 500 字，明确核对返回内容；反馈认领只送版本并验证负责人回执", async () => {
   const requests=[];
   const session={assertCurrent(){}};
-  const assigned={...team,reviewDecision:"passed",version:28};
+  const assigned={...team,rounds:[{...both,interviewReport:{confirmedAt:at}}],reviewDecision:"passed",version:28};
   let result=assigned;
   const client={bindApiSession:()=>session,ApiError:Error,request:async(...args)=>{requests.push(args);return result;}};
   const api=load("lib/recruitment-api.ts",{"./api/client":client,"./recruitment":desk});
@@ -161,7 +185,7 @@ test("结果留言限 500 字，明确核对返回内容；反馈认领只送版
     await assert.rejects(api.updateRecruitment("hr",masked,claim),api.RecruitmentRefreshError);
   }
   const send=(extra={})=>api.updateRecruitment("hr",owned,{kind:"result",confirmed:true,resultKind:"passed",...extra});
-  await assert.rejects(send({resultKind:"declined"}),/重新核对/);
+  assert.deepEqual(desk.finalResultOptions(owned),["passed","declined"]);
   await assert.rejects(send({message:"文".repeat(501)}),/500/);
   await assert.rejects(api.updateRecruitment("hr",owned,{kind:"archive"}),/先发送/);
   const message="文".repeat(500);

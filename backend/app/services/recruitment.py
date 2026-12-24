@@ -217,7 +217,7 @@ class RecruitmentService:
     async def handoff(self, application_id, actor, payload):
         item, job = await self._locked(application_id, actor, payload, MembershipRole.REVIEWER)
         await self._check_request(item)
-        _require(item.consent_version != TEAM_CONSENT, "HR 已可查看本次授权内容，请直接发起约面")
+        _require(item.consent_version != TEAM_CONSENT, "请通过发起约面将初筛通过的投递交给 HR")
         active = item.hr_enterprise_id == job.enterprise_id
         if payload.transferred != active:
             if payload.transferred:
@@ -596,9 +596,7 @@ class RecruitmentService:
                 if item.review_decision != kind:
                     _require(kind in ("passed", "declined") and item.review_decision in ("passed", "declined"),
                              "请核对面试进度。")
-        if (item.report_snapshot or {}).get("directResume") or (
-            item.consent_version == TEAM_CONSENT and item.review_decision != kind and kind != "closed_without_interview"
-        ):
+        if item.consent_version == TEAM_CONSENT or (item.report_snapshot or {}).get("directResume"):
             _require(all((r.assessments or {}).get("roundReport", {}).get("confirmedAt")
                          for r in rounds if r.status == "submitted"),
                      "请先核对并确认各轮面试报告。")

@@ -37,6 +37,11 @@ async def reviewed(db, tmp_path, monkeypatch, *, two=True):
             users.append(user)
         aid = (await _team_submit(student, report))["id"]
         await _claim(tech, aid)
+        # This suite covers feedback claims for pre-screening team receipts.
+        async with factory() as session:
+            receipt = await session.get(Application, UUID(aid))
+            receipt.report_snapshot = {k: v for k, v in receipt.report_snapshot.items() if k != "screening"}
+            await session.commit()
         path = f"{API}/applications/{aid}"
         opened = await _open(tech, aid)
         yield SimpleNamespace(

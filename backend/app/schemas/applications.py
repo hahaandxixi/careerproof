@@ -12,6 +12,7 @@ class ResumeSubmission(MaterialSelection):
 
     job_id: UUID
     requirement_ids: list[UUID] = Field(min_length=1)
+    confirmed_material_ids: list[UUID] = Field(min_length=1, max_length=11)
     share_consent: StrictBool
     external_ai_consent: StrictBool = False
 
@@ -30,6 +31,7 @@ class ApplicationCreate(APIModel):
     report_id: UUID
     share_consent: Literal[True]
     include_hr: Literal[True]
+    confirmed_material_ids: list[UUID] = Field(min_length=1)
     expected_review_revision: int = Field(ge=1, strict=True)
     @field_validator("share_consent", "include_hr", mode="before")
     @classmethod

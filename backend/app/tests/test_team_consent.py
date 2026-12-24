@@ -56,6 +56,9 @@ async def _claim(client, application_id):
     ticket = next(
         row for row in queue.json()["data"] if row["applicationId"] == application_id
     )
+    if ticket["state"] == "mine":
+        assert ticket["candidateName"]
+        return ticket
     assert ticket["state"] == "available"
     assert "candidateName" not in ticket
     response = await client.post(
@@ -113,13 +116,10 @@ async def test_team_consent_hr_access_before_claim_and_reviewer_open_gate(
         assert (await _team_submit(student, rid))["id"] == aid
         assert (await student.get(active_path)).json()["data"]["total"] == 1
 
-        # Even a sole HR gets only progress before the team's first assignment.
-        assert await _job_counts(hr, job["id"]) == (1, 0, 0)
-        assert await _job_counts(reviewer, job["id"]) == (None, 0, 0)
+        assert await _job_counts(hr, job["id"]) == (0, 0, 0)
+        assert await _job_counts(reviewer, job["id"]) == (None, 1, 1)
         assert await _candidate_items(hr, job["id"]) == []
-        progress, = await _recruitment_items(hr)
-        assert progress["applicationId"] == aid and progress["teamReview"]
-        assert progress["awaitingHrClaim"] and not progress["candidateId"]
+        assert await _recruitment_items(hr) == []
         assert (await hr.post(f"{API}/applications/{aid}/view")).status_code == 404
         version = app["workflowVersion"]
 
@@ -130,13 +130,9 @@ async def test_team_consent_hr_access_before_claim_and_reviewer_open_gate(
         )
         assert early_schedule.status_code in (404, 409), early_schedule.text
 
-        # Reviewer must claim before viewing or creating anything.
-        assert (await reviewer.post(f"{API}/applications/{aid}/view")).status_code == 404
-        assert (
-            await _create(reviewer, aid, version, focusEvidenceIds=[requirement_id])
-        ).status_code == 404
+        # A sole reviewer is assigned, but must still read before handing off.
         rail = f"{API}/workspace/reviews?jobId={job['id']}"
-        assert (await reviewer.get(rail)).json()["data"] == []
+        assert (await reviewer.get(rail)).json()["data"][0]["state"] == "mine"
         claimed = await _claim(reviewer, aid)
         assert claimed["state"] == "mine"
         detail = await reviewer.get(f"{API}/applications/{aid}")
@@ -437,13 +433,12 @@ async def test_multiple_hr_can_view_and_only_claimant_can_invite(
 
         base = f"{API}/applications/{aid}"
         for hr in (hr1, hr2):
-            assert [r["applicationId"] for r in await _recruitment_items(hr)] == [aid]
+            assert await _recruitment_items(hr) == []
             assert await _candidate_items(hr, job["id"]) == []
             assert (await hr.get(base)).status_code == 404
             assert (await hr.post(base + "/view")).status_code == 404
             notices = (await hr.get(f"{API}/notifications")).json()["data"]["items"]
-            assert len(notices) == 1
-        assert (await reviewer.post(base + "/view")).status_code == 404
+            assert notices == []
         await _claim(reviewer, aid)
         opened = await _open(reviewer, aid)
         created = await _create_ok(

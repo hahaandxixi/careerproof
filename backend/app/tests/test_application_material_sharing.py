@@ -206,6 +206,94 @@ async def test_reference_role_preserved_and_reply_requires_real_citation(sharing
         assert reply.status_code == expected, reply.text
 
 
+@pytest.mark.parametrize("source", ["report", "resume"])
+@pytest.mark.parametrize("action", ["reject", "advance"])
+async def test_explicit_versions_and_screening(sharing, source, action):
+    from app.models.portfolio import Project, ProjectVersion, Resume, ResumeVersion
+    from app.tests.submission_helpers import resume_payload
+    from app.tests.test_team_consent import _job_counts, _recruitment_items
+
+    c = sharing
+    async with c.factory() as db:
+        resume_version = await db.get(ResumeVersion, UUID(c.resume["id"]))
+        resume = await db.get(Resume, resume_version.resume_id)
+        ids = []
+        for name in ("历史项目", "练习项目", "明确选择的项目"):
+            project = Project(student_id=resume.student_id, name=name)
+            db.add(project)
+            await db.flush()
+            version = ProjectVersion(project_id=project.id, version_number=1,
+                                     archive_storage_key="unused", content_hash=uuid4().hex * 2,
+                                     analysis_status="completed")
+            db.add(version)
+            await db.flush()
+            ids.append(str(version.id))
+        report = await db.get(MatchReport, c.rid)
+        report.materials_snapshot = [c.resume, *[{**_project(name), "id": key}
+                                     for name, key in zip(("历史项目", "练习项目", "明确选择的项目"), ids, strict=True)]]
+        item = await db.scalar(select(MatchItem).where(MatchItem.report_id == c.rid))
+        citation = _evidence(report.materials_snapshot[-1], 1, "引用片段")
+        item.evidence_snapshot = {**item.evidence_snapshot, "evidence": citation, "evidenceList": [citation]}
+        await db.commit()
+
+    url = APPLICATIONS
+    expected = [c.resume["id"], ids[-1]]
+    if source == "resume":
+        url += "/resume"
+        payload = await resume_payload(c.student, c.rid, c.job, c.factory)
+        if action == "advance":
+            payload["projectVersionIds"] = ids[-1:]
+        else:
+            expected = expected[:1]
+    else:
+        payload = await application_payload(c.student, c.rid)
+    payload["confirmedMaterialIds"] = expected
+    for wrong in (None, [], expected[:-1], expected * 2, [*expected, ids[0]],
+                  [*expected[:-1], ids[1]], [str(uuid4()), *expected[1:]]):
+        changed = {**payload, "confirmedMaterialIds": wrong}
+        if wrong is None:
+            changed.pop("confirmedMaterialIds")
+        denied = await c.student.post(url, json=changed)
+        assert denied.status_code in (409, 422), denied.text
+    assert (await c.student.get(APPLICATIONS + "/mine")).json()["data"]["total"] == 0
+    receipt = await c.student.post(url, json=payload)
+    assert receipt.status_code == 201, receipt.text
+    value = receipt.json()["data"]
+    assert value["sharedMaterialIds"] == expected
+    path = APPLICATIONS + "/" + value["id"]
+    async with c.factory() as db:
+        saved = await db.get(Application, UUID(value["id"]))
+        assert saved.report_snapshot["screening"] == "pending" and saved.assigned_reviewer_id
+        assert [row["id"] for row in saved.report_snapshot["materials"]] == expected
+        assert all(key not in str(saved.report_snapshot) for key in ids[:2])
+        assert len((await db.get(MatchReport, c.rid)).materials_snapshot) == 4
+    assert await _job_counts(c.hr, c.job["id"]) == (0, 0, 0)
+    assert await _recruitment_items(c.hr) == []
+    assert (await c.hr.get("/api/v1/notifications")).json()["data"]["items"] == []
+    assert (await c.hr.get(path)).status_code == 404
+    assert (await c.hr.post(path + "/view")).status_code == 404
+    assert (await c.hr.post(path + "/resume-download")).status_code == 404
+    opened = (await c.owner.post(path + "/view")).json()["data"]
+    assert opened["screening"] == "pending" and opened["sharedMaterialIds"] == expected
+    if action == "reject":
+        done = await c.owner.post(path + "/review-decision", json={
+            "version": opened["workflowVersion"], "kind": "closed_without_interview", "confirmed": True})
+        assert done.status_code == 200, done.text
+        assert done.json()["data"]["screening"] == "declined"
+        assert (await c.student.get(path)).json()["data"]["finalResult"]["kind"] == "closed_without_interview"
+        assert await _recruitment_items(c.hr) == []
+        assert await _job_counts(c.hr, c.job["id"]) == (0, 0, 0)
+        assert (await c.hr.post(path + "/view")).status_code == 404
+    else:
+        await _create_ok(c.owner, value["id"], opened["workflowVersion"])
+        assert (await _recruitment_items(c.hr))[0]["applicationId"] == value["id"]
+        hr = (await c.hr.post(path + "/view")).json()["data"]
+        assert hr["screening"] == "passed" and hr["sharedMaterialIds"] == expected
+        assert (await c.student.post(path + "/withdraw")).status_code == 200
+        assert (await c.hr.post(path + "/view")).status_code == 404
+        assert (await c.owner.post(path + "/view")).status_code == 404
+
+
 async def test_ambiguous_manifest_cannot_create_a_receipt(sharing):
     c = sharing
     for materials in (
@@ -219,6 +307,6 @@ async def test_ambiguous_manifest_cannot_create_a_receipt(sharing):
             await session.commit()
         payload = await application_payload(c.student, c.rid)
         response = await c.student.post(APPLICATIONS, json=payload)
-        assert response.status_code == 409
+        assert response.status_code == (409 if payload["confirmedMaterialIds"] else 422)
     async with c.factory() as session:
         assert await session.scalar(select(Application.id)) is None

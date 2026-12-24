@@ -39,6 +39,7 @@ def _application(report):
     return {
         "reportId": report["id"], "shareConsent": True, "includeHr": True,
         "expectedReviewRevision": report["reviewRevision"],
+        "confirmedMaterialIds": [m["id"] for m in report["materials"]],
     }
 
 

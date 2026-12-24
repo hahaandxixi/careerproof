@@ -53,7 +53,7 @@ const submit = await import(pathToFileURL(path.join(SRC, "components/Application
 function render() {
   return renderToStaticMarkup(React.createElement(submit.default, { report: {
     id: "r-1", jobId: "job-1", candidateId: "student-1", jobTitle: "Python 后端开发实习生",
-    createdAt: "2026-11-20T09:00:00+08:00", reviewRevision: 3,
+    createdAt: "2026-11-20T09:00:00+08:00", reviewRevision: 3, items: [],
     materials: [{ kind: "resume", id: "frozen-v2", title: "求职简历", versionNumber: 2 }],
   } }));
 }

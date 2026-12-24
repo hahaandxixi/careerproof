@@ -31,9 +31,25 @@ function fixedMaterialLabel(material: NonNullable<SharingReport["materials"]>[nu
   return material.materialRole === "reference" || material.kind === "reference" ? "参考资料" : "项目证据";
 }
 
+function reportScope(report: SharingReport) {
+  const cited = new Set<string>();
+  const all = report.materials ?? [];
+  let valid = Array.isArray(report.items) && all.every(m => !!m) && new Set(all.map(m => m?.id)).size === all.length;
+  for (const row of report.items ?? []) {
+    for (const source of [row.evidence, ...(row.evidenceList ?? [])]) {
+      if (!source) continue;
+      if (!source.projectVersionId) valid = false;
+      else cited.add(source.projectVersionId);
+    }
+  }
+  const materials = (report.materials ?? []).filter(m => m?.kind === "resume" || cited.has(m?.id));
+  if ([...cited].some(id => !materials.some(m => m.id === id && m.kind !== "resume"))) valid = false;
+  return { materials, valid };
+}
+
 function accessSummary(materials: MatchReport["materials"], canDownload: boolean) {
   const content = materials.some(file => file.kind !== "resume") ? "完整报告、评分和引用片段" : "完整报告和评分";
-  return `负责本次投递的 HR 和核验人可查看${content}，${canDownload ? "只能下载简历原件" : "不能下载材料"}。`;
+  return `负责初筛的部门成员和初筛通过后负责约面的 HR 可查看${content}，${canDownload ? "只能下载简历原件" : "不能下载材料"}。`;
 }
 
 function withdrawalNotice(canDownload: boolean) {
@@ -143,8 +159,9 @@ export function ReportAuthorization({ delivery, ...props }: SubmitProps & {
   const row = delivery.record;
   if (!row) return <ApplicationSubmit {...props} onCheckReceipt={delivery.reload} />;
   const same = row.reportId === props.report.id;
-  const materials = props.report.materials ?? [];
   const receiptIds = new Set(row.sharedMaterialIds);
+  const all = props.report.materials ?? [];
+  const materials = receiptIds.size === all.length ? all : reportScope(props.report).materials;
   const verified = same && materials.length > 0 && receiptIds.size === materials.length
     && materials.every(m => m && receiptIds.has(m.id))
     && new Set(materials.map(m => m.id)).size === materials.length;
@@ -172,11 +189,11 @@ export default function ApplicationSubmit({ report, active = true, blocked = fal
   const [readAttempt, setReadAttempt] = useState(0);
   const recipientRead = useRef(0);
   const [jobUnavailable, setJobUnavailable] = useState("");
-  const materialsKey = applicationConsentMaterialsKey(report.materials);
+  const { materials, valid } = reportScope(report);
+  const materialsKey = applicationConsentMaterialsKey(materials);
   const scopeKey = JSON.stringify([reportId, jobId, reviewRevision, materialsKey]);
-  const materials = Array.isArray(report.materials) ? report.materials : [];
   const validMaterials = materials.filter(material => Boolean(material && typeof material === "object"));
-  const scopeValid = materials.length > 0 && validMaterials.length === materials.length
+  const scopeValid = valid && materials.length > 0 && validMaterials.length === materials.length
     && materials.every(material => material && typeof material.id === "string" && material.id.trim()
       && ["resume", "project", "portfolio", "reference"].includes(material.kind)
       && Number.isInteger(material.versionNumber) && material.versionNumber > 0)
@@ -226,7 +243,7 @@ export default function ApplicationSubmit({ report, active = true, blocked = fal
   }, [jobId, readAttempt]);
 
   const session = useMemo(() => createApplicationSubmitSession({ submit: async () => {
-    const created = await api.createApplication(reportId, reviewRevision!);
+    const created = await api.createApplication(reportId, reviewRevision!, {confirmedMaterialIds: materials.map(m => m.id)});
     return created;
   }, errorMessage }, value => {
     if (value.jobClosed) {
@@ -238,7 +255,7 @@ export default function ApplicationSubmit({ report, active = true, blocked = fal
     setState(value);
     if (value.notice && !value.done) setConsentKey(null);
     if (value.done || value.receiptUnknown) onCheckReceipt?.();
-  }), [reportId, reviewRevision, onCheckReceipt]);
+  }), [reportId, reviewRevision, onCheckReceipt, materialsKey]);
   const showUnknownReceipt = state.receiptUnknown === true;
   const retryRecipient = <button type="button" className="btn-secondary" onClick={() => setReadAttempt(value => value + 1)}>重试读取接收方</button>;
 
@@ -253,6 +270,7 @@ export default function ApplicationSubmit({ report, active = true, blocked = fal
         ? recipient.companyName ? scopeValid && accessSummary(materials, canDownload) : "该岗位未记录接收企业。"
         : recipient.status === "loading" ? "正在读取接收方…" : "接收方暂未核对"}</p>
     </div>
+    {scopeValid && <p>简历 {canDownload ? 1 : 0} 份 · 引用作品 {materials.length - Number(canDownload)} 份 · 匹配报告 1 份</p>}
     {!!materials.length && <div className="consent-list" role="group" aria-label="本次授权内容">
       {validMaterials.map((material, index) => {
         const isResume = material.kind === "resume";
@@ -264,7 +282,7 @@ export default function ApplicationSubmit({ report, active = true, blocked = fal
         </div>;
       })}
       <div className="consent-item">
-        <strong className="consent-name">匹配报告及评分</strong>
+        <strong className="consent-name">匹配报告及评分 · 第 {reviewRevision} 版</strong>
         <span className="consent-permission">可查看</span>
       </div>
     </div>}

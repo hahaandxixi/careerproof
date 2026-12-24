@@ -138,7 +138,7 @@ function matchFormFixture({ defer = false, taskId = "new-analysis" } = {}) {
   };
   const exported = loadComponent("../src/components/JobDetailView.tsx", modules, "\nexport { MatchForm };");
   // Hook seeds: resumes, projects, resumeVersionId, projectVersionIds, loading=false, ..., applicationStatus=unknown.
-  values[0] = resumes; values[1] = projects; values[4] = false; values[9] = { kind: "unknown" };
+  values[0] = resumes; values[1] = projects; values[6] = false; values[11] = { kind: "unknown" };
   const render = (context = {}) => {
     index = 0; refIndex = 0;
     return exported.MatchForm({
@@ -151,7 +151,7 @@ function matchFormFixture({ defer = false, taskId = "new-analysis" } = {}) {
     });
   };
   const choose = (tree, picker, value) => {
-    const node = nodes(tree).find(item => item.type === picker);
+    const node = nodes(tree).findLast(item => item.type === picker);
     assert.ok(node, "picker must be rendered");
     node.props.onChange(value);
   };
@@ -161,9 +161,21 @@ function matchFormFixture({ defer = false, taskId = "new-analysis" } = {}) {
     render, choose, submit, button, sent, navigated,
     ResumePicker, ProjectPicker,
     resolvePending: taskId => pendingResolve?.({ taskId }),
-    pickers: tree => ({ resume: nodes(tree).find(item => item.type === ResumePicker), project: nodes(tree).find(item => item.type === ProjectPicker) }),
+    pickers: tree => ({ resume: nodes(tree).findLast(item => item.type === ResumePicker), project: nodes(tree).findLast(item => item.type === ProjectPicker) }),
   };
 }
+
+test("私人匹配的作品不会预选到投递，直投可单选并移除", () => {
+  const f = matchFormFixture();
+  f.choose(f.render(),f.ProjectPicker,["old-project","new-project","practice"]);
+  const direct = () => nodes(f.render()).find(n => n.type === f.ProjectPicker);
+  assert.deepEqual(direct().props.selectedIds,[]);
+  direct().props.onChange(["new-project"]);
+  assert.deepEqual(direct().props.selectedIds,["new-project"]);
+  direct().props.onChange([]);
+  assert.deepEqual(direct().props.selectedIds,[]);
+  assert.deepEqual(f.pickers(f.render()).project.props.selectedIds,["old-project","new-project","practice"]);
+});
 
 test("job detail defaults to one local direct-match submit with no automatic sharing", async () => {
   const f = matchFormFixture();
