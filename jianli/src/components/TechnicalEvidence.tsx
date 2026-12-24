@@ -15,11 +15,17 @@ const nameOf = (row: ApplicationView) => identityLabel(row.candidateName, row.ca
 const jobOf = (row: ApplicationView) => displayJobTitle(row.jobTitle, row.jobId);
 const dayOf = (value: string) => new Date(value).toLocaleDateString("zh-CN", { month: "long", day: "numeric" });
 
+export function reviewQueueOrigin() {
+  const origin = typeof window !== "undefined" && new URLSearchParams(window.location?.search).get("queue");
+  return origin === "job-mine" || origin === "job-rating" || origin === "rating" ? origin : "";
+}
+
 type RailPerson = { id: string; name: string; day: string };
 
 export function CandidateRail({ jobId, selected, onSelect }: {
   jobId: string; selected: string; onSelect: (id: string) => void;
 }) {
+  const origin = reviewQueueOrigin();
   const [people, setPeople] = useState<RailPerson[]>([]);
   const [failed, setFailed] = useState(false);
   const [limit, setLimit] = useState(20);
@@ -62,7 +68,7 @@ export function CandidateRail({ jobId, selected, onSelect }: {
     <nav aria-label="我负责的候选人">
       {people.map(row =>
         <a key={row.id} aria-current={row.id === selected ? "page" : undefined}
-          href={`/jobs/${jobId}/applications?applicationId=${row.id}#application-${row.id}`}
+          href={`/jobs/${jobId}/applications?applicationId=${row.id}${origin ? `&queue=${origin}` : ""}#application-${row.id}`}
           onClick={event => {
             if (event.button !== 0 || event.ctrlKey || event.shiftKey || event.metaKey || event.altKey) return;
             event.preventDefault();
@@ -197,13 +203,32 @@ function repoLinks(items: ReportItem[]) {
   return [...links];
 }
 
+const reviewPrompts = {
+  software: "实现方式和测试结果",
+  data_analysis: "数据来源、处理方法和结论",
+  operations: "目标、执行过程和复盘",
+  other: "本人负责的部分和实际成果",
+};
+
+// The selected requirement can be more specific than the frozen job category.
+function reviewFocus(axis: TechnicalAxis, category: string) {
+  const requirement = `${axis.label} ${axis.title}`;
+  if (/Excel|数据透视|数据清洗|统计分析|数据分析|数据可视化/i.test(requirement)) return "data_analysis";
+  if (/活动策划|运营策划|内容运营|用户调研|活动复盘/.test(requirement)) return "operations";
+  return category === "data_analysis" || category === "operations" || category === "software" ? category : "other";
+}
+
 function RequirementProof({ axis, item, references, report, scoring }: {
   axis: TechnicalAxis; item?: ReportItem; references: ReportEvidence[]; report: MatchReport; scoring: boolean;
 }) {
-  const preferred = references.findIndex(source => source.provenance !== "reference" && !/\.(md|txt|rst)$/i.test(source.filePath));
+  const focus = reviewFocus(axis, report.jobCategory);
+  const firstOwn = references.findIndex(source => source.provenance !== "reference");
+  const preferred = focus === "software" || !report.jobCategory
+    ? references.findIndex(source => source.provenance !== "reference" && !/\.(md|txt|rst)$/i.test(source.filePath))
+    : firstOwn;
   const signature = references.map((source, i) => `${i}:${source.projectVersionId ?? ""}:${source.filePath}:${source.lineStart}:${source.lineEnd}`).join("|");
   const identity = `${axis.requirementId}|${signature}`;
-  const defaultIndex = preferred >= 0 ? preferred : 0;
+  const defaultIndex = preferred >= 0 ? preferred : Math.max(firstOwn, 0);
   const [picked, setPicked] = useState<{ identity: string; index: number } | null>(null);
   const safeIndex = picked?.identity === identity && picked.index >= 0 && picked.index < references.length
     ? picked.index : defaultIndex;
@@ -211,9 +236,9 @@ function RequirementProof({ axis, item, references, report, scoring }: {
   return <div className={styles.proof} data-requirement={axis.requirementId}>
     <div className={styles.proofHead}>
       <h3>{axis.title}</h3>
-      {references.length > 0 && <span className={styles.proofCount}>{references.length} 处原文</span>}
+      <span className={styles.proofCount}>待核实　{reviewPrompts[focus]}{references.length > 0 && ` · ${references.length} 处原文`}</span>
     </div>
-    {!references.length ? <p className={styles.noSource}>这项要求没有可查看的授权片段。请向候选人核实是否实现、代码在哪里。</p> : <>
+    {!references.length ? <p className={styles.noSource}>授权材料尚不能确认这项要求。</p> : <>
       {active && <div className={styles.preview}>
         <div className={styles.previewHead} role="status" aria-live="polite">
           <strong>{sourceFileName(active.filePath)}</strong>
@@ -248,8 +273,8 @@ export function MaterialEvidence({ axes, onChoose, application, report, chosen, 
   const references = item?.evidenceList?.length ? item.evidenceList : item?.evidence ? [item.evidence] : [];
   const links = repoLinks(item ? [item] : []);
   const signature = references.map((source, i) => `${i}:${source.projectVersionId ?? ""}:${source.filePath}:${source.lineStart}:${source.lineEnd}`).join("|");
-  return <section className={styles.evidence} id="technical-evidence" tabIndex={-1} aria-label="投递材料与代码引用">
-    <div className={styles.header}><h2>技术要求与证据</h2>
+  return <section className={styles.evidence} id="technical-evidence" tabIndex={-1} aria-label="投递材料与原文引用">
+    <div className={styles.header}><h2>岗位要求与证据</h2>
     <details className={styles.materials}>
       <summary>授权范围 · {report.materials.length} 份</summary>
       {report.materials.length ? <ul>{report.materials.map(m => <li key={m.id}>

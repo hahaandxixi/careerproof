@@ -86,7 +86,7 @@ test("无指定引用时标明手工核对范围，参考材料保留限制，�
 
 test("没有授权片段只提示向候选人确认，未通过检查的建议不展示", () => {
   const { html } = render({ sources: [], citationIds: [] });
-  assert.match(html, /没有找到可核对的授权片段，请向候选人确认/);
+  assert.match(html, /授权材料尚不能确认这项要求/);
   assert.doesNotMatch(html, /未实现|能力不足|AI 引用的原文/);
   assert.doesNotMatch(render({ validated: false }).html, /两次提交|UNIQUE|为什么这样问/);
 });

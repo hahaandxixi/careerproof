@@ -10,6 +10,9 @@ const read = name => readFileSync(new URL("../src/components/" + name, import.me
 test("technical reviewer focused score view keeps history collapsed and links score rows to evidence", () => {
   const source = read("TechnicalReview.tsx");
   assert.ok(source.includes('id="technical-score"'));
+  // Returning to a job changes only the query and fragment. The board needs
+  // a real navigation to drop the open record and restore the selected queue.
+  assert.match(source, /<a href=\{`\$\{queue\}#.*?返回待办<\/a>/);
   assert.ok(source.includes("className={styles.scoreView}"));
   assert.ok(source.includes("onEvidence={chooseRequirement}"));
   assert.ok(source.includes('<History rounds={completed} />'));
@@ -27,11 +30,11 @@ test("technical evidence selects linked snippets without a stale preview and exp
   assert.ok(source.includes("aria-pressed={i === safeIndex}"));
   assert.ok(source.includes("sourceVersion(active, report.materials)"));
   assert.ok(source.includes("第 {active.lineStart}–{active.lineEnd} 行"));
-  assert.ok(source.includes("没有可查看的授权片段"));
+  assert.ok(source.includes("授权材料尚不能确认这项要求"));
   assert.ok(source.includes("const identity = `${axis.requirementId}|${signature}`"));
 });
 
-test("技术核验优先展示当前技能的项目代码，缺少片段时只提示核实", () => {
+function renderEvidence(report, axes, chosen, scoring = true) {
   const { code } = transform(read("TechnicalEvidence.tsx"), {
     transforms: ["jsx", "typescript", "imports"], jsxRuntime: "automatic", production: true,
   });
@@ -44,19 +47,51 @@ test("技术核验优先展示当前技能的项目代码，缺少片段时只�
     if (id === "./EvidenceSnippet") return { __esModule: true, default: ({ evidence }) => evidence.snippet };
     return {};
   }, mod, mod.exports);
+  return renderToStaticMarkup(react.createElement(mod.exports.MaterialEvidence,
+    { axes, chosen, application: {}, report, scoring, onChoose() {} }));
+}
+
+test("技术核验优先展示当前技能的项目代码，缺少片段时只提示核实", () => {
   const axes = ["SQL", "Redis"].map(label => ({ requirementId: label, label, title: label, base: null }));
-  const report = { materials: [], items: [{ requirementId: "SQL", evidenceList: [
+  const report = { jobCategory: "software", materials: [], items: [{ requirementId: "SQL", evidenceList: [
     { filePath: "readme.md", snippet: "说明文字", lineStart: 1, lineEnd: 2 },
     { filePath: "booking.py", snippet: "SELECT room FROM booking", lineStart: 31, lineEnd: 34 },
   ] }] };
-  const render = chosen => renderToStaticMarkup(react.createElement(mod.exports.MaterialEvidence,
-    { axes, chosen, application: {}, report, scoring: true, onChoose() {} }));
-  const sql = render("SQL");
+  const sql = renderEvidence(report, axes, "SQL");
+  assert.match(sql, /实现方式和测试结果/);
   assert.match(sql, /booking\.py.*第 31–34 行.*SELECT room FROM booking.*readme\.md.*材料参考分/);
   assert.doesNotMatch(sql, /说明文字/);
-  const redis = render("Redis");
-  assert.match(redis, /没有可查看的授权片段。请向候选人核实/);
+  const redis = renderEvidence(report, axes, "Redis");
+  assert.match(redis, /授权材料尚不能确认这项要求/);
   assert.doesNotMatch(redis, /booking\.py|未实现/);
+});
+
+test("按投递时类别和当前要求切换核实重点，缺片段不推断未完成", () => {
+  for (const [jobCategory, label, expected] of [
+    ["data_analysis", "趋势对比", "数据来源、处理方法和结论"],
+    ["operations", "社群增长", "目标、执行过程和复盘"],
+    ["software", "Excel", "数据来源、处理方法和结论"],
+    ["other", "活动策划", "目标、执行过程和复盘"],
+    ["design", "交互原型", "本人负责的部分和实际成果"],
+  ]) {
+    const report = { jobCategory, materials: [], items: [{ requirementId: "a", evidenceList: [] }] };
+    const html = renderEvidence(report, [{ requirementId: "a", label, title: label, base: null }], "a", false);
+    assert.ok(html.includes(expected), label);
+    assert.match(html, /授权材料尚不能确认这项要求/);
+    assert.doesNotMatch(html, /代码|未实现|没做|处原文|历史来源|测试结果/);
+  }
+});
+
+test("运营核验保留本人文档原文、行号与参考标记，不优先预览第三方或代码", () => {
+  const axes = [{ requirementId: "plan", label: "渠道推广", title: "渠道推广", base: null }];
+  const report = { jobCategory: "operations", materials: [], items: [{ requirementId: "plan", evidenceList: [
+    { filePath: "template.md", snippet: "参考模板原文", lineStart: 1, lineEnd: 3, provenance: "reference" },
+    { filePath: "promotion.md", snippet: "渠道目标原文", lineStart: 4, lineEnd: 7, provenance: "portfolio" },
+    { filePath: "metrics.py", snippet: "计算函数原文", lineStart: 8, lineEnd: 9, provenance: "portfolio" },
+  ] }] };
+  const html = renderEvidence(report, axes, "plan");
+  assert.match(html, /目标、执行过程和复盘.*3 处原文.*promotion\.md.*第 4–7 行.*渠道目标原文.*template\.md.*参考资料.*metrics\.py/);
+  assert.doesNotMatch(html, /参考模板原文|计算函数原文|代码在哪里/);
 });
 
 test("technical handoff keeps one scheduling area and sends supplement, reschedule and cancel actions", () => {

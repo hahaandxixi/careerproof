@@ -75,11 +75,10 @@ export function siteNavigation(role: UserRole, access?: ReturnType<typeof enterp
     { href: "/hr-team", label: "团队成员与分工", icon: "people" },
     { href: "/hr-team#invite", label: "成员邀请", icon: "plus" },
   ] };
-  const review: SiteGroup = { links: [{ href: "/jobs/mine", label: "负责的岗位", icon: "briefcase" }] };
   if (access === "hr") return { label: "HR", groups: [recruitment, hrJobs, notifications] };
   if (access === "owner") return { label: "企业管理员", groups: [team] };
   if (access === "reviewer") return { label: "用人部门", groups: [
-    { links: [{ href: "/", label: "核验工作区", icon: "desk" }] }, review, notifications,
+    { links: [{ href: "/", label: "面试与核验", icon: "desk" }] }, notifications,
   ] satisfies SiteGroup[] };
   return { label: "企业空间", groups: [dashboard] };
 }
@@ -94,10 +93,9 @@ export function currentSiteHref(path: string, query: Pick<URLSearchParams, "has"
     return recruitment.links.find(link => link.href === path + hash)?.href ?? recruitment.links[0].href;
   }
   if (path === "/hr-team" && (hash === "#invite" || hash === "#codes")) return "/hr-team#invite";
+  if (access === "reviewer" && (path === "/jobs/mine" || path === "/jobs/manage" || /^\/jobs\/[^/]+\/applications$/.test(path)
+    || (/^\/jobs\/[^/]+$/.test(path) && query.has("review")))) return "/";
   if (path === "/jobs/mine" && hash === "#assignments") return path + hash;
-  if (access === "reviewer" && query.get("applicationId") && /^\/jobs\/[^/]+\/applications$/.test(path)) {
-    return "/";
-  }
   if (path === "/jobs/new") return access === "hr" ? "/jobs/mine" : path;
   if (path === "/jobs/manage" || path === "/jobs/mine" || /^\/jobs\/[^/]+\/(applications|edit)$/.test(path)) return "/jobs/mine";
   if (/^\/jobs\/[^/]+$/.test(path)) return query.has("manage") ? "/jobs/mine" : "/jobs";

@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
 import type { ApplicationView } from "@/lib/api/client";
 import type { MatchReport } from "@/lib/api/domain";
@@ -8,7 +7,7 @@ import { completedCount, completedLabel, interviewName, ratingStage } from "@/li
 import { displayJobTitle, identityLabel } from "@/lib/demo-display-identity.js";
 import { scoreLabels } from "@/lib/recruitment";
 import type { MeetingRequest } from "@/lib/scheduling";
-import { CandidateProfile, CandidateRail, JobPortrait, MaterialEvidence } from "./TechnicalEvidence";
+import { CandidateProfile, CandidateRail, JobPortrait, MaterialEvidence, reviewQueueOrigin } from "./TechnicalEvidence";
 import TechnicalHandoff from "./TechnicalHandoff";
 import InterviewRatings, { RatingResults, useMeetings, useStarted, type RatingBuffer } from "./InterviewRatings";
 import styles from "./TechnicalReview.module.css";
@@ -104,10 +103,12 @@ export default function TechnicalReview({ application, report, disabled, onRefre
       }</p>)}
   </details>;
 
+  const origin = reviewQueueOrigin();
+  const queue = origin.startsWith("job-") ? `/jobs/${encodeURIComponent(application.jobId)}/applications` : "/";
   return <article className={styles.detail}>
     <header className={styles.title}>
       <h1><span className={styles.candidateName}>{identityLabel(application.candidateName, application.candidateId)}</span> · {needsFinish ? "面试" : scoring ? "面试评分" : "技术核验"}</h1>
-      <div><Link href="/#mine" className="action-link">返回待办</Link>
+      <div><a href={`${queue}#${origin.endsWith("rating") ? "rating" : "mine"}`} className="action-link">返回待办</a>
         {!scoring && (handoff || historyOnly) && <button className={historyOnly ? "btn-secondary" : "btn"} type="button" onClick={() => {
           const section = document.getElementById(target);
           if (historyOnly) {

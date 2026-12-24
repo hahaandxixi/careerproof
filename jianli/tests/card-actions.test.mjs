@@ -141,6 +141,22 @@ test("closing needs confirmation, cancelling leaves data unchanged; publishing r
   assert.equal(calls.length,2);assert.equal(JSON.stringify(job),original);
  }finally{if(old===undefined)delete globalThis.window;else globalThis.window=old;}
 });
+test("企业未读显示红点，打开列表不标记已读，结果通知保留核对入口",async()=>{
+ const {default: NotificationGroups}=await import("../src/components/NotificationGroups.tsx");
+ const items=Array.from({length:5},(_,i)=>({
+   id:String(i),type:"team_decision:"+i,title:"请核对招聘结果",createdAt:"2026-10-29T12:00:00Z",
+   readAt:i===3?null:"saved",accessible:true,
+ }));
+ const forbidden=()=>assert.fail("列表渲染不得标记已读或跳转");
+ const html=render(React.createElement(NotificationGroups,{items,enterprise:true},item=>
+   React.createElement(NotificationCard,{key:item.id,item,busy:false,onOpen:forbidden,onRead:forbidden})));
+ assert.equal(html.match(/aria-label="未读通知"/g)?.length,1);
+ assert.match(html,/aria-label="未读通知"[^>]+--status-failure/);
+ assert.ok(html.indexOf('aria-label="未读通知"')<html.indexOf("<details"));
+ assert.equal(html.match(/>标为已读</g)?.length,1);
+ assert.equal(html.match(/>核对结果</g)?.length,5);
+ assert.doesNotMatch(html,/查看面试安排|条未读/);
+});
 test("notification short action delegates by id; unavailable and busy states remain guarded",()=>{
  const item={id:"notice-a",type:"replied",title:"企业已回复",createdAt:"2026-10-29T12:00:00Z",readAt:null,accessible:true};
  const original=JSON.stringify(item),opened=[],read=[];

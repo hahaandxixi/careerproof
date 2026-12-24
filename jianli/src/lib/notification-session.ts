@@ -7,7 +7,12 @@ export function notificationTopic(item: NotificationItem, enterprise: boolean) {
   if (!item.accessible) return { index: 4, action: "" };
   const event = item.type.split(":")[0];
   if (event === "replied" || event === "final_result") return { index: 2, action: "查看反馈" };
+  if (enterprise && event === "team_decision") return { index: 2, action: "核对结果" };
+  if (enterprise && event === "team_feedback") return { index: 2, action: "查看反馈" };
+  if (enterprise && event === "team_queued") return { index: 0, action: "查看约面" };
+  if (enterprise && event === "team_revoked") return { index: 1, action: "查看投递" };
   if (event === "team_completed") return { index: 2, action: "查看面试结果" };
+  if (enterprise && event.startsWith("team_")) return { index: 0, action: "查看进度" };
   if (event === "scheduled" || event.startsWith("team_")) return { index: 0, action: "查看面试安排" };
   if (enterprise && ["submitted", "handoff", "revoked"].includes(event)) return { index: 1, action: "查看投递" };
   return { index: 3, action: "查看投递" };
@@ -21,15 +26,41 @@ export function notificationGroups(items: NotificationItem[], enterprise: boolea
   return groups.filter(group => group.items.length > 0);
 }
 
+const uuid = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+
 // Only server-authorized internal destinations may be opened.
 export function notificationHref(href: string) {
-  const uuid = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
   return new RegExp(`^(?:/applications|/jobs/${uuid}/applications)#application-${uuid}$`).test(href)
     || href === "/"
     || new RegExp(`^/recruitment[?]requestId=${uuid}(?:#schedule)?$`).test(href)
     || new RegExp(`^/recruitment[?]applicationId=${uuid}(?:#(?:schedule|score|feedback|archive))?$`).test(href)
     || new RegExp(`^/jobs/${uuid}/applications[?]applicationId=${uuid}#technical-(?:handoff|score|history)$`).test(href);
 }
+
+export async function openEnterpriseNotification(
+  item: NotificationItem,
+  api: {
+    notificationTarget(id: string): Promise<{ href: string }>;
+    readNotification(id: string): Promise<unknown>;
+  },
+  current: () => boolean,
+) {
+  if (!item.accessible || !current()) return;
+  const { href } = await api.notificationTarget(item.id);
+  if (!current()) return;
+  if (!notificationHref(href) || href.startsWith("/applications#")) throw new Error("通知目的地无效，请刷新。");
+  // A department submission without an owner grants access to the queue only.
+  let destination = href;
+  if (href === "/") {
+    if (item.type !== "submitted" || !item.jobId || !new RegExp(`^${uuid}$`).test(item.jobId)) {
+      throw new Error("通知目的地无效，请刷新。");
+    }
+    destination = `/jobs/${item.jobId}/applications#available`;
+  }
+  if (!item.readAt) await api.readNotification(item.id);
+  return current() ? destination : undefined;
+}
+
 export function notificationsChanged() {
   if (typeof window !== "undefined") window.dispatchEvent(new Event("notifications-changed"));
 }

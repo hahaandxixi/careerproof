@@ -13,7 +13,7 @@ const jobStatus: Record<string, string> = { published: "已发布", closed: "已
 
 const EMPTY_REVIEWS = "当前没有进行中的投递，已归档记录不在这里显示。";
 const TABS = [
-  { key: "available", label: "部门待办" },
+  { key: "available", label: "待认领" },
   { key: "mine", label: "我负责的" },
   { key: "rating", label: "待评分" },
 ] as const;
@@ -24,7 +24,7 @@ type InterviewProgress = { completed: number; request: MeetingRequest | null };
 
 const dateFormat = new Intl.DateTimeFormat("zh-CN", {
   dateStyle: "medium",
-  timeStyle: "medium",
+  timeStyle: "short",
   hour12: false,
 });
 
@@ -58,13 +58,6 @@ function formatTime(value?: string | null): string {
   if (!value) return "";
   const date = new Date(value);
   return Number.isFinite(date.getTime()) ? dateFormat.format(date) : value;
-}
-
-function ticketHref(ticket: ReviewTicket, score = false): string {
-  const applicationId = encodeURIComponent(ticket.applicationId);
-  const jobId = encodeURIComponent(ticket.jobId);
-  const section = score ? "technical-score" : `application-${applicationId}`;
-  return `/jobs/${jobId}/applications?applicationId=${applicationId}#${section}`;
 }
 
 function navigate(path: string): void {
@@ -222,7 +215,8 @@ export default function ReviewQueue({
   const enterpriseId = workspace?.id ?? "";
   const active = workspace?.role === "reviewer" && Boolean(enterpriseId) && Boolean(userId);
 
-  const [job, setJob] = useState<Assignment>();
+  const [assignments, setAssignments] = useState<Assignment[] | null>(null);
+  const job = assignments?.find(row => row.jobId === jobId);
   const [tickets, setTickets] = useState<ReviewTicket[] | null>(null);
   const [staffList, setStaffList] = useState<StaffMember[]>([]);
   const [chosenTab, setTab] = useState<Tab | null>(null);
@@ -253,6 +247,7 @@ export default function ReviewQueue({
     writeLock.current = false;
     busyRef.current = false;
     setTickets(null);
+    setAssignments(null);
     setStaffList([]);
     setTransferId("");
     setTargetId("");
@@ -261,7 +256,6 @@ export default function ReviewQueue({
     setActionError("");
     setBusy(false);
     setChecking(false);
-    setJob(undefined);
     setLoadError(message);
   }, []);
 
@@ -280,6 +274,7 @@ export default function ReviewQueue({
     if (!options.background) setChecking(true);
     if (!options.background || options.clear) {
       setTickets(null);
+      setAssignments(null);
       setTransferId("");
       setTargetId("");
     }
@@ -292,19 +287,20 @@ export default function ReviewQueue({
       // The jobId variant of reviewTickets is the personal detail rail. The
       // authorized queue also includes anonymous work available to claim.
       const [nextTickets, nextStaff, jobs] = await Promise.all([
-        reviewTickets(), staffRequest, jobId ? workspaceJobs() : [],
+        reviewTickets(), staffRequest, workspaceJobs().catch(reason => {
+          if (jobId || isReadAuthFailure(reason)) throw reason;
+          return null;
+        }),
       ]);
       if (ticket !== operation.current || !mounted.current) return false;
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return false;
       const rows = normalizeTickets(nextTickets);
-      if (jobId) {
-        const assigned = jobs.find(row => row.jobId === jobId && row.enterpriseId === enterpriseId);
-        if (!assigned) {
-          clearRevoked("当前分工中没有这个岗位，请返回岗位列表核对。");
-          return false;
-        }
-        setJob(assigned);
+      const assigned = jobs?.filter(row => row.enterpriseId === enterpriseId) ?? null;
+      if (jobId && !assigned?.some(row => row.jobId === jobId)) {
+        clearRevoked("当前分工中没有这个岗位，请返回全部岗位。");
+        return false;
       }
+      setAssignments(assigned);
       setTickets(jobId ? rows.filter(row => row.jobId === jobId) : rows);
       setStaffList(Array.isArray(nextStaff) ? nextStaff : []);
       setChecking(false);
@@ -316,6 +312,7 @@ export default function ReviewQueue({
         clearRevoked("当前授权已失效，部门待办已隐藏。");
       } else {
         setTickets(null);
+        setAssignments(null);
         setStaffList([]);
         setTransferId("");
         setTargetId("");
@@ -339,6 +336,7 @@ export default function ReviewQueue({
       writeLock.current = false;
       busyRef.current = false;
       setTickets(null);
+      setAssignments(null);
       setStaffList([]);
       setTransferId("");
       setTargetId("");
@@ -360,6 +358,7 @@ export default function ReviewQueue({
     writeLock.current = false;
     busyRef.current = false;
     setTickets(null);
+    setAssignments(null);
     setStaffList([]);
     setTab(queueTab());
     setTransferId("");
@@ -397,6 +396,7 @@ export default function ReviewQueue({
         writeLock.current = false;
         busyRef.current = false;
         setTickets(null);
+        setAssignments(null);
         setStaffList([]);
         setTransferId("");
         setTargetId("");
@@ -467,6 +467,14 @@ export default function ReviewQueue({
   // tab, including an empty department queue, survives refresh and Back.
   const tab = chosenTab ?? (!groups.available.length && mineTickets.length ? "mine" : "available");
   const visible = groups[tab];
+
+  function ticketHref(ticket: ReviewTicket, score = false): string {
+    const applicationId = encodeURIComponent(ticket.applicationId);
+    const jobId = encodeURIComponent(ticket.jobId);
+    const section = score ? "technical-score" : `application-${applicationId}`;
+    const origin = tab === "rating" ? (job ? "job-rating" : "rating") : job ? "job-mine" : "";
+    return `/jobs/${jobId}/applications?applicationId=${applicationId}${origin ? `&queue=${origin}` : ""}#${section}`;
+  }
 
   useEffect(() => {
     if (!active || !tickets?.some(ticket => ticket.state === "mine" && !ticket.completed)) {
@@ -657,7 +665,7 @@ export default function ReviewQueue({
     <section className={styles.desk} aria-labelledby="review-queue-title" data-review-queue>
       <header className={styles.head}>
         <div>
-          <h1 id="review-queue-title" className="page-title">{jobId ? job?.title || "岗位投递" : "核验工作区"}</h1>
+          <h1 id="review-queue-title" className="page-title">面试与核验</h1>
           <p className={styles.jobSummary}>
             {job ? <>{job.departmentName || "用人部门"} · {jobStatus[job.status] || "已分配"}</>
               : <>{workspace.name} · {workspace.departmentName || "用人部门"}</>}
@@ -665,7 +673,19 @@ export default function ReviewQueue({
           </p>
         </div>
         <div className={styles.tools}>
-          {jobId && <Link className={styles.back} href="/jobs/mine">← 返回负责的岗位</Link>}
+          {jobId && !job && loadError && <Link className={styles.back} href="/">返回全部岗位</Link>}
+          {assignments && <select aria-label="按岗位筛选" className={styles.jobFilter} value={jobId ?? ""}
+            disabled={checking || busy} onChange={event => {
+              const id = event.target.value;
+              const path = id ? `/jobs/${encodeURIComponent(id)}/applications` : "/";
+              navigate(path + (chosenTab ? `#${chosenTab}` : ""));
+            }}>
+            <option value="">全部岗位</option>
+            {assignments.map(row => <option key={row.jobId} value={row.jobId}>{row.title}</option>)}
+          </select>}
+          {tickets && !assignments && <span role="status">岗位未加载，请刷新</span>}
+          {job?.status === "published" && <Link className={styles.back}
+            href={`/jobs/${encodeURIComponent(job.jobId)}?review=${tab}#job-requirements-title`}>岗位要求</Link>}
           {!loadError && (
             <button
               className="btn-secondary btn-compact"
@@ -679,7 +699,7 @@ export default function ReviewQueue({
         </div>
       </header>
 
-      <div className={styles.tabs} role="tablist" aria-label="核验待办">
+      <div className={styles.tabs} role="tablist" aria-label="核验待办" data-active={tab}>
         {TABS.map((item, index) => {
           const selected = item.key === tab;
           const missingProgress = item.key === "rating" && mineTickets.length > 0 && (progress === null || progress === "error");
@@ -693,6 +713,7 @@ export default function ReviewQueue({
               role="tab"
               aria-selected={selected}
               aria-controls="review-queue-panel"
+              aria-description={item.key === "rating" ? "仅含我负责的待评分面试" : undefined}
               tabIndex={selected ? 0 : -1}
               disabled={busy}
               onClick={() => selectTab(item.key)}
@@ -754,13 +775,13 @@ export default function ReviewQueue({
               {tab === "rating" ?
                 progress === "error" ? "评分进度读取失败，请刷新待办。" :
                 progress === null && mineTickets.length > 0 ? "正在读取评分进度…" : "暂无待评分的面试，已归档记录不在这里显示。"
-                : groups.available.length ? "请到「部门待办」认领投递。已归档记录不在这里显示。" : EMPTY_REVIEWS}
+                : groups.available.length ? "请到「待认领」认领投递。已归档记录不在这里显示。" : EMPTY_REVIEWS}
             </p>
           )
         )}
         {visible.length > 0 && (
           <div className={styles.tableWrap}>
-            <table className={styles.queue} aria-label={mine ? "我负责的投递" : "部门待办"}>
+            <table className={styles.queue} aria-label={mine ? "我负责的投递" : "待认领"}>
               <thead>
                 <tr>
                   <th scope="col">候选人</th>

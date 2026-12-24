@@ -163,9 +163,9 @@
 }
 .tools button:first-child { margin-inline-start: -10px; }
 
-/* The student inbox contains application events. Mirror its live badge on
-   desktop and compact navigation without a second counter or changing widths. */
-.shell nav[aria-label="主导航"] a[href="/applications?tab=tracking"] { position: relative; }
+/* Mirror the current account's live badge without a second counter. */
+.shell nav[aria-label="主导航"] a:is([href="/notifications"], [href="/applications?tab=tracking"]) { position: relative; }
+.shell:where(:has([data-role="enterprise"] :global(.account-unread))) nav[aria-label="主导航"] a[href="/notifications"]::after,
 .shell:where(:has([data-role="student"] :global(.account-unread))) nav[aria-label="主导航"] a[href="/applications?tab=tracking"]::after {
   content: "";
   position: absolute;
@@ -176,11 +176,11 @@
   border-radius: 50%;
   background: var(--status-failure);
 }
-.shell[data-sidebar] .navigation .link[href="/applications?tab=tracking"]::after {
+.shell[data-sidebar] .navigation .link:is([href="/notifications"], [href="/applications?tab=tracking"])::after {
   inset-block-start: calc(50% - 3.5px);
   inset-inline-end: 14px;
 }
-.shell[data-collapsed] .navigation .link[href="/applications?tab=tracking"]::after {
+.shell[data-collapsed] .navigation .link:is([href="/notifications"], [href="/applications?tab=tracking"])::after {
   inset-block-start: 7px;
   inset-inline-end: 10px;
 }

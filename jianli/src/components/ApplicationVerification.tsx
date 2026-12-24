@@ -12,7 +12,7 @@ import {
 const NEXT_STEP = {
   review_materials: "核对授权材料",
   request_evidence: "请候选人补充材料",
-  discuss_implementation: "请候选人讲解实现",
+  discuss_implementation: "请候选人讲解具体做法",
 };
 
 export default function ApplicationVerification({ applicationId, report, onUnavailable, onUseQuestion, requirementComparison }: {
@@ -47,7 +47,7 @@ export default function ApplicationVerification({ applicationId, report, onUnava
   const pending = task?.status === "pending" || task?.status === "running";
   const analysis = task?.status === "completed" && task.aiStatus === "validated" ? task.analysis : null;
   return <section className="space-y-4" aria-labelledby="verification-title">
-    <h3 id="verification-title" className="sr-only">面试追问与代码依据</h3>
+    <h3 id="verification-title" className="sr-only">面试追问与材料依据</h3>
     {!analysis && !pending && !loading && <>
       <ConsentField title="AI 核验授权" checked={consent} onChange={setConsent}>
         <p>本次将当前和投递时的岗位要求、报告中的逐项判断、候选人说明和已授权的材料片段发给 DeepSeek，生成面试追问。</p>
@@ -111,7 +111,7 @@ export default function ApplicationVerification({ applicationId, report, onUnava
               {source.contextNote && <p className="mt-1 text-slate-600">{source.contextNote}</p>}
               <SourceIdentityDetails source={source} />
             </details>)}
-          </div> : <p className="text-slate-600">没有找到可核对的授权片段，请向候选人确认。</p>}
+          </div> : <p className="text-slate-600">授权材料尚不能确认这项要求。</p>}
           <details className="space-y-2 whitespace-pre-wrap break-words text-slate-700">
             <summary className="disclosure">为什么这样问</summary>
             {support && <p><strong>材料里能看到　</strong>{support}</p>}

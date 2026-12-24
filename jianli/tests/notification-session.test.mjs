@@ -67,6 +67,57 @@ test("按业务分组，失效消息不提供跳转，组内保留时间顺序",
   assert.equal(notificationGroups([items[3]], false)[0].label, "投递动态");
 });
 
+test("企业通知按事项标注，核对结果与反馈不指向约面动作", () => {
+  const items = ["team_queued:1", "team_decision:3", "team_feedback:4", "team_completed:5"]
+    .map(type => ({type, accessible: true}));
+  assert.deepEqual(items.map(item => notificationTopic(item, true).action),
+    ["查看约面", "核对结果", "查看反馈", "查看面试结果"]);
+  assert.deepEqual(notificationGroups(items, true).map(group => [group.label, group.items.length]),
+    [["面试安排", 1], ["回复与结果", 3]]);
+});
+
+test("企业只标记打开的一条。HR 跳到对应投递，技术待认领只打开该岗位队列", async () => {
+  const jobId = "3408bb57-22e5-4e1b-9c71-449d57a40346";
+  const applicationId = "3d0a9584-0bb0-464a-b83a-483872ca16c6";
+  const item = {id: "one", accessible: true, jobId, type: "submitted", readAt: null};
+  const calls = [];
+  const api = href => ({
+    async notificationTarget(id) { calls.push(["target", id]); return { href }; },
+    async readNotification(id) { calls.push(["read", id]); },
+  });
+  for (const [event, href] of [
+    ["submitted", "/"],
+    ["submitted", `/recruitment?applicationId=${applicationId}`],
+    ["team_decision:3", `/recruitment?applicationId=${applicationId}#feedback`],
+    ["team_queued:4", `/recruitment?applicationId=${applicationId}#schedule`],
+    ["team_invited:5", `/jobs/${jobId}/applications?applicationId=${applicationId}#technical-score`],
+  ]) {
+    const expected = href === "/" ? `/jobs/${jobId}/applications#available` : href;
+    const row = {...item, type: event};
+    assert.equal(await session.openEnterpriseNotification(row, api(href), () => true), expected);
+    assert.deepEqual(calls.splice(0), [["target", "one"], ["read", "one"]]);
+    assert.equal(await session.openEnterpriseNotification({...row, readAt: "saved"}, api(href), () => true), expected);
+    assert.deepEqual(calls.splice(0), [["target", "one"]]);
+  }
+});
+
+test("撤权、切换身份或不合法目标不会触发已读或跳转", async () => {
+  const jobId = "3408bb57-22e5-4e1b-9c71-449d57a40346";
+  const item = {id: "one", accessible: true, jobId, type: "submitted", readAt: null};
+  let active = true;
+  const activeNow = () => active;
+  const api = {async readNotification(){assert.fail("意外已读");}, async notificationTarget(){assert.fail("意外跳转");}};
+  assert.equal(await session.openEnterpriseNotification({...item, accessible:false}, api, activeNow), undefined);
+  assert.equal(await session.openEnterpriseNotification(item, api, () => false), undefined);
+  for (const [row, href] of [
+    [item, "https://example.com"], [item, `/applications#application-${jobId}`],
+    [{...item, jobId:"../other"}, "/"], [{...item, type:"team_decision:1"}, "/"],
+  ]) {
+    await assert.rejects(session.openEnterpriseNotification(row, {...api, async notificationTarget(){return {href};}}, activeNow), /目的地无效/);
+  }
+  assert.equal(await session.openEnterpriseNotification(item, {...api, async notificationTarget(){active = false; return {href:"/"};}}, activeNow), undefined);
+});
+
 test("student dots resolve exact submissions across pages without reading anything", async () => {
   const old = "adadc1de-4da7-41cd-9d2b-ee604ee9c794";
   const active = "57e69dcf-8c9c-4ebe-9ef7-20538d7055cd";
