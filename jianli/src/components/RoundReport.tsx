@@ -7,6 +7,18 @@ import { hrLevels, validTeamRatings, type InterviewRound, type RecruitmentEntry 
 import type { TeamRatings } from "@/lib/scheduling";
 import styles from "./RoundReport.module.css";
 
+function PortraitNote({ note }: { note: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const text = Array.from(note.trim().replace(/\s+/g, " "));
+  if (!text.length) return null;
+  if (text.length <= 72) return <p>{text.join("")}</p>;
+  return <p>
+    {expanded ? note : text.slice(0, 72).join("") + "…"}{" "}
+    <button type="button" className="action-link" aria-expanded={expanded}
+      onClick={() => setExpanded(!expanded)}>{expanded ? "收起评语" : "展开评语"}</button>
+  </p>;
+}
+
 export function InterviewChart({ ratings, compact = false }: { ratings: TeamRatings; compact?: boolean }) {
   if (ratings.technical.status !== "submitted" || ratings.hr.status !== "submitted") return null;
   return <div className={styles.charts} data-compact={compact} aria-label="本轮面试表现">
@@ -25,7 +37,7 @@ export function InterviewChart({ ratings, compact = false }: { ratings: TeamRati
             <b>{value}</b>
           </div>;
         })}
-        {!compact && card.note && <p>{card.note}</p>}
+        {card.note && (compact ? <PortraitNote key={card.note} note={card.note} /> : <p>{card.note}</p>)}
       </div>;
     })}
   </div>;

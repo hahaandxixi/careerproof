@@ -60,6 +60,27 @@ const both = { ...submitted, scores:null, ratings:{
 }};
 const team = { ...entry, teamReview:true, stage:"feedback", rounds:[both] };
 
+test("画像分项图只展示双方交齐后的对应评语，长评语可展开，完整报告不截断", () => {
+  const { InterviewChart } = load("components/RoundReport.tsx", {
+    "@/lib/api/client": {}, "@/lib/recruitment": desk, "react-dom": {},
+  });
+  const chart = (ratings, compact = true) =>
+    renderToStaticMarkup(React.createElement(InterviewChart, {ratings, compact}));
+  for (const role of ["technical", "hr"]) {
+    for (const status of ["draft", "pending"]) {
+      assert.equal(chart({...both.ratings, [role]: {...both.ratings[role], status}}), "");
+    }
+  }
+  const html = chart(both.ratings);
+  assert.match(html, /用人部门 · 专业能力.*SQL.*80.*内部技术评价.*HR · 综合素质.*优秀.*内部HR评价/);
+  assert.doesNotMatch(html, /AI 生成|展开评语/);
+  const long = {...both.ratings, technical:{...both.ratings.technical, note:"SQL".repeat(50)+"末尾核对"}};
+  assert.match(chart(long), /SQL.*aria-expanded="false".*展开评语.*内部HR评价/);
+  assert.doesNotMatch(chart(long), /末尾核对/);
+  assert.match(chart(long, false), /末尾核对/);
+  assert.doesNotMatch(chart(long, false), /展开评语/);
+});
+
 test("两种投递只有逐轮确认后才能发送，直达未确认轮次", () => {
   const Report = load("components/RoundReport.tsx", {
     "@/lib/api/client": {}, "@/lib/recruitment": desk, "react-dom": {},
