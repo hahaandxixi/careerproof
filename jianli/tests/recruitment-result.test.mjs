@@ -60,7 +60,7 @@ const both = { ...submitted, scores:null, ratings:{
 }};
 const team = { ...entry, teamReview:true, stage:"feedback", rounds:[both] };
 
-test("团队双评后等待技术部决定，HR 不能改结论，也不能用旧回复替代最终结果归档", () => {
+test("团队双评后等待部门建议，HR 核对报告后可独立决定，也不能用旧回复替代最终结果归档", () => {
   const waiting = {...team,replyKind:"continue",replyText:"此前发送的提醒"};
   assert.deepEqual(desk.finalResultOptions(waiting), []);
   assert.equal(desk.readyToArchive(waiting), false);
@@ -77,6 +77,11 @@ test("团队双评后等待技术部决定，HR 不能改结论，也不能用�
     assert.deepEqual(desk.finalResultOptions({...ready,managedByAnotherHr:true}),[]);
     assert.match(render("feedback", ready), /用人部门意见.*给求职者的留言.*预览并发送结果/s);
     assert.doesNotMatch(render("feedback", ready), /type="radio"|确认发送站内回复/);
+    const confirmed = {...ready,directResume:true,rounds:[{...both,interviewReport:{confirmedAt:at}}]};
+    assert.deepEqual(desk.finalResultOptions({...ready,directResume:true}),[]);
+    assert.deepEqual(desk.finalResultOptions(confirmed),["passed","declined"]);
+    assert.match(render("feedback",confirmed),/用人部门意见.*选择最终结果.*面试通过.*面试未通过/s);
+    assert.doesNotMatch(render("feedback",confirmed),/checked=""|预览并发送结果/);
     assert.equal(desk.readyToArchive({...ready, finalResult:{kind:decision,at}}), true);
   }
 });

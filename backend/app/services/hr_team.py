@@ -1,4 +1,4 @@
-"""Only the selected administrator can manage the enterprise roster."""
+"""The administrator and the founding HR can manage the enterprise roster."""
 
 from uuid import UUID
 
@@ -12,7 +12,7 @@ from app.models.identity import Enterprise, EnterpriseDepartment, User
 from app.models.identity import EnterpriseMembership as Member
 from app.services.meeting_team import release_member_work
 from app.services.staffing import active_members
-from app.services.workspace import lock_enterprise, require_workspace
+from app.services.workspace import can_manage_team, lock_enterprise, require_workspace
 
 
 def _missing():
@@ -31,7 +31,7 @@ class HrTeamService:
         result = {"accountId": str(self.user.id), "owned": [], "joined": [], "invitations": []}
         name = await self.db.scalar(select(Enterprise.name).where(Enterprise.id == eid))
         org = {"enterpriseId": str(eid), "name": name, "role": role.value}
-        if role != MembershipRole.OWNER:
+        if not await can_manage_team(self.db, self.user, eid, role):
             result["joined"].append(org)
             return result
         rows = await self.db.execute(
@@ -62,10 +62,12 @@ class HrTeamService:
         return result
 
     async def deactivate(self, eid: UUID, membership_id: UUID, *, confirm_last_member=False):
-        if await require_workspace(self.db, self.user) != (eid, MembershipRole.OWNER):
+        selected, role = await require_workspace(self.db, self.user)
+        if selected != eid or not await can_manage_team(self.db, self.user, eid, role):
             raise _missing()
         await lock_enterprise(self.db, eid)
-        if await require_workspace(self.db, self.user) != (eid, MembershipRole.OWNER):
+        if (await require_workspace(self.db, self.user) != (eid, role)
+                or not await can_manage_team(self.db, self.user, eid, role)):
             raise _missing()
         member = await self.db.scalar(
             select(Member)
@@ -73,6 +75,8 @@ class HrTeamService:
             .with_for_update()
         )
         if not member:
+            raise _missing()
+        if role == MembershipRole.HR and (member.user_id == self.user.id or member.role == MembershipRole.OWNER):
             raise _missing()
         if member.role == MembershipRole.OWNER:
             another = await self.db.scalar(select(Member.id).where(

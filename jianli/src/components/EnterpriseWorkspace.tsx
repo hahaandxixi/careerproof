@@ -61,7 +61,7 @@ export function EnterpriseWorkspace({ user }: { user: CurrentUser }) {
     setBusy(true);
     try {
       if (!name.trim()) return setMessage("请填写企业名称");
-      const result = await api.createEnterprise({ name: name.trim(), description: "" });
+      const result = await api.createEnterprise({ name: name.trim(), description: "", startAsHr: true });
       if (result.identityKey) {
         setEnrollment({ ...result, identityKey: result.identityKey });
         return;
@@ -99,10 +99,10 @@ export function EnterpriseWorkspace({ user }: { user: CurrentUser }) {
           <span aria-hidden="true">→</span>
         </button>)}
       </div>}
-      <p className={styles.meta}>通过管理员的邀请链接加入企业。企业编号用于识别企业，岗位分工决定谁负责该岗位。</p>
+      <p className={styles.meta}>通过首位 HR 或管理员的邀请链接加入企业。企业编号用于识别企业，岗位分工决定谁负责该岗位。</p>
       {!!list.length && <a className="underline" href="/login?next=%2Fjobs%2Fmanage">重新登录其他企业身份</a>}
       <details className={styles.create} open={!list.length}>
-        <summary>我是管理员，创建企业</summary>
+        <summary>我是首位 HR，创建企业</summary>
         <form onSubmit={e => void submit(e)}>
           <label htmlFor="enterprise-name">企业名称</label>
           <div className={styles.row}>
@@ -110,7 +110,7 @@ export function EnterpriseWorkspace({ user }: { user: CurrentUser }) {
               onChange={e => setName(e.target.value)} disabled={busy} />
             <button className="btn-secondary" disabled={busy}>创建企业</button>
           </div>
-          <p className={styles.meta}>管理员负责成员和分工，不能查看求职材料。</p>
+          <p className={styles.meta}>创建后，你将以首位 HR 身份管理部门、邀请成员并负责招聘。</p>
         </form>
       </details>
       {message && <p role="alert" className="text-red-800">{message}</p>}

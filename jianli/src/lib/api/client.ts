@@ -645,7 +645,7 @@ export const api = {
     return request<JobDetail>(`/jobs/${id}`, { method: "PATCH", ...jsonBody(payload) });
   },
   listEnterprises() { return request<Enterprise[]>("/enterprises/me"); },
-  createEnterprise(payload: { name: string; description: string }) {
+  createEnterprise(payload: { name: string; description: string; startAsHr?: boolean }) {
     return request<Enterprise & { identityKey?: string | null }>("/enterprises", { method: "POST", ...jsonBody(payload) });
   },
   createMatch(payload: { jobId: string; resumeVersionId: string; projectVersionIds: string[]; externalAiConsent: boolean; usePreviousReport?: boolean }) {

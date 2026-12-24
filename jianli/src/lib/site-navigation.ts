@@ -67,7 +67,7 @@ export function enterpriseAccess(memberships: readonly Pick<Enterprise, "role">[
   return "member";
 }
 
-export function siteNavigation(role: UserRole, access?: ReturnType<typeof enterpriseAccess>) {
+export function siteNavigation(role: UserRole, access?: ReturnType<typeof enterpriseAccess>, canManageTeam = false) {
   if (role === "student") return { label: "求职者端", groups: studentGroups };
   if (role === "admin") return {
     label: "管理员",
@@ -80,7 +80,7 @@ export function siteNavigation(role: UserRole, access?: ReturnType<typeof enterp
     { href: "/hr-team", label: "团队成员与分工", icon: "people" },
     { href: "/hr-team#invite", label: "成员邀请", icon: "plus" },
   ] };
-  if (access === "hr") return { label: "HR", groups: [recruitment, hrJobs, notifications] };
+  if (access === "hr") return { label: "HR", groups: [recruitment, hrJobs, ...(canManageTeam ? [team] : []), notifications] };
   if (access === "owner") return { label: "企业管理员", groups: [team] };
   if (access === "reviewer") return { label: "用人部门", groups: [
     { links: reviewerLinks }, notifications,

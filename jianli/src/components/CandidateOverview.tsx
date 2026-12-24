@@ -128,8 +128,9 @@ export default function CandidateOverview({ evidence, drawer, busy, filterActive
   const open = Boolean(drawer && selectedIds?.length);
   const main = [...current, ...historical];
   const scaleMaximum = evidence?.people.length ?? 0;
+  const direct = pageCandidates?.filter(item => item.directResume) ?? [];
   const candidate = evidence ? (scaleMaximum === 1 ? evidence.people[0] : undefined) : application;
-  const single = candidate && candidate.status !== "withdrawn" && !empty ? candidate : undefined;
+  const single = candidate && !direct.some(item => item.id === candidate.id) && candidate.status !== "withdrawn" && !empty ? candidate : undefined;
   const matches = (item: ApplicationView) => single && item.id === single.id && item.reportId === single.reportId &&
     item.candidateId === single.candidateId && item.status !== "withdrawn";
   const summary = application && matches(application) ? application : pageCandidates?.find(matches);
@@ -249,12 +250,12 @@ export default function CandidateOverview({ evidence, drawer, busy, filterActive
         </div>
       </div>
     </div>}
-    {!empty && !single && progress && <div className={styles.pending}>
-      <p role="status">{progress}</p>
+    {!empty && (!!direct.length || (!single && progress)) && <div className={styles.pending}>
+      {progress && <p role="status">{progress}</p>}
       {pagination}
-      <ul>{pageCandidates?.map(person => <li key={person.id}>
+      <ul>{(progress ? pageCandidates : direct)?.map(person => <li key={person.id}>
         <button type="button" className={styles.candidate} data-overview-report={person.id} disabled={busy}
-          title="打开固定报告" onClick={() => onOpenCandidate(person, "")}>
+          title={person.directResume ? "查看候选人画像" : "打开固定报告"} onClick={() => onOpenCandidate(person, "")}>
           <IdentityName name={person.candidateName} identityId={person.candidateId} />
         </button>
         <span>{APPLICATION_STATUS_LABELS[person.status]}</span>

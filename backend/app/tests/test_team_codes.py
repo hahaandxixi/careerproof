@@ -298,7 +298,7 @@ async def test_redeem_roles_department_scope_and_no_extra_consumption(jobs_db):
         roster = {m["userId"]: m for m in team["owned"][0]["members"]}
         assert roster[hr_user["id"]]["departmentName"] is None
         assert roster[tech_user["id"]]["departmentName"] == "技术部"
-        assert (await hr_client.get(f"{API}/enterprises/hr-team")).json()["data"]["owned"] == []
+        assert (await hr_client.get(f"{API}/enterprises/hr-team")).json()["data"]["owned"][0]["role"] == "hr"
 
         # Owners cannot join their own enterprise; students are unsuitable; neither consumes.
         unused = await issue(owner, org, role="reviewer", departmentName="运营部")
@@ -329,8 +329,11 @@ async def test_redeem_roles_department_scope_and_no_extra_consumption(jobs_db):
             (org["id"], "reviewer"),
         }
 
-        # Non-owner members get no code access: listing, issuing and stopping all refuse.
-        for client, role in ((hr_client, "hr"), (tech_client, "reviewer")):
+        # First HR manages the selected team only. Department members cannot issue invitations.
+        path = f"{API}/enterprises/join-codes"
+        assert (await hr_client.get(path, headers=scope(org, "hr"))).status_code == 200
+        assert (await hr_client.get(path, headers=scope(other_org, "hr"))).status_code == 403
+        for client, role in ((tech_client, "reviewer"),):
             path = f"{API}/enterprises/join-codes"
             assert (await client.get(path, headers=scope(org, role))).status_code in {403, 404}
             body = (
@@ -340,10 +343,10 @@ async def test_redeem_roles_department_scope_and_no_extra_consumption(jobs_db):
                 403,
                 404,
             }
-        revoke = await hr_client.post(
+        revoke = await tech_client.post(
             f"{API}/enterprises/join-codes/{tech['id']}/revoke",
             json={},
-            headers=scope(org, "hr"),
+            headers=scope(org, "reviewer"),
         )
         assert (
             revoke.status_code in {403, 404}

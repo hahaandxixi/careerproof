@@ -11,7 +11,7 @@ import JobAssignments from "./JobAssignments";
 import HrTeamPanel, { type Member } from "./HrTeamPanel";
 
 type Roster = { accountId: string; owned: { enterpriseId: string; members: Member[] }[] };
-type Page = { userId: string; workspace: Workspace | null; members: Member[] };
+type Page = { userId: string; workspace: Workspace | null; canManage: boolean; members: Member[] };
 
 export default function HrTeamDesk() {
   const { user } = useAuth();
@@ -40,12 +40,13 @@ export default function HrTeamDesk() {
       const saved = readWorkspace(accountId);
       const workspace = rows.find(r => r.id === saved?.id && r.role === saved.role)
         ?? (rows.length === 1 ? rows[0] : null);
-      if (remove && (workspace?.role !== "owner" || workspace.id !== remove.company)) {
+      const canManage = workspace?.role === "owner" || (workspace?.role === "hr" && workspace.canManageTeam === true);
+      if (remove && (!canManage || workspace.id !== remove.company)) {
         throw new Error("企业身份已变化，请刷新。");
       }
       saveWorkspace(accountId, workspace);
       let members: Member[] = [];
-      if (workspace?.role === "owner") {
+      if (canManage) {
         let result: Roster;
         if (remove) {
           const path = `/enterprises/${encodeURIComponent(remove.company)}/hr-members/${encodeURIComponent(remove.member)}/deactivate`;
@@ -69,7 +70,7 @@ export default function HrTeamDesk() {
         if (!org || result.accountId !== accountId) throw new Error("企业身份已变化，请刷新。");
         members = org.members.map(m => ({ ...m, displayName: identityLabel(m.displayName, m.userId) || "未填写姓名" }));
       }
-      if (document.visibilityState === "visible") setData({ userId: accountId, workspace, members });
+      if (document.visibilityState === "visible") setData({ userId: accountId, workspace, canManage, members });
     } catch (reason) {
       if (!controller.signal.aborted) {
         setData(undefined);
@@ -112,18 +113,18 @@ export default function HrTeamDesk() {
 
   if (error) return <ErrorNotice message={error} retry={() => void update()} />;
   if (!data || data.userId !== accountId) return <p role="status">正在确认企业身份…</p>;
-  const { workspace, members } = data;
+  const { workspace, canManage, members } = data;
   if (!workspace) return <Link className="btn" href="/?switch=1">进入企业空间</Link>;
   if (workspace.role === "reviewer") return <Link className="btn" href="/">查看部门待办</Link>;
   return <div className="mx-auto max-w-6xl space-y-6 py-5">
     <header className="flex flex-wrap items-end justify-between gap-3">
       <div>
         <p className="text-sm text-slate-600">{displayOrganizationName(workspace.name, workspace.id)}</p>
-        {workspace.role !== "owner" && <h1 className="page-title mt-1">岗位分工</h1>}
+        {!canManage && <h1 className="page-title mt-1">岗位分工</h1>}
       </div>
     </header>
-    {workspace.role === "owner" ?
-      <HrTeamPanel key={workspace.id} enterpriseName={workspace.name} members={members} busy={busy}
+    {canManage ?
+      <HrTeamPanel key={workspace.id} accountId={accountId} enterpriseName={workspace.name} members={members} busy={busy}
         refresh={() => void update()} deactivate={(member, displayName) => void update({ company: workspace.id, member, displayName })} />
       : <JobAssignments />}
   </div>;

@@ -22,7 +22,7 @@ from app.services.enterprises import EnterpriseService
 from app.services.identity_keys import bind_key
 from app.services.login_limit import LoginLimiter
 from app.services.staffing import has_hr, require_hr
-from app.services.workspace import lock_enterprise, require_workspace
+from app.services.workspace import can_manage_team, lock_enterprise, require_workspace
 
 _ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 
@@ -63,11 +63,12 @@ class JoinCodeService:
 
     async def _owner(self, user, *, lock=True):
         eid, role = await require_workspace(self.db, user)
-        if role != MembershipRole.OWNER:
-            raise AppError("只有管理员可以管理邀请", code=4033, status_code=403)
+        if not await can_manage_team(self.db, user, eid, role):
+            raise AppError("当前身份不能管理邀请", code=4033, status_code=403)
         if lock:
             await lock_enterprise(self.db, eid)
-            if await require_workspace(self.db, user) != (eid, role):
+            if (await require_workspace(self.db, user) != (eid, role)
+                    or not await can_manage_team(self.db, user, eid, role)):
                 raise _conflict("当前企业身份已改变")
         return eid
 

@@ -587,8 +587,12 @@ class RecruitmentService:
                 _require(cancelled, "请先等用人部门完成核验并提交意见。")
             else:
                 _require(item.review_decision, "请等用人部门提交本轮意见。")
-                _require(item.review_decision == kind, "与用人部门意见不一致，请核对后再发送。")
-        if (item.report_snapshot or {}).get("directResume"):
+                if item.review_decision != kind:
+                    _require(kind in ("passed", "declined") and item.review_decision in ("passed", "declined"),
+                             "请核对面试进度。")
+        if (item.report_snapshot or {}).get("directResume") or (
+            item.consent_version == TEAM_CONSENT and item.review_decision != kind and kind != "closed_without_interview"
+        ):
             _require(all((r.assessments or {}).get("roundReport", {}).get("confirmedAt")
                          for r in rounds if r.status == "submitted"),
                      "请先核对并确认各轮面试报告。")

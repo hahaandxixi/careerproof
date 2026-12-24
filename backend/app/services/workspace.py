@@ -65,6 +65,20 @@ async def lock_enterprise(session, enterprise_id):
         raise _forbidden()
 
 
+async def can_manage_team(session, user, eid, role):
+    """Check a verified workspace. Suspensions never promote another HR."""
+    if role == MembershipRole.OWNER:
+        return True
+    if role != MembershipRole.HR:
+        return False
+    first = (await session.execute(
+        select(Member.user_id, Member.is_active)
+        .where(Member.enterprise_id == eid, Member.role == MembershipRole.HR)
+        .order_by(Member.created_at, Member.id).limit(1)
+    )).first()
+    return bool(first and first.is_active and first.user_id == user.id)
+
+
 async def require_workspace(session, user):
     if user.role != UserRole.ENTERPRISE or not user.is_active:
         raise _forbidden()

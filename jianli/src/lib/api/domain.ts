@@ -4,6 +4,7 @@ export interface JobOptions { categories: Option[]; employmentTypes: Option[]; s
 export interface Enterprise {
   id: string; code: string; name: string; description: string; isVerified: boolean;
   role: "owner" | "reviewer" | "hr";
+  canManageTeam?: boolean;
   departmentId?: string | null; departmentName?: string | null;
 }
 export interface RequirementInput { rawText: string; skillName: string; weight: number; isRequired: boolean;

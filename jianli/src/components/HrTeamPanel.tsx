@@ -14,7 +14,7 @@ export type Member = {
   departmentName: string | null;
 };
 
-type Props = { enterpriseName: string; members: Member[]; busy: boolean; refresh: () => void; deactivate: (id: string, displayName: string) => void };
+type Props = { accountId: string; enterpriseName: string; members: Member[]; busy: boolean; refresh: () => void; deactivate: (id: string, displayName: string) => void };
 type View = "team" | "invite" | "codes";
 
 function readView(): View {
@@ -27,7 +27,7 @@ const endTime = (value: string) => new Date(value).toLocaleString("zh-CN", {
   month: "long", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false,
 });
 
-export default function HrTeamPanel({ enterpriseName, members, busy, refresh, deactivate }: Props) {
+export default function HrTeamPanel({ accountId, enterpriseName, members, busy, refresh, deactivate }: Props) {
   const [kind, setKind] = useState<"reviewer" | "hr">("hr");
   const hrCount = members.filter(member => member.role === "hr").length;
   const hasReviewer = members.some(member => member.role === "reviewer" && member.departmentName);
@@ -130,7 +130,9 @@ export default function HrTeamPanel({ enterpriseName, members, busy, refresh, de
 
   return <>
     <h1 className="page-title">{view === "team" ? "团队成员与分工" : "成员邀请"}</h1>
+    {view === "team" && <a className={styles.linkAction} href="#invite">成员邀请 →</a>}
     {view !== "team" && <nav className={styles.invitationTabs} aria-label="成员邀请">
+      <a href="#members">团队成员与分工</a>
       <a href="#invite" aria-current={view === "invite" ? "page" : undefined}>新建邀请</a>
       <a href="#codes" aria-current={view === "codes" ? "page" : undefined}>已有邀请{activeCodes && ` · ${activeCodes.length} 个有效`}</a>
     </nav>}
@@ -153,9 +155,9 @@ export default function HrTeamPanel({ enterpriseName, members, busy, refresh, de
           </a>
         </p>}
         {members.map(m => {
-          if (m.role === "owner") return <div key={m.membershipId} className={styles.line}>
+          if (m.role === "owner" || m.userId === accountId) return <div key={m.membershipId} className={styles.line}>
             <strong>{m.displayName}</strong>
-            <span className={styles.meta}>管理员 · 成员与分工</span>
+            <span className={styles.meta}>{m.role === "owner" ? "管理员 · 成员与分工" : "首位 HR · 团队管理与招聘"}</span>
           </div>;
           const hr = m.role === "hr";
           const role = hr ? "HR" : m.departmentName || "用人部门";

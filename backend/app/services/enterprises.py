@@ -20,7 +20,7 @@ from app.schemas.enterprises import (
     EnterpriseView,
 )
 from app.services.identity_keys import bind_key
-from app.services.workspace import current_workspace, require_workspace
+from app.services.workspace import can_manage_team, current_workspace, require_workspace
 
 
 def _not_found():
@@ -45,7 +45,10 @@ class EnterpriseService:
             stmt = stmt.where(m.enterprise_id == scope[0], m.role == scope[1])
         if code is not None:
             stmt = stmt.where(Enterprise.code == code)
-        return [self._view(*row) for row in await self.session.execute(stmt)]
+        views = [self._view(*row) for row in await self.session.execute(stmt)]
+        for view in views:
+            view.can_manage_team = await can_manage_team(self.session, user, view.id, view.role)
+        return views
 
     async def mine(self, user: User) -> list[EnterpriseView]:
         return await self._list(user)
@@ -91,6 +94,8 @@ class EnterpriseService:
         if user.role not in {UserRole.ENTERPRISE, UserRole.ADMIN}:
             raise AppError("只有企业账号可以创建组织", code=4033, status_code=403)
         user_id = user.id
+        # Existing clients create an owner. The HR registration flow starts a new team directly.
+        role = MembershipRole.HR if request.start_as_hr and user.role == UserRole.ENTERPRISE else MembershipRole.OWNER
         for _ in range(8):
             enterprise = Enterprise(
                 name=request.name,
@@ -103,7 +108,7 @@ class EnterpriseService:
                 member = EnterpriseMembership(
                     enterprise_id=enterprise.id,
                     user_id=user_id,
-                    role=MembershipRole.OWNER,
+                    role=role,
                     is_active=True,
                 )
                 self.session.add(member)
@@ -113,7 +118,7 @@ class EnterpriseService:
                 await self.session.rollback()
                 continue
             return EnterpriseEnrollment(
-                **self._view(enterprise, MembershipRole.OWNER).model_dump(), identity_key=secret,
+                **self._view(enterprise, role).model_dump(exclude={"can_manage_team"}), can_manage_team=True, identity_key=secret,
             )
         raise AppError("企业创建失败，请重试", code=4098, status_code=409)
 

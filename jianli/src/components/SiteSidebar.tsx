@@ -30,7 +30,7 @@ function subscribeToHash(update: () => void) {
 // Bind the result to this exact session read. A tab switch, failed refresh or
 // account change must never carry the previous user's HR links into the next one.
 function useMembership(subject: CurrentUser | null) {
-  const [result, setResult] = useState<{ subject: CurrentUser; company?: string; access?: ReturnType<typeof enterpriseAccess>; identity?: AssistantMembership }>();
+  const [result, setResult] = useState<{ subject: CurrentUser; company?: string; canManageTeam?: boolean; access?: ReturnType<typeof enterpriseAccess>; identity?: AssistantMembership }>();
   useEffect(() => {
     if (!subject) return;
     let active = true;
@@ -38,7 +38,7 @@ function useMembership(subject: CurrentUser | null) {
       const saved = readWorkspace(subject.id);
       const selected = rows.find(row => row.id === saved?.id && row.role === saved.role)
         ?? (rows.length === 1 ? rows[0] : undefined);
-      if (active) setResult({ subject, access: enterpriseAccess(selected ? [selected] : []), company: selected?.name,
+      if (active) setResult({ subject, access: enterpriseAccess(selected ? [selected] : []), company: selected?.name, canManageTeam: selected?.canManageTeam,
         identity: selected && { id: selected.id, role: selected.role } });
     }, () => {
       if (active) setResult({ subject });
@@ -161,7 +161,7 @@ export default function SiteSidebar({ children }: { children: ReactNode }) {
   const [collapsed, setCollapsed] = useState(false);
   const account = status === "authenticated" ? user : null;
   const membership = useMembership(account?.role === "enterprise" && !error ? account : null);
-  const navigation = account ? siteNavigation(account.role, membership?.access) : null;
+  const navigation = account ? siteNavigation(account.role, membership?.access, membership?.canManageTeam) : null;
   const sidebar = desktop && navigation;
   const compactLinks = !desktop && account?.role === "student"
     ? navigation?.groups.flatMap(group => group.links).filter(link => !["/applications", "/jobs", "/skills", "/interview"].includes(link.href))

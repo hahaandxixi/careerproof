@@ -480,7 +480,7 @@ test("multiple verified roles show the explicit chooser without guessing a desk 
     assert.match(html, /管理员 · YUNZ1234/);
     assert.match(html, /HR · YUNZ1234/);
     assert.match(html, /管理员的邀请链接.*企业编号.*岗位分工/);
-    assert.doesNotMatch(html, /邀请成员|成员与邀请|用其他身份密钥登录/);
+    assert.doesNotMatch(html, />邀请成员<|成员与邀请|用其他身份密钥登录/);
     assert.equal(findChoices(home).length, 2);
   } finally {
     home.restore();
@@ -502,7 +502,7 @@ test("switch mode ignores the saved workspace and waits for an explicit choice b
     const html = await home.settle();
     assert.deepEqual(home.navigations, []);
     assert.match(html, /切换企业或身份/);
-    assert.doesNotMatch(html, /返回当前工作台|邀请成员|用其他身份密钥登录/);
+    assert.doesNotMatch(html, /返回当前工作台|>邀请成员<|用其他身份密钥登录/);
     assert.deepEqual(JSON.parse(storage.get(workspaceKey)), saved);
     const choices = findChoices(home);
     assert.equal(choices.length, 2);
@@ -631,7 +631,7 @@ test("HR desk keeps paged access checks and exposes management links", () => {
   assert.match(css, /\.topActions\s*\{[^}]*gap:\s*8px/);
 });
 
-test("HrTeamDesk keeps account-scoped workspace fallback and owner-only team controls", () => {
+test("HrTeamDesk keeps account-scoped workspace fallback and server-authorized owner and first HR controls", () => {
   const source = readFileSync(new URL("../src/components/HrTeamDesk.tsx", import.meta.url), "utf8");
   assert.match(source, /readWorkspace\(accountId\)/);
   assert.match(source, /saveWorkspace\(accountId, workspace\)/);
@@ -639,12 +639,13 @@ test("HrTeamDesk keeps account-scoped workspace fallback and owner-only team con
   assert.match(source, /\?\? \(rows\.length === 1 \? rows\[0\] : null\)/);
   assert.match(source, /if \(!workspace\) return <Link[^>]*href="\/\?switch=1">进入企业空间<\/Link>/);
   assert.match(source, /if \(workspace\.role === "reviewer"\) return <Link[^>]*href="\/">查看部门待办<\/Link>/);
-  assert.match(source, /workspace\.role !== "owner" && <h1[^>]*>岗位分工/);
+  assert.match(source, /!canManage && <h1[^>]*>岗位分工/);
   const team = readFileSync(new URL("../src/components/HrTeamPanel.tsx", import.meta.url), "utf8");
   assert.match(team, /<h1[^>]*>.*团队成员与分工.*成员邀请/);
   assert.match(team, /href="#invite".*>新建邀请</);
   assert.match(team, /href="#codes".*>已有邀请.*activeCodes\.length/);
-  assert.match(source, /workspace\.role === "owner" \?\s*<HrTeamPanel/);
+  assert.match(source, /workspace\.canManageTeam === true/);
+  assert.match(source, /canManage \?\s*<HrTeamPanel/);
   assert.match(source, /: <JobAssignments \/>/);
   assert.match(source, /identityLabel\(m\.displayName, m\.userId\)/);
   assert.match(source, /displayOrganizationName\(workspace\.name, workspace\.id\)/);

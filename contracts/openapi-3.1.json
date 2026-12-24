@@ -3076,6 +3076,11 @@
             "minLength": 1,
             "title": "Name",
             "type": "string"
+          },
+          "startAsHr": {
+            "default": false,
+            "title": "Startashr",
+            "type": "boolean"
           }
         },
         "required": [
@@ -3086,6 +3091,11 @@
       },
       "EnterpriseEnrollment": {
         "properties": {
+          "canManageTeam": {
+            "default": false,
+            "title": "Canmanageteam",
+            "type": "boolean"
+          },
           "code": {
             "title": "Code",
             "type": "string"
@@ -3219,6 +3229,11 @@
       },
       "EnterpriseView": {
         "properties": {
+          "canManageTeam": {
+            "default": false,
+            "title": "Canmanageteam",
+            "type": "boolean"
+          },
           "code": {
             "title": "Code",
             "type": "string"

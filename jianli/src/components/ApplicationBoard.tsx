@@ -27,6 +27,7 @@ import { createApplicationAnchorRevealer } from "@/lib/application-anchor";
 import AccessGate from "./AccessGate";
 import { useAuth } from "./AuthProvider";
 // 雷达图只在打开对照详情时渲染，按需加载，减小首屏包体。
+const ResumePortrait = dynamic(() => import("./ResumePortrait"));
 const SkillRadar = dynamic(() => import("./SkillRadar"), {
   ssr: false,
   loading: () => <div className="h-56 w-56 animate-pulse rounded-full bg-slate-100" role="status" aria-label="正在加载雷达图" />,
@@ -805,7 +806,13 @@ function Workspace({jobId,ownerId,reviewId,onUnverified}:{jobId:string;ownerId:s
       setRadarSelectionId(openedDimensions[0]?.requirementId ?? "");
     }
   }, [workbenchMode, openedDimensions, radarSelectionId]);
-  function enterPersonalRadar(){const candidate=selected??matrixItems[0]??comparison[0]??items[0];if(!candidate)return;setWorkbenchMode("radar");if(!candidate.report){void open(candidate.id,radarSelectionId||candidate.dimensions[0]?.requirementId||"",true);}else if(!radarSelectionId){setRadarSelectionId(candidate.dimensions[0]?.requirementId||"");}}
+  function enterPersonalRadar(){const candidate=selected??matrixItems[0]??comparison[0]??items[0];if(!candidate)return;
+    if (candidate.directResume) {
+      setWorkbenchMode("matrix");
+      void open(candidate.id, "", false, candidate.reportId, { returnTo: "candidate" });
+      return;
+    }
+    setWorkbenchMode("radar");if(!candidate.report){void open(candidate.id,radarSelectionId||candidate.dimensions[0]?.requirementId||"",true);}else if(!radarSelectionId){setRadarSelectionId(candidate.dimensions[0]?.requirementId||"");}}
   const pairComparable=pair.length===2 && pair[0].candidateId!==pair[1].candidateId && comparableRadarAxes(pair[0],pair[1]);
   const pairKey = JSON.stringify(pair.map(candidate => [candidate.id, candidate.reportId]));
   const pairReturnValid = pairComparable && pairKey === returningPair?.pairKey && pair.every(frozenReport);
@@ -1193,12 +1200,12 @@ function Workspace({jobId,ownerId,reviewId,onUnverified}:{jobId:string;ownerId:s
       viewTrack, overviewButton, activeView, mode, busy, showComparison,
       canRadar: !!(selected||matrixItems[0]||items[0]),
       onOverview: ()=>{returnToEvidence.current=mode==="compare"&&!!evidenceDrawer;setWorkbenchMode("matrix");setView("list");},
-      onRadar: ()=>{setEvidenceDrawer(null);enterPersonalRadar();setView("list");},
+      onRadar: ()=>{setEvidenceDrawer(null);setView("list");enterPersonalRadar();},
       onCompare: enterComparison, showReturn: activeView==="report"&&!!selected,
       onReturnFromReport: returnFromReport, pairComparable, pairHint, shortlist, viewHint,
     })}
     </header>
-    <details className="text-xs leading-5 text-slate-500"><summary className="disclosure">投递授权范围</summary><p className="mt-2">仅可查看明确授权给本岗位的固定报告。撤回后无法继续查看，已经下载的副本无法追回。</p></details>
+    <details className="text-xs leading-5 text-slate-500"><summary className="disclosure">投递授权范围</summary><p className="mt-2">仅可查看本次投递授权的材料。撤回后无法继续查看，已经下载的副本无法追回。</p></details>
     {mode!=="matrix"&&pagination}
     {notice&&<p role="status" className="panel text-amber-800">{notice}</p>}
     {anchorNotice&&<p role="status" className="panel text-amber-800">{anchorNotice}</p>}
@@ -1247,10 +1254,13 @@ function Workspace({jobId,ownerId,reviewId,onUnverified}:{jobId:string;ownerId:s
     {activeView==="list"&&mode!=="matrix"&&excludedBasisItems.length>0&&renderUncomparableApplications({
             applications: excludedBasisItems, mode, busy, onOpen: openUncomparable,
           })}
-    {activeView==="report" && mode==="matrix" && selected && evidenceCounts?.people.length === 1 &&
+    {activeView==="report" && mode==="matrix" && selected && !selected.directResume && evidenceCounts?.people.length === 1 &&
       evidenceCounts.people[0].id === selected.id && evidenceCounts.people[0].reportId === selected.reportId &&
       <SingleReadingSwitch technical busy={busy} onScreen={returnFromReport} onVerify={() => reportSummary.current?.focus()} />}
     {activeView==="report"&&selected?.report&&<details key={`${selected.id}:${selected.report.id}`} id="selected-application-report" open className="panel scroll-mt-28 space-y-4"><summary ref={reportSummary} className="scroll-mt-28 cursor-pointer py-1 font-semibold text-brand-hover">投递材料与处理</summary>{selectedOutside&&<CandidateFilterNotice empty={false} selectedName={identityLabel(selected.candidateName,selected.candidateId)} onClear={clearFilters}/>}
+      {selected.directResume ? (frozenReport(selected) && <ResumePortrait key={selected.id}
+        application={selected} report={selected.report}
+        state={selected.interviewRounds?.length ? "面试评价" : "待面试评价"} />) : <>
       <ApplicationHandoff key={`${selected.id}:${selected.report.id}`}
         application={selected} disabled={busy || printBusy || replyNeedsRead} saving={handoffBusy}
         onConfirm={confirmHandoff} onRefreshSelected={refreshSelectedAfterRequest}
@@ -1260,6 +1270,7 @@ function Workspace({jobId,ownerId,reviewId,onUnverified}:{jobId:string;ownerId:s
           <SkillRadar labels={RADAR_STATUS} key={`${selected.id}:${selected.report.id}:${radarSelectionId}`} dimensions={selected.dimensions} items={selected.report.items} initialRequirementId={radarSelectionId} onRequirementChange={id=>{setRadarSelectionId(id);}} materials={selected.report.materials} aiFallbackUsed={selected.report.aiFallbackUsed} variant="overview"/>}
       </ApplicationFixedReport>
       <CompleteFixedRequirements report={selected.report} />
+      </>}
       {reportActions}
     </details>}
     </div>

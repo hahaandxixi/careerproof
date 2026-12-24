@@ -321,7 +321,9 @@ export function finalResultOptions(entry: RecruitmentEntry): FinalResultKind[] {
       if (!entry.teamReview) return ["passed", "declined"];
       const decision = entry.reviewDecision;
       const last = entry.rounds.findLast(round => round.status === "submitted");
-      return validTeamRatings(last) && (decision === "passed" || decision === "declined") ? [decision] : [];
+      if (!validTeamRatings(last) || (decision !== "passed" && decision !== "declined")) return [];
+      const confirmed = entry.rounds.every(r => r.status !== "submitted" || r.interviewReport?.confirmedAt);
+      return confirmed ? ["passed", "declined"] : entry.directResume ? [] : [decision];
     }
     default: return [];
   }

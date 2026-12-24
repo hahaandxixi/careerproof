@@ -66,13 +66,15 @@ function ResultChoice({ entry, busy, act }: Props) {
     }
     return <p role="alert" className={styles.warning}>面试记录异常，暂时无法确认结果。请刷新后核对。</p>;
   }
-  const choice = entry.teamReview ? options[0] : selected && options.includes(selected) ? selected : null;
-  const ready = !busy && length <= 500 && (entry.teamReview || confirmed);
+  const fixed = entry.teamReview && options.length === 1;
+  const choice = fixed ? options[0] : selected && options.includes(selected) ? selected : null;
+  const ready = !busy && length <= 500 && (fixed || confirmed);
   return (
     <>
-      {entry.teamReview ? <p className={styles.notice}>
-        {entry.reviewDecision ? <DepartmentOpinion jobId={entry.jobId} /> : "面试已取消"} · <strong>{finalResultLabels[options[0]]}</strong>
-      </p> : <fieldset disabled={busy}>
+      {entry.teamReview && <p className={styles.notice}>
+        {entry.reviewDecision ? <DepartmentOpinion jobId={entry.jobId} /> : "面试已取消"} · <strong>{finalResultLabels[entry.reviewDecision ?? options[0]]}</strong>
+      </p>}
+      {!fixed && <fieldset disabled={busy}>
         <legend className={styles.muted}>
           {options.includes("closed_without_interview")
             ? "未安排面试或已全部取消，可结束招聘。"
@@ -101,7 +103,7 @@ function ResultChoice({ entry, busy, act }: Props) {
             <span>只发送结果和留言，发出后无法修改。</span>
             {length > 500 ? <strong role="alert">请删减 {length - 500} 字</strong> : <span>{length} / 500</span>}
           </div>
-          {!entry.teamReview && <label className={styles.check}>
+          {!fixed && <label className={styles.check}>
             <input type="checkbox" checked={confirmed} disabled={busy}
               onChange={event => setConfirmed(event.target.checked)} />
             已核对 {entry.name} · {entry.jobTitle} · {finalResultLabels[choice]}

@@ -7,6 +7,7 @@ from app.schemas.common import APIModel
 
 
 class EnterpriseCreate(APIModel):
+    start_as_hr: bool = False
     name: str = Field(min_length=1, max_length=200)
     description: str = Field(default="", max_length=2000)
 
@@ -16,6 +17,7 @@ class EnterpriseResolveRequest(APIModel):
 
 
 class EnterpriseView(APIModel):
+    can_manage_team: bool = False
     id: UUID
     name: str
     code: str

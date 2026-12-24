@@ -43,7 +43,7 @@ def assert_team_shape(team, account_id):
 
     for owned in team["owned"]:
         assert set(owned) == {"enterpriseId", "name", "role", "members", "pending"}
-        assert owned["role"] == "owner"
+        assert owned["role"] in {"owner", "hr"}
         assert_uuid(owned["enterpriseId"])
         assert isinstance(owned["name"], str)
         assert owned["pending"] == []
@@ -95,6 +95,30 @@ def member_for(team, enterprise_id, user_id):
     ]
     assert len(members) == 1, team
     return members[0]
+
+
+async def test_founder_hr_can_staff_new_enterprise(jobs_db):
+    async with make_client(jobs_db) as first, make_client(jobs_db) as reviewer:
+        await register(first, "first-hr@example.com")
+        await register(reviewer, "department@example.com")
+        created = await first.post(f"{API}/enterprises", json={"name": "新企业", "startAsHr": True})
+        assert created.status_code == 201
+        org = created.json()["data"]
+        assert org["role"] == "hr" and org["canManageTeam"] is True
+        assert (await first.get(f"{API}/enterprises/me")).json()["data"][0]["canManageTeam"]
+        codes = f"{API}/enterprises/join-codes"
+        invitation = await first.post(codes, json={"role": "reviewer", "departmentName": "市场部"})
+        assert invitation.status_code == 200
+        assert (await redeem(reviewer, invitation.json()["data"]["code"])).status_code == 200
+        assert (await reviewer.get(codes)).status_code == 403
+        team = (await first.get(f"{API}/enterprises/hr-team")).json()["data"]
+        members = owned_for(team, org["id"])["members"]
+        assert len(members) == 2
+        member = next(m for m in members if m["departmentName"] == "市场部")
+        path = f"{API}/enterprises/{org['id']}/hr-members/{member['membershipId']}/deactivate"
+        assert (await first.post(path)).status_code == 409
+        assert (await first.post(path + "?confirmLastMember=true")).status_code == 200
+        assert (await reviewer.get(f"{API}/enterprises/hr-team")).status_code in (401, 403)
 
 
 async def test_owner_roster_and_non_owner_views(jobs_db):
@@ -151,10 +175,9 @@ async def test_owner_roster_and_non_owner_views(jobs_db):
         assert members[reviewer_user["id"]]["departmentName"] == "技术部"
 
         hr_team = await get_team(hr, hr_user["id"], org, "hr")
-        assert hr_team["owned"] == []
-        assert hr_team["joined"] == [
-            {"enterpriseId": org["id"], "name": org["name"], "role": "hr"}
-        ]
+        assert owned_for(hr_team, org["id"])["role"] == "hr"
+        assert hr_team["joined"] == []
+        assert member_for(hr_team, org["id"], reviewer_user["id"])["role"] == "reviewer"
         reviewer_team = await get_team(reviewer, reviewer_user["id"], org, "reviewer")
         assert reviewer_team["owned"] == []
         assert reviewer_team["joined"] == [
@@ -227,12 +250,23 @@ async def test_two_active_hr_and_independent_replacement(jobs_db):
         first_membership = member_for(roster, org["id"], first_user["id"])[
             "membershipId"
         ]
+        rights = f"{API}/enterprises/join-codes"
+        assert (await first.get(rights)).status_code == 200
+        assert (await second.get(rights)).status_code == 403
+        assert (await second.post(rights, json={"role": "hr"})).status_code == 403
+        assert (await second.get(f"{API}/enterprises/hr-team")).json()["data"]["owned"] == []
+        for protected in (first_membership, member_for(roster, org["id"], owner_user["id"])["membershipId"]):
+            assert (await first.post(
+                f"{API}/enterprises/{org['id']}/hr-members/{protected}/deactivate"
+            )).status_code == 404
         deactivated = await owner.post(
             f"{API}/enterprises/{org['id']}/hr-members/{first_membership}/deactivate",
             json={},
             headers=scope(org),
         )
         assert deactivated.status_code == 200, deactivated.text
+        assert (await second.get(rights)).status_code == 403
+        assert (await first.get(rights)).status_code in (401, 403)
         deactivated_team = deactivated.json()["data"]
         assert_team_shape(deactivated_team, owner_user["id"])
         assert all(
