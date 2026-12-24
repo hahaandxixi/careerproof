@@ -21,7 +21,7 @@ from app.models.recruitment import Application, Job, JobRequirement
 from app.services import application_verification as verification
 from app.services.analysis import AnalysisService
 from app.services.task_runner import FastAPIBackgroundTaskRunner
-from app.tests.submission_helpers import application_payload, seed_legacy_consent
+from app.tests.submission_helpers import application_payload, copy_project_evidence, seed_legacy_consent
 from app.tests.test_applications_api import close, setup
 from app.tests.test_jobs_api import organization, register, seed_member
 from app.tests.test_real_matching import matching_db  # noqa: F401
@@ -727,7 +727,9 @@ async def test_different_application_cannot_reuse_or_read_another_task(case):
                     verdict=item.verdict,
                     explanation=item.explanation,
                     formula_version=item.formula_version,
-                    evidence_snapshot=deepcopy(item.evidence_snapshot),
+                    evidence_snapshot=copy_project_evidence(
+                        item.evidence_snapshot, report.materials_snapshot[0]["id"]
+                    ),
                 ))
             await session.commit()
             report_id = report.id

@@ -68,7 +68,7 @@ from app.services import application_verification as verification
 from app.services.ai_budget import SharedBudgetService
 from app.services.ai_request_attempts import AttemptContext, AttemptService
 from app.services.task_runner import FastAPIBackgroundTaskRunner
-from app.tests.submission_helpers import application_payload
+from app.tests.submission_helpers import application_payload, copy_project_evidence
 from app.tests.test_application_verification import (
     case,  # noqa: F401
     completion,
@@ -395,7 +395,9 @@ async def build_second_verification_task(fixture_case):
                     verdict=item.verdict,
                     explanation=item.explanation,
                     formula_version=item.formula_version,
-                    evidence_snapshot=deepcopy(item.evidence_snapshot),
+                    evidence_snapshot=copy_project_evidence(
+                        item.evidence_snapshot, report.materials_snapshot[0]["id"]
+                    ),
                 ))
             await session.commit()
             report_id = report.id
@@ -415,7 +417,9 @@ async def build_second_verification_task(fixture_case):
         )
         async with fixture_case.factory() as session:
             application = await session.get(Application, UUID(application_id))
-            application.report_snapshot = deepcopy(snapshot)
+            application.report_snapshot = {
+                **application.report_snapshot, "items": deepcopy(snapshot["items"])
+            }
             await session.commit()
         created = await fixture_case.hr.post(
             f"/api/v1/applications/{application_id}/verification",

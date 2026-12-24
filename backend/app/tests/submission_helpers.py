@@ -1,8 +1,18 @@
 """Student reads the current report before explicitly consenting in API tests."""
 
+from copy import deepcopy
 from uuid import UUID
 
 from app.models.recruitment import Application
+
+
+def copy_project_evidence(snapshot, version_id):
+    """Bind both citation representations to the second student's own work."""
+    copied = deepcopy(snapshot)
+    for source in [copied.get("evidence"), *copied.get("evidenceList", [])]:
+        if source and source.get("projectVersionId"):
+            source["projectVersionId"] = version_id
+    return copied
 
 
 async def application_payload(student, report_id, *, share_consent=True):

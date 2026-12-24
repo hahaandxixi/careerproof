@@ -37,6 +37,7 @@ async def _transfer_to_hr(case, user_id):
         application = await session.get(Application, UUID(case.application_id))
         application.hr_enterprise_id = UUID(case.job["enterpriseId"])
         application.assigned_hr_id = user_id
+        application.report_snapshot = {**application.report_snapshot, "screening": "passed"}
         await session.commit()
 
 
