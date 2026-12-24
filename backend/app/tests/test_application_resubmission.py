@@ -177,6 +177,8 @@ async def test_postgres_concurrent_reconsent_creates_one_active_application(
         old_id = (await student.post("/api/v1/applications", json=payload)).json()["data"]["id"]
         withdrawn = await student.post(f"/api/v1/applications/{old_id}/withdraw")
         assert withdrawn.status_code == 200
+        # A single reviewer is auto-assigned. Two colleagues make the new receipt claimable.
+        await add_role(other, {"id": job["enterpriseId"]}, "reviewer")
         responses = await asyncio.gather(*(
             student.post("/api/v1/applications", json=payload) for _ in range(4)
         ))
@@ -190,7 +192,8 @@ async def test_postgres_concurrent_reconsent_creates_one_active_application(
         assert tickets[0]["state"] == "available"
         path = f"/api/v1/workspace/reviews/{new_id}/claim"
         claims = await asyncio.gather(*(
-            hr.post(path, json={"version": tickets[0]["version"]}) for _ in range(2)
+            reviewer.post(path, json={"version": tickets[0]["version"]})
+            for reviewer in (hr, other)
         ))
         assert sorted(response.status_code for response in claims) == [200, 409]
         async with factory() as session:

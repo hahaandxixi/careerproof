@@ -79,6 +79,7 @@ async def test_reconsent_smoke_checks_reject_incomplete_chain(
             assert result['report'] == report
             async with factory() as session:
                 old = await session.get(Application, UUID(old_id))
-                assert old.status == 'withdrawn' and old.report_snapshot == frozen
+                assert old.status == 'withdrawn'
+                assert old.report_snapshot == {**frozen, 'screening': 'pending'}
     finally:
         await close(hr, student, other)

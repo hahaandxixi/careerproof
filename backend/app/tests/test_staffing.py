@@ -114,7 +114,8 @@ async def test_only_current_department_can_receive_and_existing_receipts_survive
         receipt = created.json()["data"]
         private, = (await hr.get(f"{API}/jobs/mine")).json()["data"]["items"]
         public, = (await student.get(f"{API}/jobs")).json()["data"]["items"]
-        assert private["teamInProgressCount"] == 1 and private["applicationCount"] == 0
+        assert private["teamInProgressCount"] == private["teamApplicationCount"] == 0
+        assert private["applicationCount"] == 0
         assert public["teamInProgressCount"] is None
 
         stop = await _deactivation_path(owner, org, "reviewer")
@@ -128,7 +129,7 @@ async def test_only_current_department_can_receive_and_existing_receipts_survive
         assert not saved["jobAcceptingApplications"] and saved["reportId"] == str(rid)
         assert (await hr.patch(job_path, json={"status": "closed"})).status_code == 200
         closed, = (await hr.get(f"{API}/jobs/mine")).json()["data"]["items"]
-        assert closed["teamInProgressCount"] == closed["teamApplicationCount"] == 1
+        assert closed["teamInProgressCount"] == closed["teamApplicationCount"] == 0
         assert (await student.post(f"{applications}/{receipt['id']}/withdraw")).status_code == 200
         empty, = (await hr.get(f"{API}/jobs/mine")).json()["data"]["items"]
         assert empty["teamInProgressCount"] == empty["teamApplicationCount"] == 0

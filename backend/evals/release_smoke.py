@@ -161,16 +161,30 @@ async def snapshot_hashes(run: str) -> dict[str, str]:
         await engine.dispose()
 
 
+def report_consent(report):
+    cited = {
+        source["projectVersionId"]
+        for row in report["items"]
+        for source in [row.get("evidence"), *row.get("evidenceList", [])]
+        if source and source.get("projectVersionId")
+    }
+    return {
+        "reportId": report["id"], "shareConsent": True, "includeHr": True,
+        "confirmedMaterialIds": [
+            m["id"] for m in report["materials"]
+            if m["kind"] == "resume" or m["id"] in cited
+        ],
+        "expectedReviewRevision": report["reviewRevision"],
+    }
+
+
 async def verify_reconsent(data, student, hr, other, job_id, old_id, new_report,
                            old_notices=()) -> dict:
     """Check explicit student consent, new frozen source and permanent old denial."""
     board_url = f"/api/v1/jobs/{job_id}/applications"
     board = await data(hr, "GET", board_url)
     assert old_id not in {item["id"] for item in board["items"]}, "Withdrawn row remains on board"
-    payload = {
-        "reportId": new_report["id"], "shareConsent": True, "includeHr": True,
-        "expectedReviewRevision": new_report["reviewRevision"],
-    }
+    payload = report_consent(new_report)
     await data(student, "POST", "/api/v1/applications", expected=422,
                json={**payload, "shareConsent": False})
     renewed = await data(student, "POST", "/api/v1/applications", expected=201, json=payload)
@@ -185,7 +199,8 @@ async def verify_reconsent(data, student, hr, other, job_id, old_id, new_report,
     assert detail["reportId"] == new_report["id"]
     await data(other, "GET", f"/api/v1/applications/{new_id}", expected=404)
     opened = await data(hr, "POST", f"/api/v1/applications/{new_id}/view")
-    assert opened["report"] == new_report, "New application copied a stale snapshot"
+    shared = [m for m in new_report["materials"] if m["id"] in payload["confirmedMaterialIds"]]
+    assert opened["report"] == {**new_report, "materials": shared}, "New application copied a stale snapshot"
     reread = await data(hr, "POST", f"/api/v1/applications/{new_id}/view")
     assert reread["report"] == opened["report"]
     board = await data(hr, "GET", board_url)
@@ -389,16 +404,14 @@ async def exercise(run: str, root: Path) -> Path:
                 "POST",
                 "/api/v1/applications",
                 expected=422,
-                json={"reportId": base["id"], "shareConsent": False,
-                      "expectedReviewRevision": base["reviewRevision"]},
+                json={**report_consent(base), "shareConsent": False},
             )
             application = await data(
                 student,
                 "POST",
                 "/api/v1/applications",
                 expected=201,
-                json={"reportId": base["id"], "shareConsent": True, "includeHr": True,
-                      "expectedReviewRevision": base["reviewRevision"]},
+                json=report_consent(base),
             )
             aid = application["id"]
             result["ids"]["application"] = aid
@@ -407,8 +420,7 @@ async def exercise(run: str, root: Path) -> Path:
                 "POST",
                 "/api/v1/applications",
                 expected=201,
-                json={"reportId": base["id"], "shareConsent": True, "includeHr": True,
-                      "expectedReviewRevision": base["reviewRevision"]},
+                json=report_consent(base),
             )
             assert again["id"] == aid
             await data(other, "GET", f"/api/v1/applications/{aid}", expected=404)

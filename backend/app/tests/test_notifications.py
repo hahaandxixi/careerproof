@@ -20,7 +20,7 @@ async def listing(client, suffix=""):
 
 
 async def assert_team_notice_count(session, total):
-    # The ready team includes one HR, who receives only the submission notification.
+    # Before screening passes, even a submission notice would disclose the applicant to HR.
     assert await session.scalar(select(func.count()).select_from(Notification)) == total
     hr_events = await session.scalars(
         select(ApplicationEvent.event_type)
@@ -28,7 +28,7 @@ async def assert_team_notice_count(session, total):
         .join(EnterpriseMembership, EnterpriseMembership.user_id == Notification.recipient_id)
         .where(EnterpriseMembership.role == MembershipRole.HR, EnterpriseMembership.is_active)
     )
-    assert hr_events.all() == ["submitted"]
+    assert hr_events.all() == []
 
 
 async def test_real_events_dedup_pagination_read_scope_and_revocation(
@@ -126,7 +126,7 @@ async def test_real_events_dedup_pagination_read_scope_and_revocation(
         assert (await student.get("/api/v1/notifications?page_size=51")).status_code == 422
         async with factory() as session:
             assert await session.scalar(select(func.count()).select_from(ApplicationEvent)) == 5
-            await assert_team_notice_count(session, 8)
+            await assert_team_notice_count(session, 7)
     finally:
         await close(hr, student, other)
 
@@ -238,7 +238,7 @@ async def test_postgres_concurrent_view_deduplicates_event_and_notice(
         assert (await listing(student))["unreadCount"] == 2
         async with factory() as session:
             assert await session.scalar(select(func.count()).select_from(ApplicationEvent)) == 2
-            await assert_team_notice_count(session, 4)
+            await assert_team_notice_count(session, 3)
     finally:
         await close(hr, student, other)
 
@@ -262,7 +262,7 @@ async def test_authorized_target_detail_is_read_only_and_last_page_recovers(
         assert (await other.get(f"/api/v1/applications/{aid}")).status_code == 404
         async with factory() as session:
             assert await session.scalar(select(func.count()).select_from(ApplicationEvent)) == 1
-            await assert_team_notice_count(session, 3)
+            await assert_team_notice_count(session, 2)
         await hr.post(f"/api/v1/applications/{aid}/view")
         notification_queries = []
 
