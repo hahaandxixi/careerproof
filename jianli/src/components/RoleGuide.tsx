@@ -22,7 +22,7 @@ const steps = {
     ["queue", "部门待办", "这里是部门里还没有人认领的投递。"],
     ["claim", "认领投递", "确认由你跟进后再认领。"],
     ["verify", "核验作品证据", "对照岗位要求，查看项目中的相关代码。"],
-    ["opinion", "提交面试意见", "根据本轮面试独立评分，确认后再提交。"],
+    ["opinion", "填写评分", "根据本轮面试独立评分，确认后再提交。"],
   ],
   owner: [
     ["department", "创建部门", "邀请用人部门时填写部门名，生成加入码后创建部门。"],
@@ -56,7 +56,8 @@ function remember(key: string, done: boolean) {
 
 function usable(node: HTMLElement) {
   if (node.matches(":disabled") || node.closest('[hidden],[inert],[aria-disabled="true"],[aria-hidden="true"]')) return false;
-  return node.getClientRects().length > 0 && getComputedStyle(node).visibility === "visible";
+  const style = getComputedStyle(node);
+  return node.getClientRects().length > 0 && style.visibility === "visible" && style.pointerEvents !== "none" && style.opacity !== "0";
 }
 
 // Only offer controls that already exist for this identity and this stage.
@@ -71,6 +72,9 @@ export function guideTargets(role: Role, emptyJobs: boolean) {
     const controls = [...main.querySelectorAll<HTMLElement>(`[data-guide="${id}"]`)];
     if (id === missing) {
       controls.push(...document.querySelectorAll<HTMLElement>('nav[aria-label="主导航"] a[href="/portfolio"]'));
+    }
+    if (id === "results" && main.querySelector("[data-guide-results]")) {
+      controls.push(...document.querySelectorAll<HTMLElement>('nav[aria-label="主导航"] a[href="/recruitment#results"]'));
     }
     if (id === "publish" && emptyJobs) controls.push(...main.querySelectorAll<HTMLElement>("[data-guide-check-jobs]"));
     if (id === "assign") controls.push(...main.querySelectorAll<HTMLElement>('#job-assignments form:has([data-pending]) select'));
@@ -93,6 +97,59 @@ export function guidePlacement(rect: Pick<DOMRect, "left" | "top" | "right" | "b
   const y = right || left ? (rect.top + rect.bottom - height) / 2
     : rect.bottom + 18 + height <= viewHeight - 12 ? rect.bottom + 18 : rect.top - height - 18;
   return { left: clamp(x, viewWidth - width), top: clamp(y, viewHeight - height) };
+}
+
+// A sibling can move the control without resizing it. Track its viewport position
+// only while a step is open, and never ease towards a moving scroll position.
+export function trackGuide(target: HTMLElement, marker: HTMLElement, bubble: HTMLElement) {
+  let previous: number[] | undefined;
+  let pending = 0;
+  let first = true;
+  let viewWidth = 0, viewHeight = 0;
+  function place() {
+    let rect = target.getBoundingClientRect();
+    const width = bubble.offsetWidth, height = bubble.offsetHeight;
+    const viewport = window.visualViewport;
+    const x = viewport?.offsetLeft ?? 0, y = viewport?.offsetTop ?? 0;
+    const vw = viewport?.width ?? innerWidth, vh = viewport?.height ?? innerHeight;
+    // Recenter on a new step or a resize only. Ordinary scrolling remains user-controlled.
+    if (vw !== viewWidth || vh !== viewHeight) {
+      viewWidth = vw;
+      viewHeight = vh;
+      if (target.isConnected && rect.width && rect.height && usable(target)
+          && (rect.top < y + 80 || rect.bottom > y + vh - 45 || rect.left < x || rect.right > x + vw)) {
+        target.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+        rect = target.getBoundingClientRect();
+      }
+    }
+    const bounds = [rect.left, rect.top, rect.width, rect.height, width, height, x, y, vw, vh];
+    const centerX = rect.left + rect.width / 2, centerY = rect.top + rect.height / 2;
+    const visible = target.isConnected && rect.width > 0 && rect.height > 0
+      && centerX >= x && centerX < x + vw && centerY >= y && centerY < y + vh && usable(target);
+    if (!visible) {
+      if (marker.style.visibility !== "hidden") marker.style.visibility = bubble.style.visibility = "hidden";
+      previous = undefined;
+      first = false;
+      return;
+    }
+    if (previous && bounds.every((value, i) => value === previous?.[i])) return;
+    previous = bounds;
+    const pos = guidePlacement({ left: rect.left - x, right: rect.right - x,
+      top: rect.top - y, bottom: rect.bottom - y }, width, height, vw, vh);
+    const move = first && !!marker.style.left && marker.style.visibility !== "hidden";
+    first = false;
+    marker.toggleAttribute("data-moving", move);
+    bubble.toggleAttribute("data-moving", move);
+    Object.assign(marker.style, { visibility: "visible", left: rect.left - 5 + "px", top: rect.top - 5 + "px",
+      width: rect.width + 10 + "px", height: rect.height + 10 + "px" });
+    Object.assign(bubble.style, { visibility: "visible", left: pos.left + x + "px", top: pos.top + y + "px" });
+  }
+  function follow() {
+    place();
+    pending = requestAnimationFrame(follow);
+  }
+  follow();
+  return () => cancelAnimationFrame(pending);
 }
 
 export default function RoleGuide({ userId, role, enterpriseId, ref }: GuideProps) {
@@ -167,8 +224,8 @@ export default function RoleGuide({ userId, role, enterpriseId, ref }: GuideProp
       } };
     }
     observer.observe(document.body, { subtree: true, childList: true, attributes: true,
-      attributeFilter: ["data-guide", "data-guide-missing", "data-guide-graduated", "data-guide-check-jobs",
-        "data-pending", "disabled", "inert", "hidden", "open", "aria-disabled"] });
+      attributeFilter: ["data-guide", "data-guide-results", "data-guide-missing", "data-guide-graduated", "data-guide-check-jobs",
+        "data-pending", "disabled", "inert", "hidden", "open", "aria-disabled", "aria-hidden", "class"] });
     window.addEventListener("resize", queue);
     queue();
     const noTarget = replay ? window.setTimeout(() => {
@@ -188,31 +245,14 @@ export default function RoleGuide({ userId, role, enterpriseId, ref }: GuideProp
     const marker = ring.current;
     const target = frame?.target.element;
     if (!target || !bubble || !marker) return;
-    function place() {
-      if (!bubble || !marker || !target?.isConnected) return;
-      const rect = target.getBoundingClientRect();
-      const pos = guidePlacement(rect, bubble.offsetWidth, bubble.offsetHeight, innerWidth, innerHeight);
-      Object.assign(marker.style, { left: rect.left - 5 + "px", top: rect.top - 5 + "px",
-        width: rect.width + 10 + "px", height: rect.height + 10 + "px" });
-      Object.assign(bubble.style, { left: pos.left + "px", top: pos.top + "px" });
-    }
-    const rect = target.getBoundingClientRect();
-    if (rect.top < 80 || rect.bottom > innerHeight - 90 || rect.left < 0 || rect.right > innerWidth) {
-      target.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
-    }
-    place();
-    const observer = new ResizeObserver(place);
-    observer.observe(target);
-    observer.observe(bubble);
-    window.addEventListener("scroll", place, true);
-    window.addEventListener("resize", place);
+    const stopTracking = trackGuide(target, marker, bubble);
     const next = bubble.querySelector<HTMLButtonElement>("button:last-child");
     if (!target.contains(document.activeElement) && !document.activeElement?.matches('input, textarea, select, [contenteditable="true"]')) {
       next?.focus({ preventScroll: true });
     }
     function keyboard(event: KeyboardEvent) {
       if (event.key === "Escape") { event.preventDefault(); actions.current?.close(); return; }
-      if (event.key !== "Tab" || !target || !bubble) return;
+      if (event.key !== "Tab" || !target || !bubble || bubble.style.visibility === "hidden") return;
       const controls = [target, ...bubble.querySelectorAll("button")];
       const index = controls.indexOf(document.activeElement as HTMLElement);
       if (index < 0) return;
@@ -221,22 +261,31 @@ export default function RoleGuide({ userId, role, enterpriseId, ref }: GuideProp
     }
     window.addEventListener("keydown", keyboard);
     return () => {
-      observer.disconnect();
-      window.removeEventListener("scroll", place, true);
-      window.removeEventListener("resize", place);
+      stopTracking();
       window.removeEventListener("keydown", keyboard);
     };
   }, [frame]);
 
   if (unavailable) return createPortal(<p className={styles.status} role="status">当前页面没有待引导的操作。</p>, document.body);
   if (!frame) return null;
-  const [, title, hint] = frame.target.step;
+  const [step, title, hint] = frame.target.step;
+  const label = frame.target.element.textContent?.trim();
+  let instruction: string = hint;
+  if (label === "添加材料" && (step === "resume" || step === "project")) {
+    instruction = `点「添加材料」，再选「${step === "resume" ? "上传简历" : "上传项目"}」。`;
+  } else if (step === "recommend" && label?.startsWith("看全部匹配或换材料")) {
+    instruction = "点「看全部匹配或换材料」，挑一个岗位查看要求。";
+  } else if (step === "publish" && label === "岗位管理") {
+    instruction = "先打开「岗位管理」，再创建岗位。";
+  } else if (step === "invite" && (label === "邀请 HR" || label === "邀请核验人")) {
+    instruction = `点「${label}」，为同事生成加入码。`;
+  }
   return createPortal(<>
     <div ref={ring} aria-hidden="true" className={styles.ring} />
     <div className={styles.bubble} ref={card} role="dialog" aria-labelledby="guide-title" aria-describedby="guide-hint">
       <div aria-live="polite" aria-atomic="true">
-        <div className={styles.line}><strong id="guide-title">{title}</strong><span>{frame.index} / {frame.total}</span></div>
-        <p id="guide-hint">{hint}</p>
+        <div className={styles.line}><strong id="guide-title">{title}</strong>{frame.total > 1 && <span>{frame.index} / {frame.total}</span>}</div>
+        <p id="guide-hint">{instruction}</p>
       </div>
       <div className={styles.line}>
         <button type="button" onClick={() => actions.current?.close()}>跳过引导</button>

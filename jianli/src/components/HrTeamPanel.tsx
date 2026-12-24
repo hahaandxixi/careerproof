@@ -145,7 +145,7 @@ export default function HrTeamPanel({ enterpriseName, members, busy, refresh, de
           {hrCount ? "还缺用人部门的核验人。" : "HR 加入后才能邀请用人部门。"}{" "}
           <a className={styles.linkAction} href="#invite"
             data-guide={activeCodes && !activeCodes.some(c => c.role === (hrCount ? "reviewer" : "hr"))
-              ? hrCount && !options.length ? "department" : "invite" : undefined}
+              ? "invite" : undefined}
             onClick={() => setKind(hrCount ? "reviewer" : "hr")}>
             {hrCount ? "邀请核验人" : "邀请 HR"}
           </a>
