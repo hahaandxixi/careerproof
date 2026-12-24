@@ -38,6 +38,7 @@ export type TechnicalAxis = {
 export type RatingCard = {
   status: "pending" | "draft" | "submitted";
   interviewFinished?: boolean;
+  reminderAvailableAt?: string | null;
   axes: { label: string; base: number | null; requirementId?: string; title?: string }[];
   scores: (number | null)[] | null;
   levels?: (HrLevel | null)[];
@@ -48,7 +49,7 @@ export type TeamRatings = { technical: RatingCard; hr: RatingCard };
 export type RequestAction = {
   version: number;
   action: "claim" | "release" | "reassign" | "ask_update" | "update" | "invite" |
-    "confirm" | "reschedule" | "decline" | "cancel" | "no_show" | "finish_interview" | "score";
+    "confirm" | "reschedule" | "decline" | "cancel" | "no_show" | "finish_interview" | "score" | "remind_score";
   hrId?: string;
   feedback?: string;
   preferredSlots?: string[];
@@ -93,6 +94,7 @@ export type MeetingRequest = Pick<RequestForm, "version" | "roundNumber" | "form
   overdue?: boolean;
   scores?: (number | null)[] | null;
   ratings?: TeamRatings | null;
+  reminderAvailableAt?: string | null;
 };
 export type Stats = {
   total: number;

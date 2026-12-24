@@ -15,13 +15,13 @@ import {
   readRecruitmentPage, recruitmentAccessPage, RecruitmentRefreshError, updateRecruitment,
   watchRecruitmentAccess, type RecruitmentAction, type RecruitmentPageResult,
 } from "@/lib/recruitment-api";
-import { hrFinishDue, rosterProgress } from "@/lib/interview-rounds";
+import { hrFinishDue, outdatedScoreLink, rosterProgress } from "@/lib/interview-rounds";
 import { requestStats } from "@/lib/scheduling";
 import { readWorkspace, saveWorkspace } from "@/lib/workspace";
 import { ErrorNotice } from "./AccessGate";
 import { useAuth } from "./AuthProvider";
 import HrInterviewQueue, { type ClaimConflict } from "./HrInterviewQueue";
-import type { RatingEdit } from "./InterviewRatings";
+import { ScoreReminder, type RatingEdit } from "./InterviewRatings";
 import RecruitmentDeskPanels from "./RecruitmentDeskPanels";
 import RecruitmentDeskResults from "./RecruitmentDeskResults";
 import styles from "./RecruitmentDesk.module.css";
@@ -669,6 +669,16 @@ function MemberDesk({ userId, step }: { userId: string; step: RecruitmentStep })
     ? owned.find(item => item.applicationId === picked && item.teamReview && item.rounds.at(-1)?.ratings?.hr.status === "submitted")
     : null;
   const awaitingAdvice = submittedByMe && waitingForDepartment(submittedByMe);
+  function waitingForScore(entry: RecruitmentEntry) {
+    const round = entry.rounds.at(-1);
+    return <>等待技术部评分，双方提交后可互看。{" "}
+      {managedByMe(entry) && !entry.archived && !entry.finalResult && round?.ratings?.hr.status === "submitted"
+        && round.ratings.technical.status !== "submitted" && ["draft", "pending"].includes(round.status) &&
+        <ScoreReminder key={`${entry.applicationId}:${round.roundNumber}`} applicationId={entry.applicationId}
+          roundNumber={round.roundNumber} side="hr" viewer={userId} busy={busy || checking}
+          availableAt={round.ratings.hr.reminderAvailableAt} />}
+    </>;
+  }
   const bounds = pagination ? pageBounds(pagination) : null;
   const hrQueueActive = workspace?.role === "hr" && Boolean(workspace.id) && step === "schedule"
     && entries !== null && !checking && (!view.applicationId || Boolean(selected));
@@ -987,7 +997,7 @@ function MemberDesk({ userId, step }: { userId: string; step: RecruitmentStep })
             {submittedByMe.name} · {awaitingAdvice ? "已评分，等用人部门提交建议 " : "HR 评分已提交。"}
             {submittedByMe.rounds.at(-1)?.status === "submitted"
               ? <a className="action-link" href={`/recruitment?applicationId=${encodeURIComponent(submittedByMe.applicationId)}#results`}>查看双方评分</a>
-              : "等待技术部评分，双方提交后可互看。"}
+              : waitingForScore(submittedByMe)}
           </p>}
           {taskView && !visible.length ? feedbackQueue.length ? null : submittedByMe ? (
             <a className="action-link" href="/recruitment?team=1#preview">查看团队进度</a>
@@ -1016,6 +1026,8 @@ function MemberDesk({ userId, step }: { userId: string; step: RecruitmentStep })
               </div>
               {!view.applicationId && <button className="action-link" onClick={() => select()}>查看其他结果</button>}
             </div>
+          ) : step === "score" && selected && view.applicationId && outdatedScoreLink(selected.applicationId, selected.rounds.at(-1)?.roundNumber) ? (
+            <p role="status">此轮评分提醒已失效。 <a className="action-link" href="/recruitment#score">查看待评分面试</a></p>
           ) : step === "score" && selected && view.applicationId && !hrScoreDue(selected, clock) ? (
             <div className={styles.empty} role="status">
               <h2>{selected.name} · {waitingForDepartment(selected) ? "已评分，等用人部门提交建议"
@@ -1023,7 +1035,7 @@ function MemberDesk({ userId, step }: { userId: string; step: RecruitmentStep })
               {selected.archived || selected.finalResult || selected.rounds.at(-1)?.status === "submitted"
                 ? <a className="action-link" href="#results">{waitingForDepartment(selected) ? "查看双方评分" : "查看结果"}</a>
                 : selected.rounds.at(-1)?.ratings?.hr.status === "submitted"
-                  ? <p>等待技术部评分，双方提交后可互看。</p>
+                  ? <p>{waitingForScore(selected)}</p>
                   : <a className="action-link" href="#schedule">查看面试安排</a>}
             </div>
           ) : step === "score" && inHistory ? (

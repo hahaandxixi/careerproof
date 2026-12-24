@@ -23,7 +23,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.contracts import overclaim_flags
-from app.agents.evidence_workflow import _model_semaphore
+from app.agents.evidence_workflow import _model_semaphore, _response_format_kind
 from app.agents.provider import (
     OpenAICompatibleProvider,
     ProviderInputBudgetError,
@@ -65,7 +65,12 @@ from app.tools.visible_checks import (
 )
 
 PREVIOUS_PROMPT_VERSION = "application-verification-v1-fixed-snapshot"
-VERIFICATION_PROMPT_VERSION = "application-verification-v2-scoped-questions"
+HISTORICAL_PROMPTS = (
+    "application-verification-v3-bounded-questions",
+    "application-verification-v2-scoped-questions",
+    PREVIOUS_PROMPT_VERSION,
+)
+VERIFICATION_PROMPT_VERSION = "application-verification-v4-distinct-questions"
 TASK_TYPE = "application_verification"
 USAGE_LEDGER_TIMEOUT_SECONDS = 5
 
@@ -82,7 +87,7 @@ informationGap(非空string)、verificationQuestions(1到3个具体问题)、cit
 可选nextStep与nextStepReason必须成对；nextStep只能是review_materials、request_evidence、discuss_implementation。
 visibleSupport只在原报告verdict为supported或partial时填写，且必须引用本要求白名单中provenance为portfolio的个人片段。
 不支持的要求visibleSupport必须null；不得凭简历声明或参考文件称存在本人实现。
-引用只能来自该要求allowedCitationIds。说明局部片段支持什么和未证明什么，矛盾自述只提出核验问题、不推断动机。
+snippetRef仅指向sharedSnippets中的片段原文，不能用作引用编号。引用只能来自该要求allowedCitationIds。说明局部片段支持什么和未证明什么，矛盾自述只提出核验问题、不推断动机。
 结合visibleCodeFacts，勿要求补交已经完整可见的源码，区分缺源码、运行记录与贡献记录。
 不重新评分、改变等级、证明技能能力或本人贡献，不声称测试通过、实际运行或真实身份已核验。
 不依据姓名、照片、性别、年龄、学校等无关特征判断候选人；不输出排名、概率、录用、淘汰、婉拒或自动发信建议。
@@ -97,9 +102,13 @@ visibleSupport只在原报告verdict为supported或partial时填写，且必须�
 若为 true，最多概括一条代码或文档事实，例如“函数按金额字段求和”。不要复述内部状态或字段名称。
 所有陈述、疑问、否定、引述与理由都不要断言能力、作者归属或岗位符合性。
 避免“具备某能力”“满足要求”“本人实现了”“候选人负责”“已验证通过”等表述，即使加上“无法证明”“是否”也不用。
-用“片段中未见运行记录”“分工情况待核对”“请解释该函数遇到空列表时的处理”
-“这段流程中你做了哪些工作，可用什么记录说明？”表达不确定性与核验问题。示例不可照抄。
-不得把未展示的信息说成不会或没有经历。
+把运行记录、分工等不确定性留在 informationGap。对有实现依据的要求，问题须指向该要求独有的具体操作或判断。
+同一材料涉及多个要求时，每项从不同角度追问，例如边界输入、约束作用、返回结果或测试覆盖范围。
+整份报告最多问一次个人分工或贡献证明；不得只换技能名重问同一件事。
+不得把未展示的信息说成不会或没有经历。不要写可选字段。
+每项只问一件事。优先找测试尚不能回答的问题。若测试仅连续重复同一操作，可追问同时操作的影响。
+问题要贴合本项实际材料。假设用“如果”引出，不声称已经发生。不得照抄其他要求的问题。
+每个文本字段尽量一句，最多80字。引用测试只写检查的条件，不把期望当实测。
 """
 
 
@@ -162,6 +171,10 @@ _DECISION = re.compile(
 )
 
 
+class VerificationCitationError(ValueError):
+    """Only correct against the same, still-authorized requirement sources."""
+
+
 def validate_verification(raw: dict, report_snapshot: dict) -> VerificationAnalysis:
     analysis = VerificationAnalysis.model_validate(raw)
     source = {str(item["requirementId"]): item for item in report_snapshot.get("items", [])}
@@ -174,7 +187,7 @@ def validate_verification(raw: dict, report_snapshot: dict) -> VerificationAnaly
         if len(item.citation_ids) != len(set(item.citation_ids)) or not set(
             item.citation_ids
         ).issubset(whitelist):
-            raise ValueError("Verification cited outside its requirement scope")
+            raise VerificationCitationError("Verification cited outside its requirement scope")
         if item.visible_support is not None and (
             original.get("verdict") not in {"supported", "partial"}
             or not any(
@@ -182,7 +195,7 @@ def validate_verification(raw: dict, report_snapshot: dict) -> VerificationAnaly
                 for citation in item.citation_ids
             )
         ):
-            raise ValueError("Visible support requires personal evidence and an evidenced verdict")
+            raise VerificationCitationError("Visible support requires personal evidence and an evidenced verdict")
         texts = [
             item.visible_support or "",
             item.information_gap,
@@ -220,9 +233,9 @@ def _verification_input(report_snapshot: dict, job_context: dict) -> dict:
                     "unitComplete",
                     "truncatedLines",
                     "functionLineStart",
-                        "functionLineEnd",
-                        "sourceLineCount",
-                )
+                    "functionLineEnd",
+                    "sourceLineCount",
+                ) if entry.get(key) is not None
             }
             for entry in _evidence(item)
         ]
@@ -241,7 +254,24 @@ def _verification_input(report_snapshot: dict, job_context: dict) -> dict:
                 "visibleCodeFacts": _facts(item),
             }
         )
+    # Large authorized reports may point to the same source from different
+    # requirements. Share the text only, never IDs, permissions or provenance.
+    snippets = {}
+    for row in requirements:
+        for evidence in row["evidence"]:
+            text = evidence.get("snippet", "")
+            if len(text) > 200:
+                snippets.setdefault(text, []).append(evidence)
+    shared = {}
+    for text, entries in snippets.items():
+        if len(entries) > 1:
+            ref = f"S{len(shared) + 1}"
+            shared[ref] = text
+            for entry in entries:
+                entry.pop("snippet")
+                entry["snippetRef"] = ref
     return {
+        **({"sharedSnippets": shared} if shared else {}),
         "job": job_context,
         "fixedReportRequirements": requirements,
         "boundary": BOUNDARY,
@@ -373,15 +403,15 @@ async def ensure_verification_task_access(session, task, user):
             session, item, user.id, expected_enterprise_id, expected_role
         ):
             raise AppError("投递不存在或无权访问", code=4049, status_code=404)
-        # A completed v1 receipt remains readable with its original grant. New
+        # A completed historical receipt remains readable with its original grant. New
         # submissions, queued tasks and retries always use the current prompt.
         historical = (
             task.status == TaskStatus.COMPLETED
-            and saved.get("promptVersion") == PREVIOUS_PROMPT_VERSION
+            and saved.get("promptVersion") in HISTORICAL_PROMPTS
         )
         expected = _binding(
             item, context, user.id, expected_role, expected_enterprise_id,
-            prompt_version=PREVIOUS_PROMPT_VERSION if historical else None,
+            prompt_version=saved["promptVersion"] if historical else None,
         )
         if expected["cacheKey"] != saved.get("cacheKey"):
             raise ValueError("Snapshot changed")
@@ -500,9 +530,11 @@ class ApplicationVerificationService:
         scope = (item, context, user.id, role, enterprise_id)
         task = await self._latest(_binding(*scope))
         if task is None:
-            previous = await self._latest(_binding(*scope, prompt_version=PREVIOUS_PROMPT_VERSION))
-            if previous and previous.status == TaskStatus.COMPLETED:
-                task = previous
+            for version in HISTORICAL_PROMPTS:
+                previous = await self._latest(_binding(*scope, prompt_version=version))
+                if previous and previous.status == TaskStatus.COMPLETED:
+                    task = previous
+                    break
         return await self._budget_view(task, item.report_snapshot) if task else None
 
     async def get(self, application_id: UUID, task_id: UUID, user):
@@ -571,6 +603,8 @@ def _failure_kind(exc):
         return "output_budget"
     if isinstance(exc, ProviderOutputTruncatedError):
         return "output_truncated"
+    if isinstance(exc, VerificationCitationError):
+        return "citation_scope"
     if isinstance(exc, VisibleCodeFactConflict):
         return "visible_code_fact_conflict"
     if isinstance(exc, httpx.HTTPStatusError):
@@ -711,7 +745,8 @@ async def _execute_claimed_verification(session, task_id, token, session_factory
                 # request bytes in memory, then release that transaction before
                 # the potentially long external call. Finalization rechecks
                 # current authorization under its own short lock below.
-                request_data = _verification_input(item.report_snapshot, context)
+                snapshot = item.report_snapshot
+                request_data = _verification_input(snapshot, context)
                 await session.commit()
                 stage = "provider_configuration"
                 candidate = get_ai_provider()
@@ -741,17 +776,45 @@ async def _execute_claimed_verification(session, task_id, token, session_factory
                     budget=SharedBudgetService(),
                 ))
                 saved["usageAccountingMode"] = MODE
-                # Each new verification task makes at most one HTTP request.
-                # Built-in retries would otherwise resend withdrawn snippets
-                # after backoff without a new authorization check.
-                provider._max_attempts = 1
+                # The observer rechecks the live assignment and consent before
+                # every send, including a single bounded content correction.
                 stage = "invalid_model_output"
-                raw = await provider.generate_bounded_json(
-                    system=VERIFICATION_PROMPT,
-                    data=request_data,
-                    max_tokens=3000,
-                )
-                analysis = validate_verification(raw, item.report_snapshot)
+                prompt = VERIFICATION_PROMPT
+                inputs = settings.ai_per_report_input_token_limit
+                outputs = settings.ai_per_report_output_token_limit
+                count = len(request_data["fixedReportRequirements"])
+                for attempt in (1, 2):
+                    before = len(provider.usage_records)
+                    try:
+                        raw = await provider.generate_bounded_json(
+                            system=prompt, data=request_data, single_attempt=True,
+                            max_tokens=min(outputs, 520 + count * (380 if attempt == 1 else 520)),
+                            input_token_limit=inputs,
+                        )
+                        analysis = validate_verification(raw, snapshot)
+                        break
+                    except ValueError as exc:
+                        if isinstance(exc, ProviderOutputTruncatedError):
+                            reason = "truncated"
+                            hint = "上次过长，每项只留一个短问题和简短依据。"
+                        elif isinstance(exc, VerificationCitationError):
+                            reason = "citation_scope"
+                            hint = "禁止跨要求引用。只从本项允许编号选取，无个人依据时支持说明为null。"
+                        elif _response_format_kind(exc):
+                            reason = "format"
+                            hint = "严格按指定字段和类型给出JSON，完整覆盖全部要求。"
+                        else:
+                            raise
+                        if (attempt != 1 or len(provider.usage_records) != before + 1
+                                or not provider.usage_records[-1].usage_present):
+                            raise
+                        used = provider.usage_records[-1].usage
+                        inputs -= used.input_tokens
+                        outputs -= used.output_tokens
+                        if min(inputs, used.input_tokens, used.output_tokens) <= 0 or outputs < count * 110:
+                            raise
+                        saved["correctionReason"] = reason
+                        prompt += "\n重新生成一次。" + hint
     except Exception as exc:
         failure = _failure_kind(exc)
         if (

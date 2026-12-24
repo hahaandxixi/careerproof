@@ -72,8 +72,8 @@ def has_finished_interview(slot):
 def finish_interview(slot, actor_id, role):
     cards = dict(slot.assessments or {})
     card = cards.get(role, {})
-    if _finished(card):
-        raise AppError("你已确认完成本轮面试，请刷新后查看评分", status_code=409, code=4098)
+    if has_finished_interview(slot):
+        raise AppError("本轮面试已确认结束，请刷新后评分", status_code=409, code=4098)
     if card and card.get("actorId") != str(actor_id):
         raise AppError("本轮负责人已变更，请刷新", status_code=409, code=4098)
     cards[role] = {
@@ -91,6 +91,7 @@ def rating_view(item, slot, viewer_id=None):
     shared = slot.status == "submitted" and all(
         cards.get(role, {}).get("status") == "submitted" for role in ROLES
     )
+    finished = has_finished_interview(slot)
     result = {}
     for role in ROLES:
         card = cards.get(role, {})
@@ -107,16 +108,28 @@ def rating_view(item, slot, viewer_id=None):
             result[role] = {
                 "status": "pending", "axes": _axes(item, role), "scores": None, "note": "",
             }
-        result[role]["interviewFinished"] = _finished(card)
+        result[role]["interviewFinished"] = finished
+        if own and not shared and card.get("reminderAvailableAt"):
+            result[role]["reminderAvailableAt"] = card["reminderAvailableAt"]
     return result
 
 
 def discard_draft(slot, role):
-    cards = slot.assessments
-    if cards and role in cards and cards[role]["status"] in {"draft", "pending"}:
-        slot.assessments = {key: val for key, val in cards.items() if key != role} or None
-        remaining = (slot.assessments or {}).values()
-        slot.status = "draft" if any(c["status"] != "pending" for c in remaining) else "pending"
+    cards = dict(slot.assessments or {})
+    if not cards:
+        return
+    # An ownership change invalidates the reminder and the outgoing author's
+    # draft, never the fact that the meeting has already ended.
+    if role in cards and cards[role]["status"] in {"draft", "pending"}:
+        del cards[role]
+        if has_finished_interview(slot) and not any(_finished(c) for c in cards.values()):
+            cards[role] = {"status": "pending", "interviewFinished": True}
+        editing = any(c["status"] != "pending" for c in cards.values())
+        slot.status = "draft" if editing else "pending"
+    slot.assessments = {
+        key: {k: v for k, v in card.items() if k not in {"reminderType", "reminderAvailableAt"}}
+        for key, card in cards.items()
+    } or None
 
 
 def save_card(item, slot, actor_id, role, values, note, submit):
@@ -124,8 +137,12 @@ def save_card(item, slot, actor_id, role, values, note, submit):
     if role in cards and cards[role]["status"] == "submitted":
         raise AppError("本方评分已提交，不可重复提交", status_code=409, code=4098)
     card = cards.get(role, {})
-    if not _finished(card) or card.get("actorId") != str(actor_id):
-        raise AppError("请先点击「完成面试」，再填写本轮评分", status_code=409, code=4098)
+    if not has_finished_interview(slot):
+        raise AppError("请先确认面试结束，再填写本轮评分", status_code=409, code=4098)
+    if card and card.get("actorId") != str(actor_id) and not (
+        card.get("status") == "pending" and "actorId" not in card
+    ):
+        raise AppError("本轮负责人已变更，请刷新", status_code=409, code=4098)
     axes = _axes(item, role)
     if len(values) != len(axes) or not axes:
         raise AppError("评分项与本轮要求不符，请刷新后重试", status_code=409, code=4098)

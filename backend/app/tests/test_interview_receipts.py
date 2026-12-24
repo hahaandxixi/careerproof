@@ -228,7 +228,7 @@ async def test_unauthorized_actions_and_withdrawal_remain_blocked(meeting, jobs_
 
 
 @pytest.mark.parametrize("first", ["technical", "hr"])
-async def test_finish_is_per_actor_and_locks_the_slot_before_ratings(meeting, first):
+async def test_finish_is_shared_and_locks_the_slot_before_independent_ratings(meeting, first):
     c = meeting
     await _set_slot_start(c.factory, c.aid, datetime.now(UTC) - timedelta(minutes=2))
     staff = {"technical": c.tech, "hr": c.hr}
@@ -246,7 +246,7 @@ async def test_finish_is_per_actor_and_locks_the_slot_before_ratings(meeting, fi
     version = finished["version"]
     assert version == c.version + 1 and finished["status"] == "invited"
     assert finished["ratings"][first]["interviewFinished"] is True
-    assert finished["ratings"][other]["interviewFinished"] is False
+    assert finished["ratings"][other]["interviewFinished"] is True
     assert (await _act(staff[first], c.rid, version, "finish_interview")).status_code == 409
     assert (await _act(staff[other], c.rid, c.version, "finish_interview")).status_code == 409
     for client in staff.values():
@@ -257,16 +257,102 @@ async def test_finish_is_per_actor_and_locks_the_slot_before_ratings(meeting, fi
     card = hidden["ratings"][first]
     assert card["interviewFinished"] is True and card["status"] == "pending"
     assert card["scores"] is None and card["note"] == "" and "levels" not in card
-    for submit in (False, True):
-        denied = await _act(staff[other], c.rid, version, "score", **values[other], submit=submit)
-        assert denied.status_code == 409, denied.text
-    saved = await _act_ok(
-        staff[first], c.rid, version, "score", **values[first], ratingNote="本方草稿", submit=False
+    assert (await _act(staff[other], c.rid, version, "finish_interview")).status_code == 409
+    drafted = await _act_ok(
+        staff[other], c.rid, version, "score", **values[other],
+        ratingNote="另一方草稿", submit=False,
     )
+    assert drafted["ratings"][other]["status"] == "draft"
+    saved = await _act_ok(
+        staff[first], c.rid, drafted["version"], "score", **values[first],
+        ratingNote="本方草稿", submit=False,
+    )
+    assert saved["ratings"][other]["status"] == "pending" and "另一方草稿" not in str(saved)
     assert saved["ratings"][first]["status"] == "draft"
     assert saved["ratings"][first]["interviewFinished"] is True
     assert (await _requests(staff[other]))[0]["ratings"][first] == card
     assert "interviewFinished" not in str(await public_receipt(c))
+
+
+@pytest.mark.parametrize("role", ["technical", "hr"])
+async def test_score_reminders_are_private_deduplicated_and_expire(
+    meeting, jobs_db, monkeypatch, role
+):
+    c = meeting
+    author, recipient = (c.hr, c.tech) if role == "hr" else (c.tech, c.hr)
+    mine, peer = {"levels": ["良好"] * 4}, {"scores": [84]}
+    if role == "technical":
+        mine, peer = peer, mine
+
+    async def reminders(client):
+        return [n for n in await notices(client) if n["type"].startswith("team_rate:")]
+
+    async def unread(client):
+        return (await client.get(f"{API}/notifications/unread-count")).json()["data"]["unreadCount"]
+
+    await _set_slot_start(c.factory, c.aid, datetime.now(UTC) - timedelta(minutes=5))
+    finished = await _act_ok(recipient, c.rid, c.version, "finish_interview")
+    denied = await _act(author, c.rid, finished["version"], "remind_score")
+    assert denied.status_code == 409
+    signed = await _act_ok(
+        author, c.rid, finished["version"], "score", **mine, ratingNote="仅内部可见", submit=True,
+    )
+    version = signed["version"]
+    colleague = await _hr_member(jobs_db[0], c.factory, c.job, "other-rating@example.com")
+    try:
+        _use_scope(colleague, c.job, "hr")
+        for actor in (c.student, c.outsider, colleague):
+            assert (await _act(actor, c.rid, version, "remind_score")).status_code in (403, 404)
+        assert (await _act(recipient, c.rid, version, "remind_score")).status_code == 409
+        assert (await _act(author, c.rid, version, "remind_score", **mine)).status_code == 422
+        assert not await reminders(recipient)
+        count = await unread(recipient)
+        before = datetime.now(UTC)
+        sent = await _act_ok(author, c.rid, version, "remind_score")
+        assert sent["version"] == version
+        available = sent["ratings"][role]["reminderAvailableAt"]
+        assert sent["reminderAvailableAt"] == available
+        assert datetime.fromisoformat(available) >= before + timedelta(hours=24)
+        assert (await _requests(author))[0]["reminderAvailableAt"] == available
+        masked = (await _requests(recipient))[0]
+        assert "reminder" not in str(masked) and "仅内部可见" not in str(masked)
+        assert masked["ratings"][role]["status"] == "pending"
+        assert await unread(recipient) == count + 1
+        notice, = await reminders(recipient)
+        assert notice["title"] == "请完成本轮面试评分" and notice["accessible"]
+        url = f"{API}/notifications/{notice['id']}/target"
+        root = f"/jobs/{c.job['id']}/applications" if role == "hr" else "/recruitment"
+        section = "technical-score" if role == "hr" else "score"
+        href = (await recipient.get(url)).json()["data"]["href"]
+        assert href == f"{root}?applicationId={c.aid}&round=1#{section}"
+        assert (await c.outsider.get(url)).status_code == 403
+        assert (await c.outsider.get(f"{API}/notifications")).status_code == 403
+        for actor in (author, c.student, colleague):
+            assert (await actor.get(url)).status_code == 404
+            assert not await reminders(actor)
+        assert "reminder" not in str(await public_receipt(c))
+        assert (await _act(author, c.rid, version, "remind_score")).status_code == 409
+        # Reminders neither invalidate the open form nor expose the draft.
+        draft = await _act_ok(recipient, c.rid, version, "score", **peer, submit=False)
+        version = draft["version"]
+        assert (await recipient.get(url)).status_code == 200
+        assert (await _act(author, c.rid, version, "remind_score")).status_code == 409
+        with monkeypatch.context() as patch:
+            patch.setattr("app.services.scheduling._now", lambda: datetime.fromisoformat(available))
+            await _act_ok(author, c.rid, version, "remind_score")
+        again, = await reminders(recipient)
+        assert again["id"] != notice["id"]
+        assert (await recipient.get(url)).status_code == 404
+        assert await unread(recipient) == count + 1
+        done = await _act_ok(recipient, c.rid, version, "score", **peer, submit=True)
+        assert done["status"] == "completed" and "reminder" not in str(done)
+        assert done["ratings"][role]["note"] == "仅内部可见"
+        assert not await reminders(recipient)
+        assert await unread(recipient) == count
+        assert (await recipient.get(f"{API}/notifications/{again['id']}/target")).status_code == 404
+        assert (await _act(author, c.rid, done["version"], "remind_score")).status_code == 409
+    finally:
+        await close(colleague)
 
 
 async def test_pre_upgrade_draft_needs_owner_finish_and_keeps_the_same_scores(meeting):
@@ -313,9 +399,9 @@ async def test_late_receipt_and_no_show_cannot_erase_submitted_score_or_previous
     for actor in (c.hr, c.tech):
         for action in ("no_show", "cancel", "reschedule"):
             assert (await _act(actor, c.rid, technical["version"], action)).status_code == 409
-    hr_finished = await _act_ok(c.hr, c.rid, technical["version"], "finish_interview")
+    assert (await _act(c.hr, c.rid, technical["version"], "finish_interview")).status_code == 409
     done = await _act_ok(
-        c.hr, c.rid, hr_finished["version"], "score", levels=["良好"] * 4, submit=True
+        c.hr, c.rid, technical["version"], "score", levels=["良好"] * 4, submit=True
     )
     completion = next(
         n for n in await notices(c.tech) if n["type"].startswith("team_completed:")

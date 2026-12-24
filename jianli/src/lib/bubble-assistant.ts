@@ -103,7 +103,7 @@ export function assistantCommands(
   if (role === "enterprise") {
     if (access === "owner") return [
       { id: "team", label: "团队成员与分工", group: "管理", href: "/hr-team", aliases: "部门 岗位分工 权限" },
-      { id: "invite", label: "成员邀请", group: "管理", href: "/hr-team#invite", aliases: "加入码 邀请成员" },
+      { id: "invite", label: "成员邀请", group: "管理", href: "/hr-team#invite", aliases: "邀请链接 邀请成员" },
       jobs,
     ];
     if (access === "reviewer") return [
@@ -388,8 +388,8 @@ export async function answerAssistant(
   const compare = /^(?:做|进行|打开|查看)?(?:双人|a\/b)对照$/i.test(operation);
   if (role === "enterprise") {
     if (access === "owner") {
-      if (/^(?:邀请成员|添加成员|创建加入码|成员邀请|邀请HR|邀请技术部)$/i.test(operation))
-        return { text: "打开「成员邀请」，先邀请 HR。邀请用人部门同事时，核对部门后再发送加入码。", actions: actions("invite") };
+      if (/^(?:邀请成员|添加成员|(?:生成|创建|复制)邀请链接|成员邀请|邀请HR|邀请技术部)$/i.test(operation))
+        return { text: "打开「成员邀请」，先邀请 HR。核对分工后，把一次性邀请链接发给同事。", actions: actions("invite") };
       if (/^(?:岗位分工|分配岗位|分配部门|给岗位分配部门|岗位分配)$/.test(operation))
         return { text: "在「团队成员与分工」找到岗位，选择负责核验的部门，点「保存分工」。", actions: actions("team") };
     }
@@ -397,7 +397,7 @@ export async function answerAssistant(
       if (scoring) return {
         text: operation.includes("草稿")
           ? "在「面试评分」打开本轮，填写分数后点「保存草稿」。双方提交后才能互看。"
-          : "在「面试安排」点「查看面试」。面试后点「确认结束」，按岗位要求打分。可以先存草稿，双方提交后才能互看。",
+          : "在「面试安排」点「查看面试」。面试后任一方点「确认结束」，双方即可独立评分。按岗位要求打分，双方提交后才能互看。",
         actions: actions(operation.includes("草稿") ? "rating" : "interviews"),
       };
       if (scheduling) return {
@@ -423,7 +423,7 @@ export async function answerAssistant(
         actions: actions("schedule"),
       };
       if (scoring) return {
-        text: "在「面试评分」选择本轮面试。面试后点「确认结束」，评价沟通、应变、学习和责任感。可以先存草稿，双方提交后才能互看。",
+        text: "面试后任一方确认结束，就能在「面试评分」评价沟通、应变、学习和责任感。可以先存草稿，双方提交后才能互看。",
         actions: actions("score"),
       };
       if (results) return {

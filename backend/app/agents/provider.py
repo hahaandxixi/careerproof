@@ -43,7 +43,7 @@ class UsageRecord(NamedTuple):
     usage: ModelUsage
 
 
-EVIDENCE_PROMPT_VERSION = "evidence-trust-v40-citation-repair"
+EVIDENCE_PROMPT_VERSION = "evidence-trust-v41-source-limits"
 # Feedback carrying this marker re-asks only for the requirements that failed
 # local validation; everything else in the batch is already accepted.
 SALVAGE_FEEDBACK_PREFIX = "局部返修："
@@ -514,7 +514,9 @@ def evidence_analysis_messages(
             exclude={"model", "usage"}
         )
         source_data["validationFeedback"] = validation_feedback
-        # Give the correction the same source-level limits the verifier enforces.
+    # In multi-skill prompts show the per-source limits before the first answer.
+    # A single verdict may bundle a direct implementation and a weak search hit.
+    if len(contexts) > 1 or (validation_feedback and previous_analysis):
         # A direct implementation in another citation cannot upgrade a test/log.
         from app.tools.evidence_levels import _rule_classification
 
@@ -530,6 +532,8 @@ def evidence_analysis_messages(
             for evidence in context.evidence
             if evidence.citation_id in allowed_personal_citation_ids(context)
         }
+    if validation_feedback and not previous_analysis:
+        source_data["validationFeedback"] = validation_feedback
     # Compact JSON removes only structural spacing; source strings stay exact.
     source = json.dumps(
         _redact_external_value(source_data), ensure_ascii=False, separators=(",", ":")
@@ -543,8 +547,10 @@ def evidence_analysis_messages(
             else "上一次输出未通过本地校验。根据validationFeedback只修正冲突字段，"
             "重新检查rejectedOutput，仍须完整返回全部要求。"
         )
-        if previous_analysis:
-            repair_instruction += (
+        if not previous_analysis:
+            repair_instruction = "按validationFeedback重新生成完整JSON，不扩充证据范围。"
+    if "citationCeilings" in source_data:
+        repair_instruction += (
                 "citationCeilings是单条个人引用的等级上限，不是结论。"
                 "每个成立判据的引用中至少有一条达到所需上限（依次1、2、3）。"
                 "缺直接证据时只描述片段内可见操作。测试只描述断言，"
@@ -599,6 +605,10 @@ def evidence_analysis_messages(
         "一次仅错一项，区分合法空结果和具体异常。"
         "看不到判断条件时注明待核对，不猜测返回值。"
         "不露内部字段，源码完整不自动提高评级。"
+        "先按本项逐一选依据，再写结论。三个判据的引用合并去重写入本项citation_ids。"
+        "无依据只写待补材料，未成立判据不复述岗位要求。"
+        "所有reason和summary只写可核对的静态事实，禁止‘已实现’‘满足要求’‘本人完成’等表述，"
+        "也不使用这些词的否定形式。测试文件只说明输入和检查条件。"
         "面向求职者，用日常中文短句。explanation写可见操作，information_gap写待确认项，suggestion写补什么。"
         "只说snippet可见事实，不依据函数名、注解或依赖推断。"
         "分工写‘分工待确认’，有日志只写‘请核对记录与这版代码是否相符’。"
@@ -1037,7 +1047,7 @@ class OpenAICompatibleProvider:
                 {"role": "system", "content": system},
                 {
                     "role": "user",
-                    "content": json.dumps(_redact_external_value(data), ensure_ascii=False),
+                    "content": json.dumps(_redact_external_value(data), ensure_ascii=False, separators=(",", ":")),
                 },
             ],
         }
@@ -1127,6 +1137,10 @@ class OpenAICompatibleProvider:
             raise ProviderInputBudgetError(
                 "No local input admission budget remains for this report"
             )
+        # Leave room for a focused correction, while still admitting long
+        # batches. The configured and remaining task budgets always win.
+        if not validation_feedback and len(contexts) > 1:
+            bounded_output = min(bounded_output, 800 + 820 * len(contexts))
         request = {
             "_local_input_token_limit": bounded_input,
             "model": self.model,

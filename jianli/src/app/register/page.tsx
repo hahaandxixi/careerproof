@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import IdentityKeyReceipt from "@/components/IdentityKeyReceipt";
+import { invitationLink, joinTeam } from "@/lib/departments";
+import { useInvitation } from "@/lib/use-invitation";
 import { useAuth } from "@/components/AuthProvider";
 import { api, errorMessage, type UserRole } from "@/lib/api/client";
 import { authEntry, checkedReturnPath, registrationDefaultRole, safeReturnPath } from "@/lib/auth-return";
@@ -31,9 +33,10 @@ export default function RegisterPage() {
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [selectedRole, setRole] = useState<PublicRole | null>(null);
+  const invitation = useInvitation();
   const initialRole = registrationDefaultRole(returnTo);
-  const role = selectedRole ?? initialRole;
-  const [issuedKey, setIssuedKey] = useState("");
+  const role = invitation ? "enterprise" : selectedRole ?? initialRole;
+  const [receipt, setReceipt] = useState<{ userId: string; key: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
@@ -59,7 +62,8 @@ export default function RegisterPage() {
       if (identityKey) {
         setPassword("");
         setConfirmPassword("");
-        setIssuedKey(identityKey);
+        setSubmitting(false);
+        setReceipt({ userId: user.id, key: identityKey });
         return;
       }
       router.replace(await checkedReturnPath(returnTo, user.role, api));
@@ -70,23 +74,42 @@ export default function RegisterPage() {
     }
   }
 
-  if (issuedKey) return <div className="centered-page">
-    <IdentityKeyReceipt secret={issuedKey} title="加入或创建企业后，密钥会绑定你的第一个工作身份。"
-      nextLabel="已保存，前往企业空间" onContinue={() => window.location.replace("/")} />
+  async function acceptInvitation() {
+    if (!receipt || submitting) return;
+    setSubmitting(true);
+    setError("");
+    try {
+      if (invitation) await joinTeam(invitation, receipt.userId);
+      window.location.replace("/");
+    } catch (reason) {
+      setError(errorMessage(reason));
+      setSubmitting(false);
+    }
+  }
+
+  if (invitation === "") return <div className="centered-page">
+    <p role="alert">邀请链接不完整，请联系管理员重新邀请。</p>
+  </div>;
+  if (receipt) return <div className="centered-page">
+    <div>
+      <IdentityKeyReceipt secret={receipt.key} title="加入或创建企业后，密钥会绑定你的第一个工作身份。"
+        nextLabel={invitation ? "已保存，核对邀请" : "已保存，前往企业空间"} busy={submitting} onContinue={acceptInvitation} />
+      {error && <p role="alert" className="mt-3 text-rose-700">{error} <Link className="underline" href="/">返回企业空间</Link></p>}
+    </div>
   </div>;
 
   return (
     <div className="centered-page">
       <div className="page-card">
         <div className="page-card-header">
-          <h1 className="page-title">注册</h1>
+          <h1 className="page-title">{invitation ? "注册企业账号" : "注册"}</h1>
         </div>
 
         {returnTo && <p className="mb-4 rounded-lg bg-slate-50 p-3 text-sm text-slate-600" aria-live="polite">
           {registrationHint(initialRole, role)}
         </p>}
         <form onSubmit={onSubmit} className="centered-form">
-          <fieldset>
+          {!invitation && <fieldset>
             <legend className="text-sm font-medium text-slate-700">账号类型</legend>
             <div className="mt-2 grid grid-cols-2 gap-3">
               {[
@@ -114,7 +137,7 @@ export default function RegisterPage() {
                 </label>
               ))}
             </div>
-          </fieldset>
+          </fieldset>}
 
           <label className="block">
             <span className="text-sm font-medium text-slate-700">姓名或显示名称</span>
@@ -186,9 +209,10 @@ export default function RegisterPage() {
 
         <p className="mt-5 text-center text-sm text-slate-500">
           已有账号？
-          <Link href={authEntry("/login", returnTo)} className="ml-1 font-medium text-brand-primary hover:text-brand-hover">
-            返回登录
-          </Link>
+          {invitation ? <a href={invitationLink(invitation)} className="ml-1 font-medium text-brand-primary">返回登录</a>
+            : <Link href={authEntry("/login", returnTo)} className="ml-1 font-medium text-brand-primary hover:text-brand-hover">
+              返回登录
+            </Link>}
         </p>
       </div>
     </div>

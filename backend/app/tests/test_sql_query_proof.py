@@ -5,7 +5,7 @@ from uuid import UUID
 
 import pytest
 
-from app.tools.code_analyzer import ProjectFileSnapshot
+from app.tools.code_analyzer import ProjectFileSnapshot, find_evidence
 from app.tools.evidence_quota import EvidenceQuotaPolicy
 from app.tools.matcher import RequirementInput, match_candidate
 from app.tools.sql_conditions import assess_sql
@@ -458,3 +458,33 @@ def test_missing_schema_does_not_hide_wrong_join_or_wrong_status():
         sql = f"SELECT a.account_id, COUNT(l.log_id) FROM accounts a {tail} GROUP BY a.account_id"
         (hit,) = proof(title, sql)
         assert hit.strength == "medium" and "表结构" not in hit.explanation
+
+
+@pytest.mark.parametrize(("path", "source", "line"), [
+    ("sales.py", 'def total(db):\n    return db.execute("""\n        SELECT item, SUM(qty)\n        FROM sales GROUP BY item\n    """).fetchall()', 3),
+    ("summary.sql", "-- summary\nSELECT count(*)\nFROM inventory;", 2),
+    ("metrics.py", 'def run(c):\n    c.execute("SELECT rate "\n              "FROM stations")', 2),
+    ("users.py", 'db.execute("SELECT id FROM users WHERE id=?", (uid,))', 1),
+    ("test_api.py", 'def test_count(c):\n    n = c.execute(\n        "SELECT COUNT(*) FROM items"\n    ).fetchone()[0]', 3),
+    ("notes.py", 'db.execute("""\n-- SELECT example\nSELECT id\nFROM rooms""")', 3),
+    ("quoted.sql", 'SELECT note\nFROM "records";', 1),
+    ("parts.sql", "SELECT 1;\nFROM inventory;", None),
+    ("same_line.sql", "SELECT 1; FROM inventory;", None),
+    ("same_line.py", 'c.execute("SELECT 1"); c.execute("FROM inventory")', None),
+    ("message.py", 'message = "SELECT id FROM inventory"', None),
+    ("quoted_from.sql", "SELECT 1, 'FROM inventory';", None),
+    ("comment_only.py", 'c.execute("SELECT 1 -- FROM inventory")', None),
+    ("split.py", 'c.execute("SELECT id", "FROM inventory")', None),
+    ("multiple.sql", "SELECT 1;\nSELECT id\nFROM inventory;", 2),
+    ("different.py", 'c.execute("SELECT 1")\nc.execute("FROM foo")', None),
+    ("example.py", 'note = """SELECT count(*)\nFROM sales"""', None),
+    ("comment.sql", "SELECT 'literal'\n-- FROM inventory", None),
+    ("literal.sql", "SELECT id,\n'FROM items';", None),
+    ("broken.py", 'db.execute("""SELECT id;\nFROM orders""")', None),
+    ("query.sql", "SELECT 5\n/* FROM ignored */;", None),
+])
+def test_query_sources_do_not_cross_statements(path, source, line):
+    hits = find_evidence([ProjectFileSnapshot(path, source)], "SQL")
+    assert [(e.evidence_type, e.line_start, e.strength) for e in hits] == (
+        [] if line is None else [("sql_query", line, "medium")]
+    )

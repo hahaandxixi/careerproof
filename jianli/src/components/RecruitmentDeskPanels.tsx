@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { listRequests, type MeetingRequest } from "@/lib/scheduling";
 import InterviewRatings, { HrRatingFields, HrReviewResult, RatingResults, useMeetings, type RatingBuffer } from "./InterviewRatings";
-import { completedCount, completedLabel, interviewLocked, interviewName, roundLabel } from "@/lib/interview-rounds";
+import { completedCount, completedLabel, interviewLocked, interviewName, outdatedScoreLink, roundLabel } from "@/lib/interview-rounds";
 import type { ApplicationView } from "@/lib/api/client";
 import { APPLICATION_REPLY_TEXT, applicationReplyText } from "@/lib/application-display";
 import {
@@ -168,7 +168,7 @@ function ScheduleLink({ entry, now }: { entry: RecruitmentEntry; now?: number })
       return active.ratings.hr.status === "submitted"
         ? <span className={styles.muted}>已提交，等待技术部评分</span>
         : <a className="btn" href={`/recruitment?applicationId=${encodeURIComponent(entry.applicationId)}#score`}>
-            {active.ratings.hr.interviewFinished ? "填写 HR 评分" : "查看面试"}
+            {interviewLocked(active.ratings) ? "填写 HR 评分" : "查看面试"}
           </a>;
     }
   }
@@ -510,6 +510,9 @@ function HrScores({ entry, busy, onUpdated, buffer }: PanelProps) {
   const { rows, current, error, refresh } = useMeetings(entry.applicationId, entry.version, true, buffer);
   if (error) return <p role="alert">{error} <button className="action-link" onClick={refresh}>刷新</button></p>;
   if (!rows) return <p role="status">正在读取面试评分…</p>;
+  if (current && outdatedScoreLink(entry.applicationId, current.roundNumber)) {
+    return <p role="status">此轮评分提醒已失效。 <a className="action-link" href="/recruitment#score">查看待评分面试</a></p>;
+  }
   const scheduled = current && ["invited", "confirmed"].includes(current.status);
   const noShow = scheduled && current.startsAt && Date.parse(current.startsAt) <= Date.now() &&
     !interviewLocked(current.ratings) &&

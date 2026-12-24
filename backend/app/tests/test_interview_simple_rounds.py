@@ -153,11 +153,12 @@ async def test_invited_without_confirm_start_gate_and_two_round_preservation(
             assert cards[role]["interviewFinished"] is False
         tech_finished = await _act_ok(reviewer, request_id, version, "finish_interview")
         assert tech_finished["ratings"]["technical"]["interviewFinished"] is True
-        assert tech_finished["ratings"]["hr"]["interviewFinished"] is False
-        hr_finished = await _act_ok(hr, request_id, tech_finished["version"], "finish_interview")
-        version = hr_finished["version"]
-        assert hr_finished["status"] == "invited" and hr_finished["confirmedAt"] is None
-        assert all(r["interviewFinished"] for r in hr_finished["ratings"].values())
+        assert tech_finished["ratings"]["hr"]["interviewFinished"] is True
+        version = tech_finished["version"]
+        assert (await _act(hr, request_id, version, "finish_interview")).status_code == 409
+        hr_row, = await _requests(hr)
+        assert hr_row["status"] == "invited" and hr_row["confirmedAt"] is None
+        assert all(r["interviewFinished"] for r in hr_row["ratings"].values())
         for client, marks in ((reviewer, [None]), (hr, [None] * 4), (hr, [0, 60, None, 100])):
             blank = await _act(client, request_id, version, "score", scores=marks, submit=True)
             assert blank.status_code == 422
@@ -276,12 +277,18 @@ async def test_invited_without_confirm_start_gate_and_two_round_preservation(
         hidden = next(r for r in await _requests(reviewer) if r["roundNumber"] == 2)
         assert hidden["ratings"]["hr"] == visible["ratings"]["hr"]
         await _check_stage(hr, aid, "rate")
-        tech2 = await _act_ok(reviewer, second["id"], one["version"], "finish_interview")
-        assert tech2["ratings"]["hr"] == hidden["ratings"]["hr"]
+        assert hidden["ratings"]["technical"]["interviewFinished"] is True
+        duplicate = await _act(reviewer, second["id"], one["version"], "finish_interview")
+        assert duplicate.status_code == 409
+        await _act_ok(hr, second["id"], one["version"], "remind_score")
+        notice = await meeting_notice_url(reviewer)
+        link = await href(reviewer, notice)
+        assert link.endswith(f"applicationId={aid}&round=2#technical-score")
         submitted2 = await _act_ok(
-            reviewer, second["id"], tech2["version"], "score", scores=final2, submit=True
+            reviewer, second["id"], one["version"], "score", scores=final2, submit=True
         )
         assert submitted2["status"] == "completed" and submitted2["confirmedAt"] is None
+        assert (await reviewer.get(notice)).status_code == 404
         hr_rows = {row["roundNumber"]: row for row in await _requests(hr)}
         assert set(hr_rows) == {1, 2}
         assert all(row["status"] == "completed" and not row["confirmedAt"]

@@ -96,11 +96,13 @@ async def test_one_active_role_and_one_department_across_rotations(jobs_db, othe
         await register(admin, "rotate-admin@example.com")
         org = await admin_organization(admin)
         await seed_hr(jobs_db[0], org)
-        tech = await issue(admin, org, role="reviewer", departmentName="技术部", maxUses=4)
+        tech = await issue(admin, org, role="reviewer", departmentName="技术部")
         for i, employee in enumerate((first, second, third)):
             await register(employee, f"rotate-{i}@example.com")
-        for employee in (first, second):
-            assert (await redeem(employee, tech["code"])).status_code == 200
+        assert (await redeem(first, tech["code"])).status_code == 200
+        assert (await redeem(second, tech["code"])).status_code == 404
+        second_link = await issue(admin, org, role="reviewer", departmentName="技术部")
+        assert (await redeem(second, second_link["code"])).status_code == 200
         assert first.test_login["identityKey"] != second.test_login["identityKey"]
         other = await issue(admin, org, role=other_role,
                             departmentName="财务部" if other_role == "reviewer" else None)
@@ -108,12 +110,12 @@ async def test_one_active_role_and_one_department_across_rotations(jobs_db, othe
         new = await issue(admin, org, role="reviewer", departmentName=" 技术部 ")
         assert (await redeem(third, tech["code"])).status_code == 404
         assert (await redeem(third, new["code"])).status_code == 200
-        assert (await redeem(first, new["code"])).status_code == 200
+        assert (await redeem(first, new["code"])).status_code == 404
         await sign_in(first)
         memberships = (await first.get(f"{API}/enterprises/me")).json()["data"]
         assert memberships[0]["departmentName"] == "技术部"
         data = (await admin.get(f"{API}/enterprises/join-codes")).json()["data"]
         assert {row["id"]: row["usedCount"] for row in data} == {
-            tech["id"]: 2, other["id"]: 0, new["id"]: 1,
+            tech["id"]: 1, second_link["id"]: 1, other["id"]: 0, new["id"]: 1,
         }
         assert all("code" not in row and "identityKey" not in row for row in data)

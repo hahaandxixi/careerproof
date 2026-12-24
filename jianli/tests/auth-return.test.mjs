@@ -10,7 +10,12 @@ const React = require("react");
 
 function withAuthPage(file, url, verify, overrides = {}) {
   const originalWindow = globalThis.window;
-  globalThis.window = { location: new URL(url, "https://local.invalid"), addEventListener() {}, removeEventListener() {} };
+  const browser = {
+    location: new URL(url, "https://local.invalid"),
+    history: { replaceState(_s, _t, href) { browser.location = new URL(href, browser.location); } },
+    addEventListener() {}, removeEventListener() {},
+  };
+  globalThis.window = browser;
   const cells = [];
   let cursor = 0;
   const effects = [];
@@ -19,7 +24,7 @@ function withAuthPage(file, url, verify, overrides = {}) {
     useState(value) {
       const index = cursor++;
       if (!(index in cells)) cells[index] = { value };
-      return [cells[index].value, next => { cells[index].value = next; }];
+      return [cells[index].value, next => { cells[index].value = typeof next === "function" ? next(cells[index].value) : next; }];
     },
     useEffect(run, dependencies) {
       const index = cursor++;
@@ -38,13 +43,19 @@ function withAuthPage(file, url, verify, overrides = {}) {
     "@/components/AuthProvider": { useAuth: () => ({}) }, "@/lib/api/client": {},
     ...overrides,
   };
-  const code = transform(readFileSync(new URL(file, import.meta.url), "utf8"), {
-    transforms: ["typescript", "jsx", "imports"], jsxRuntime: "automatic", production: true,
-  }).code;
-  const loaded = { exports: {} };
+  function loadModule(path) {
+    const code = transform(readFileSync(new URL(path, import.meta.url), "utf8"), {
+      transforms: ["typescript", "jsx", "imports"], jsxRuntime: "automatic", production: true,
+    }).code;
+    const mod = { exports: {} };
+    new Function("require", "module", "exports", "window", code)(id => modules[id], mod, mod.exports, browser);
+    return mod;
+  }
+  modules["@/lib/use-invitation"] = loadModule("../src/lib/use-invitation.ts").exports;
+  modules["@/lib/departments"] ??= loadModule("../src/lib/departments.ts").exports;
   const walk = node => React.isValidElement(node) ? [node, ...React.Children.toArray(node.props.children).flatMap(walk)] : [];
   try {
-    new Function("require", "module", "exports", code)(id => modules[id], loaded, loaded.exports);
+    const loaded = loadModule(file);
     function render(props) {
       cursor = 0;
       const tree = loaded.exports.default(props);
@@ -54,7 +65,7 @@ function withAuthPage(file, url, verify, overrides = {}) {
       render(props);
       for (const effect of effects.splice(0)) effect();
       return walk(render(props));
-    }, next => { window.location = new URL(next, window.location); });
+    }, next => { browser.location = new URL(next, browser.location); }, browser);
   } finally { globalThis.window = originalWindow; }
 }
 
@@ -102,12 +113,59 @@ test("登录提示按用户所选身份区分，保留非凭据错误", async ()
     render().filter(node => node.props.name === "accountType")[1].props.onChange();
     assert.ok(!render().some(node => node.props.role === "alert"));
     assert.match(await submit(), /身份密钥.*联系企业管理员/);
-    assert.ok(render().some(node => String(node.props.children).includes("加入码只用于加入团队")));
+    assert.ok(!render().some(node => String(node.props.children).includes("加入码")));
+    assert.ok(!render().some(node => node.props.children === "转岗后重新加入"));
+    assert.ok(render().some(node => node.props.placeholder === "输入个人身份密钥" && node.props.required));
     reason = new Error("请稍后再试");
     assert.equal(await submit(), reason.message);
   }, {
     "@/components/AuthProvider": { useAuth: () => ({ login: async () => { throw reason; } }) },
     "@/lib/api/client": { ApiError, errorMessage: err => err.message },
+  });
+});
+
+test("打开邀请默认进入企业登录或注册，片段立即清除，切换入口仍保留邀请", () => {
+  const token = "TECH-ABCDE-FGHJK-LMNPQ-RSTUV";
+  for (const path of ["/login", "/register"]) {
+    withAuthPage(`../src/app${path}/page.tsx`, path+"#invite="+token, (render, _navigate, browser) => {
+      const nodes = render();
+      assert.equal(browser.location.hash, "");
+      assert.ok(!nodes.some(node => node.props.name === "role" || node.props.name === "accountType"));
+      assert.ok(!nodes.some(node => node.props.placeholder?.includes("加入码")));
+      const other = path === "/login" ? "/register" : "/login";
+      assert.ok(nodes.some(node => node.type === "a" && node.props.href === browser.location.origin+other+"#invite="+token));
+      if (path === "/login") assert.ok(nodes.some(node => node.props.placeholder === "输入个人身份密钥" && node.props.required));
+    });
+  }
+});
+
+test("畸形邀请链接不能切换企业或角色", () => {
+  withAuthPage("../src/app/login/page.tsx", "/login#invite=ABCDE&role=hr", (render,_nav,browser) => {
+    const nodes = render();
+    assert.equal(browser.location.hash, "");
+    assert.ok(nodes.some(node => node.props.role === "alert"));
+    assert.equal(nodes.filter(node => node.type === "form").length, 0);
+  });
+});
+
+test("转岗重入只使用链接中的令牌和个人密码，预览取消不发加入请求", async () => {
+  const code = "DEPT-ABCDE-FGHJK-LMNPQ-RSTUV";
+  const requests = [];
+  await withAuthPage("../src/app/login/page.tsx", "/login#invite="+code, async (render, _navigate, browser) => {
+    browser.confirm = message => { assert.match(message, /财务部.*青禾科技/); return false; };
+    render().find(node => node.props.children === "转岗后重新加入").props.onClick();
+    let nodes = render();
+    assert.equal(nodes.filter(node => node.type === "input" && node.props.type === "password").length, 1);
+    for (const [type, value] of [["email","staff@example.invalid"], ["password","secret-after-switch"]]) {
+      nodes.find(node => node.type === "input" && node.props.type === type).props.onChange({ target: { value } });
+    }
+    await render().find(node => node.type === "form").props.onSubmit({ preventDefault() {} });
+    assert.deepEqual(requests, [{email:"staff@example.invalid",password:"secret-after-switch",code}]);
+  }, {
+    "@/lib/api/client": { ApiError: Error, errorMessage: e => { throw e; }, api: {
+      previewRejoin: async payload => { requests.push(payload);return { role:"reviewer",departmentName:"财务部",name:"青禾科技" }; },
+      rejoin: async () => assert.fail("cancelled"),
+    }},
   });
 });
 

@@ -2,11 +2,12 @@
 
 import { useState } from "react";
 
-export default function IdentityKeyReceipt({ secret, title, onContinue, nextLabel }: {
+export default function IdentityKeyReceipt({ secret, title, onContinue, nextLabel, busy }: {
   secret: string;
   title: string;
   onContinue: () => void;
   nextLabel: string;
+  busy?: boolean;
 }) {
   const [copied, setCopied] = useState("");
   async function copy() {
@@ -27,7 +28,7 @@ export default function IdentityKeyReceipt({ secret, title, onContinue, nextLabe
     <code className="block select-all break-all border-y border-slate-200 py-4 text-base">{secret}</code>
     <div className="mt-5 flex flex-wrap gap-3">
       <button type="button" className="btn-secondary" onClick={() => void copy()}>复制密钥</button>
-      <button type="button" className="btn" onClick={onContinue}>{nextLabel}</button>
+      <button type="button" className="btn" disabled={busy} onClick={onContinue}>{nextLabel}</button>
     </div>
     <p role="status" className="mt-2 text-sm text-slate-600">{copied}</p>
   </section>;

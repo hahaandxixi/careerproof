@@ -103,7 +103,7 @@ async def test_receipt_and_finish_races_are_serialized(jobs_db, tmp_path, monkey
         if first == "finish_interview":
             assert record["status"] == "invited"
             assert record["ratings"]["technical"]["interviewFinished"] is True
-            assert record["ratings"]["hr"]["interviewFinished"] is False
+            assert record["ratings"]["hr"]["interviewFinished"] is True
             assert record["ratings"]["technical"]["scores"] is None
             assert record["ratings"]["technical"]["status"] == "pending"
             invalid = await _action(case.hr, case.rid, version=record["version"], action="no_show")
@@ -511,3 +511,35 @@ async def test_simultaneous_invites_same_room_different_applications_respect_dur
             assert all(round.status == "pending" for round in rounds)
     finally:
         await close(hr_one, hr_two, reviewer_one, reviewer_two, student_one, second_student)
+
+
+async def test_concurrent_score_reminders_send_only_once(jobs_db, tmp_path, monkeypatch):
+    async with live_invitation(jobs_db, tmp_path, monkeypatch) as case:
+        await _set_slot_start(case.factory, case.aid, datetime.now(UTC) - timedelta(minutes=2))
+        response = await _action(
+            case.hr, case.rid, version=case.version, action="finish_interview",
+        )
+        assert response.status_code == 200, response.text
+        signed = await _action(
+            case.tech, case.rid, version=response.json()["data"]["version"],
+            action="score", scores=[82], submit=True,
+        )
+        assert signed.status_code == 200, signed.text
+        version = signed.json()["data"]["version"]
+
+        async def remind():
+            return await _action(case.tech, case.rid, version=version, action="remind_score")
+
+        sent, conflict = await _race(monkeypatch, case.factory, remind, remind, table="enterprises")
+        assert sent.status_code == 200, sent.text
+        assert conflict.status_code == 409, conflict.text
+        async with case.factory() as session:
+            records = await session.scalars(select(ApplicationEvent).where(
+                ApplicationEvent.application_id == UUID(case.aid),
+                ApplicationEvent.event_type.startswith("team_rate:"),
+            ))
+            assert len(records.all()) == 1
+        done = await _action(
+            case.hr, case.rid, version=version, action="score", levels=["正常"] * 4, submit=True,
+        )
+        assert done.status_code == 200 and done.json()["data"]["status"] == "completed"

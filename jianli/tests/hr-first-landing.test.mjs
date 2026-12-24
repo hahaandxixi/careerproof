@@ -192,19 +192,6 @@ function createHomeInteraction({
   };
 }
 
-function findInput(home, placeholder) {
-  const input = home.nodes(node => node.type === "input" && node.props?.placeholder === placeholder)[0];
-  assert.ok(input, `missing input ${placeholder}`);
-  return input;
-}
-
-function findFormWithInput(home, placeholder) {
-  const form = home.nodes(node => node.type === "form")
-    .find(node => walkNodes(node).some(child => child.props?.placeholder === placeholder));
-  assert.ok(form, `missing form with ${placeholder}`);
-  return form;
-}
-
 function findChoices(home) {
   return home.nodes(node => node.type === "button" &&
     typeof node.props?.className === "string" && node.props.className.includes("choice"));
@@ -546,189 +533,80 @@ test("failed membership reads show retry and never guess a desk", async () => {
   }
 });
 
-test("the join form rejects a blank code and surfaces failed resolve or join requests without storing anything", async () => {
+test("未加入企业的账号只保留管理员建企和邀请链接指引，不能手填凭证", async () => {
   const requests = [];
   const home = createHomeInteraction({
-    api: { listEnterprises: async () => [] },
-    request: async (path, init) => {
-      requests.push({ path, init });
-      if (path === "/enterprises/resolve") throw new Error("resolve offline");
-      if (path === "/enterprises/join/preview") throw new Error("加入码无效、已满或已停用");
-      throw new Error(`Unexpected request ${path}`);
-    },
+    api: { listEnterprises: async () => [] }, request: async path => requests.push(path),
   });
   try {
-    let html = await home.settle();
-    assert.match(html, /加入企业/);
-    assert.match(html, /粘贴管理员发给你的加入码/);
-    assert.doesNotMatch(html, /邀请|成员与邀请/);
-
-    findFormWithInput(home, "粘贴管理员发给你的加入码").props.onSubmit({ preventDefault() {} });
-    html = await home.settle();
-    assert.equal(requests.length, 0);
-    assert.match(html, /请输入加入码/);
-    assert.deepEqual(home.navigations, []);
-    assert.equal(home.storage.size, 0);
-
-    findInput(home, "粘贴管理员发给你的加入码").props.onChange({ target: { value: "ERRCODE1" } });
-    await home.settle();
-    findFormWithInput(home, "粘贴管理员发给你的加入码").props.onSubmit({ preventDefault() {} });
-    html = await home.settle();
-    assert.equal(requests.length, 1);
-    assert.equal(requests[0].path, "/enterprises/resolve");
-    assert.equal(requests[0].init.method, "POST");
-    assert.equal(requests[0].init.headers["Content-Type"], "application/json");
-    assert.deepEqual(JSON.parse(requests[0].init.body), { code: "ERRCODE1" });
-    assert.match(html, /resolve offline/);
-    assert.deepEqual(home.navigations, []);
-    assert.equal(home.storage.size, 0);
-
-    const joinCode = "ABCDE-FGHJK-LMNPQ-RSTUV";
-    findInput(home, "粘贴管理员发给你的加入码").props.onChange({ target: { value: joinCode.toLowerCase() } });
-    await home.settle();
-    findFormWithInput(home, "粘贴管理员发给你的加入码").props.onSubmit({ preventDefault() {} });
-    html = await home.settle();
-    assert.equal(requests.length, 2);
-    assert.equal(requests[1].path, "/enterprises/join/preview");
-    assert.equal(requests[1].init.method, "POST");
-    assert.equal(requests[1].init.headers["Content-Type"], "application/json");
-    assert.equal(requests[1].init.cache, "no-store");
-    assert.deepEqual(JSON.parse(requests[1].init.body), { code: joinCode });
-    assert.match(html, /加入码无效、已满或已停用/);
-    assert.deepEqual(home.navigations, []);
-    assert.equal(home.storage.size, 0);
-  } finally {
-    home.restore();
-  }
-});
-
-test("an 8-character enterprise code resolves without joining, and a single match lands directly", async () => {
-  const requests = [];
-  const found = { id: "ent-found", name: "青禾科技", role: "hr", code: "SINGLE01" };
-  const home = createHomeInteraction({
-    api: { listEnterprises: async () => [] },
-    request: async (path, init) => {
-      requests.push({ path, init });
-      assert.equal(path, "/enterprises/resolve");
-      return [found];
-    },
-  });
-  try {
-    await home.settle();
-    findInput(home, "粘贴管理员发给你的加入码").props.onChange({ target: { value: "single01" } });
-    await home.settle();
-    findFormWithInput(home, "粘贴管理员发给你的加入码").props.onSubmit({ preventDefault() {} });
-    await home.settle();
-    assert.equal(requests.length, 1);
-    assert.equal(requests[0].path, "/enterprises/resolve");
-    assert.equal(requests[0].init.method, "POST");
-    assert.equal(requests[0].init.headers["Content-Type"], "application/json");
-    assert.deepEqual(JSON.parse(requests[0].init.body), { code: "SINGLE01" });
-    assert.deepEqual(home.navigations, [{ path: "/recruitment", replace: false }]);
-    assert.deepEqual([...home.storage.keys()], [workspaceKey]);
-    assert.deepEqual(JSON.parse(home.storage.get(workspaceKey)), found);
-  } finally {
-    home.restore();
-  }
-});
-
-test("multiple resolved memberships show choices and store nothing until one is chosen", async () => {
-  const requests = [];
-  const rows = [
-    { id: "ent-1", name: "云栈科技", role: "owner", code: "MULTI001" },
-    { id: "ent-1", name: "云栈科技", role: "hr", code: "MULTI001" },
-  ];
-  const home = createHomeInteraction({
-    api: { listEnterprises: async () => [] },
-    request: async (path, init) => {
-      requests.push({ path, init });
-      assert.equal(path, "/enterprises/resolve");
-      return rows;
-    },
-  });
-  try {
-    await home.settle();
-    findInput(home, "粘贴管理员发给你的加入码").props.onChange({ target: { value: "multi001" } });
-    await home.settle();
-    findFormWithInput(home, "粘贴管理员发给你的加入码").props.onSubmit({ preventDefault() {} });
     const html = await home.settle();
-    assert.equal(requests.length, 1);
-    assert.equal(requests[0].path, "/enterprises/resolve");
-    assert.deepEqual(JSON.parse(requests[0].init.body), { code: "MULTI001" });
-    assert.deepEqual(home.navigations, []);
+    assert.match(html, /企业空间.*邀请链接.*创建企业/s);
+    assert.doesNotMatch(html, /加入码|join-code|核对加入信息|进入工作台/);
+    assert.equal(home.nodes(node => node.type === "form").length, 1);
+    assert.equal(home.nodes(node => node.type === "input")[0].props.id, "enterprise-name");
+    assert.deepEqual(requests, []);
     assert.equal(home.storage.size, 0);
-    assert.match(html, /管理员 · MULTI001/);
-    assert.match(html, /HR · MULTI001/);
-    assert.doesNotMatch(html, /邀请|成员与邀请/);
-    const choices = findChoices(home);
-    assert.equal(choices.length, 2);
-    const hrChoice = choices.find(choice => home.text(choice).includes("HR"));
-    assert.ok(hrChoice, "resolved HR role is an explicit choice");
-    hrChoice.props.onClick();
-    assert.deepEqual(home.navigations, [{ path: "/recruitment", replace: false }]);
-    assert.deepEqual(JSON.parse(home.storage.get(workspaceKey)), rows[1]);
-  } finally {
-    home.restore();
-  }
+    assert.deepEqual(home.navigations, []);
+  } finally { home.restore(); }
 });
 
-test("a join preview requires confirmation, consumes nothing on cancel, and never stores the code", async () => {
-  const requests = [];
-  const joinCode = "ABCDE-FGHJK-LMNPQ-RSTUV";
-  const joined = {
-    id: "ent-joined", name: "云栈科技", role: "reviewer", code: "YUNZ1234",
-    departmentId: "dept-1", departmentName: "研发部",
-  };
-  const home = createHomeInteraction({
-    api: { listEnterprises: async () => [] },
-    request: async (path, init) => {
-      requests.push({ path, init });
-      if (path === "/enterprises/join/preview") {
-        return { name: joined.name, role: joined.role, departmentName: joined.departmentName };
-      }
-      assert.equal(path, "/enterprises/join");
-      return joined;
-    },
-  });
-  const prompts = [];
-  window.confirm = message => prompts.push(message) === 2;
+test("链接不会携带可修改的角色和企业字段，令牌只出现在片段里", () => {
+  const browser = installBrowser();
   try {
-    await home.settle();
-    findInput(home, "粘贴管理员发给你的加入码").props.onChange({ target: { value: joinCode.toLowerCase() } });
-    await home.settle();
-    findFormWithInput(home, "粘贴管理员发给你的加入码").props.onSubmit({ preventDefault() {} });
-    await home.settle();
+    window.location.origin = "http://127.0.0.1:3001";
+    const { invitationLink } = loadModule("../src/lib/departments.ts", { "@/lib/api/client": {} });
+    const secret = "TECH-ABCD1-FGHJK-LMNPQ-RSTUV";
+    for (const path of ["/login", "/register"]) {
+      const url = new URL(invitationLink(secret, path));
+      assert.equal(url.origin + url.pathname + url.search, window.location.origin + path);
+      assert.equal(url.hash, "#invite=" + secret);
+    }
+  } finally { browser.restore(); }
+});
+
+test("核对企业、角色和部门后才可加入，取消不消费邀请也不保存令牌", async () => {
+  const browser = installBrowser();
+  try {
+    const requests = [], prompts = [];
+    const code = "TECH-ABCDE-FGHJK-LMNPQ-RSTUV";
+    const joined = { id: "ent-joined", name: "云栈科技", role: "reviewer", departmentName: "研发部" };
+    const { joinTeam, confirmJoin } = loadModule("../src/lib/departments.ts", {
+      "@/lib/api/client": { bindApiSession: (userId, role) => ({ userId, role }), request: async (path, init, _refresh, _kind, binding) => {
+        assert.deepEqual(binding, { userId: "invitee", role: "enterprise" });
+        requests.push({ path, init });
+        if (path === "/enterprises/join/preview") return { name: joined.name, role: joined.role, departmentName: joined.departmentName };
+        assert.equal(path, "/enterprises/join");
+        return joined;
+      } },
+    });
+    window.confirm = message => prompts.push(message) === 2;
+    assert.throws(() => confirmJoin({ name: "公司", role: "owner" }), /核对/);
+    assert.throws(() => confirmJoin({ name: "公司", role: "reviewer" }), /核对/);
+    assert.equal(await joinTeam(code, "invitee"), null);
     assert.equal(requests.length, 1);
-    assert.equal(requests[0].path, "/enterprises/join/preview");
     assert.deepEqual(prompts, ["你将以【研发部】身份加入【云栈科技】，确认加入？"]);
-    assert.deepEqual(home.navigations, []);
-    assert.equal(home.storage.size, 0);
-    assert.equal(findInput(home, "粘贴管理员发给你的加入码").props.value, joinCode.toLowerCase());
-    findFormWithInput(home, "粘贴管理员发给你的加入码").props.onSubmit({ preventDefault() {} });
-    await home.settle();
-    assert.deepEqual(requests.map(r => r.path), [
-      "/enterprises/join/preview", "/enterprises/join/preview", "/enterprises/join",
-    ]);
+    assert.deepEqual(await joinTeam(code, "invitee"), joined);
+    assert.deepEqual(requests.map(r => r.path), ["/enterprises/join/preview", "/enterprises/join/preview", "/enterprises/join"]);
     assert.equal(prompts.length, 2);
     assert.deepEqual(requests[2].init, requests[0].init);
     assert.equal(requests[0].init.method, "POST");
     assert.equal(requests[0].init.headers["Content-Type"], "application/json");
     assert.equal(requests[0].init.cache, "no-store");
-    assert.deepEqual(JSON.parse(requests[0].init.body), { code: joinCode });
-    assert.deepEqual(home.navigations, [{ path: "/", replace: false }]);
-    assert.deepEqual([...home.storage.keys()], [workspaceKey]);
-    assert.deepEqual(JSON.parse(home.storage.get(workspaceKey)), joined);
-    assert.doesNotMatch(home.storage.get(workspaceKey), /ABCDE|FGHJK|LMNPQ|RSTUV/i);
-  } finally {
-    home.restore();
-  }
+    assert.deepEqual(JSON.parse(requests[0].init.body), { code });
+    assert.equal(browser.storage.size, 0);
+  } finally { browser.restore(); }
 });
 
-test("the enterprise entry uses join codes without invitation UI", () => {
-  const source = readFileSync(new URL("../src/components/EnterpriseWorkspace.tsx", import.meta.url), "utf8");
-  assert.doesNotMatch(source, /邀请|invitation/i);
-  assert.match(source, /加入码/);
-  assert.match(source, /\/enterprises\/resolve/);
+test("失效邀请不能继续加入", async () => {
+  const requests = [];
+  const { joinTeam } = loadModule("../src/lib/departments.ts", {
+    "@/lib/api/client": { bindApiSession: () => ({}), request: async path => {
+      requests.push(path);
+      throw new Error("邀请链接已失效");
+    } },
+  });
+  await assert.rejects(joinTeam("expired", "invitee"), /邀请链接已失效/);
+  assert.deepEqual(requests, ["/enterprises/join/preview"]);
 });
 
 test("HR desk keeps paged access checks and exposes management links", () => {

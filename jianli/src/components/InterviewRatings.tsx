@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { actRequest, listRequests, type MeetingRequest, type RatingCard, type TeamRatings } from "@/lib/scheduling";
-import { interviewName } from "@/lib/interview-rounds";
+import { interviewLocked, interviewName } from "@/lib/interview-rounds";
 import { hrLabels, hrLevels, isHrLevel, scoreLabels, type HrLevel, type HrReview } from "@/lib/recruitment";
 import styles from "./InterviewRatings.module.css";
 
@@ -147,6 +147,65 @@ export function useStarted(startsAt?: string | null) {
   return started;
 }
 
+// Only the current assignee can remind the other interviewer. Read the
+// active request on click so an old roster cannot target a different round.
+export function ScoreReminder({ applicationId, roundNumber, side, viewer, availableAt, busy }: {
+  applicationId: string; roundNumber: number; side: Side; viewer: string;
+  availableAt?: string | null; busy?: boolean;
+}) {
+  const [receipt, setReceipt] = useState("");
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState("");
+  const pending = useRef(false);
+  const active = useRef(true);
+  useEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
+  const until = receipt || availableAt;
+  const canSendAgain = useStarted(until);
+  const other = side === "hr" ? "technical" : "hr";
+  const label = other === "hr" ? " HR " : titles[other];
+  if (until && !canSendAgain) return <span role="status">已提醒{label.trimEnd()}</span>;
+
+  async function remind() {
+    if (busy || pending.current) return;
+    pending.current = true;
+    setSending(true);
+    setError("");
+    try {
+      const rows = await listRequests(applicationId);
+      if (!active.current) return;
+      const row = rows.find(r => r.applicationId === applicationId && r.roundNumber === roundNumber && mayRate(r, side, viewer));
+      if (row?.ratings?.[side].status !== "submitted" || row.ratings[other].status === "submitted") {
+        setError("本轮已无需提醒，请刷新查看。");
+        return;
+      }
+      const next = row.reminderAvailableAt ?? row.ratings[side].reminderAvailableAt;
+      if (next && Date.parse(next) > Date.now()) {
+        setReceipt(next);
+        return;
+      }
+      const updated = await actRequest(row.id, { action: "remind_score", version: row.version });
+      const at = updated?.reminderAvailableAt ?? updated?.ratings?.[side].reminderAvailableAt;
+      if (updated?.id === row.id && at) setReceipt(at);
+      else setError("未能确认提醒是否送达，请刷新核对。");
+    } catch (reason) {
+      setError(accessLost(reason) ? "已无法提醒，请刷新查看。" :
+        (reason as { status?: number })?.status === 409 ? "本轮有更新，请刷新后核对。" : "未能确认提醒是否送达，请刷新核对。");
+    } finally {
+      pending.current = false;
+      setSending(false);
+    }
+  }
+  return <>
+    <button className="action-link" type="button" disabled={busy || sending} onClick={() => void remind()}>
+      {sending ? "正在提醒…" : `提醒${label}评分`}
+    </button>
+    {error && <span role="alert">{error}</span>}
+  </>;
+}
+
 export function RatingResults({ ratings, compact = false, previous }: {
   ratings: TeamRatings; compact?: boolean; previous?: TeamRatings | null;
 }) {
@@ -262,10 +321,13 @@ export default function InterviewRatings({ meeting, side, busy, onSaved, onEvide
   if (card.status === "submitted") return <div className={styles.editor}>
     <strong>{titles[side]}已提交{interviewName(meeting.roundNumber)}评分</strong>
     {meeting.ratings![peer].status === "submitted" ? <RatingResults ratings={meeting.ratings!} />
-      : <p>等待{titles[peer]}评分。双方提交后可互看评分和评语。</p>}
+      : <p>等待{titles[peer]}评分。双方提交后可互看评分和评语。{" "}
+          <ScoreReminder applicationId={meeting.applicationId} roundNumber={meeting.roundNumber}
+            side={side} viewer={viewer!} busy={busy} availableAt={card.reminderAvailableAt ?? meeting.reminderAvailableAt} />
+        </p>}
   </div>;
   if (!started) return <p className={styles.muted}>面试尚未开始。</p>;
-  if (!historical && !card.interviewFinished) {
+  if (!historical && !interviewLocked(meeting.ratings)) {
     async function finish() {
       if (busy || finishing || writing.current) return;
       writing.current = true;
@@ -273,7 +335,7 @@ export default function InterviewRatings({ meeting, side, busy, onSaved, onEvide
       setFinishProblem("");
       try {
         const updated = await actRequest(meeting.id, { action: "finish_interview", version: meeting.version });
-        if (updated?.ratings?.[side].interviewFinished && updated.version > meeting.version &&
+        if (updated?.ratings?.[side].interviewFinished && updated.ratings[peer].interviewFinished && updated.version > meeting.version &&
             mayRate(updated, side, viewer) && ratingSource(updated, side, viewer, updated.ratings[side]) === source) {
           onSaved();
           return;
@@ -292,8 +354,8 @@ export default function InterviewRatings({ meeting, side, busy, onSaved, onEvide
     }
     return <section className={styles.editor} aria-label={titles[side] + "确认面试结束"}>
       <h3>{interviewName(meeting.roundNumber)}结束了吗？</h3>
-      <p>完成后{card.status === "draft" ? "可继续编辑已保存的草稿" : "可评分"}，还需单独提交。</p>
-      {!meeting.ratings![peer].interviewFinished && <p className={styles.muted}>完成后无法改期、取消或标记未出席。</p>}
+      <p>确认后双方可独立评分{card.status === "draft" ? "，可继续编辑已保存的草稿" : ""}。</p>
+      <p className={styles.muted}>完成后无法改期、取消或标记未出席。</p>
       {finishProblem && <p role="alert" className={styles.error}>{finishProblem}</p>}
       <div className={styles.actions}>
         <button type="button" className="btn" disabled={busy || finishing}

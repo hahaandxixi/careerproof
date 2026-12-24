@@ -24,7 +24,7 @@ export function NotificationCard({ item, busy, onOpen, onRead }: {
       <time className="shrink-0 text-sm text-slate-600" dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString("zh-CN", { dateStyle: "medium", timeStyle: "short" })}</time>
     </div>
     {item.accessible && item.jobTitle && <p className="break-words text-sm text-slate-600">{displayJobTitle(item.jobTitle, item.jobId)}{item.companyName && <> · {displayJobCompany(item.companyName, item.jobId)}</>}</p>}
-    <div className="card-actions">{item.accessible ? <button type="button" className="btn-secondary" disabled={busy} onClick={() => onOpen(item.id)}>{notificationTopic(item, true).action}</button> : <p className="text-sm text-slate-600">当前投递不可访问，不能从旧通知查看报告或材料。</p>}{!item.readAt && <button type="button" className="btn-quiet" disabled={busy} onClick={() => onRead(item.id)}>标为已读</button>}</div>
+    <div className="card-actions">{item.accessible ? <button type="button" className="btn-secondary" disabled={busy} onClick={() => onOpen(item.id)}>{notificationTopic(item, true).action}</button> : <p className="text-sm text-slate-600">{item.type.startsWith("team_rate:") ? "此轮评分提醒已失效。" : "当前投递不可访问，不能从旧通知查看报告或材料。"}</p>}{!item.readAt && <button type="button" className="btn-quiet" disabled={busy} onClick={() => onRead(item.id)}>标为已读</button>}</div>
   </li>;
 }
 

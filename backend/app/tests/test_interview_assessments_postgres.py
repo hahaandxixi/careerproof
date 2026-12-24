@@ -56,10 +56,10 @@ async def test_simultaneous_scorecards_never_overwrite_each_other(
         assert outdated.status_code == 409, outdated.text
         row = finished.json()["data"]
         assert row["ratings"]["technical"]["interviewFinished"] is True
-        assert row["ratings"]["hr"]["interviewFinished"] is False
-        both = await _act_ok(hr, request, row["version"], "finish_interview")
-        assert all(card["interviewFinished"] for card in both["ratings"].values())
-        version = both["version"]
+        assert row["ratings"]["hr"]["interviewFinished"] is True
+        version = row["version"]
+        assert version == invited["version"] + 1
+        assert (await _act(hr, request, version, "finish_interview")).status_code == 409
         winning, stale = await _race(
             monkeypatch, factory,
             lambda: _act(reviewer, request, version, "score", scores=[81], submit=True),

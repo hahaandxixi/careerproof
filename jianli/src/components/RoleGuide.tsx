@@ -25,8 +25,8 @@ const steps = {
     ["opinion", "填写评分", "根据本轮面试独立评分，确认后再提交。"],
   ],
   owner: [
-    ["department", "创建部门", "邀请用人部门时填写部门名，生成加入码后创建部门。"],
-    ["invite", "邀请成员", "确认分工后，将加入码交给对应同事。"],
+    ["department", "创建部门", "填写部门名，生成邀请链接后即创建部门。"],
+    ["invite", "邀请成员", "核对分工，将邀请链接发给对应同事。"],
     ["assign", "分配岗位", "为岗位选择负责核验的部门，再保存分工。"],
   ],
 } as const;
@@ -278,7 +278,7 @@ export default function RoleGuide({ userId, role, enterpriseId, ref }: GuideProp
   } else if (step === "publish" && label === "岗位管理") {
     instruction = "先打开「岗位管理」，再创建岗位。";
   } else if (step === "invite" && (label === "邀请 HR" || label === "邀请核验人")) {
-    instruction = `点「${label}」，为同事生成加入码。`;
+    instruction = `点「${label}」，为同事生成邀请链接。`;
   }
   return createPortal(<>
     <div ref={ring} aria-hidden="true" className={styles.ring} />

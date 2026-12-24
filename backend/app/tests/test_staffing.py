@@ -27,7 +27,7 @@ async def test_department_code_waits_for_hr_even_after_preview_and_resumes(jobs_
         await register(hr, "staff-hr@example.com")
         await register(next_hr, "staff-next@example.com")
         await register(reviewer, "staff-reviewer@example.com")
-        hr_code = await issue(owner, org, maxUses=2)
+        hr_code = await issue(owner, org)
         path = f"{API}/enterprises/join-codes"
         payload = {"role": "reviewer", "departmentName": "技术部"}
         denied = await owner.post(path, json=payload)
@@ -52,7 +52,8 @@ async def test_department_code_waits_for_hr_even_after_preview_and_resumes(jobs_
         assert (await redeem(reviewer, code["code"])).status_code == 409
         paused = (await codes_of(owner, org))[code["id"]]
         assert paused["status"] == "paused" and paused["usedCount"] == 0
-        assert (await redeem(next_hr, hr_code["code"])).status_code == 200
+        replacement = await issue(owner, org)
+        assert (await redeem(next_hr, replacement["code"])).status_code == 200
         assert (await codes_of(owner, org))[code["id"]]["status"] == "active"
         assert (await redeem(reviewer, code["code"])).status_code == 200
 

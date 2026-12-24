@@ -837,7 +837,7 @@ test("双人评分从旧面试详情进入专属评分页，不能在旧四项�
     },
   });
   const tree = await h.settle();
-  assert.match(h.text(tree), /查看面试/);
+  assert.match(h.text(tree), /填写技术评分/);
   assert.ok(h.nodes(tree).some(node => node.type === "a" && node.props.href.endsWith("?applicationId=app-team#technical-score")));
   assert.doesNotMatch(h.text(tree), /改期 \/ 取消约面|保存草稿|提交评分/);
   assert.ok(!h.nodes(tree).some(node => node.type === "input" && node.props.type === "number"));

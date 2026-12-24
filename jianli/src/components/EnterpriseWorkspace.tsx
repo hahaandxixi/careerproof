@@ -1,8 +1,7 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { api, errorMessage, request, type CurrentUser } from "@/lib/api/client";
-import { joinTeam } from "@/lib/departments";
+import { api, errorMessage, type CurrentUser } from "@/lib/api/client";
 import { readWorkspace, saveWorkspace, type Workspace } from "@/lib/workspace";
 import IdentityKeyReceipt from "./IdentityKeyReceipt";
 import ReviewQueue from "./ReviewQueue";
@@ -26,11 +25,9 @@ export function EnterpriseWorkspace({ user }: { user: CurrentUser }) {
   const [current, setCurrent] = useState<Workspace | null>(null);
   const [failure, setFailure] = useState("");
   const [retry, setRetry] = useState(0);
-  const [code, setCode] = useState("");
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  const [choices, setChoices] = useState<Workspace[] | null>(null);
   const [enrollment, setEnrollment] = useState<(Workspace & { identityKey: string }) | null>(null);
   const switching = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("switch") === "1";
 
@@ -57,29 +54,14 @@ export function EnterpriseWorkspace({ user }: { user: CurrentUser }) {
     return () => { live = false; };
   }, [user.id, switching, retry]);
 
-  async function submit(event: FormEvent, create: boolean) {
+  async function submit(event: FormEvent) {
     event.preventDefault();
     if (busy) return;
     setMessage("");
     setBusy(true);
     try {
-      if (create && !name.trim()) return setMessage("请填写企业名称");
-      const value = code.trim().toUpperCase();
-      if (!create && !value) return setMessage("请输入加入码");
-      if (!create && value.length === 8) {
-        const rows = await request<Workspace[]>("/enterprises/resolve", {
-          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: value }),
-        });
-        if (rows.length === 1) enter(user.id, rows[0]);
-        else if (rows.length > 1) setChoices(rows);
-        else setMessage("该编号与已登录身份不匹配。");
-        return;
-      }
-      const result = create
-        ? await api.createEnterprise({ name: name.trim(), description: "" })
-        : await joinTeam(value);
-      if (!result) return;
-      setCode("");
+      if (!name.trim()) return setMessage("请填写企业名称");
+      const result = await api.createEnterprise({ name: name.trim(), description: "" });
       if (result.identityKey) {
         setEnrollment({ ...result, identityKey: result.identityKey });
         return;
@@ -107,36 +89,28 @@ export function EnterpriseWorkspace({ user }: { user: CurrentUser }) {
   return <div className={styles.wrap}>
     <header>
       <p className={styles.meta}>{user.displayName} · 企业账号</p>
-      <h1 className="page-title">{switching ? "切换企业或身份" : list.length ? "选择企业" : "加入企业或创建企业"}</h1>
+      <h1 className="page-title">{switching ? "切换企业或身份" : list.length ? "选择企业" : "企业空间"}</h1>
     </header>
     <div className={styles.paper}>
-      {!!(choices ?? list).length && <div className={styles.choices}>
-        {(choices ?? list).map(w => <button key={w.id + w.role} type="button"
+      {!!list.length && <div className={styles.choices}>
+        {list.map(w => <button key={w.id + w.role} type="button"
           className={styles.choice} disabled={busy} onClick={() => enter(user.id, w)}>
           <span><strong>{w.name}</strong><small>{w.departmentName || roles[w.role]} · {w.code}</small></span>
           <span aria-hidden="true">→</span>
         </button>)}
       </div>}
-      <form onSubmit={e => void submit(e, false)}>
-        <label htmlFor="join-code">加入码</label>
-        <div className={styles.row}>
-          <input id="join-code" data-sensitive className="field" placeholder="粘贴管理员发给你的加入码" maxLength={64}
-            required autoComplete="off" spellCheck={false} value={code} disabled={busy}
-            onChange={e => { setCode(e.target.value); setChoices(null); }} />
-          <button className="btn" disabled={busy}>{busy ? "正在核对…" : code.trim().length === 8 ? "进入工作台" : "核对加入信息"}</button>
-        </div>
-        <p className={styles.meta}>同一企业只能加入一个部门。{list.length > 0 && <>切换已有身份，请<a className="underline" href="/login?next=%2Fjobs%2Fmanage">用对应密钥登录</a>。</>}</p>
-      </form>
+      {list.length ? <a className="underline" href="/login?next=%2Fjobs%2Fmanage">用其他身份密钥登录</a>
+        : <p className={styles.meta}>加入团队请打开管理员发来的邀请链接。</p>}
       <details className={styles.create} open={!list.length}>
         <summary>我是管理员，创建企业</summary>
-        <form onSubmit={e => void submit(e, true)}>
+        <form onSubmit={e => void submit(e)}>
           <label htmlFor="enterprise-name">企业名称</label>
           <div className={styles.row}>
             <input id="enterprise-name" className="field" value={name} required maxLength={200}
               onChange={e => setName(e.target.value)} disabled={busy} />
             <button className="btn-secondary" disabled={busy}>创建企业</button>
           </div>
-          <p className={styles.meta}>管理员负责发加入码和分配部门，不能查看求职材料。</p>
+          <p className={styles.meta}>管理员负责成员和分工，不能查看求职材料。</p>
         </form>
       </details>
       {message && <p role="alert" className="text-red-800">{message}</p>}

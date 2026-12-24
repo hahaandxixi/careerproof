@@ -9,6 +9,7 @@ export function notificationTopic(item: NotificationItem, enterprise: boolean) {
   if (event === "replied" || event === "final_result") return { index: 2, action: "查看反馈" };
   if (enterprise && event === "team_decision") return { index: 2, action: "核对结果" };
   if (enterprise && event === "team_feedback") return { index: 2, action: "查看反馈" };
+  if (enterprise && event === "team_rate") return { index: 0, action: "填写评分" };
   if (enterprise && event === "team_queued") return { index: 0, action: "查看约面" };
   if (enterprise && event === "team_revoked") return { index: 1, action: "查看投递" };
   if (event === "team_completed") return { index: 2, action: "查看面试结果" };
@@ -32,6 +33,8 @@ const uuid = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 export function notificationHref(href: string) {
   return new RegExp(`^(?:/applications|/jobs/${uuid}/applications)#application-${uuid}$`).test(href)
     || href === "/"
+    || new RegExp(`^/recruitment[?]applicationId=${uuid}&round=[1-9][0-9]*#score$`).test(href)
+    || new RegExp(`^/jobs/${uuid}/applications[?]applicationId=${uuid}&round=[1-9][0-9]*#technical-score$`).test(href)
     || new RegExp(`^/recruitment[?]requestId=${uuid}(?:#schedule)?$`).test(href)
     || new RegExp(`^/recruitment[?]applicationId=${uuid}(?:#(?:schedule|score|feedback|archive))?$`).test(href)
     || new RegExp(`^/jobs/${uuid}/applications[?]applicationId=${uuid}#technical-(?:handoff|score|history)$`).test(href);

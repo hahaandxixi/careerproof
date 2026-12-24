@@ -1496,6 +1496,31 @@ def test_followup_must_use_an_open_point_and_the_same_project():
     assert practice.validate_feedback(raw, **args)["followUp"] == raw["followUp"]
 
 
+async def test_feedback_repairs_unquoted_omission_against_current_question(practice_db, monkeypatch):
+    app, factory = practice_db
+    async with await client_for(app, factory) as student:
+        user = await register(student, "quote-repair@example.com", "student")
+        report_id, requirement_id, _ = await seed(
+            factory, user["id"], item_snapshot=PYTEST_ITEM, skill="pytest", verdict="supported"
+        )
+        first = "如何验证 clean 对空行的处理？"
+        provider = use_provider(monkeypatch, [
+            question(first, ["R3-E1"]),
+            feedback(["提到空行"], ["R3-E1"], missing=["并发"], question_quote="不属于本轮的问题"),
+            feedback(["提到空行"], ["R3-E1"], follow_up="如果输入中间包含制表符会怎样？"),
+        ])
+        opened = await open_session(student, report_id, requirement_id)
+        route = f"/api/v1/interview-sessions/{opened['id']}"
+        await student.post(route + "/start", json={"externalAiConsent": True})
+        payload = {"answerText": "我会先使用空行。", "clientToken": "repair-quote"}
+        await student.post(route + "/turns/0/answers", json=payload)
+        reread = (await student.get(route)).json()["data"]
+        assert len(provider.calls) == 3
+        assert "不属于本轮的问题" not in str(provider.calls[2])
+        assert reread["turns"][0]["feedback"]["missing"] == []
+        assert reread["turns"][0]["answerText"] == payload["answerText"]
+
+
 async def test_one_quality_correction_per_turn_and_no_lost_answer(practice_db, monkeypatch):
     app, factory = practice_db
     async with await client_for(app, factory) as student:

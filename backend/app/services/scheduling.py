@@ -19,8 +19,9 @@ from app.services.application_scope import TEAM_CONSENT, access_role
 from app.services.meeting_ops import (
     candidate_time,
     change_slot,
-    finish_own_interview,
+    finish_meeting,
     record_transition,
+    remind_score,
     reserve_slot,
     submit_scores,
 )
@@ -388,7 +389,7 @@ class SchedulingService:
                     raise _no_access()
             else:
                 raise _no_access()
-        elif action in {"finish_interview", "score"}:
+        elif action in {"finish_interview", "score", "remind_score"}:
             if workspace_role == MembershipRole.HR:
                 await self._ensure_member(
                     req.enterprise_id, user, MembershipRole.HR, workspace_role
@@ -611,14 +612,16 @@ class SchedulingService:
                 req.status = "cancelled"
                 req.confirmed_at = None
                 req.candidate_message = None
-            elif action in {"finish_interview", "score"}:
+            elif action in {"finish_interview", "score", "remind_score"}:
                 if req.status == "completed":
                     raise _conflict("评分已提交，不可修改")
                 if req.status not in {"invited", "confirmed"}:
                     raise _conflict("请先由 HR 发送面试邀请")
                 is_hr = workspace_role == MembershipRole.HR
                 if action == "finish_interview":
-                    await finish_own_interview(self.session, item, req, user, hr=is_hr)
+                    await finish_meeting(self.session, item, req, user, hr=is_hr)
+                elif action == "remind_score":
+                    await remind_score(self.session, item, job, req, user, now, hr=is_hr)
                 else:
                     values = payload.levels if is_hr else payload.scores
                     if values is None:
@@ -630,7 +633,8 @@ class SchedulingService:
                     if complete:
                         req.status = "completed"
 
-            await record_transition(self.session, item, req, user, action, previous)
+            if action != "remind_score":
+                await record_transition(self.session, item, req, user, action, previous)
             await self.session.commit()
         except AppError:
             await self.session.rollback()

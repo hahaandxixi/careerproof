@@ -6,8 +6,8 @@ from sqlalchemy import or_, select
 
 from app.core.exceptions import AppError
 from app.models.audit import AuditLog
-from app.models.enums import UserRole
-from app.models.identity import Enterprise, StudentProfile
+from app.models.enums import MembershipRole, UserRole
+from app.models.identity import Enterprise, EnterpriseMembership, StudentProfile, User
 from app.models.notification import Notification
 from app.models.recruitment import Application, ApplicationEvent, HiringRound, Job
 from app.models.scheduling import SchedulingRequest as Meeting
@@ -173,10 +173,66 @@ async def _rating_round(session, item, req, actor, *, hr):
     return slot
 
 
-async def finish_own_interview(session, item, req, actor, *, hr):
+async def finish_meeting(session, item, req, actor, *, hr):
     slot = await _rating_round(session, item, req, actor, hr=hr)
     _check(uses_two_cards(item, slot), "这轮历史面试请沿用原评分方式")
     finish_interview(slot, actor.id, "hr" if hr else "technical")
+
+
+async def remind_score(session, item, job, req, actor, now, *, hr):
+    slot = await _rating_round(session, item, req, actor, hr=hr)
+    _check(uses_two_cards(item, slot) and has_finished_interview(slot), "本轮还不能提醒评分")
+    role, peer = ("hr", "technical") if hr else ("technical", "hr")
+    cards = slot.assessments
+    mine = cards.get(role, {})
+    _check(
+        mine.get("actorId") == str(actor.id) and mine.get("status") == "submitted"
+        and cards.get(peer, {}).get("status") != "submitted",
+        "仅在已提交本人评分、等待对方评分时可以提醒",
+    )
+    recipient = req.interviewer_id if hr else req.assignee_hr_id
+    _check(
+        recipient and recipient != actor.id
+        and req.assignee_hr_id == item.assigned_hr_id
+        and req.enterprise_id == item.hr_enterprise_id
+        and slot.interviewer_id == req.interviewer_id == item.assigned_reviewer_id,
+        "负责人已变更，请刷新后重试",
+    )
+    member = select(EnterpriseMembership.id).join(User).where(
+        EnterpriseMembership.enterprise_id == job.enterprise_id,
+        EnterpriseMembership.user_id == recipient,
+        EnterpriseMembership.role == (MembershipRole.REVIEWER if hr else MembershipRole.HR),
+        EnterpriseMembership.is_active.is_(True),
+        User.is_active.is_(True),
+        User.role == UserRole.ENTERPRISE,
+    )
+    if hr:
+        member = member.where(
+            EnterpriseMembership.department_id.is_not(None),
+            EnterpriseMembership.department_id == job.department_id,
+        )
+    _check(await session.scalar(member), "当前没有可提醒的面试官")
+    next_time = mine.get("reminderAvailableAt")
+    _check(not next_time or datetime.fromisoformat(next_time) <= now, "24 小时内已提醒过对方")
+    # Keep the public application version stable so the reminder cannot invalidate
+    # a draft the other author is editing. The request and round are locked.
+    req.version += 1
+    event_type = f"team_rate:{req.round_number}:{req.version:x}"
+    slot.assessments = {**cards, role: {
+        **mine, "reminderType": event_type,
+        "reminderAvailableAt": iso_utc(now + timedelta(hours=24)),
+    }}
+    event = ApplicationEvent(
+        application_id=item.id, actor_id=actor.id, event_type=event_type,
+        detail="请完成本轮面试评分",
+    )
+    session.add(event)
+    await session.flush()
+    session.add(Notification(event_id=event.id, recipient_id=recipient))
+    session.add(SchedulingRequestEvent(
+        request_id=req.id, actor_id=actor.id, action="remind_score",
+        details={"round": req.round_number, "recipient": str(recipient)},
+    ))
 
 
 async def submit_scores(session, item, req, actor, scores, submit, *, hr, note):
