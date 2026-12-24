@@ -147,6 +147,8 @@ async def test_owner_only_issue_hash_storage_and_single_active(jobs_db):
         # One active code per department or HR; malformed or over-range payloads never create codes.
         rejected = (
             {"role": "hr", "maxUses": 0},
+            {"role": "hr", "maxUses": 2},
+            {"role": "reviewer", "departmentName": "技术部", "maxUses": 2},
             {"role": "hr", "maxUses": 501},
             {"role": "hr", "validHours": 0},
             {"role": "hr", "validHours": 169},
@@ -257,7 +259,7 @@ async def test_redeem_roles_department_scope_and_no_extra_consumption(jobs_db):
             for cut in range(0, len(tech["code"].replace("-", "")), 5)
         )
         # Duplicate redemption of the same active membership consumes nothing extra.
-        assert (await redeem(hr_client, hr["code"])).status_code == 200
+        assert (await redeem(hr_client, hr["code"])).status_code == 404
         assert (await codes_of(owner, org))[hr["id"]]["usedCount"] == 1
 
         response = await redeem(tech_client, messy)
@@ -299,11 +301,13 @@ async def test_redeem_roles_department_scope_and_no_extra_consumption(jobs_db):
         assert (await hr_client.get(f"{API}/enterprises/hr-team")).json()["data"]["owned"] == []
 
         # Owners cannot join their own enterprise; students are unsuitable; neither consumes.
+        unused = await issue(owner, org, role="reviewer", departmentName="运营部")
         self_join = await owner.post(
-            f"{API}/enterprises/join", json={"code": tech["code"]}, headers=scope(org)
+            f"{API}/enterprises/join", json={"code": unused["code"]}, headers=scope(org)
         )
         assert self_join.status_code in {403, 409}, self_join.text
-        assert (await redeem(student_client, tech["code"])).status_code in {403, 409}
+        assert (await redeem(student_client, unused["code"])).status_code in {403, 409}
+        assert (await codes_of(owner, org))[unused["id"]]["usedCount"] == 0
         assert (await codes_of(owner, org))[tech["id"]]["usedCount"] == 1
 
         # The 8-char enterprise code is never a join code.
@@ -343,7 +347,7 @@ async def test_redeem_roles_department_scope_and_no_extra_consumption(jobs_db):
         )
         assert (
             revoke.status_code in {403, 404}
-            and (await codes_of(owner, org))[tech["id"]]["status"] == "active"
+            and (await codes_of(owner, org))[tech["id"]]["status"] == "full"
         )
 
         await assert_secret_free(
@@ -432,13 +436,13 @@ async def test_expiry_full_revocation_disable_and_rotation(jobs_db):
 
         statuses = await codes_of(owner, org)
         order = (limited["id"], fresh["id"], expired["id"], dept_code["id"])
-        assert [statuses[i]["status"] for i in order] == ["revoked", "revoked", "expired", "active"]
+        assert [statuses[i]["status"] for i in order] == ["revoked", "revoked", "expired", "full"]
         await assert_secret_free(
             jobs_db, [limited["code"], fresh["code"], expired["code"], dept_code["code"]]
         )
 
 
-async def test_multi_use_hr_code_admits_several_hrs_and_respects_cap(jobs_db):
+async def test_separate_links_admit_multiple_hrs_and_block_reuse(jobs_db):
     async with (
         make_client(jobs_db) as owner,
         make_client(jobs_db) as first,
@@ -451,27 +455,24 @@ async def test_multi_use_hr_code_admits_several_hrs_and_respects_cap(jobs_db):
         for index, client in enumerate((first, second, third, fourth)):
             await register(client, f"tc4-hr-{index}@example.com")
 
-        shared = await issue(owner, org, maxUses=3)
-        assert shared["role"] == "hr" and shared["maxUses"] == 3
-        for index, client in enumerate((first, second, third)):
-            response = await redeem(client, shared["code"])
+        issued = []
+        for client in (first, second, third, fourth):
+            link = await issue(owner, org)
+            assert link["role"] == "hr" and link["maxUses"] == 1
+            issued.append(link["code"])
+            if client is not first:
+                assert (await redeem(first, link["code"])).status_code == 409
+            response = await redeem(client, link["code"])
             assert response.status_code == 200, response.text
             assert_workspace(response.json()["data"], org, "hr")
-            assert (await codes_of(owner, org))[shared["id"]]["usedCount"] == index + 1
-
-        # The same person re-joining never consumes again; a fourth seat is refused as full.
-        assert (await redeem(first, shared["code"])).status_code == 200
-        assert (await codes_of(owner, org))[shared["id"]]["usedCount"] == 3
-        assert (await codes_of(owner, org))[shared["id"]]["status"] == "full"
-        assert (await redeem(fourth, shared["code"])).status_code == 404
-
-        # A fresh code retires the full one and keeps admitting further HRs.
-        rotated = await issue(owner, org, maxUses=5)
-        statuses = await codes_of(owner, org)
-        assert statuses[shared["id"]]["status"] == "revoked"
-        assert statuses[rotated["id"]]["status"] == "active"
-        assert (await redeem(fourth, rotated["code"])).status_code == 200
-        assert (await codes_of(owner, org))[rotated["id"]]["usedCount"] == 1
+            assert (await redeem(client, link["code"])).status_code == 404
+            assert (await redeem(fourth, link["code"])).status_code == 404
+            preview = await client.post(
+                f"{API}/enterprises/join/preview", json={"code": link["code"]}
+            )
+            assert preview.status_code == 404
+            seen = (await codes_of(owner, org))[link["id"]]
+            assert seen["usedCount"] == 1 and seen["status"] == "full"
 
         staff = (
             await owner.get(f"{API}/enterprises/{org['id']}/staff", headers=scope(org))
@@ -483,4 +484,36 @@ async def test_multi_use_hr_code_admits_several_hrs_and_respects_cap(jobs_db):
         assert {m["userId"] for m in members if m["role"] == "hr"} == {
             s["userId"] for s in staff
         }
-        await assert_secret_free(jobs_db, [shared["code"], rotated["code"]])
+        await assert_secret_free(jobs_db, issued)
+
+
+async def test_old_shared_invitation_cannot_be_reused_and_never_changes_prior_members(jobs_db):
+    async with (
+        make_client(jobs_db) as owner,
+        make_client(jobs_db) as active,
+        make_client(jobs_db) as newcomer,
+    ):
+        await register(owner, "legacy-owner@example.com")
+        org = await admin_organization(owner)
+        await register(active, "legacy-staff@example.com")
+        await register(newcomer, "legacy-new@example.com")
+        link = await issue(owner, org)
+        async with jobs_db[1]() as db:
+            await db.execute(
+                update(TeamJoinCode).where(TeamJoinCode.id == UUID(link["id"])).values(max_uses=8)
+            )
+            await db.commit()
+        assert (await redeem(active, link["code"])).status_code == 200
+        assert (await redeem(newcomer, link["code"])).status_code == 404
+        summary = (await codes_of(owner, org))[link["id"]]
+        assert (summary["maxUses"], summary["usedCount"], summary["status"]) == (8, 1, "full")
+        assert (await newcomer.get(f"{API}/enterprises/me")).json()["data"] == []
+        assert (await active.get(f"{API}/enterprises/me")).json()["data"][0]["id"] == org["id"]
+        fresh = await issue(owner, org)
+        for suffix in ("/preview", ""):
+            path = f"{API}/enterprises/join{suffix}"
+            altered = {"code": fresh["code"], "role": "reviewer", "enterpriseId": org["id"]}
+            result = await newcomer.post(path, json=altered)
+            assert result.status_code == 422 and fresh["code"] not in result.text
+        assert (await codes_of(owner, org))[fresh["id"]]["usedCount"] == 0
+        assert (await redeem(newcomer, fresh["code"])).status_code == 200

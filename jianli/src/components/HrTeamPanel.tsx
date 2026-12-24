@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { errorMessage } from "@/lib/api/client";
-import { departments, issueCode, joinCodes, stopCode, type Department, type JoinCode } from "@/lib/departments";
+import { departments, invitationLink, issueCode, joinCodes, stopCode, type Department, type JoinCode } from "@/lib/departments";
 import JobAssignments from "./JobAssignments";
 import styles from "./HrTeamPanel.module.css";
 
@@ -33,8 +33,7 @@ export default function HrTeamPanel({ enterpriseName, members, busy, refresh, de
   const hasReviewer = members.some(member => member.role === "reviewer" && member.departmentName);
   const role = hrCount ? kind : "hr";
   const [name, setName] = useState("");
-  const [limit, setLimit] = useState("5");
-  const [hrLimit, setHrLimit] = useState("1");
+  const [manualLink, setManualLink] = useState(false);
   const [hours, setHours] = useState("24");
   const [codes, setCodes] = useState<JoinCode[]>();
   const [options, setOptions] = useState<Department[]>([]);
@@ -92,20 +91,21 @@ export default function HrTeamPanel({ enterpriseName, members, busy, refresh, de
   async function change(event: FormEvent, existing?: JoinCode) {
     event.preventDefault();
     if (locked) return;
-    if (existing && !window.confirm("停用后，其他人将无法使用这个码加入。已加入的成员不受影响。")) return;
-    if (!existing && replacing && !window.confirm(`为${label}重新生成加入码？旧码将立即失效，已加入的成员不受影响。`)) return;
+    if (existing && !window.confirm("停用这份邀请后，链接立即失效。已加入的成员不受影响。")) return;
+    if (!existing && replacing && !window.confirm(`为${label}重新生成邀请链接？旧链接将立即失效，已加入的成员不受影响。`)) return;
     setWorking(true);
+    setManualLink(false);
     setIssued(null);
     setError("");
     setFeedback("");
     try {
       if (existing) {
         await stopCode(existing.id);
-        setFeedback("已停用加入码。");
+        setFeedback("已停用邀请。");
       } else {
         const created = await issueCode({
           role, departmentName: role === "hr" ? null : label,
-          maxUses: role === "hr" ? Number(hrLimit) : Number(limit), validHours: Number(hours),
+          validHours: Number(hours),
         });
         setIssued(created);
       }
@@ -119,10 +119,12 @@ export default function HrTeamPanel({ enterpriseName, members, busy, refresh, de
 
   async function copy(value: string) {
     try {
-      await navigator.clipboard.writeText(value);
-      setFeedback("已复制加入码。");
+      await navigator.clipboard.writeText(invitationLink(value));
+      setManualLink(false);
+      setFeedback("已复制邀请链接。");
     } catch {
-      setFeedback("请选中加入码手动复制。");
+      setManualLink(true);
+      setFeedback("请选中链接手动复制。");
     }
   }
 
@@ -195,62 +197,54 @@ export default function HrTeamPanel({ enterpriseName, members, busy, refresh, de
       <form className={styles.row} onSubmit={change}>
         <label>分工
           <select className="field" value={role} disabled={working}
-            onChange={e => setKind(e.target.value === "hr" ? "hr" : "reviewer")}>
+            onChange={e => { setKind(e.target.value === "hr" ? "hr" : "reviewer"); setIssued(null); setFeedback(""); }}>
             <option value="hr">HR</option>
             <option value="reviewer" disabled={!hrCount}>用人部门</option>
           </select>
         </label>
         {role === "reviewer" && <label className={styles.department}>部门名称
           <input className="field" list="department-names" data-guide={codes && !options.length && !name.trim() ? "department" : undefined} placeholder="例如技术部" autoComplete="off"
-            value={name} required maxLength={60} disabled={working} onChange={e => setName(e.target.value)} />
+            value={name} required maxLength={60} disabled={working} onChange={e => { setName(e.target.value); setIssued(null); setFeedback(""); }} />
           <datalist id="department-names">{options.map(d => <option key={d.id} value={d.name} />)}</datalist>
         </label>}
-        <label>可加入人数
-          <input className="field" type="number" min="1" max="500" required
-            value={role === "hr" ? hrLimit : limit} disabled={working}
-            onChange={e => role === "hr" ? setHrLimit(e.target.value) : setLimit(e.target.value)} />
-        </label>
         <label>有效期
-          <select className="field" value={hours} disabled={working} onChange={e => setHours(e.target.value)}>
+          <select className="field" value={hours} disabled={working} onChange={e => { setHours(e.target.value); setIssued(null); setFeedback(""); }}>
             <option value="1">1 小时</option><option value="24">1 天</option><option value="168">7 天</option>
           </select>
         </label>
-        <button className="btn" data-guide={!issued && !replacing && (role === "hr" ? !hrCount : !hasReviewer) ? "invite" : undefined} disabled={locked || !label}>{replacing ? "重新生成" : "生成加入码"}</button>
+        <button className="btn" data-guide={!issued && !replacing && (role === "hr" ? !hrCount : !hasReviewer) ? "invite" : undefined} disabled={locked || !label}>{replacing ? "重新生成" : "生成邀请链接"}</button>
       </form>
-      <p className={styles.meta}>{role === "hr" ? "可邀请多名 HR，默认 1 人。" : "同部门共用一个码，只处理本部门的投递。"}</p>
-      {replacing && <p className={styles.notice}>重新生成后旧码立即失效，已加入的成员不受影响。</p>}
       {issued && <div className={styles.result} role="status">
-        <p>{issued.departmentName ?? "HR"} · 加入码只在这里显示一次，请及时复制。</p>
         <div className={styles.line}>
-          <code data-sensitive>{issued.code}</code>
-          <button className="btn-secondary btn-compact" type="button" onClick={() => void copy(issued.code)}>复制加入码</button>
+          <strong>{issued.departmentName ?? "HR"} · 单次邀请</strong>
+          <button className="btn-secondary btn-compact" type="button" onClick={() => void copy(issued.code)}>复制邀请链接</button>
           <button type="button" className={styles.danger} onClick={() => { setIssued(null); setFeedback(""); }}>隐藏</button>
         </div>
+        {manualLink && <code data-sensitive>{invitationLink(issued.code)}</code>}
       </div>}
     </section>}
     {view === "codes" && <section className={styles.sheet} id="codes" aria-labelledby="codes-title">
-      <h2 id="codes-title" className="sr-only">已有加入码</h2>
-      {(!!activeCodes?.length || !!pausedCodes?.length) && <p className={styles.meta}>停用后不能再用此码加入，现有成员不受影响。</p>}
-      {!codes && !error && <p role="status" className={styles.meta}>正在读取加入码…</p>}
+      <h2 id="codes-title" className="sr-only">已有邀请</h2>
+      {!codes && !error && <p role="status" className={styles.meta}>正在读取邀请…</p>}
       {activeCodes?.length === 0 && !pausedCodes?.length && <div className={styles.empty}>
-        <p>暂无有效的加入码。</p>
+        <p>暂无有效邀请。</p>
         <a className={styles.linkAction} href="/hr-team#invite">去邀请成员</a>
       </div>}
       {pausedCodes?.map(c => <div key={c.id} className={styles.line}>
         <strong>{c.departmentName} · 暂停使用</strong>
         <span className={styles.meta}>HR 加入后可继续使用，有效期至 {endTime(c.expiresAt)}</span>
-        <button type="button" className={styles.danger} disabled={locked} onClick={e => void change(e, c)}>停用加入码</button>
+        <button type="button" className={styles.danger} disabled={locked} onClick={e => void change(e, c)}>停用邀请</button>
       </div>)}
       {activeCodes?.map(c => <div key={c.id} className={styles.line}>
-        <span><strong>{c.departmentName ?? "HR"}</strong> · {c.usedCount}/{c.maxUses} 人已加入</span>
+        <strong>{c.departmentName ?? "HR"}</strong>
         <span className={styles.meta}>{endTime(c.expiresAt)} 失效</span>
-        <button type="button" className={styles.danger} disabled={locked} onClick={e => void change(e, c)}>停用加入码</button>
+        <button type="button" className={styles.danger} disabled={locked} onClick={e => void change(e, c)}>停用邀请</button>
       </div>)}
       {pastCodes && pastCodes.length > 0 && <details className={styles.history}>
         <summary>历史邀请 · {pastCodes.length}</summary>
         {pastCodes.map(c => <div key={c.id} className={styles.line}>
-          <span><strong>{c.departmentName ?? "HR"}</strong> · {c.usedCount}/{c.maxUses} 人已加入</span>
-          <span className={styles.meta}>{c.status === "expired" ? "已到期" : c.status === "full" ? "人数已满" : "已停用"}</span>
+          <strong>{c.departmentName ?? "HR"}</strong>
+          <span className={styles.meta}>{c.usedCount ? `已加入 ${c.usedCount} 人` : c.status === "expired" ? "已到期" : "已停用"}</span>
           <span className={styles.meta}>{c.revokedAt ? "停用于 " + endTime(c.revokedAt) : "有效期至 " + endTime(c.expiresAt)}</span>
         </div>)}
       </details>}

@@ -51,6 +51,14 @@ export function interviewLocked(ratings?: TeamRatings | null) {
     card.interviewFinished === true || card.status === "submitted");
 }
 
+// A reminder for one round must never open the next round's form.
+export function outdatedScoreLink(applicationId: string, roundNumber?: number) {
+  if (typeof window === "undefined") return false;
+  const params = new URLSearchParams(window.location?.search);
+  if (!params.has("round")) return false;
+  return params.get("applicationId") !== applicationId || params.get("round") !== String(roundNumber);
+}
+
 export function ratingStage(ratings?: TeamRatings | null) {
   if (ratings?.technical.status === "submitted") {
     return ratings.hr.status === "submitted" ? "已完成" : "待 HR 评分";
@@ -63,7 +71,7 @@ export function ratingStage(ratings?: TeamRatings | null) {
 export function hrFinishDue(round: RoundProgress, teamReview: boolean | undefined, now: number) {
   return !!teamReview && (round.status === "pending" || round.status === "draft")
     && Date.parse(round.startsAt) <= now && round.ratings?.hr.status !== "submitted"
-    && round.ratings?.hr.interviewFinished !== true;
+    && !interviewLocked(round.ratings);
 }
 
 export function roundLabel(round: RoundProgress, now = Date.now(), teamReview = false) {

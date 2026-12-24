@@ -8,7 +8,7 @@ from app.core.exceptions import AppError
 from app.models.enums import MembershipRole, UserRole
 from app.models.identity import Enterprise, EnterpriseMembership, StudentProfile, User
 from app.models.notification import Notification
-from app.models.recruitment import Application, ApplicationEvent, Job
+from app.models.recruitment import Application, ApplicationEvent, HiringRound, Job
 from app.models.scheduling import SchedulingRequest
 from app.services.application_scope import (
     TEAM_CONSENT,
@@ -42,6 +42,7 @@ MESSAGES = {
     "team_no_show": "本轮面试已标记为未出席",
     "team_decision": "请核对招聘结果",
     "team_feedback": "本轮已取消，请认领反馈",
+    "team_rate": "请完成本轮面试评分",
     "team_completed": "面试评分已提交",
     "team_cancelled": "本轮面试已取消",
     "team_revoked": "投递授权已撤回",
@@ -74,6 +75,35 @@ async def notify_application_event(session, item, event):
     session.add_all([Notification(event_id=event.id, recipient_id=uid) for uid in recipients])
 
 
+def _current_reminder(user_id):
+    # Only the last reminder for an unfinished, still assigned round is actionable.
+    # Use the same predicate for counts, listings, mark-read and direct navigation.
+    slot = HiringRound
+    cards = slot.assessments
+    return select(slot.id).where(
+        slot.application_id == Application.id,
+        slot.enterprise_id == Job.enterprise_id,
+        slot.status == "draft",
+        Application.status != "withdrawn",
+        Application.hr_archived_at.is_(None),
+        Application.consent_version == TEAM_CONSENT,
+        Application.hr_enterprise_id == Job.enterprise_id,
+        Application.assigned_reviewer_id == slot.interviewer_id,
+        or_(
+            and_(
+                Application.assigned_hr_id == user_id,
+                Application.assigned_reviewer_id == ApplicationEvent.actor_id,
+                cards["technical"]["reminderType"].as_string() == ApplicationEvent.event_type,
+            ),
+            and_(
+                Application.assigned_reviewer_id == user_id,
+                Application.assigned_hr_id == ApplicationEvent.actor_id,
+                cards["hr"]["reminderType"].as_string() == ApplicationEvent.event_type,
+            ),
+        ),
+    ).correlate(Application, ApplicationEvent, Job).exists()
+
+
 class NotificationService:
     def __init__(self, session):
         self.session = session
@@ -99,6 +129,10 @@ class NotificationService:
                 select(ApplicationEvent.id)
                 .join(Application, Application.id == ApplicationEvent.application_id)
                 .join(Job, Job.id == Application.job_id)
+                .where(or_(
+                    ~ApplicationEvent.event_type.startswith("team_rate:"),
+                    _current_reminder(user.id),
+                ))
                 .where(or_(
                     and_(department_jobs(user.id), or_(
                         Application.assigned_reviewer_id == user.id,
@@ -141,6 +175,14 @@ class NotificationService:
             # Events are historical. Use today's authorization and stage when the
             # recipient opens a notice, even if a later round has started.
             role = await access_role(self.session, item, job, user)
+            if event.event_type.startswith("team_rate:"):
+                number = event.event_type.split(":")[1]
+                query = f"?applicationId={item.id}&round={number}"
+                if role == MembershipRole.HR:
+                    return event, f"/recruitment{query}#score", job
+                if role == MembershipRole.REVIEWER:
+                    return event, f"/jobs/{job.id}/applications{query}#technical-score", job
+                return event, None, job
             if role is None:
                 if (
                     item.consent_version == TEAM_CONSENT

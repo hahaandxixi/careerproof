@@ -80,6 +80,7 @@ class RequestAction(APIModel):
         "cancel",
         "no_show",
         "finish_interview",
+        "remind_score",
         "score",
     ]
     hr_id: UUID | None = None
@@ -102,6 +103,8 @@ class RequestAction(APIModel):
     def validate_action_fields(self):
         if self.action == "finish_interview" and self.model_fields_set - {"action", "version"}:
             raise ValueError("完成面试和填写评分请分两步操作")
+        if self.action == "remind_score" and self.model_fields_set - {"action", "version"}:
+            raise ValueError("提醒评分时不能附带其他内容")
         if self.action == "reassign" and self.hr_id is None:
             raise ValueError("请选择要分配的 HR")
         if self.action == "invite":

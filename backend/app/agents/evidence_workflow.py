@@ -1160,8 +1160,8 @@ async def run_evidence_workflow(
                             output_token_limit=remaining_output,
                         )
                     except ValueError as request_error:
-                        if (plan_verifier.get() is None
-                                or _response_format_kind(request_error) is None):
+                        if (_response_format_kind(request_error) is None
+                                and not isinstance(request_error, ProviderOutputTruncatedError)):
                             raise
                         usage_records = getattr(provider, "usage_records", [])
                         if (
@@ -1192,15 +1192,13 @@ async def run_evidence_workflow(
                         install_durable_observer(provider, "repair")
                         repaired_analysis = None
                         try:
+                            # Never forward malformed output to the provider.
+                            correction = _FORMAT_REPAIR_FEEDBACK
+                            if isinstance(request_error, ProviderOutputTruncatedError):
+                                correction += "上次超长。每段一句，省略可选示例，保留全部要求和引用。"
                             repaired_analysis = await provider.analyze_evidence(
-                                # No valid JSON exists to send back. Keep the original
-                                # evidence and append only this fixed formatting instruction.
-                                contexts=[
-                                    ctx.model_copy(update={
-                                        "plan_checks": ctx.plan_checks + _FORMAT_REPAIR_FEEDBACK
-                                    })
-                                    for ctx in model_contexts
-                                ],
+                                contexts=model_contexts,
+                                validation_feedback=correction,
                                 input_token_limit=remaining_input,
                                 output_token_limit=remaining_output,
                             )
@@ -1357,9 +1355,16 @@ async def run_evidence_workflow(
                         elif salvage_failed and settings.ai_local_fallback_enabled:
                             # A failed local repair must not trigger another paid
                             # call or leak raw validation text into the report.
-                            partial = _rebuild_partial_analysis(
-                                model_contexts, analysis, result
-                            )
+                            candidate = analysis
+                            if salvage_responses:
+                                # Never replace accepted siblings, or trust an ambiguous repair ID.
+                                try:
+                                    candidate = merge_salvaged_analysis(
+                                        model_contexts, analysis, salvage_responses[0], set(failures)
+                                    )
+                                except ValueError:
+                                    candidate = analysis
+                            partial = _rebuild_partial_analysis(model_contexts, candidate, result)
                             if partial is not None:
                                 if salvage_usage is not None:
                                     partial = partial.model_copy(
@@ -1374,14 +1379,10 @@ async def run_evidence_workflow(
                                 )
                                 partial_stage = "salvage"
                         if salvaged_analysis is None and not partial_fallback:
-                            base_usage = (
-                                _add_usage(first_usage, salvage_usage)
-                                if salvage_usage is not None
-                                else first_usage
-                            )
-                            if salvage_usage is not None:
-                                remaining_input -= salvage_usage.input_tokens
-                                remaining_output -= salvage_usage.output_tokens
+                            # A targeted correction must not be followed by another paid correction.
+                            if salvage_failed:
+                                raise
+                            base_usage = first_usage
                             if remaining_input < 1:
                                 raise ProviderInputBudgetError(
                                     "No local input admission budget remains for repair"
@@ -1452,7 +1453,7 @@ async def run_evidence_workflow(
                                     provider, repair_usage_before, repaired_analysis
                                 )
                                 partial = _rebuild_partial_analysis(
-                                    model_contexts, analysis, result
+                                    model_contexts, repaired_analysis or analysis, result
                                 ) if settings.ai_local_fallback_enabled else None
                                 if partial is None:
                                     raise

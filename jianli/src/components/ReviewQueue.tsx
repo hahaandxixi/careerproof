@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { claimReview, reviewTickets, transferReview, type ReviewTicket } from "@/lib/departments";
 import { listRequests, staff, workspaceJobs, type Assignment, type MeetingRequest, type StaffMember } from "@/lib/scheduling";
-import { appointmentRange, appointmentTime, completedCount, completedLabel, interviewName, ratingStage } from "@/lib/interview-rounds";
+import { appointmentRange, appointmentTime, completedCount, completedLabel, interviewLocked, interviewName, ratingStage } from "@/lib/interview-rounds";
 import type { Workspace } from "@/lib/workspace";
 import styles from "./ReviewQueue.module.css";
 
@@ -180,7 +180,7 @@ function interviewHint(request: MeetingRequest | null, now: number, userId: stri
       if (!(startsAt > 0 && startsAt <= now)) {
         return { label: request.status === "confirmed" ? "已确认参加" : "已邀请 · 待回复", detail: appointmentRange(request) || "面试时间待安排", action: null };
       }
-      return request.ratings && !request.ratings.technical.interviewFinished
+      return request.ratings && !interviewLocked(request.ratings)
         ? { label: "待确认结束", detail: "", action: "查看面试", scoreStep: "finish" }
         : { label: ratingStage(request.ratings), detail: "", action: "填写评分", scoreStep: "rate" };
     }

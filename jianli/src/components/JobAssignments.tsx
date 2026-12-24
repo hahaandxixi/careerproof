@@ -117,7 +117,7 @@ export default function JobAssignments({ showHeading = false }: { showHeading?: 
     {error && <p role="alert" className="text-red-800">{error}</p>}
     {!jobs && !error && <p role="status">正在读取岗位…</p>}
     {jobs?.length === 0 && <p>HR 创建岗位后可分配部门。</p>}
-    {jobs && jobs.length > 0 && groups.length === 0 && <p>请先由管理员为用人部门生成加入码。</p>}
+    {jobs && jobs.length > 0 && groups.length === 0 && <p>请先由管理员邀请用人部门成员。</p>}
     {jobs?.map(job => {
       const value = drafts[job.jobId] ?? job.departmentId ?? "";
       const dirty = value !== (job.departmentId ?? "");

@@ -1,9 +1,10 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
 import type { ApplicationView } from "@/lib/api/client";
 import type { MatchReport } from "@/lib/api/domain";
-import { completedCount, completedLabel, interviewName } from "@/lib/interview-rounds";
+import { completedCount, completedLabel, interviewLocked, interviewName, outdatedScoreLink } from "@/lib/interview-rounds";
 import { scoreLabels } from "@/lib/recruitment";
 import type { MeetingRequest } from "@/lib/scheduling";
 import { CandidateProfile, CandidateRail, JobPortrait, MaterialEvidence, reviewQueueOrigin } from "./TechnicalEvidence";
@@ -58,7 +59,7 @@ export default function TechnicalReview({ application, report, disabled, onRefre
   const scoring = !!current && !!(current.ratings || current.scores) && started && !application.finalResult && !!buffer[2] &&
     (current.status === "invited" || current.status === "confirmed") && current.interviewerId === buffer[2];
   const waiting = current?.ratings?.technical.status === "submitted";
-  const needsFinish = scoring && current?.ratings && !waiting && !current.ratings.technical.interviewFinished;
+  const needsFinish = scoring && current?.ratings && !waiting && !interviewLocked(current.ratings);
   const ready = !!rows;
   const entry = reviewQueueOrigin();
   // Appointment and scoring notifications share a URL. Resolve the active list
@@ -116,6 +117,11 @@ export default function TechnicalReview({ application, report, disabled, onRefre
       }</p>)}
   </details>;
 
+  // Submitting the second score moves this very round from current to completed.
+  const round = current ?? completed.at(-1);
+  if (ready && outdatedScoreLink(application.id, round?.roundNumber) && window.location.hash === "#technical-score") {
+    return <p role="status">此轮评分提醒已失效。 <Link className="action-link" href="/#rating">查看待评分面试</Link></p>;
+  }
   const queue = origin.startsWith("job-") ? `/jobs/${encodeURIComponent(application.jobId)}/applications` : "/";
   return <article className={styles.detail}>
     <div className={styles.profile}>

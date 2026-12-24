@@ -18,25 +18,23 @@ test("HR team panel exposes three hash-addressable views with in-page links", ()
   assert.match(source, /href="#invite"[^>]*>新建邀请/);
   assert.match(source, /href="#codes"[^>]*>已有邀请/);
   assert.match(source, /name="member-management"/);
-  assert.match(source, /重新生成加入码？旧码将立即失效/);
-  assert.match(source, /停用加入码/);
+  assert.match(source, /重新生成邀请链接？旧链接将立即失效/);
+  assert.match(source, /停用邀请/);
   assert.match(source, /\/hr-team#invite">去邀请成员/);
-  assert.match(source, /重新生成后旧码立即失效/);
-  assert.match(source, /加入码只在这里显示一次/);
+  assert.match(source, /复制邀请链接/);
+  assert.match(source, /navigator\.clipboard\.writeText\(invitationLink\(value\)\)/);
+  assert.match(source, /manualLink && <code data-sensitive>/);
   assert.doesNotMatch(source, /旧名单中有多名 HR|请只保留一人|每家企业限一位 HR/);
 });
 
-test("HR invite keeps multiple HR allowed with configurable HR maxUses defaulting to one", () => {
+test("HR can invite multiple colleagues with separate single-use links", () => {
   const source = read("HrTeamPanel.tsx");
   assert.match(source, /useState<"reviewer" \| "hr">\("hr"\)/);
   assert.doesNotMatch(source, /role = hr \? "reviewer" : kind/);
   assert.match(source, /<option value="hr">HR<\/option>/);
   assert.doesNotMatch(source, /value="hr" disabled/);
-  assert.match(source, /const \[hrLimit, setHrLimit\] = useState\("1"\)/);
-  assert.match(source, /value=\{role === "hr" \? hrLimit : limit\}/);
-  assert.match(source, /maxUses: role === "hr" \? Number\(hrLimit\) : Number\(limit\)/);
-  assert.match(source, /可邀请多名 HR/);
-  assert.match(source, /可邀请多名 HR，默认 1 人/);
+  assert.doesNotMatch(source, /maxUses:|hrLimit|可加入人数|加入码|共用一个码/);
+  assert.match(source, /单次邀请/);
 });
 
 function renderTeam(view, codes, { confirm, deactivate, buttons = [], busy = false, hasHr = true } = {}) {
@@ -82,28 +80,29 @@ function renderTeam(view, codes, { confirm, deactivate, buttons = [], busy = fal
   }));
 }
 
-test("成员邀请保留有效码和历史，历史记录只显示状态，不允许复制或再次停用", () => {
+test("成员邀请保留有效链接和历史，历史记录只显示状态，不允许复制或再次停用", () => {
   const codes = ["expired", "revoked", "full", "active"].map((status, id) => ({
-    id: String(id), role: "reviewer", departmentName: "部门" + id, usedCount: 1,
-    maxUses: 2, expiresAt: "2026-12-21T10:00:00Z", code: "测试明文", status,
+    id: String(id), role: "reviewer", departmentName: "部门" + id, usedCount: status === "full" ? 1 : 0,
+    maxUses: 1, expiresAt: "2026-12-21T10:00:00Z", code: "测试明文", status,
   }));
   const page = renderTeam("codes", codes);
-  assert.match(page, /成员邀请.*已有邀请.*1 个有效.*部门3.*停用加入码/s);
-  assert.equal(page.match(/>停用加入码</g)?.length, 1);
-  assert.match(page, /历史邀请 · 3.*部门0.*已到期.*部门1.*已停用.*部门2.*人数已满/s);
-  assert.doesNotMatch(page, /复制加入码|测试明文|生成加入码/);
+  assert.match(page, /成员邀请.*已有邀请.*1 个有效.*部门3.*停用邀请/s);
+  assert.equal(page.match(/>停用邀请</g)?.length, 1);
+  assert.match(page, /历史邀请 · 3.*部门0.*已到期.*部门1.*已停用.*部门2.*已加入 1 人/s);
+  assert.doesNotMatch(page, /复制邀请链接|测试明文|生成邀请链接/);
   const invite = renderTeam("invite", codes);
-  assert.match(invite, /成员邀请.*新建邀请.*已有邀请 · 1 个有效.*生成加入码/s);
-  assert.equal(invite.match(/>生成加入码</g)?.length, 1);
+  assert.match(invite, /成员邀请.*新建邀请.*已有邀请 · 1 个有效.*生成邀请链接/s);
+  assert.equal(invite.match(/>生成邀请链接</g)?.length, 1);
   assert.match(renderTeam("invite", []), /已有邀请 · 0 个有效/);
-  assert.doesNotMatch(invite, /历史邀请|测试明文|停用加入码/);
-  assert.doesNotMatch(invite, /旧码立即失效|选择分工生成加入码/);
+  assert.doesNotMatch(invite, /历史邀请|测试明文|停用邀请/);
+  assert.doesNotMatch(invite, /旧链接立即失效|选择分工生成邀请链接/);
   const replace = renderTeam("invite", [{ ...codes[3], role: "hr", departmentName: null }]);
-  assert.match(replace, /重新生成后旧码立即失效，已加入的成员不受影响/);
-  assert.match(page, /停用后不能再用此码加入，现有成员不受影响/);
+  assert.match(replace, /重新生成/);
+  assert.doesNotMatch(replace, /立即失效|测试明文/);
+  assert.match(read("HrTeamPanel.tsx"), /停用这份邀请后，链接立即失效。已加入的成员不受影响/);
 });
 
-test("没有 HR 时可邀请 HR、暂停部门加入码，仍允许主动停用", () => {
+test("没有 HR 时可邀请 HR、暂停部门邀请链接，仍允许主动停用", () => {
   const invitation = renderTeam("invite", [], { hasHr: false });
   assert.match(invitation, /HR 加入后才能邀请用人部门/);
   assert.match(invitation, /<option value="reviewer" disabled="">用人部门/);
@@ -111,7 +110,7 @@ test("没有 HR 时可邀请 HR、暂停部门加入码，仍允许主动停用"
   const paused = renderTeam("codes", [{
     id: "c", role: "reviewer", departmentName: "研发部", status: "paused", expiresAt: "2026-12-22T12:00:00Z",
   }], { hasHr: false });
-  assert.match(paused, /0 个有效.*研发部.*暂停使用.*停用加入码/s);
+  assert.match(paused, /0 个有效.*研发部.*暂停使用.*停用邀请/s);
   assert.doesNotMatch(paused, /暂无有效|历史邀请/);
   const team = renderTeam("team", []);
   assert.match(team, /最后一名核验人.*先邀请替补/s);

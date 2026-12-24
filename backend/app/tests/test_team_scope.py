@@ -132,7 +132,7 @@ async def test_dual_owner_needs_selection_and_manages_only_selected_enterprise(j
         codes_a = await call(boss, "GET", "/enterprises/join-codes", headers=a_owner)
         assert {row["id"]: row["status"] for row in codes_a} == {
             code_hr_a["id"]: "full",
-            rev_code_a["id"]: "active",
+            rev_code_a["id"]: "full",
         }
         await call(
             boss,
@@ -261,7 +261,7 @@ async def test_reviewer_in_a_owner_in_b_stays_in_selected_scope(jobs_db):
         codes_a = await call(owner_a, "GET", "/enterprises/join-codes", headers=scope(org_a))
         assert {row["id"]: row["status"] for row in codes_a} == {
             code_hr_a["id"]: "full",
-            tech_a["id"]: "active",
+            tech_a["id"]: "full",
         }
         team_a = await call(owner_a, "GET", "/enterprises/hr-team", headers=scope(org_a))
         assert membership(team_a, org_a, hr_a_user["id"]) == hr_membership

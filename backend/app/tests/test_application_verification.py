@@ -339,14 +339,15 @@ async def test_creation_does_not_hold_a_read_transaction_during_background_work(
     assert active == [False, False]
 
 
-async def test_prior_prompt_receipts_remain_scoped_without_reuse(case, monkeypatch):
+@pytest.mark.parametrize("prior_version", verification.HISTORICAL_PROMPTS)
+async def test_prior_prompt_receipts_remain_scoped_without_reuse(case, monkeypatch, prior_version):
     async def handler(_request):
         return completion(model_answer(case.snapshot))
 
     inject_provider(monkeypatch, handler)
     with monkeypatch.context() as previous:
         previous.setattr(
-            verification, "VERIFICATION_PROMPT_VERSION", verification.PREVIOUS_PROMPT_VERSION
+            verification, "VERIFICATION_PROMPT_VERSION", prior_version
         )
         historical = await case.start()
         await case.execute(historical)
@@ -469,8 +470,9 @@ async def test_invalid_citations_fail_without_overwriting_report(case, monkeypat
     await case.execute(started)
     result = await case.result(started)
     assert result["status"] == "failed" and result["analysis"] is None
-    assert result["failureKind"] and result["usage"]["inputTokens"] == 123
-    assert len(calls) == 1
+    assert result["failureKind"] == "citation_scope" and result["usage"]["inputTokens"] == 246
+    assert len(calls) == 2
+    assert json.loads(calls[0].content)["messages"][1] == json.loads(calls[1].content)["messages"][1]
     snapshot = (await case.hr.post(
         f"/api/v1/applications/{case.application_id}/view"
     )).json()["data"]["report"]
@@ -616,12 +618,13 @@ async def test_finite_model_failure_preserves_screen_and_safe_diagnostics(
         "malformed": "invalid_model_output", "truncated": "output_truncated",
     }[failure]
     assert result["errorMessage"]
-    assert len(requests) == 1
+    correctable = failure in {"malformed", "truncated"}
+    assert len(requests) == (2 if correctable else 1)
     assert SYNTHETIC_KEY not in json.dumps(result)
     assert "private provider error" not in json.dumps(result)
     assert result["inputPreflights"][0]["allowed"] is True
     if failure in {"malformed", "truncated"}:
-        assert result["usage"]["inputTokens"] == 123
+        assert result["usage"]["inputTokens"] == 246
     original = await case.hr.post(f"/api/v1/applications/{case.application_id}/view")
     assert original.status_code == 200 and original.json()["data"]["report"] == case.snapshot
     assert (await case.hr.get(
@@ -1125,3 +1128,38 @@ async def test_postgres_saved_read_serializes_with_withdrawal(case, monkeypatch,
                 work.cancel()
                 await asyncio.gather(work, return_exceptions=True)
     assert (await case.hr.get(path)).status_code == 404
+
+async def test_corrected_verification_rechecks_scope_and_bills_both_responses(case, monkeypatch):
+    sent = []
+
+    async def handler(request):
+        sent.append(json.loads(request.content))
+        if len(sent) == 1:
+            return completion('{"items":[', finish_reason="length")
+        return completion(model_answer(case.snapshot))
+
+    inject_provider(monkeypatch, handler)
+    task = await case.start()
+    await case.execute(task)
+    view = await case.result(task)
+    assert view["status"] == "completed" and view["analysis"]
+    assert len(sent) == 2 and sent[0]["messages"][1] == sent[1]["messages"][1]
+    assert sent[1]["max_tokens"] > sent[0]["max_tokens"]
+    assert view["usage"]["inputTokens"] == 246
+    assert (await case.hr.get(case.path)).json()["data"]["analysis"] == view["analysis"]
+
+
+async def test_withdrawal_blocks_verification_correction(case, monkeypatch):
+    sent = []
+
+    async def handler(request):
+        sent.append(request)
+        withdrawn = await case.student.post(f"/api/v1/applications/{case.application_id}/withdraw")
+        assert withdrawn.status_code == 200
+        return completion('{"items":[', finish_reason="length")
+
+    inject_provider(monkeypatch, handler)
+    task = await case.start()
+    await case.execute(task)
+    assert len(sent) == 1
+    assert (await case.hr.get(case.path)).status_code == 404

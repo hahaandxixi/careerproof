@@ -5,7 +5,13 @@ from types import SimpleNamespace
 import pytest
 
 from app.services.application_scope import TEAM_CONSENT
-from app.services.interview_assessments import both_submitted, rating_view, technical_axes
+from app.services.interview_assessments import (
+    both_submitted,
+    discard_draft,
+    rating_view,
+    save_card,
+    technical_axes,
+)
 
 
 @pytest.mark.parametrize(("verdict", "score", "expected"), [
@@ -79,6 +85,23 @@ def test_historical_one_sided_submission_is_finished_but_only_its_author_can_rea
         assert other["interviewFinished"] is True and other["status"] == "pending"
         assert other["scores"] is None and other["note"] == "" and "actorId" not in other
     assert "interviewFinished" not in hr
+
+
+def test_departure_removes_private_draft_and_keeps_shared_completion():
+    item = SimpleNamespace(consent_version=TEAM_CONSENT, report_snapshot={})
+    slot = SimpleNamespace(status="draft", scores=None, assessments={
+        "hr": {
+            "actorId": "former", "status": "draft", "interviewFinished": True,
+            "note": "旧草稿", "levels": ["优秀"] * 4,
+        },
+    })
+    discard_draft(slot, "hr")
+    assert "former" not in str(slot.assessments) and "旧草稿" not in str(slot.assessments)
+    views = rating_view(item, slot, "next")
+    assert all(card["interviewFinished"] for card in views.values())
+    assert views["hr"]["status"] == "pending" and "levels" not in views["hr"]
+    save_card(item, slot, "next", "hr", ["正常"] * 4, "新的评价", True)
+    assert slot.assessments["hr"]["actorId"] == "next"
 
 
 def test_only_complete_levels_or_unchanged_historical_scores_finish_the_round():

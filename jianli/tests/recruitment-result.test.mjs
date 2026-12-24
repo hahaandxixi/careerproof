@@ -481,6 +481,9 @@ test("双方交齐才累计轮数，区分一面待评、单方已交、二面�
   assert.match(preview([first]), /一面 · 待确认结束/);
   assert.equal(rosterProgress([{ ...first, ratings: null }], start, true), "一面 · 待确认结束");
   assert.equal(rosterProgress([{ ...first, ratings: null }], start - 1, true), "一面 · 待面试");
+  first.ratings.technical.interviewFinished = true;
+  assert.match(preview([first]), /一面 · 待评分/);
+  delete first.ratings.technical.interviewFinished;
   first.ratings.hr.interviewFinished = true;
   assert.match(preview([first]), /一面 · 待评分/);
   for (const [tech, hr, expected] of [

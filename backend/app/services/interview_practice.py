@@ -23,8 +23,8 @@ from uuid import UUID
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agents.evidence_workflow import _model_semaphore
-from app.agents.provider import OpenAICompatibleProvider, get_ai_provider
+from app.agents.evidence_workflow import _model_semaphore, _response_format_kind
+from app.agents.provider import OpenAICompatibleProvider, ProviderOutputTruncatedError, get_ai_provider
 from app.core.config import settings
 from app.core.database import async_session_factory
 from app.core.exceptions import AppError
@@ -420,6 +420,9 @@ class InterviewPracticeService:
 
     def _feedback_data(self, session_row, turn, previous):
         evidence = self._personal_evidence(session_row)
+        # Keep the original question's basis first, without expanding consent.
+        focus = set(turn.basis_citation_ids or [])
+        evidence.sort(key=lambda item: item["citationId"] not in focus)
         knowledge = list(session_row.knowledge_snapshot or [])
         data = {
             "jobTitle": session_row.job_title or "",
@@ -825,18 +828,36 @@ async def _run_interview_task(factory, task_id: UUID, token: UUID) -> None:
         async with asyncio.timeout(settings.ai_workflow_timeout_seconds), _model_semaphore():
             for attempt in (1, 2):
                 stage = "provider"
-                raw = await _call_model(
-                    factory, task_id, token, provider, system=prompt, data=data,
-                    max_tokens=min(900 if first else 2400, outputs),
-                    input_limit=inputs, sequence=attempt,
-                )
-                stage = "output_validation"
+                before = len(provider.usage_records)
                 try:
+                    raw = await _call_model(
+                        factory, task_id, token, provider, system=prompt, data=data,
+                        max_tokens=min((720 if first else 1800) * attempt, outputs),
+                        input_limit=inputs, sequence=attempt,
+                    )
+                    stage = "output_validation"
                     result = _checked_practice(raw, data, first)
                     break
-                except QuestionQualityError as flaw:
-                    # Only known, local question diagnostics are safe to send.
-                    # Do not repeat transport errors or out-of-scope citations.
+                except ValueError as flaw:
+                    if isinstance(flaw, QuestionQualityError):
+                        hint = str(flaw)
+                    elif isinstance(flaw, ProviderOutputTruncatedError):
+                        hint = "上次输出超长，每项用短句，写完所有必填字段。"
+                    elif not first and str(flaw) == "遗漏项缺少本轮题目原文":
+                        hint = (
+                            "只检查本轮明确问到又未回应的内容，missing.questionQuote 必须逐字"
+                            "连续引用本轮题目至少6个字符。未问及的延伸不列遗漏，可写在复习建议中"
+                        )
+                    elif _response_format_kind(flaw) or str(flaw) in {
+                        "题目格式无效", "题目长度不合适", "题目焦点过长",
+                        "点评格式无效", "点评项目格式无效",
+                    }:
+                        hint = "按指定字段输出完整JSON对象，注意字段类型和长度。"
+                    else:
+                        raise
+                    if (len(provider.usage_records) != before + 1
+                            or not provider.usage_records[-1].usage_present):
+                        raise
                     usage = provider.usage_records[-1].usage
                     inputs -= usage.input_tokens
                     outputs -= usage.output_tokens
@@ -851,7 +872,7 @@ async def _run_interview_task(factory, task_id: UUID, token: UUID) -> None:
                         ))
                         if not active:
                             return
-                    prompt += f"\n上次没有采用。请重新生成完整 JSON，修正这一点：{flaw}。"
+                    prompt += f"\n上次没有采用。请重新生成完整 JSON，修正这一点：{hint}。"
                     if first:
                         prompt += (
                             "请从引用中挑一个细节，其他条件保持不变。"

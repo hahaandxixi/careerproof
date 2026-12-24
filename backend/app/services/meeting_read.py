@@ -250,6 +250,9 @@ async def list_requests(session, user, application_id=None, *, request_id=None):
                     not is_hr or app.consent_version != TEAM_CONSENT or slot.status == "submitted"
                 ) else None,
             )
+            own_card = (public["ratings"] or {}).get("hr" if is_hr else "technical", {})
+            if own_card.get("reminderAvailableAt"):
+                public["reminderAvailableAt"] = own_card["reminderAvailableAt"]
         result.append(public)
     return result
 

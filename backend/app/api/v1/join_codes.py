@@ -19,11 +19,7 @@ class JoinCodeCreateRequest(APIModel):
     model_config = ConfigDict(extra="forbid")
     role: Literal["hr", "reviewer"]
     department_name: str | None = Field(default=None, max_length=60)
-    max_uses: int = Field(
-        default_factory=lambda data: 1 if data.get("role") == "hr" else 20,
-        ge=1, le=500, strict=True,
-        description="加入码可用人数。HR 默认 1 人，用人部门默认 20 人。",
-    )
+    max_uses: int = Field(default=1, ge=1, le=1, strict=True)
     valid_hours: int = Field(default=24, ge=1, le=168, strict=True)
 
 
@@ -40,12 +36,12 @@ class JoinCodeView(APIModel):
 
 
 class JoinCodeIssued(JoinCodeView):
-    code: str
+    code: str = Field(repr=False)
 
 
 class JoinRequest(APIModel):
     model_config = ConfigDict(extra="forbid")
-    code: str = Field(min_length=1, max_length=64)
+    code: str = Field(min_length=1, max_length=64, repr=False)
 
 
 def _service(
@@ -75,7 +71,6 @@ async def issue_join_code(
             current_user,
             role=request.role,
             department_name=request.department_name,
-            max_uses=request.max_uses,
             valid_hours=request.valid_hours,
         )
     )

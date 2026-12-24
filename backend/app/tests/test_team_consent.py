@@ -573,10 +573,10 @@ async def test_hr_receives_only_submitted_team_scores(jobs_db, tmp_path, monkeyp
         round_one = (await _recruitment_items(hr))[0]["rounds"][0]
         assert round_one["ratings"]["technical"] == masked
         assert round_one["status"] != "submitted" and round_one["scores"] is None
-        hr_finished = await _act_ok(hr, mid, signed["version"], "finish_interview")
-        assert hr_finished["ratings"]["technical"] == masked
+        assert round_one["ratings"]["hr"]["interviewFinished"] is True
+        assert (await _act(hr, mid, signed["version"], "finish_interview")).status_code == 409
         done = await _act_ok(
-            hr, mid, hr_finished["version"], "score", levels=["良好"] * 4, submit=True,
+            hr, mid, signed["version"], "score", levels=["良好"] * 4, submit=True,
         )
         assert done["status"] == "completed"
         assert done["ratings"]["technical"]["scores"] == final

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from pydantic import EmailStr, Field
+from pydantic import ConfigDict, EmailStr, Field
 
 from app.models.enums import UserRole
 from app.schemas.common import APIModel
@@ -22,6 +22,7 @@ class LoginRequest(APIModel):
 
 
 class RejoinRequest(APIModel):
+    model_config = ConfigDict(extra="forbid")
     email: EmailStr
     password: str = Field(min_length=1, max_length=128, repr=False)
     code: str = Field(min_length=1, max_length=64, repr=False)

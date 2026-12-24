@@ -1,6 +1,6 @@
 "use client";
 
-import { useStarted } from "./InterviewRatings";
+import { ScoreReminder, useStarted } from "./InterviewRatings";
 import { appointmentRange, appointmentTime, interviewLocked, interviewName, ratingStage } from "@/lib/interview-rounds";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
@@ -57,7 +57,7 @@ function statusLabel(request: MeetingRequest, started: boolean) {
   }
   if (request.status === "reschedule" && request.suggestedAt) return "候选人申请改期";
   if (started && (request.status === "invited" || request.status === "confirmed") && request.ratings) {
-    if (!request.ratings.hr.interviewFinished && request.ratings.hr.status !== "submitted") return "待确认结束";
+    if (!interviewLocked(request.ratings)) return "待确认结束";
     return ratingStage(request.ratings);
   }
   return STATUS_LABELS[request.status] ?? request.status;
@@ -412,14 +412,17 @@ function RequestDetail({ request, userId, hrStaff, busy, onAct }: DetailProps) {
 
       {mine && started && (request.status === "invited" || request.status === "confirmed") && request.ratings && (
         request.ratings.hr.status === "submitted"
-          ? <p className={styles.muted}>HR 评分已提交，等待技术部评分。</p>
-          : request.ratings.hr.interviewFinished
+          ? <p className={styles.muted}>HR 评分已提交，等待技术部评分。{" "}
+              <ScoreReminder key={request.id} applicationId={request.applicationId} roundNumber={request.roundNumber}
+                side="hr" viewer={userId} busy={busy} availableAt={request.ratings.hr.reminderAvailableAt ?? request.reminderAvailableAt} />
+            </p>
+          : interviewLocked(request.ratings)
             ? <a className="btn" href={`/recruitment?applicationId=${encodeURIComponent(request.applicationId)}#score`}>填写 HR 评分</a>
             : <button className="btn" type="button" disabled={busy} onClick={() => {
                 if (!window.confirm([
                   `确认与${displayName}的${interviewName(request.roundNumber)}已结束？`,
                   `${request.jobTitle} · ${appointmentRange(request)}`,
-                  "确认后无法改期、取消或标记未出席。评分需单独提交。",
+                  "确认后无法改期、取消或标记未出席。双方可评分，需单独提交。",
                 ].join("\n"))) return;
                 return onAct({ action: "finish_interview" }, "已确认面试结束。");
               }}>确认面试结束</button>

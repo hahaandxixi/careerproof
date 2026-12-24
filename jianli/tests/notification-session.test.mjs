@@ -7,6 +7,14 @@ import { unreadApplications, showsNotice, notificationGroups, notificationTopic,
 test("notification destinations permit only authorized application pages", () => {
   const id = "b7095e9d-b1d7-4dc5-bb74-a9961eec999f";
   assert.ok(notificationHref(`/applications#application-${id}`));
+  for (const round of ["0", "-1", "01", "", "2&foo=1", "2.5"]) {
+    assert.ok(!notificationHref(`/recruitment?applicationId=${id}&round=${round}#score`));
+    assert.ok(!notificationHref(`/jobs/${id}/applications?applicationId=${id}&round=${round}#technical-score`));
+  }
+  assert.ok(!notificationHref(`/recruitment?applicationId=${id}&round=2#schedule`));
+  assert.ok(!notificationHref(`/jobs/${id}/applications?applicationId=${id}&round=2#technical-history`));
+  assert.equal(notificationTopic({ accessible: true, type: "team_rate:2:1" }, true).action, "填写评分");
+  assert.equal(notificationTopic({ accessible: false, type: "team_rate:2:1" }, true).action, "");
   for (const section of ["schedule", "score", "feedback", "archive"]) {
     assert.ok(notificationHref(`/recruitment?applicationId=${id}#${section}`));
   }
@@ -90,6 +98,8 @@ test("企业只标记打开的一条。HR 跳到对应投递，技术待认领�
     ["submitted", `/recruitment?applicationId=${applicationId}`],
     ["team_decision:3", `/recruitment?applicationId=${applicationId}#feedback`],
     ["team_queued:4", `/recruitment?applicationId=${applicationId}#schedule`],
+    ["team_rate:2:1", `/recruitment?applicationId=${applicationId}&round=2#score`],
+    ["team_rate:2:2", `/jobs/${jobId}/applications?applicationId=${applicationId}&round=2#technical-score`],
     ["team_invited:5", `/jobs/${jobId}/applications?applicationId=${applicationId}#technical-score`],
   ]) {
     const expected = href === "/" ? `/jobs/${jobId}/applications#available` : href;

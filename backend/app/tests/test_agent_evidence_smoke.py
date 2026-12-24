@@ -18,7 +18,7 @@ def packet_path() -> Path:
     # Current-source offline regression input is separate from immutable live preflights.
     return (
         Path(__file__).parent
-        / "fixtures/current-20261224-citations/agent-offline-input.json"
+        / "fixtures/current-20261224-sql/agent-offline-input.json"
     )
 
 
@@ -265,20 +265,21 @@ def test_connected_packet_only_refreshes_reviewed_conditions_and_their_helpers()
     with pytest.raises(smoke.SmokeStopped, match="source changed"):
         smoke.check_agent_packet(prior)
     prior["version"] = "agent-offline-regression-20261223-connected-v1"
+    connected = _connected_packet()
     for source in (
         "backend/app/tools/requirement_conditions.py",
         "backend/app/tools/sql_conditions.py",
         "backend/app/tools/sql_signup.py",
         "backend/app/tools/test_evidence_conditions.py",
     ):
-        digest = hashlib.sha256((smoke.ROOT / source).read_bytes()).hexdigest()
+        digest = connected["sourceHashes"][source]
         assert prior["sourceHashes"][source] != digest
         prior["sourceHashes"][source] = digest
     for source in ("backend/app/tools/python_business.py", "backend/app/tools/pytest_requests.py"):
         assert source not in prior["sourceHashes"]
-        digest = hashlib.sha256((smoke.ROOT / source).read_bytes()).hexdigest()
+        digest = connected["sourceHashes"][source]
         prior["sourceHashes"][source] = digest
-    assert _connected_packet() == prior
+    assert connected == prior
 
 
 def _connected_packet():
@@ -310,6 +311,37 @@ def test_citation_packet_pins_reviewed_sources_without_changing_inputs_or_limits
     assert selector not in prior["sourceHashes"]
     selector_bytes = (smoke.ROOT / selector).read_bytes()
     prior["sourceHashes"][selector] = hashlib.sha256(selector_bytes).hexdigest()
+    old = packet_path().parents[1] / "current-20261224-citations" / packet_path().name
+    raw = old.read_bytes().replace(b"\r\n", b"\n")
+    assert hashlib.sha256(raw).hexdigest() == "b546018e8b0a93af2549c8d946731cec132f378cba7f5719da01fb2e00297529"
+    historical = json.loads(raw)
+    for name in ("backend/app/agents/provider.py", "backend/app/agents/evidence_workflow.py"):
+        assert prior["sourceHashes"][name] != historical["sourceHashes"][name]
+        historical["sourceHashes"][name] = prior["sourceHashes"][name]
+    assert prior == historical
+    prior["version"] = "agent-offline-regression-20261224-guarded-v1"
+    prior["promptVersion"] = "evidence-trust-v41-source-limits"
+    assert _guarded_packet() == prior
+
+
+def _guarded_packet():
+    path = packet_path().parents[1] / "current-20261224-guarded" / packet_path().name
+    raw = path.read_bytes().replace(b"\r\n", b"\n")
+    assert hashlib.sha256(raw).hexdigest() == (
+        "71647a2c619ad27ef82e9a7efb4a63d5740d9cd968ac287e4f831bb8b5dbcf0b"
+    )
+    return json.loads(raw)
+
+
+def test_sql_packet_only_refreshes_two_reviewed_statement_readers():
+    prior = _guarded_packet()
+    with pytest.raises(smoke.SmokeStopped, match="source changed"):
+        smoke.check_agent_packet(prior)
+    prior["version"] = "agent-offline-regression-20261224-sql-v1"
+    for source in ("backend/app/tools/code_analyzer.py", "backend/app/tools/sql_conditions.py"):
+        digest = hashlib.sha256((smoke.ROOT / source).read_bytes()).hexdigest()
+        assert prior["sourceHashes"][source] != digest
+        prior["sourceHashes"][source] = digest
     assert packet() == prior
 
 

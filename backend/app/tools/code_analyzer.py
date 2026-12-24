@@ -1394,15 +1394,14 @@ def find_evidence(
                 continue
             if (normalized_path, item.evidence_type) in seen:
                 continue
-            match = item.content_pattern.search(content)
-            if not match:
-                line_number = (
-                    _redis_parameter_usage_line(file.content)
-                    if suffix == ".py" and item.evidence_type == "redis_usage" else None
-                )
+            if skill == "SQL" and item.evidence_type == "sql_query" and suffix in {".py", ".sql"}:
+                # The statement reader imports the source types defined in this module.
+                from .sql_conditions import select_query_line
+
+                line_number = select_query_line(file, content)
                 if line_number is None:
                     continue
-            else:
+            elif match := item.content_pattern.search(content):
                 match_start = match.start()
                 # Several complete-line patterns deliberately include leading
                 # newlines and indentation. Attribute the match to its first
@@ -1410,6 +1409,12 @@ def find_evidence(
                 while match_start < match.end() and content[match_start].isspace():
                     match_start += 1
                 line_number = content.count("\n", 0, match_start) + 1
+            elif suffix == ".py" and item.evidence_type == "redis_usage":
+                line_number = _redis_parameter_usage_line(file.content)
+                if line_number is None:
+                    continue
+            else:
+                continue
             seen.add((normalized_path, item.evidence_type))
             snippet = file.content.splitlines()[line_number - 1].strip()[:240]
             dependency = bool(

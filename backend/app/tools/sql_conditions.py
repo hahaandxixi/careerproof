@@ -259,6 +259,39 @@ def _python_sql(file, tree):
                 )
 
 
+def select_query_line(file: ProjectFileSnapshot, content: str) -> int | None:
+    """Anchor a SELECT to one statement. Do not connect fragments across calls."""
+    query = re.compile(r"\bselect\s+(?!from\b)(?:(?!\bselect\b).)+?\sfrom\s+[\w(?]")
+    if file.path.lower().endswith(".sql"):
+        for stmt in _sql_files(ProjectFileSnapshot(file.path, content)):
+            if query.search(stmt.sql):
+                return stmt.line
+        return None
+
+    # Generic source discovery also includes assertions in tests. The stricter
+    # business-condition checks in _python_sql still exclude those functions.
+    tree = _parsed_python(file.content)
+    if not tree:
+        return None
+    candidates = []
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and node.args and isinstance(node.func, ast.Attribute)
+                and node.func.attr in {"execute", "executemany", "read_sql", "read_sql_query"}):
+            continue
+        arg = node.args[0]
+        if not isinstance(arg, ast.Constant) or not isinstance(arg.value, str):
+            continue
+        text = _query_text(arg.value)
+        sql = " ".join(text.split()).rstrip(";")
+        if ";" in sql or sql.count("(") != sql.count(")") or not query.match(sql):
+            continue
+        # Count lines after masking comments. A SELECT in a comment is not the anchor.
+        line = arg.lineno + text[:len(text) - len(text.lstrip())].count("\n")
+        if line <= (arg.end_lineno or arg.lineno):
+            candidates.append(line)
+    return min(candidates, default=None)
+
+
 _IDENT = r"[a-zA-Z][a-zA-Z0-9_]*"
 _NUMBER = r"-?\d+(?:\.\d+)?"
 _COMPARISONS = {

@@ -279,6 +279,7 @@ function createHarness(apiHandlers = {}) {
     "./AccessGate": { ErrorNotice },
     "./AuthProvider": { useAuth: () => ({ user: { id: "hr-1" } }) },
     "./HrInterviewQueue": { __esModule: true, default: () => null },
+    "./InterviewRatings": { ScoreReminder: () => null },
     "./RecruitmentDeskPanels": { __esModule: true, default: Panels },
     "./RecruitmentDeskResults": { __esModule: true, default: () => null },
     "./RecruitmentDesk.module.css": { __esModule: true, default: new Proxy({}, { get: (_, key) => String(key) }) },
@@ -802,6 +803,29 @@ test("desk applicationId deep link preselects the candidate without auto-opening
   assert.equal(panels.props.entry.applicationId, "a2");
   assert.equal(panels.props.application, null);
 });
+
+for (const selectedRound of [1, 2]) {
+  test(`HR 提醒直达第 ${selectedRound} 轮，禁止旧链接填写下一轮评分`, async t => {
+    const env = environment();
+    Object.assign(env.windowMock.location, { search: `?applicationId=a2&round=${selectedRound}`, hash: "#score" });
+    const current = { roundNumber: 2, status: "pending", startsAt: "2020-06-01T09:00:00Z",
+      ratings: { technical: { status: "pending", interviewFinished: true }, hr: { status: "pending", interviewFinished: true } } };
+    const page = pageResult([makeEntry(2, { teamReview: true, rounds: [current] })], { total: 1 });
+    const h = createHarness({ read: async () => page, access: async () => accessFor(page) });
+    t.after(() => { h.unmount(); env.restore(); });
+    const tree = await h.settle();
+    assert.equal(h.calls.read[0].query.applicationId, "a2");
+    assert.equal(h.calls.update.length, 0);
+    if (selectedRound === 2) {
+      const panel = panelsNode(tree, h.Panels);
+      assert.equal(panel.props.entry.applicationId, "a2");
+      assert.equal(panel.props.step, "score");
+    } else {
+      assert.match(text(tree), /此轮评分提醒已失效/);
+      assert.equal(panelsNode(tree, h.Panels), undefined);
+    }
+  });
+}
 
 test("HR restores only an already-open authorized report after a route change", async t => {
   const env = environment();
