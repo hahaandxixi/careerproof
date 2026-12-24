@@ -1,4 +1,5 @@
 "use client";
+import { useOpenJobs } from "@/lib/use-open-jobs";
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
@@ -21,7 +22,11 @@ type Preview = JobRecommendationResult & {
 export default function ProjectExploration({ initialIds }: { initialIds: string[] }) {
   const [projects, setProjects] = useState<ProjectHistory[] | null>(null);
   const [ids, setIds] = useState<string[]>([]);
-  const [result, setResult] = useState<Preview | null>(null);
+  const [preview, setResult] = useState<Preview | null>(null);
+  const live = useOpenJobs(preview?.recommendations ?? []);
+  const result = preview && {...preview, recommendations: live.rows, resultCount: live.rows.length,
+    primaryDirection: live.rows[0]?.category,
+    summary: live.error ? "暂时无法核对在招状态，请刷新重试。" : preview.summary};
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [revision, reload] = useState(0);

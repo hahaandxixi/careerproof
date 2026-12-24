@@ -27,7 +27,7 @@ from app.services.career_planning import (
     validate_plan,
 )
 from app.tests.test_real_matching import (
-    create_job,
+    create_open_job as create_job,
     matching_db,  # noqa: F401
     register,
     upload_materials,

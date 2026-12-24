@@ -49,7 +49,7 @@ from app.services.recruitment_result import (
     final_result_view,
     has_final_result,
 )
-from app.services.resume_screening import analysis_state, freeze_submission
+from app.services.resume_screening import analysis_state, expire_screening, freeze_submission
 from app.services.staffing import active_members, job_staffing, staffing_status
 from app.services.workspace import lock_enterprise
 from app.tools.fixture_provenance import fixture_job_ids, is_fixture_job
@@ -645,12 +645,13 @@ class ApplicationService:
 
     async def retry_screening(self, application_id, user):
         item, _ = await self._access(application_id, user, enterprise=True, lock=True)
+        await expire_screening(self.session, item)
         snapshot = item.report_snapshot
         if (not snapshot.get("directResume") or analysis_state(snapshot) != "failed"
                 or item.review_decision or item.hr_archived_at
                 or await has_final_result(self.session, item.id)):
             raise AppError("当前无法重新分析，请刷新后核对", status_code=409, code=4098)
-        item.report_snapshot = {**snapshot, "analysisState": "pending",
+        item.report_snapshot = {**snapshot, "taskId": None, "analysisState": "pending",
                                 "analysisAt": datetime.now(UTC).isoformat()}
         self.session.add(AuditLog(actor_id=user.id, action="screening.retry",
                                   resource_type="application", resource_id=str(item.id), details={}))
@@ -668,6 +669,7 @@ class ApplicationService:
                           else "企业请求查看已授权报告；不代表进入面试或录用")
         if item.status == "submitted":
             item.status = "viewed"
+        await expire_screening(self.session, item)
         # Assemble the fixed report while the application lock still serializes
         # withdrawals and handoff revocations. Never project a post-commit copy.
         result = await self.view(item, job, include_report=True, viewer=user)

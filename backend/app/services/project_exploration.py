@@ -28,7 +28,7 @@ from app.schemas.project_exploration import (
 )
 from app.services.matching.preview import MAX_REQUIREMENTS, match_preview_items
 from app.services.matching_materials import MatchMaterials, analyze_recommendation_materials
-from app.services.recommendations import MAX_RECOMMENDATION_JOBS, material_rank
+from app.services.recommendations import material_rank
 from app.services.task_runner import run_isolated
 from app.tools.code_analyzer import canonical_skill
 from app.tools.evidence_levels import CANDIDATE_TYPES
@@ -216,7 +216,7 @@ async def preview_project_jobs(
 ) -> ProjectPreviewResult:
     materials, skipped = await _projects(session, request.project_version_ids, user)
     repository = JobRepository(session)
-    jobs = await repository.recommendation_candidates(MAX_RECOMMENDATION_JOBS)
+    jobs = await repository.recommendation_candidates()
     by_job = defaultdict(list)
     if jobs:
         rows = await session.scalars(

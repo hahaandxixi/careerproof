@@ -11,7 +11,7 @@ from app.models.identity import StudentProfile
 from app.models.recruitment import Application
 from app.repositories.jobs import JobRepository
 from app.tests.test_job_discovery_curation import jobs_db, owner_of, seed_job  # noqa: F401
-from app.tests.test_jobs_api import organization, register
+from app.tests.test_jobs_api import organization, register, staff_open_jobs
 from app.tools import fixture_provenance
 
 
@@ -43,6 +43,7 @@ async def test_fixture_discovery_default_history_and_authorized_direct_access(
             factory, UUID(org["id"]), owner, title="Kubernetes 与 Python 规则研究",
         )
         owner_mismatch_id = await seed_job(factory, UUID(org["id"]), owner, title="合成验收")
+        await staff_open_jobs(app, org)
         monkeypatch.setattr(fixture_provenance, "FIXTURE_JOB_OWNERS", {
             fixture_id: owner, owner_mismatch_id: uuid4(),
         })
@@ -185,6 +186,7 @@ async def test_retired_demo_keeps_authorized_direct_access(jobs_db, monkeypatch)
         retired_id = await seed_job(factory, UUID(org["id"]), owner, title=title, is_demo=True)
         monkeypatch.setattr(fixture_provenance, "RETIRED_DEMO_JOB", retired_id)
         monkeypatch.setattr(fixture_provenance, "RETIRED_DEMO_CREATOR", uuid4())
+        await staff_open_jobs(app, org)
         wrong_owner = (await student.get("/api/v1/jobs")).json()["data"]
         assert wrong_owner["total"] == 2
         monkeypatch.setattr(fixture_provenance, "RETIRED_DEMO_CREATOR", owner)

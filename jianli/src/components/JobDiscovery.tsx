@@ -39,6 +39,7 @@ export default function JobDiscovery({ compact = false, preview = false }: { com
     let current = true;
     // Keep the previous result surface mounted while only its query changes.
     setBusy(true); setError("");
+    clearReadCache("/jobs");
     api.listJobs({ ...query, pageSize: compact ? 3 : 12 }).then(value => {
       if (!current) return;
       setData(value);
@@ -82,7 +83,6 @@ export default function JobDiscovery({ compact = false, preview = false }: { com
     window.document.getElementById("technical-jobs")?.scrollIntoView({ block: "start" });
   }, [preview]);
   useEffect(() => watchJobReturns(() => {
-    clearReadCache("/jobs");
     setRevision(value => value + 1);
   }), []);
   const direction = CAREER_DIRECTIONS.find(item => item.id === query.direction);

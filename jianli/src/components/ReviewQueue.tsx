@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { api } from "@/lib/api/client";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { claimReview, rankedTickets, reviewTickets, transferReview, type ReviewTicket } from "@/lib/departments";
 import { listRequests, staff, workspaceJobs, type Assignment, type MeetingRequest, type StaffMember } from "@/lib/scheduling";
@@ -498,7 +499,8 @@ export default function ReviewQueue({
   // tab, including an empty department queue, survives refresh and Back.
   const tab = chosenTab ?? (!groups.available.length && mineTickets.length ? "mine" : "available");
   const source = groups[tab];
-  const ranking = tab === "mine" && new Set(source.map(t => t.jobId)).size === 1 && source.some(t => t.analysisState);
+  const ranking = tab === "mine" && new Set(source.map(t => t.jobId)).size === 1;
+  const manual = ranking ? source.filter(row => !Number.isFinite(row.coverage)).length : 0;
   const visible = ranking ? rankedTickets(source, top) : source;
   const roster = tab === "mine" || tab === "available";
   const title = tab === "interviews" ? "面试安排" : tab === "rating" ? "面试评分" : "候选人核验";
@@ -827,11 +829,13 @@ export default function ReviewQueue({
         )}
         {ranking && <div className="flex flex-wrap items-center justify-between gap-3 p-4 text-sm">
           <strong>AI 简历分析 · 按岗位要求加权排序</strong>
+          {manual > 0 && <button type="button" className="action-link"
+            onClick={() => document.getElementById("pending-reviews")?.scrollIntoView({block: "center"})}>待人工核对 {manual} 人</button>}
           <label>显示　<select aria-label="同岗排名范围" className="rounded-lg border p-2" value={top} onChange={e => rememberRank(Number(e.target.value))}>
             <option value={0}>全部 {source.length} 人</option>
             {[3, 5, 10].map(n => <option key={n} value={n}>Top {n}</option>)}
           </select></label>
-          {!visible.length && <span>暂无可排名的简历。<button className="action-link" onClick={() => rememberRank(0)}>查看全部</button></span>}
+          {visible.length === manual && <span>暂无可排名的简历。</span>}
         </div>}
         {visible.length > 0 && (
           <div className={styles.tableWrap}>
@@ -854,12 +858,15 @@ export default function ReviewQueue({
                 return (
                   <tbody key={ticket.applicationId} aria-current={ranking && ticket.applicationId === focused ? "true" : undefined}
                     className={ranking && ticket.applicationId === focused ? "bg-brand-surface ring-1 ring-inset ring-brand-line" : undefined}>
+                    {manual > 0 && index === visible.length - manual && <tr id="pending-reviews" className="scroll-mt-24">
+                      <th colSpan={5} className="bg-brand-surface text-left font-semibold">待人工核对 {manual} 人</th>
+                    </tr>}
                     <tr>
                       <th scope="row" className={styles.number}>
                         {ticket.state === "mine" && ticket.candidateName?.trim()
                           ? <strong className={styles.candidateName}>{ticket.candidateName.trim()}</strong>
                           : <span>候选人 {index + 1}<small className={styles.meta}>{ticket.state === "mine" ? "姓名未提供" : "认领后显示姓名"}</small></span>}
-                        {ranking && <span className={styles.meta}>{ticket.coverage !== undefined ? `第 ${index + 1} 名 · 材料覆盖 ${ticket.coverage}%`
+                        {ranking && <span className={styles.meta}>{Number.isFinite(ticket.coverage) ? `第 ${index + 1} 名 · 材料覆盖 ${ticket.coverage}%`
                           : ticket.analysisState === "failed" ? "分析失败 · 人工核对" : ticket.analysisState === "changed" ? "岗位已更新 · 单独核对"
                           : ["pending","running"].includes(ticket.analysisState ?? "") ? "分析中" : "待人工核对"}</span>}
                       </th>
@@ -897,9 +904,28 @@ export default function ReviewQueue({
                           <div className={styles.actions}>
                             {roster ? <a className="btn btn-compact" data-guide={hint && !state?.request && !state?.completed ? "verify" : undefined}
                               onClick={() => { if (ranking) rememberRank(top, ticket.applicationId); }}
-                              href={ticketHref(ticket)}>{ticket.analysisState ? "查看画像" : "核验证据"}</a> :
+                              href={ticketHref(ticket)}>{ticket.analysisState === "failed" ? "人工核对" : ticket.analysisState ? "查看画像" : "核验证据"}</a> :
                               <a className="btn btn-compact" data-guide={tab === "rating" ? "opinion" : undefined}
                                 href={ticketHref(ticket, !!hint?.scoreStep)}>{hint?.action || "查看面试"}</a>}
+                            {roster && ticket.analysisState === "failed" && <button type="button" className="action-link"
+                              disabled={busy || checking} onClick={async () => {
+                                if (writeLock.current) return;
+                                const seq = ++mutation.current;
+                                writeLock.current = true;
+                                setBusy(true);
+                                setActionError("");
+                                try {
+                                  await api.retryResumeAnalysis(ticket.applicationId);
+                                  if (seq === mutation.current) {
+                                    writeLock.current = false;
+                                    await refresh();
+                                  }
+                                } catch (reason) {
+                                  if (seq === mutation.current) setActionError(failureText(reason));
+                                } finally {
+                                  if (seq === mutation.current) { writeLock.current = false; setBusy(false); }
+                                }
+                              }}>重新分析</button>}
                             {roster && peers.length > 0 && <button
                               className="btn-secondary btn-compact"
                               type="button"

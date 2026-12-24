@@ -179,6 +179,8 @@ function invalidateSession(userId: ApiSession["userId"]) {
   previous.controller.abort();
 }
 
+export function currentSessionSignal() { return activeSession.controller.signal; }
+
 export function setApiSessionUser(userId: string | null) {
   if (userId !== activeSession.userId) invalidateSession(userId);
 }
@@ -631,6 +633,11 @@ export const api = {
     const query = new URLSearchParams();
     Object.entries(filters).forEach(([key, value]) => { if (value !== "") query.set(key, String(value)); });
     return request<Page<JobSummary>>(`/jobs${mine ? "/mine" : ""}?${query}`);
+  },
+  openJobIds(ids: string[]) {
+    const query = new URLSearchParams();
+    ids.forEach(id => query.append("id", id));
+    return request<string[]>(`/jobs/open-ids?${query}`);
   },
   jobOptions() { return request<JobOptions>("/jobs/options"); },
   getJob(id: string) { return request<JobDetail>(`/jobs/${id}`); },

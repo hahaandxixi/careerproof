@@ -1,4 +1,5 @@
 "use client";
+import { useOpenJobs } from "@/lib/use-open-jobs";
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -519,7 +520,9 @@ function CareerPlanWorkspace({ initialResumeVersionId, initialProjectVersionIds,
     else setReadingCitation(citationId);
   }
 
-  const result = useMemo(() => savedResult ? careerPlanDisplayIdentity(savedResult) : null, [savedResult]);
+  const live = useOpenJobs(savedResult?.recommendations ?? []);
+  const result = useMemo(() => savedResult ? careerPlanDisplayIdentity(
+    { ...savedResult, recommendations: live.rows }) : null, [savedResult, live.rows]);
   const visiblePlan = useMemo(() => result && {
     ...result, recommendations: careerPlanRecommendations(result, expandedCandidates),
   }, [result, expandedCandidates]);
@@ -813,7 +816,8 @@ function CareerPlanWorkspace({ initialResumeVersionId, initialProjectVersionIds,
           </div>)}
         </details>
       </section>}
-      {!invalidFormat && !result.recommendations.length && <div className="panel text-sm text-slate-500">当前没有可推荐的已发布岗位。</div>}
+      {live.error && <p role="alert">暂时无法核对在招状态，请刷新重试。</p>}
+      {!live.error && !invalidFormat && !result.recommendations.length && <div className="panel text-sm text-slate-500">当前没有可推荐的已发布岗位。</div>}
       {visiblePlan && visibleRecommendations.length > 0 && <RecommendationResults
         plan={visiblePlan} planOrigin={planOrigin} planCitations={planCitations} />}
       {result.recommendations.length > careerPlanRecommendations(result, false).length && <button type="button" className={styles.textButton} aria-expanded={expandedCandidates} onClick={() => setExpandedCandidates(value => !value)}>{expandedCandidates ? "收起其他岗位" : `查看其余 ${result.recommendations.length - visibleRecommendations.length} 个岗位`}</button>}

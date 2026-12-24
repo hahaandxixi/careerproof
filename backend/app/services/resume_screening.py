@@ -6,6 +6,7 @@ import logging
 import re
 from datetime import UTC, datetime
 from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
@@ -120,10 +121,35 @@ def evaluate(raw, basis, text):
 def analysis_state(snapshot):
     state = snapshot.get("analysisState")
     if state in {"running", "pending"}:
-        started = datetime.fromisoformat(snapshot["analysisAt"])
+        try:
+            started = datetime.fromisoformat(snapshot["analysisAt"])
+        except (KeyError, ValueError, TypeError):
+            return "failed"
+        if started.tzinfo is None:
+            started = started.replace(tzinfo=UTC)
         if (datetime.now(UTC) - started).total_seconds() > settings.ai_workflow_timeout_seconds + 60:
             return "failed"
     return state
+
+
+async def expire_screening(session, item):
+    """Caller holds the application lock. A late worker cannot reopen a failed run."""
+    snapshot = item.report_snapshot or {}
+    state = analysis_state(snapshot)
+    if (not snapshot.get("directResume") or state != "failed"
+            or snapshot.get("analysisState") not in {"pending", "running"}
+            or item.status == "withdrawn" or not item.consent_at):
+        return False
+    item.report_snapshot = {**snapshot, "analysisState": "failed"}
+    if snapshot.get("taskId"):
+        task = await session.get(AnalysisTask, UUID(snapshot["taskId"]))
+        if (task and task.task_type == "resume_screening" and task.status == TaskStatus.RUNNING
+                and task.input_snapshot.get("applicationId") == str(item.id)):
+            task.status = TaskStatus.FAILED
+            task.completed_at = datetime.now(UTC)
+            task.progress = 100
+            task.current_step = "简历分析超时"
+    return True
 
 
 async def analyze_resume(application_id):
@@ -132,6 +158,9 @@ async def analyze_resume(application_id):
         item = await session.scalar(statement)
         if (not item or item.status == "withdrawn" or not item.consent_at
                 or item.report_snapshot.get("analysisState") != "pending"):
+            return
+        if await expire_screening(session, item):
+            await session.commit()
             return
         snapshot = item.report_snapshot
         owner = await session.get(StudentProfile, item.student_id)
@@ -160,6 +189,7 @@ async def analyze_resume(application_id):
             async with asyncio.timeout(settings.ai_workflow_timeout_seconds), _model_semaphore():
                 current = await session.scalar(statement.execution_options(populate_existing=True))
                 if (not current or current.status == "withdrawn" or not current.consent_at
+                        or analysis_state(current.report_snapshot) != "running"
                         or current.report_snapshot.get("taskId") != str(task.id)):
                     raise ValueError("authorization expired")
                 await session.commit()
@@ -176,7 +206,9 @@ async def analyze_resume(application_id):
             logger.warning("Resume analysis %s unavailable (%s)", task.id, type(exc).__name__)
         add_usage(session, provider, task)
         item = await session.scalar(statement.execution_options(populate_existing=True))
-        valid = (item and item.status != "withdrawn" and item.consent_at
+        if item:
+            await expire_screening(session, item)
+        valid = (item and item.report_snapshot.get("analysisState") == "running" and item.status != "withdrawn" and item.consent_at
                  and item.report_snapshot.get("taskId") == str(task.id))
         if valid:
             item.report_snapshot = {**item.report_snapshot, **result}

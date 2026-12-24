@@ -761,7 +761,7 @@ test("用人部门提醒仅打开对应轮次，交齐后能继续给建议，�
     react: vm.hooks, "react/jsx-runtime": runtime, "next/link": { __esModule: true, default: "a" },
     "@/lib/interview-rounds": interviewRounds, "@/lib/recruitment": recruitment,
     "./TechnicalReview.module.css": { __esModule: true, default: cssModule },
-    "./TechnicalEvidence": { reviewQueueOrigin: () => "rating", CandidateProfile: () => null,
+    "./TechnicalEvidence": { rankQuery: () => null, reviewQueueOrigin: () => "rating", CandidateProfile: () => null,
       JobPortrait: () => null, MaterialEvidence: () => null },
     "./ResumePortrait": {}, "./TechnicalHandoff": { __esModule: true, default: () => "提交建议" },
     "./InterviewRatings": { __esModule: true, default: ({meeting}) => "填写评分 " + meeting.roundNumber,
@@ -829,7 +829,8 @@ test("负责的岗位只列出该岗可处理记录，零投递和分工变化�
     "next/link": { __esModule: true, default: "a" },
     "react": vm.hooks, "react/jsx-runtime": runtime, "@/lib/interview-rounds": interviewRounds,
     "./ReviewQueue.module.css": { __esModule: true, default: cssModule },
-    "@/lib/departments": { reviewTickets: async (...args) => {
+    "@/lib/api/client": { api: {} },
+    "@/lib/departments": { rankedTickets: rows => rows, reviewTickets: async (...args) => {
       assert.deepEqual(args, [], "岗位个人名册不含未认领投递，必须从授权队列筛选");
       return tickets;
     } },
@@ -870,6 +871,34 @@ test("负责的岗位只列出该岗可处理记录，零投递和分工变化�
   assert.doesNotMatch(text(tree), /数据开发|认领并继续|暂无待处理投递|本人投递|已完成核验/);
 });
 
+test("Top 3 下仍直接列出待人工核对者及操作，真零分参与排名，已结束不计入", async t => {
+  const env = environment({search: "?top=3"});
+  const vm = makeVm();
+  const {rankedTickets} = loadTs("lib/departments.ts", {"@/lib/api/client": {}});
+  const job = { jobId: "chosen", enterpriseId: "company", departmentName: "平台部", title: "数据开发", status: "published" };
+  const tickets = [0, 82, undefined, 82, undefined, undefined, 0].map((coverage, i) => ({
+    ...job, applicationId: "c" + i, jobTitle: job.title, state: "mine", candidateName: "姓名" + i,
+    coverage, submittedAt: "2026-12-2" + [1,3,2,1,3,2,3][i] + "T00:00:00Z", version: 1,
+    analysisState: i === 2 ? "failed" : coverage === undefined ? "manual" : "completed", completed: i === 5,
+  }));
+  assert.deepEqual(rankedTickets(tickets, 3).map(t => t.applicationId), ["c3","c1","c0","c2","c4"]);
+  const component = compileTsx("components/ReviewQueue.tsx", {
+    "next/link": { __esModule: true, default: "a" },
+    "react": vm.hooks, "react/jsx-runtime": runtime, "@/lib/interview-rounds": interviewRounds,
+    "./ReviewQueue.module.css": { __esModule: true, default: cssModule },
+    "@/lib/api/client": { api: {} },
+    "@/lib/departments": { rankedTickets, reviewTickets: async () => tickets },
+    "@/lib/scheduling": { workspaceJobs: async () => [job], staff: async () => [], listRequests: async () => [] },
+  }).default;
+  const h = vm.mount(component, { userId: "reviewer", workspace: { id: "company", role: "reviewer" }, jobId: job.jobId });
+  t.after(() => { h.unmount(); env.restore(); });
+  const tree = await h.settle();
+  const list = text(flat(tree).find(node => node.type === "table"));
+  assert.match(list, /姓名3.*姓名1.*姓名0.*材料覆盖 0%.*待人工核对 2 人.*姓名2.*重新分析.*姓名4/);
+  assert.doesNotMatch(list, /姓名5|姓名6|第 4 名/);
+  assert.ok(flat(tree).some(node => node.props?.href?.includes("applicationId=c2&queue=job-mine&top=3")));
+});
+
 test("同岗位待办逐行展示，面试进度按本人的投递和岗位匹配，撤权后清空", async t => {
   const env = environment();
   const vm = makeVm();
@@ -886,7 +915,8 @@ test("同岗位待办逐行展示，面试进度按本人的投递和岗位匹�
     "next/link": { __esModule: true, default: "a" },
     "react": vm.hooks, "react/jsx-runtime": runtime, "@/lib/interview-rounds": interviewRounds,
     "./ReviewQueue.module.css": { __esModule: true, default: cssModule },
-    "@/lib/departments": { reviewTickets: async () => tickets },
+    "@/lib/api/client": { api: {} },
+    "@/lib/departments": { rankedTickets: rows => rows, reviewTickets: async () => tickets },
     "@/lib/scheduling": {
       workspaceJobs: async () => [{ jobId: "job", title: "后端实习生", enterpriseId: "enterprise" }],
       staff: async () => [

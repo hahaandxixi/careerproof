@@ -1,15 +1,17 @@
 import { CATEGORY_LABELS, EMPLOYMENT_LABELS } from "./api/domain";
 
-export const EMPTY_MANAGED_FILTER = { q: "", category: "", city: "", employmentType: "" };
+export const EMPTY_MANAGED_FILTER = { q: "", category: "", city: "", employmentType: "", departmentId: "" };
 
 export function managedJobListState(search: string) {
   const params = new URLSearchParams(search);
   const category = params.get("category") ?? "";
   const employmentType = params.get("employmentType") ?? "";
+  const departmentId = params.get("departmentId") ?? "";
   const page = Number(params.get("page"));
   return {
     filter: {
       q: (params.get("q") ?? "").slice(0, 200),
+      departmentId: /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(departmentId) ? departmentId : "",
       category: Object.hasOwn(CATEGORY_LABELS, category) ? category : "",
       city: (params.get("city") ?? "").slice(0, 100),
       employmentType: Object.hasOwn(EMPLOYMENT_LABELS, employmentType) ? employmentType : "",
@@ -20,7 +22,7 @@ export function managedJobListState(search: string) {
 
 export function managedJobListQuery(filter: typeof EMPTY_MANAGED_FILTER, page: number) {
   const params = new URLSearchParams();
-  for (const key of ["q", "category", "city", "employmentType"] as const) {
+  for (const key of ["q", "category", "city", "employmentType", "departmentId"] as const) {
     if (filter[key]) params.set(key, filter[key]);
   }
   if (page > 1) params.set("page", String(page));

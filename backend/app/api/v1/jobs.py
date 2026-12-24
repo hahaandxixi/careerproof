@@ -8,6 +8,7 @@ from app.api.dependencies import bearer, get_current_user
 from app.core.database import get_session
 from app.core.exceptions import AppError
 from app.models.identity import User
+from app.repositories.jobs import JobRepository
 from app.schemas.common import ApiResponse, PaginatedData, success
 from app.schemas.jobs import (
     EmploymentType,
@@ -105,6 +106,7 @@ async def my_jobs(
     category: JobCategory | None = None,
     city: str | None = Query(default=None, max_length=100),
     employment_type: EmploymentType | None = Query(default=None, alias="employmentType"),
+    department_id: UUID | None = Query(default=None, alias="departmentId"),
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ) -> ApiResponse[PaginatedData[JobSummary]]:
@@ -114,6 +116,7 @@ async def my_jobs(
             page_size,
             current_user=current_user,
             mine=True,
+            department_id=department_id,
             q=q,
             category=category,
             city=city,
@@ -148,6 +151,14 @@ async def list_jobs(
             language=language,
         )
     )
+
+
+@router.get("/open-ids", response_model=ApiResponse[list[UUID]])
+async def open_ids(
+    job_ids: list[UUID] = Query(alias="id", max_length=100),
+    session: AsyncSession = Depends(get_session),
+):
+    return success(await JobRepository(session).open_ids(job_ids))
 
 
 @router.get("/{job_id}", response_model=ApiResponse[JobView])

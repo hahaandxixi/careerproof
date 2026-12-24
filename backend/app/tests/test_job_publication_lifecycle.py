@@ -10,7 +10,7 @@ from app.models.recruitment import Job
 from app.repositories.jobs import JobRepository
 from app.services import project_exploration, recommendations
 from app.tests.test_applications_api import claim_submissions
-from app.tests.test_jobs_api import add_role, job_payload, organization, register
+from app.tests.test_jobs_api import add_role, job_payload, organization, register, staff_open_jobs
 from app.tests.test_real_matching import match_report, upload_materials
 
 JOBS = "/api/v1/jobs"
@@ -155,6 +155,7 @@ async def test_pause_during_analysis_filters_before_limiting_and_counting(
         resume, _, version = await upload_materials(student)
         backup = await _create(owner, org, "业务数据助理") if with_backup else None
         job = await _create(owner, org, "数据分析实习生")
+        await staff_open_jobs(app, org)
         payload = {"projectVersionIds": [version["versionId"]]}
         if path == RECOMMEND:
             payload.update(resumeVersionId=resume["versionId"], limit=1)
@@ -196,6 +197,44 @@ async def test_pause_during_analysis_filters_before_limiting_and_counting(
         assert [row["id"] for row in listing["items"]] == expected
 
 
+async def test_recommendation_keeps_101st_match_and_distinct_requirements(matching_db):
+    from datetime import UTC, datetime, timedelta
+    from app.models.recruitment import JobRequirement
+
+    app, factory = matching_db
+    transport = ASGITransport(app=app)
+    async with (AsyncClient(transport=transport, base_url="http://test") as owner,
+                AsyncClient(transport=transport, base_url="http://test") as student):
+        await register(owner, "many-jobs@example.com")
+        await register(student, "many-roles@example.com", "student")
+        org = await organization(owner)
+        resume, _, _ = await upload_materials(student)
+        old = await _create(owner, org, "数据分析师")
+        await staff_open_jobs(app, org)
+        async with factory() as db:
+            original = await db.get(Job, UUID(old["id"]))
+            for i in range(100):
+                job = Job(title="数据分析师" if i == 0 else f"运营助理 {i}",
+                          enterprise_id=original.enterprise_id, department_id=original.department_id,
+                          company_name=original.company_name, created_by=original.created_by,
+                          status="published", employment_type=original.employment_type,
+                          category=original.category, city=original.city,
+                          created_at=datetime.now(UTC) + timedelta(minutes=i+1))
+                db.add(job)
+                await db.flush()
+                db.add(JobRequirement(job_id=job.id, skill_name="Excel", raw_text="整理月报",
+                                      weight=1, normalized_status="pending"))
+                if i == 0:
+                    sibling = str(job.id)
+            await db.commit()
+            assert UUID(old["id"]) not in {j.id for j in await JobRepository(db).recommendation_candidates(100)}
+        result = _data(await student.post(RECOMMEND, json={
+            "resumeVersionId": resume["versionId"], "projectVersionIds": [],
+            "desiredRole": "数据分析师", "limit": 2,
+        }))
+        assert {row["jobId"] for row in result["recommendations"]} == {sibling, old["id"]}
+
+
 async def test_recommendation_recheck_keeps_only_unchanged_visible_versions(jobs_db):
     app, factory = jobs_db
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as owner:
@@ -204,6 +243,7 @@ async def test_recommendation_recheck_keeps_only_unchanged_visible_versions(jobs
         unchanged = await _create(owner, org, "业务统计")
         edited = await _create(owner, org, "指标分析")
         hidden = await _create(owner, org, "数据清洗")
+        await staff_open_jobs(app, org)
         async with factory() as reader:
             repository = JobRepository(reader)
             assert await repository.current_recommendation_ids([]) == set()

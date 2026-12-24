@@ -25,7 +25,19 @@ function tab(search = "") {
   };
 }
 
-const filter = { q: "数据开发", category: "data_analysis", city: "广州", employmentType: "internship" };
+test("按部门筛选与方向组合，按原岗位返回，重置后清除部门", () => {
+  const departmentId = "1c3a2422-0123-4567-8888-57cf44648a3d";
+  const selected = {...EMPTY_MANAGED_FILTER, departmentId, category: "software", city: "广州"};
+  const view = tab("");
+  saveManagedJobEntry("hr", selected, 2, "job-8", view);
+  const query = managedJobListQuery(selected, 2);
+  assert.match(query, /departmentId=1c3a2422/);
+  assert.equal(readManagedJobEntry("hr", query).filter.departmentId, departmentId);
+  assert.equal(readManagedJobEntry("hr", "departmentId=wrong").filter.departmentId, "");
+  assert.equal(managedJobListQuery(EMPTY_MANAGED_FILTER, 1), "");
+});
+
+const filter = { departmentId: "", q: "数据开发", category: "data_analysis", city: "广州", employmentType: "internship" };
 const defaults = { filter: EMPTY_MANAGED_FILTER, page: 1, target: undefined };
 
 test("Back and reload use the owner's list entry before the first fetch, preserving router state", () => {

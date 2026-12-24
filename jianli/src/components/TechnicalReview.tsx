@@ -125,7 +125,7 @@ export default function TechnicalReview({ application, report, disabled, onRefre
     return <p role="status">此轮评分提醒已失效。 <Link className="action-link" href="/#rating">查看待评分面试</Link></p>;
   }
   const queue = origin.startsWith("job-") ? `/jobs/${encodeURIComponent(application.jobId)}/applications` : "/";
-  const top = application.directResume ? rankQuery() : null;
+  const top = rankQuery();
   const returnUrl = queue + (top === null ? "" : `?top=${top}&focus=${application.id}`)
     + (origin.endsWith("rating") ? "#rating" : origin.endsWith("interviews") ? "#interviews" : "#mine");
   return <article className={styles.detail}>
@@ -133,7 +133,7 @@ export default function TechnicalReview({ application, report, disabled, onRefre
       <a href={returnUrl} className="action-link">返回待办</a>
     </ResumePortrait> : <div className={styles.profile}>
       <CandidateProfile application={application} report={report} state={state}>
-        <a href={`${queue}#${origin.endsWith("rating") ? "rating" : origin.endsWith("interviews") ? "interviews" : "mine"}`} className="action-link">返回待办</a>
+        <a href={returnUrl} className="action-link">返回待办</a>
       </CandidateProfile>
       <JobPortrait axes={axes} onChoose={chooseRequirement} selectedId={selectedId} />
     </div>}

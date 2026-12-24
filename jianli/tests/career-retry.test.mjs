@@ -98,6 +98,7 @@ function fixture({ lastValidId, failMaterials = false, generationResult = null, 
     // Replacing an existing Next history entry for an inline citation changes
     // location but does not navigate to a new route or update useSearchParams.
     "next/navigation":{useSearchParams:()=>new URLSearchParams(query)},
+    "@/lib/use-open-jobs": { useOpenJobs: rows => ({rows}) },
     "@/lib/api/client":{api,errorMessage:e=>e.message},
     "@/lib/api/domain":{CATEGORY_LABELS:{},EMPLOYMENT_LABELS:{}},
     "@/lib/hooks/useTaskStream":{useTaskStream:()=>({task:streamTask,error:"",connection:"idle",streamSupported:true,streamOpened:false,terminal:false,refresh(){}})},

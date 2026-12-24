@@ -142,6 +142,12 @@ async def seed_hr(app, org):
         return await add_role(hr, org, "hr")
 
 
+async def staff_open_jobs(app, org):
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as reviewer:
+        await register(reviewer, f"review-{uuid4().hex}@example.com")
+        await add_role(reviewer, org, "reviewer")
+
+
 async def organization(client, name="真实组织"):
     """The creator keeps administration and a different person publishes the job."""
     async with AsyncClient(
@@ -308,6 +314,8 @@ async def test_owner_creation_public_filters_and_private_drafts(jobs_db):
         ]
         assert (await owner.get(f"/api/v1/jobs/{draft['id']}")).status_code == 200
         assert (await owner.get("/api/v1/jobs/mine")).json()["data"]["total"] == 2
+        assert (await owner.get("/api/v1/jobs")).json()["data"]["total"] == 0
+        await staff_open_jobs(app, org)
         async with AsyncClient(transport=transport, base_url="http://test") as visitor:
             response = await visitor.get(
                 "/api/v1/jobs",

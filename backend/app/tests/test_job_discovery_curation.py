@@ -20,7 +20,7 @@ from app.main import create_app
 from app.models.identity import EnterpriseMembership, User
 from app.models.recruitment import Job, JobRequirement
 from app.repositories.jobs import JobRepository
-from app.tests.test_jobs_api import admin_organization, organization, register
+from app.tests.test_jobs_api import staff_open_jobs, admin_organization, organization, register
 
 BACKEND = Path(__file__).resolve().parents[2]
 
@@ -141,6 +141,7 @@ async def test_hidden_sample_is_not_counted_or_paged_while_enterprise_jobs_stay(
             factory, UUID(org["id"]), creator, title="已关闭岗位", status="closed"
         )
 
+        await staff_open_jobs(app, org)
         first = (await client.get("/api/v1/jobs", params={"pageSize": 2})).json()["data"]
         second = (await client.get("/api/v1/jobs", params={"pageSize": 2, "page": 2})).json()[
             "data"
@@ -205,6 +206,7 @@ async def test_recommendation_candidates_share_the_discovery_predicate(jobs_db):
         )
 
     async with factory() as session:
+        await staff_open_jobs(app, org)
         candidates = {job.id for job in await JobRepository(session).recommendation_candidates(100)}
     assert shown in candidates
     assert hidden not in candidates, "a curated-away sample must not return through recommendations"
@@ -412,7 +414,7 @@ async def test_fresh_demo_seed_creates_nine_and_replays_without_writes(jobs_db):
         second = await importer.seed_scenarios(session, UUID(user["id"]))
         assert second["created"] == second["updated"] == second["hidden"] == []
         assert await session.scalar(select(func.count()).select_from(Job)) == 9
-        assert len(await JobRepository(session).recommendation_candidates(100)) == 9
+        assert not await JobRepository(session).recommendation_candidates(100)  # No assigned hiring team.
         from app.tools.technical_careers import classify_title
 
         catalog = importer.load_scenarios()["scenarios"]

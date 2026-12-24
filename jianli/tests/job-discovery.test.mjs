@@ -254,15 +254,15 @@ test("return events refresh discovery once with the current filters, and a stale
   focus();
   show(true);
   t.mock.timers.tick(1500);
-  assert.deepEqual(h.invalidated, []);
+  assert.deepEqual(h.invalidated, ["/jobs"]);
   visibility("visible");
   focus();
   show(true);
   t.mock.timers.tick(150);
-  assert.deepEqual(h.invalidated, ["/jobs"]);
   assert.equal(h.state[4], 1);
   first.forEach(stop => stop());
   const current = h.start();
+  assert.deepEqual(h.invalidated, ["/jobs", "/jobs"]);
   assert.deepEqual(h.requests[1].filters, h.requests[0].filters);
   h.requests[1].resolve({ page: 2, items: [job("open")], total: 13, pageSize: 12 });
   h.requests[0].resolve({ page: 2, items: [job("paused")], total: 14, pageSize: 12 });

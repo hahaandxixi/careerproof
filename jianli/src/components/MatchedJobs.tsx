@@ -5,7 +5,8 @@ import { matchingOutcome } from "@/lib/matching-funnel";
 
 import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { api, errorMessage, request, type ProjectHistory, type ResumeHistory } from "@/lib/api/client";
+import { useOpenJobs } from "@/lib/use-open-jobs";
+import { api, currentSessionSignal, errorMessage, request, type ProjectHistory, type ResumeHistory } from "@/lib/api/client";
 import type { JobRecommendation, JobRecommendationResult } from "@/lib/api/domain";
 import { skippedProjectNotice, workbenchMaterials, workbenchRecommendationError } from "@/lib/applicant-workbench";
 import { displayFixtureText, displayJobCompany, displayJobTitle, displayMaterialTitle } from "@/lib/demo-display-identity.js";
@@ -23,10 +24,13 @@ type Results = JobRecommendationResult & {
 function projectPreviewNote(result: Results) {
   const count = result.scannedCount;
   if (count && (count >= 100 || result.recommendations.length === 5)) {
-    return `这次只看最近的 ${count} 个可见岗位，最多推荐 5 个。选好岗位后，再用简历核对要求。`;
+    return `已核对 ${count} 个在招岗位，最多推荐 5 个。选好岗位后，再用简历核对要求。`;
   }
   return "先用项目看看方向。选好岗位后，再用简历核对具体要求。";
 }
+
+type Intent = { desiredRole?: string; desiredCity?: string };
+const lastMatch = new WeakMap<AbortSignal, {selectionKey: string; preferences: Intent; result: Results}>();
 
 const EMPTY_PROJECT_IDS: string[] = [];
 const UNAVAILABLE_SELECTION = "链接中的部分材料版本不可用或不属于当前账号，已移除不可用版本；请确认下方选择。";
@@ -101,7 +105,7 @@ export function MatchedJobs({ result, workbenchOrigin, jobsContext = "", compact
   const resume = result.materials.find(item => item.kind === "resume");
   const projects = result.materials.filter(item => item.kind === "project").map(item => item.id);
   const skipped = skippedProjectNotice(result.skippedProjectCount);
-  const jobs = result.recommendations;
+  const {rows: jobs, error: checkFailed} = useOpenJobs(result.recommendations);
   useEffect(() => {
     matchingOutcome(result.materials.map(item => item.id), jobs.length);
   }, [result, jobs.length]);
@@ -117,9 +121,9 @@ export function MatchedJobs({ result, workbenchOrigin, jobsContext = "", compact
   return <>
     {skipped && <p className={styles.note}>{skipped}</p>}
     {result.skippedProjects?.map(item => <p className={styles.note} key={item.projectVersionId}>{displayFixtureText(item.reason)}</p>)}
-    {!jobs.length ? <>
+    {checkFailed ? <p role="alert">暂时无法核对在招状态，请刷新重试。</p> : !jobs.length ? <>
       <p className={styles.empty}>暂时没找到合适的岗位。<Link className="action-link" href="/jobs">看看所有岗位</Link></p>
-      {result.summary && <p className={styles.note}>{displayFixtureText(result.summary)}</p>}
+      {result.summary && !result.recommendations.length && <p className={styles.note}>{displayFixtureText(result.summary)}</p>}
     </> : <ol className={styles.list} data-compact={compact || undefined}>
       {shown.map((job, index) => {
         const title = displayJobTitle(job.jobTitle, job.jobId);
@@ -232,7 +236,9 @@ export function RecommendationsEntry({ explicitSelection = false, fromUpload = f
   const [loading, setLoading] = useState(false);
   const [resultRevision, setResultRevision] = useState(0);
   const recommendOnce = useRef(false);
-  const [preferences,setPreferences] = useState<{desiredRole?:string;desiredCity?:string}>({});
+  const [preferences,setPreferences] = useState<Intent>({});
+  const returning = useRef(true);
+  const intent = useRef<Intent>({});
   const selectionKey = selection ? JSON.stringify([selection.resumeVersionId, selection.projectVersionIds]) : "";
 
   useEffect(() => {
@@ -295,6 +301,18 @@ export function RecommendationsEntry({ explicitSelection = false, fromUpload = f
     setResult(undefined);
     setError("");
     setLoading(true);
+    const session = currentSessionSignal();
+    const prior = returning.current && !recommendOnce.current && !fromUpload
+      && window.location.hash.startsWith("#recommendation-job-") ? lastMatch.get(session) : undefined;
+    returning.current = false;
+    if (prior && prior.selectionKey === selectionKey) {
+      intent.current = prior.preferences;
+      setPreferences(prior.preferences);
+      setResult(prior.result);
+      setLoading(false);
+      return;
+    }
+    const preferences = intent.current;
     const endpoint = hasResume ? "/job-recommendations" : "/project-job-previews";
     const consent = recommendOnce.current;
     recommendOnce.current = false;
@@ -307,6 +325,7 @@ export function RecommendationsEntry({ explicitSelection = false, fromUpload = f
       method: "POST", headers: { "Content-Type": "application/json" }, body, signal: controller.signal,
     }).then(data => {
       if (controller.signal.aborted) return;
+      if (!session.aborted) lastMatch.set(session, { selectionKey, preferences, result: data });
       setResult(data);
       setLoading(false);
     }, reason => {
@@ -316,7 +335,7 @@ export function RecommendationsEntry({ explicitSelection = false, fromUpload = f
       setLoading(false);
     });
     return () => controller.abort();
-  }, [selection, resultRevision, preferences]);
+  }, [selection, resultRevision, fromUpload, selectionKey]);
 
   useEffect(() => {
     if (!result || typeof window === "undefined" || typeof document === "undefined") return;
@@ -391,10 +410,12 @@ export function RecommendationsEntry({ explicitSelection = false, fromUpload = f
               if (ai && !window.confirm("允许 DeepSeek 根据脱敏简历、专业、岗位和城市意向及招聘要求推荐岗位？不发送作品。脱敏可能遗漏个人信息。")) return;
               recommendOnce.current = ai;
               const data = new FormData(e.currentTarget);
-              setPreferences({desiredRole:String(data.get("role") ?? "").trim(),desiredCity:String(data.get("city") ?? "").trim()});
+              setResultRevision(n => n + 1);
+              intent.current = {desiredRole:String(data.get("role") ?? "").trim(),desiredCity:String(data.get("city") ?? "").trim()};
+              setPreferences(intent.current);
             }}>
-            <label>意向岗位<input className="field mt-1" name="role" maxLength={60} placeholder="如数据分析师" /></label>
-            <label>工作城市<input className="field mt-1" name="city" maxLength={40} placeholder="如广州" /></label>
+            <label>意向岗位<input className="field mt-1" name="role" defaultValue={preferences.desiredRole} maxLength={60} placeholder="如数据分析师" /></label>
+            <label>工作城市<input className="field mt-1" name="city" defaultValue={preferences.desiredCity} maxLength={40} placeholder="如广州" /></label>
             <button className="btn" type="submit" value="ai" disabled={loading}>AI 推荐</button>
             <button className="btn-secondary" type="submit" disabled={loading}>站内匹配</button>
           </form>}

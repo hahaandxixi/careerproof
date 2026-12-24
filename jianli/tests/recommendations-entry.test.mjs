@@ -81,7 +81,8 @@ function loadComponent(relativeFile, mocks) {
     if (id === "react/jsx-runtime") return jsxRuntime;
     throw new Error(`Unmocked import: ${id}`);
   };
-  new Function("require", "module", "exports", code)(req, mod, mod.exports);
+  new Function("require", "module", "exports", "window", "document", code)(
+    req, mod, mod.exports, mocks.window ?? {location: {hash: ""}}, mocks.document);
   return mod.exports;
 }
 
@@ -267,6 +268,7 @@ test("shared matched list keeps first-only primary action, truthful reason, corr
     react: React,
     "react/jsx-runtime": jsxRuntime,
     "next/link": linkModule,
+    "@/lib/use-open-jobs": { useOpenJobs: rows => ({rows}) },
     "@/lib/api/client": { __esModule: true, api: {}, request: async () => ({}), errorMessage: client.errorMessage },
     "@/lib/api/domain": { __esModule: true },
     "@/lib/applicant-workbench": workbench,
@@ -448,6 +450,34 @@ function createEntryHarness(ReactHooks, Component, props) {
   return { draw, settle, cleanup };
 }
 
+test("返回时仅复查在招 ID，停招岗位离开原结果，恢复后沿用原排序，不重发材料", async () => {
+  const hooks = {useMemo: fn => fn()};
+  const jobs = [{jobId: "a"}, {jobId: "b"}];
+  let ids = ["b","a"], onReturn, refresh, closed = false;
+  const {useOpenJobs} = loadComponent("src/lib/use-open-jobs.ts", {
+    react: hooks,
+    window: {setInterval: fn => {refresh = fn; return 1;}, clearInterval: () => {}},
+    document: {hidden: false},
+    "./api/client": {api: {openJobIds: async keys => {
+      assert.deepEqual(keys, ["a","b"]);
+      return ids;
+    }}},
+    "./job-visible-refresh": {watchJobReturns: fn => {onReturn = fn; return () => {closed = true;};}},
+  });
+  const app = createEntryHarness(hooks, () => useOpenJobs(jobs), {});
+  app.draw();
+  await onReturn();
+  assert.deepEqual(app.draw().rows, jobs);
+  ids = ["b"];
+  await onReturn();
+  assert.deepEqual(app.draw().rows, [jobs[1]]);
+  ids = ["a","b"];
+  await refresh();
+  assert.deepEqual(app.draw().rows, jobs);
+  app.cleanup();
+  assert.ok(closed);
+});
+
 function loadEntryModule() {
   const ReactHooks = { __esModule: true };
   const MaterialSelectMock = function MatchMaterialSelectMock() { return null; };
@@ -457,8 +487,10 @@ function loadEntryModule() {
     react: ReactHooks,
     "react/jsx-runtime": jsxRuntime,
     "next/link": linkModule,
+    "@/lib/use-open-jobs": { useOpenJobs: rows => ({rows}) },
     "@/lib/api/client": {
       __esModule: true,
+      currentSessionSignal: () => fake.session ??= new AbortController().signal,
       api: fake.api,
       request: (endpoint, options) => {
         const requestDeferred = deferred();
@@ -593,7 +625,7 @@ test("project preview shows the scope at the search or result cap, without claim
       recommendations: Array.from({ length: listed }, (_, index) => ({ jobId: String(index) })),
     });
     const text = textOf(await harness.settle());
-    assert.equal(text.includes(`最近的 ${scannedCount} 个可见岗位，最多推荐 5 个`), expected);
+    assert.equal(text.includes(`已核对 ${scannedCount} 个在招岗位，最多推荐 5 个`), expected);
     harness.cleanup();
   }
 });

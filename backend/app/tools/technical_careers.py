@@ -70,15 +70,25 @@ def direction_expression():
 
 
 def keyword_condition(query):
-    """Search explicit job identity, never incidental collaboration prose."""
+    """Prefer direct matches to text in the job description or requirements."""
     term = query.strip()
     for key, group in DIRECTIONS.items():
         if term.casefold() in {v.casefold() for v in [group["label"], *group["titleTerms"]]}:
             return direction_expression() == key
     return or_(
         _matches(Job.title, [term]),
-        Job.company_name.icontains(term, autoescape=True),
+        _matches(Job.company_name, [term]),
         _skill_exists([term]),
+    )
+
+
+def job_text_condition(term):
+    return or_(
+        _matches(Job.description, [term]),
+        exists(select(1).where(
+            JobRequirement.job_id == Job.id,
+            _matches(JobRequirement.raw_text, [term]),
+        ).correlate(Job)),
     )
 
 

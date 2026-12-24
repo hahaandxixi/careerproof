@@ -49,7 +49,7 @@ from app.models.portfolio import ProjectFile, ProjectVersion, ResumeVersion
 from app.services import analysis as analysis_service
 from app.services import portfolio as portfolio_service
 from app.tests.budget_fixture_helpers import activate_owned_test_budget
-from app.tests.test_jobs_api import organization, register
+from app.tests.test_jobs_api import organization, register, staff_open_jobs
 from app.tools.storage import LocalStorage
 
 
@@ -136,6 +136,12 @@ def source_archive(
             "def calculate_total(values):\n" + body + extra,
         )
     return buffer.getvalue()
+
+
+async def create_open_job(owner, **params):
+    job = await create_job(owner, **params)
+    await staff_open_jobs(owner._transport.app, {"id": job["enterpriseId"]})
+    return job
 
 
 async def create_job(owner, *, category="software", skills=("Python",)):
@@ -1166,8 +1172,8 @@ async def test_job_recommendations_rank_owned_material_evidence(matching_db):
         AsyncClient(transport=transport, base_url="http://test") as student,
     ):
         await register(owner, "recommend-owner@example.com")
-        await create_job(owner, category="operations", skills=("活动策划",))
-        await create_job(owner, category="software", skills=("Python",))
+        await create_open_job(owner, category="operations", skills=("活动策划",))
+        await create_open_job(owner, category="software", skills=("Python",))
         await register(student, "recommend-student@example.com", "student")
         resume, _project, version = await upload_materials(student)
         payload = {
@@ -1209,7 +1215,7 @@ async def test_job_recommendations_keep_usable_material_when_a_project_fails(mat
         AsyncClient(transport=transport, base_url="http://test") as stranger,
     ):
         await register(owner, "recommend-owner@example.com")
-        await create_job(owner, skills=("Python",))
+        await create_open_job(owner, skills=("Python",))
         await register(student, "recommend-student@example.com", "student")
         await register(stranger, "stranger@example.com", "student")
         resume, _, good = await upload_materials(student)
@@ -1306,8 +1312,8 @@ async def test_career_plan_cites_shortlist_and_tracks_new_material(matching_db, 
         AsyncClient(transport=transport, base_url="http://test") as student,
     ):
         await register(owner, "career-owner@example.com")
-        await create_job(owner, category="operations", skills=("活动策划",))
-        await create_job(owner, category="software", skills=("Python",))
+        await create_open_job(owner, category="operations", skills=("活动策划",))
+        await create_open_job(owner, category="software", skills=("Python",))
         await register(student, "career-student@example.com", "student")
         resume, project, version = await upload_materials(student)
         payload = {

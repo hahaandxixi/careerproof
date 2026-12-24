@@ -294,6 +294,58 @@ async def test_explicit_versions_and_screening(sharing, source, action):
         assert (await c.owner.post(path + "/view")).status_code == 404
 
 
+@pytest.mark.parametrize("first", ["list", "portrait"])
+async def test_timeout_is_persisted_and_retryable_only_while_authorized(sharing, monkeypatch, first):
+    from app.models.analysis import AnalysisTask
+    from app.models.enums import TaskStatus
+    from app.models.identity import StudentProfile
+    from app.tests.submission_helpers import resume_payload
+
+    async def no_worker(*args):
+        pass
+
+    monkeypatch.setattr("app.api.v1.applications.analyze_resume", no_worker)
+    c = sharing
+    payload = await resume_payload(c.student, c.rid, c.job, c.factory)
+    payload["confirmedMaterialIds"] = [payload["resumeVersionId"]]
+    receipt = await c.student.post(APPLICATIONS + "/resume", json={**payload, "externalAiConsent": True})
+    assert receipt.status_code == 201
+    aid = receipt.json()["data"]["id"]
+    path = APPLICATIONS + "/" + aid
+    async with c.factory() as db:
+        item = await db.get(Application, UUID(aid))
+        student = await db.get(StudentProfile, item.student_id)
+        task = AnalysisTask(created_by=student.user_id, task_type="resume_screening",
+                            status=TaskStatus.RUNNING, progress=10, current_step="核对简历",
+                            input_snapshot={"applicationId": aid})
+        db.add(task)
+        await db.flush()
+        task_id = task.id
+        item.report_snapshot = {**item.report_snapshot, "analysisAt": "2000-01-01T00:00:00",
+                                "analysisState": "running", "taskId": str(task_id)}
+        await db.commit()
+
+    async def read(surface):
+        if surface == "list":
+            rows = (await c.owner.get("/api/v1/workspace/reviews")).json()["data"]
+            row = next(row for row in rows if row["applicationId"] == aid)
+            assert "coverage" not in row
+            return row["analysisState"]
+        return (await c.owner.post(path + "/view")).json()["data"]["report"]["analysisState"]
+
+    assert await read(first) == "failed"
+    async with c.factory() as db:
+        assert (await db.get(Application, UUID(aid))).report_snapshot["analysisState"] == "failed"
+        assert (await db.get(AnalysisTask, task_id)).status == TaskStatus.FAILED
+    assert await read("portrait" if first == "list" else "list") == "failed"
+    assert (await c.hr.post(path + "/resume-analysis")).status_code == 404
+    assert (await c.owner.post(path + "/resume-analysis")).status_code == 202
+    assert await read("list") == await read("portrait") == "pending"
+    assert (await c.owner.post(path + "/resume-analysis")).status_code == 409
+    assert (await c.student.post(path + "/withdraw")).status_code == 200
+    assert (await c.owner.post(path + "/resume-analysis")).status_code == 404
+
+
 async def test_ambiguous_manifest_cannot_create_a_receipt(sharing):
     c = sharing
     for materials in (

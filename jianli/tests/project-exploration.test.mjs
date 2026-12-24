@@ -38,6 +38,7 @@ function render(result, request) {
     "react/jsx-runtime": require("react/jsx-runtime"),
     react: { useState: () => [state.shift(), () => {}], useEffect() {}, useRef: () => ({ current: null }) },
     "next/link": ({ href, children }) => require("react").createElement("a", { href }, children),
+    "@/lib/use-open-jobs": { useOpenJobs: rows => ({rows}) },
     "@/lib/api/client": { request, errorMessage: String },
     "@/lib/api/domain": { CATEGORY_LABELS: { data_analysis: "数据分析" } },
     "@/lib/demo-display-identity.js": identity, "@/lib/recommendation-selection": selection,

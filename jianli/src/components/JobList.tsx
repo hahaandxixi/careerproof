@@ -261,11 +261,14 @@ function ManagedJobList({ ownerId, initialQuery, canViewApplications, embedded =
     applyFilter(EMPTY_MANAGED_FILTER, 1);
   }
   const [groups, setGroups] = useState<Department[]>([]);
-  const needsDepartment = canViewApplications && data?.items.some(job => job.status !== "published" && job.staffingStatus === "pending_assignment");
+  const needsDepartment = canViewApplications;
+  const [departmentError, setDepartmentError] = useState(false);
   useEffect(() => {
     let current = true;
     setGroups([]);
-    if (needsDepartment) void departments().then(rows => { if (current) setGroups(rows); }).catch(() => {});
+    setDepartmentError(false);
+    if (needsDepartment) void departments().then(rows => { if (current) setGroups(rows); })
+      .catch(() => { if (current) setDepartmentError(true); });
     return () => { current = false; };
   }, [needsDepartment, ownerId, revision]);
   async function changeStatus(job: JobSummary, departmentId?: string) {
@@ -280,8 +283,16 @@ function ManagedJobList({ ownerId, initialQuery, canViewApplications, embedded =
   }
   return <div className="space-y-6">
     {!embedded && <div className="flex flex-wrap items-end justify-between gap-3"><div><h1 className="page-title mt-1">我的岗位</h1></div><Link className="btn" href="/jobs/new">发布新岗位</Link></div>}
-    <form className="panel grid gap-3 sm:grid-cols-2 lg:grid-cols-5" onSubmit={event => { event.preventDefault(); applyFilter({ ...draft }, 1); }}>
+    <form className="panel grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6" onSubmit={event => { event.preventDefault(); applyFilter({ ...draft }, 1); }}>
       <label className="space-y-1 text-sm">关键词<input ref={search} className="field" value={draft.q} maxLength={200} placeholder="岗位、企业或描述" onChange={e => setDraft({ ...draft, q: e.target.value })} /></label>
+      {canViewApplications && <label className="space-y-1 text-sm">部门
+        <select className="field" aria-label="部门" value={draft.departmentId} onChange={e => setDraft({ ...draft, departmentId: e.target.value })}>
+          <option value="">全部部门</option>
+          {draft.departmentId && !groups.some(g => g.id === draft.departmentId) && <option value={draft.departmentId}>已选部门</option>}
+          {groups.map(g => <option key={g.id} value={g.id}>{g.name} · 在聘</option>)}
+        </select>
+        {departmentError && <button type="button" className="action-link" onClick={() => setRevision(n => n + 1)}>重新读取部门</button>}
+      </label>}
       <label className="space-y-1 text-sm">方向<select className="field" value={draft.category} onChange={e => setDraft({ ...draft, category: e.target.value })}><option value="">全部方向</option>{Object.entries(CATEGORY_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
       <label className="space-y-1 text-sm">城市<input className="field" value={draft.city} maxLength={100} placeholder="如：杭州" onChange={e => setDraft({ ...draft, city: e.target.value })} /></label>
       <label className="space-y-1 text-sm">工作类型<select className="field" value={draft.employmentType} onChange={e => setDraft({ ...draft, employmentType: e.target.value })}><option value="">全部类型</option>{Object.entries(EMPLOYMENT_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>

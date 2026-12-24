@@ -44,6 +44,7 @@ test("workbenchPriorities puts invitations and pending actions ahead of feedback
     "react/jsx-runtime": require("react/jsx-runtime"),
     "next/link": { __esModule: true, default: ({ children, ...props }) => React.createElement("a", props, children) },
     "next/navigation": { useSearchParams: () => new URLSearchParams() },
+    "@/lib/use-open-jobs": { useOpenJobs: rows => ({rows}) },
     "@/lib/api/client": {
       api: { listReports: async () => ({ items: [], total: 0, page: 1, pageSize: 3 }), myApplications: async () => ({ items: [], total: 0, page: 1, pageSize: 20 }) },
       errorMessage: reason => reason?.message ?? String(reason),
@@ -143,6 +144,7 @@ test("applicationTimeline tracks real invitations and feedback in order and keep
     "next/navigation": { useSearchParams: () => new URLSearchParams() },
     "./ListPagination": { __esModule: true, default: () => React.createElement("div") },
     "@/lib/list-pagination.js": { pageBounds: () => ({}) },
+    "@/lib/use-open-jobs": { useOpenJobs: rows => ({rows}) },
     "@/lib/api/client": {
       api: {}, errorMessage: reason => String(reason),
       ApiError: class ApiError extends Error { constructor(message, status) { super(message); this.status = status; } },
@@ -215,6 +217,7 @@ test("compact matched jobs keep one short reason and a single 查看岗位 prima
     "next/link": { __esModule: true, default: ({ children, ...props }) => React.createElement("a", props, children) },
     "@/lib/applicant-guidance": {},
     "@/lib/matching-funnel": { matchingOutcome: () => {} },
+    "@/lib/use-open-jobs": { useOpenJobs: rows => ({rows}) },
     "@/lib/api/client": { api: {}, errorMessage: reason => String(reason), request: async () => { throw new Error("unused"); } },
     "@/lib/api/domain": {},
     "@/lib/applicant-workbench": {

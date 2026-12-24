@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import and_, case, delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.analysis import AnalysisTask, MatchReport
@@ -10,13 +10,15 @@ from app.models.enums import MembershipRole
 from app.models.identity import Enterprise
 from app.models.recruitment import Job, JobRequirement, Skill
 from app.services.application_scope import department_jobs, memberships
+from app.services.staffing import staffing_status
 from app.tools.fixture_provenance import fixture_job_ids, retired_demo_job_ids
-from app.tools.technical_careers import discovery_conditions, keyword_condition
+from app.tools.technical_careers import discovery_conditions, job_text_condition, keyword_condition
 
 
-def _discoverable():
+def open_job_conditions():
     return (
         Job.status == "published",
+        staffing_status() == "ready",
         Job.discovery_visible.is_(True),
         Job.id.not_in(fixture_job_ids()),
         Job.id.not_in(retired_demo_job_ids()),
@@ -40,6 +42,7 @@ class JobRepository:
         specialty: str | None = None,
         language: str | None = None,
         manager_id: UUID | None = None,
+        department_id: UUID | None = None,
         include_all: bool = False,
     ) -> tuple[list[tuple[Job, int]], int, int]:
         conditions = []
@@ -54,19 +57,22 @@ class JobRepository:
             # Discovery (and only discovery): published, and explicitly visible. Count and
             # slice share these conditions, so a hidden posting is neither counted nor
             # paged into a gap.
-            conditions.extend(_discoverable())
-        management = manager_id is not None or include_all
-        if q and management:
-            q = q.strip()
-        if q:
-            keyword = keyword_condition(q)
-            if management:
-                keyword = or_(keyword, Job.description.icontains(q, autoescape=True))
-            conditions.append(keyword)
+            conditions.extend(open_job_conditions())
+        if department_id is not None:
+            # The membership/department scope above always applies before paging.
+            conditions.extend((manager_id is not None, Job.department_id == department_id,
+                               Job.status == "published", staffing_status() == "ready"))
+        direct = []
+        for term in dict.fromkeys((q or "").split()):
+            explicit = keyword_condition(term)
+            direct.append(explicit)
+            conditions.append(or_(explicit, job_text_condition(term)))
+        priority = [case((and_(*direct), 0), else_=1)] if direct else []
         if category:
             conditions.append(Job.category == category)
         if city:
-            conditions.append(Job.city == city)
+            name = city.strip().removesuffix("市")
+            conditions.append(func.trim(Job.city).in_([name, name + "市"]))
         if employment_type:
             conditions.append(Job.employment_type == employment_type)
         conditions.extend(discovery_conditions(direction, specialty, language))
@@ -81,23 +87,28 @@ class JobRepository:
             .outerjoin(JobRequirement, JobRequirement.job_id == Job.id)
             .where(*conditions)
             .group_by(Job.id)
-            .order_by(Job.created_at.desc(), Job.id.desc())
+            .order_by(*priority, Job.created_at.desc(), Job.id.desc())
             .offset((page - 1) * page_size)
             .limit(page_size)
         )
         rows = list((await self.session.execute(query)).all())
         return rows, total, page
 
-    async def recommendation_candidates(self, limit: int) -> list[Job]:
+    async def recommendation_candidates(self, limit: int | None = None) -> list[Job]:
         """Published jobs that may be recommended — the same visibility predicate as discovery."""
         return list(
             await self.session.scalars(
                 select(Job)
-                .where(*_discoverable())
+                .where(*open_job_conditions())
                 .order_by(Job.created_at.desc(), Job.id.desc())
                 .limit(limit)
             )
         )
+
+    async def open_ids(self, ids: list[UUID]) -> list[UUID]:
+        return list(await self.session.scalars(
+            select(Job.id).where(Job.id.in_(ids), *open_job_conditions())
+        ))
 
     async def current_recommendation_ids(self, jobs: list[Job]) -> set[UUID]:
         """Recheck the analyzed versions without holding job locks across file analysis."""
@@ -106,7 +117,7 @@ class JobRepository:
         # Select scalar columns, not the ORM objects cached before the worker ran.
         rows = await self.session.execute(
             select(Job.id, Job.version)
-            .where(Job.id.in_([job.id for job in jobs]), *_discoverable())
+            .where(Job.id.in_([job.id for job in jobs]), *open_job_conditions())
         )
         versions = {job_id: version for job_id, version in rows}
         return {job.id for job in jobs if versions.get(job.id) == job.version}

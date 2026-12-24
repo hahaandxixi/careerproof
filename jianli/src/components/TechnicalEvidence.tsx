@@ -25,7 +25,7 @@ export function rankQuery() {
   return value && ["0","3","5","10"].includes(value) ? value : null;
 }
 
-type RailPerson = { id: string; name: string; day: string };
+type RailPerson = { heading?: string; id: string; name: string; day: string };
 
 export function CandidateRail({ jobId, selected, onSelect }: {
   jobId: string; selected: string; onSelect: (id: string) => void;
@@ -50,6 +50,8 @@ export function CandidateRail({ jobId, selected, onSelect }: {
         setPeople(mine.slice(0, limit).map((row, index) => ({
           id: row.applicationId, name: row.candidateName?.trim() || `候选人 ${index + 1}`,
           day: dayOf(row.submittedAt),
+          heading: top !== null && !Number.isFinite(row.coverage) && (!index || Number.isFinite(mine[index - 1].coverage))
+            ? "待人工核对" : undefined,
         })));
         setFailed(false);
       } catch {
@@ -83,6 +85,7 @@ export function CandidateRail({ jobId, selected, onSelect }: {
             window.history.pushState(null, "", event.currentTarget.href);
             onSelect(row.id);
           }}>
+          {row.heading && <small>{row.heading}</small>}
           <div><strong>{row.name}</strong>{row.id === selected && <span>当前</span>}</div>
           <p>{row.day}投递</p>
         </a>)}

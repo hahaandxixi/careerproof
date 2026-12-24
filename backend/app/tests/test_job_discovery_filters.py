@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.core.database import Base, get_session
 from app.main import create_app
 from app.models.recruitment import Job
-from app.tests.test_jobs_api import job_payload, organization, register
+from app.tests.test_jobs_api import job_payload, organization, register, staff_open_jobs
 from app.tools.technical_careers import classify_title
 
 
@@ -93,6 +93,7 @@ async def test_all_seven_directions_are_server_filtered_without_inventing_unknow
             client, org, "综合实习生", ["沟通表达"], description="接触后端、算法等团队"
         )
         ambiguous = await posting(client, org, "软件工程师", ["React", "FastAPI"])
+        await staff_open_jobs(app, org)
         for key, _, _ in examples:
             result = (
                 await client.get("/api/v1/jobs", params={"direction": key, "pageSize": 1})
@@ -128,6 +129,7 @@ async def test_combined_filters_count_and_pagination_share_predicates(technical_
             job = await session.get(Job, UUID(hidden))
             job.discovery_visible = False
             await session.commit()
+        await staff_open_jobs(app, org)
         filters = {
             "direction": "backend",
             "specialty": "python",
@@ -144,12 +146,11 @@ async def test_combined_filters_count_and_pagination_share_predicates(technical_
         requirement_only = (
             await client.get("/api/v1/jobs", params={**filters, "q": "需要提供FastAPI"})
         ).json()["data"]
-        # Search is now a role/skill/company lookup, not a full-text material search.
-        assert requirement_only["total"] == 0
+        assert requirement_only["total"] == 2
         description_only = (
             await client.get("/api/v1/jobs", params={**filters, "q": "ledger"})
         ).json()["data"]
-        assert description_only["total"] == 0
+        assert description_only["total"] == 2
         last = (await client.get("/api/v1/jobs", params={**filters, "page": 99})).json()["data"]
         assert last["page"] == 2 and last["total"] == 2
         empty = (
@@ -162,7 +163,7 @@ async def test_combined_filters_count_and_pagination_share_predicates(technical_
         assert [x["id"] for x in java_rows["items"]] == [java], "JavaScript is not Java"
 
 
-async def test_keyword_search_uses_role_identity_not_collaboration_prose(technical_db):
+async def test_keyword_search_prioritizes_identity_before_collaboration_prose(technical_db):
     app, _ = technical_db
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         await register(client, "search-scope@example.com")
@@ -182,16 +183,18 @@ async def test_keyword_search_uses_role_identity_not_collaboration_prose(technic
                     for term, title, skills in examples}
         expected.update({"后端": {backend, java}, "前端": {frontend},
                          "FastAPI": {backend}, "React": {frontend}, "Java": {java}})
+        await staff_open_jobs(app, org)
         for term, ids in expected.items():
             result = (await client.get("/api/v1/jobs", params={"q": term})).json()["data"]
-            assert {item["id"] for item in result["items"]} == ids, term
-            assert result["total"] == len(ids)
+            assert {item["id"] for item in result["items"][:len(ids)]} == ids, term
+            assert result["total"] == len(ids) + int(term in {"后端", "算法", "运维", "测试", "数据开发"})
         company = (await client.get("/api/v1/jobs", params={"q": "星河"})).json()["data"]
         assert company["total"] == 7
         conflict = (await client.get("/api/v1/jobs", params={
             "q": "后端", "direction": "frontend", "page": 99,
         })).json()["data"]
-        assert conflict == {"items": [], "total": 0, "page": 1, "pageSize": 20}
+        assert [row["id"] for row in conflict["items"]] == [frontend]
+        assert conflict["page"] == 1 and conflict["total"] == 1
 
 
 async def test_legacy_unknown_filters_and_management_permissions_survive(technical_db):
@@ -204,6 +207,7 @@ async def test_legacy_unknown_filters_and_management_permissions_survive(technic
         org = await organization(owner)
         old = await posting(owner, org, "待分类的旧岗位", ["沟通表达"])
         draft = await posting(owner, org, "我的后端草稿", ["Python"], status="draft")
+        await staff_open_jobs(app, org)
         await register(other, "other-company@example.com")
         other_org = await organization(other)
         foreign = await posting(other, other_org, "他人的后端草稿", ["Python"], status="draft")
@@ -225,6 +229,56 @@ async def test_legacy_unknown_filters_and_management_permissions_survive(technic
         assert {x["id"] for x in mine["items"]} == {old, draft} and foreign not in str(mine)
         assert (await other.get(f"/api/v1/jobs/{draft}")).status_code == 404
         assert (await owner.get(f"/api/v1/jobs/{old}")).status_code == 200
+
+
+async def test_open_jobs_multi_field_search_and_scoped_department(technical_db):
+    from sqlalchemy import select
+    from app.models.identity import EnterpriseDepartment
+    from app.tests.test_jobs_api import add_role
+
+    app, factory = technical_db
+    transport = ASGITransport(app=app)
+    async with (AsyncClient(transport=transport, base_url="http://test") as hr,
+                AsyncClient(transport=transport, base_url="http://test") as other,
+                AsyncClient(transport=transport, base_url="http://test") as reviewer):
+        await register(hr, "jobs-hr@example.com")
+        org = await organization(hr)
+        first = await posting(hr, org, "数据运营", ["SQL"], city="广州市", description="留存分析与 API 对接")
+        second = await posting(hr, org, "数据开发", ["SQL"], city="广州", description="按月复盘")
+        draft = await posting(hr, org, "数据草稿", ["SQL"], status="draft", city="广州")
+        await posting(hr, org, "数据旧岗", ["SQL"], status="closed", city="广州")
+        ids = [("id", first), ("id", second), ("id", draft)]
+        assert (await hr.get("/api/v1/jobs/open-ids", params=ids)).json()["data"] == []
+        await register(reviewer, "jobs-reviewer@example.com")
+        await add_role(reviewer, org, "reviewer")
+        await register(other, "foreign-hr@example.com")
+        other_org = await organization(other)
+        await posting(other, other_org, "其他岗位", ["Excel"])
+        await staff_open_jobs(app, other_org)
+        async with factory() as db:
+            did = str((await db.get(Job, UUID(first))).department_id)
+            foreign = str(await db.scalar(select(EnterpriseDepartment.id).where(
+                EnterpriseDepartment.enterprise_id == UUID(other_org["id"]))))
+
+        async def jobs(client, path="", **params):
+            response = await client.get("/api/v1/jobs" + path, params=params)
+            assert response.status_code == 200
+            return response.json()["data"]
+
+        for city in ("广州", "广州市"):
+            result = await jobs(hr, city=city, q=" 数据   sql ", employmentType="internship", language="sql")
+            assert {row["id"] for row in result["items"]} == {first, second}
+        for term in ("留存", "api", "数据 API", "SQL 留存"):
+            assert [row["id"] for row in (await jobs(hr, q=term))["items"]] == [first]
+        assert (await jobs(hr, q="数据 Rust"))["total"] == 0
+        assert (await jobs(hr, "/mine"))["total"] == 4
+        for client in (hr, reviewer):
+            assert (await jobs(client, "/mine", departmentId=foreign))["total"] == 0
+            page = await jobs(client, "/mine", departmentId=did, q="数据 sql", city="广州", page=2, pageSize=1)
+            assert page["total"] == 2 and page["page"] == 2 and page["items"][0]["id"] == first
+        assert set((await hr.get("/api/v1/jobs/open-ids", params=ids)).json()["data"]) == {first, second}
+        await hr.patch("/api/v1/jobs/" + first, json={"status": "closed"})
+        assert (await hr.get("/api/v1/jobs/open-ids", params=ids)).json()["data"] == [second]
 
 
 def test_generated_frontend_taxonomy_matches_the_authored_source():

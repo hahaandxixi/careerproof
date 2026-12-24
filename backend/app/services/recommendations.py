@@ -78,21 +78,7 @@ async def recommend_jobs(
     # Same visibility predicate as job discovery: a sample hidden from the job list must
     # not reappear through recommendations.
     repository = JobRepository(session)
-    job_rows = await repository.recommendation_candidates(MAX_RECOMMENDATION_JOBS)
-    jobs = []
-    seen_jobs: set[tuple[str, str, str, str, str]] = set()
-    for job in job_rows:
-        identity = (
-            job.title.strip().casefold(),
-            job.company_name.strip().casefold(),
-            job.category,
-            job.city.strip().casefold(),
-            job.employment_type,
-        )
-        if identity in seen_jobs:
-            continue
-        seen_jobs.add(identity)
-        jobs.append(job)
+    jobs = await repository.recommendation_candidates()
 
     def empty_result(summary: str) -> JobRecommendationResult:
         views = [ReportMaterial.model_validate(item) for item in materials.snapshots]
@@ -116,6 +102,29 @@ async def recommend_jobs(
     if not requirements:
         return empty_result("当前已发布岗位尚未填写可分析要求，暂时无法生成职业推荐。")
 
+    desired_role, desired_city = _preferences(request, materials.resume_text)
+    major = materials.major
+    by_job: dict = defaultdict(list)
+    for requirement in requirements:
+        by_job[requirement.job_id].append(requirement)
+    distinct = {}
+    for job in jobs:
+        if not by_job[job.id]:
+            continue
+        signature = tuple(sorted((r.raw_text.strip(), r.skill_name or "", r.weight, r.is_required)
+                                 for r in by_job[job.id]))
+        key = (job.title.strip().casefold(), job.company_name.strip().casefold(), job.category,
+               job.city.strip().casefold(), job.employment_type, signature)
+        distinct.setdefault(key, job)
+
+    def relevance(job):
+        skills = [r.skill_name for r in by_job[job.id] if r.skill_name
+                  and r.skill_name.casefold() in materials.resume_text.casefold()]
+        return _fit(job, desired_role, desired_city, major, skills)[0], len(skills)
+
+    # Limit expensive evidence analysis only after comparing all open roles.
+    jobs = sorted(distinct.values(), key=relevance, reverse=True)[:MAX_RECOMMENDATION_JOBS]
+    requirements = [r for job in jobs for r in by_job[job.id]]
     result, material_snapshots = await run_isolated(
         analyze_recommendation_materials,
         [
@@ -153,12 +162,6 @@ async def recommend_jobs(
         ):
             continue
         analyzed[item.requirement_id] = item
-    by_job: dict = defaultdict(list)
-    for requirement in requirements:
-        by_job[requirement.job_id].append(requirement)
-
-    desired_role, desired_city = _preferences(request, materials.resume_text)
-    major = materials.major
     fit = {}
     ranked: list[tuple[tuple[float, int, int], JobRecommendationView]] = []
     for job in jobs:

@@ -12,7 +12,7 @@ test("technical reviewer focused score view keeps history collapsed and links sc
   assert.ok(source.includes('id="technical-score"'));
   // Returning to a job changes only the query and fragment. The board needs
   // a real navigation to drop the open record and restore the selected queue.
-  assert.match(source, /<a href=\{`\$\{queue\}#.*?返回待办<\/a>/);
+  assert.match(source, /<a href=\{returnUrl\}.*?返回待办<\/a>/);
   assert.ok(source.includes("className={styles.scoreView}"));
   assert.ok(source.includes("onEvidence={chooseRequirement}"));
   assert.ok(source.includes('<History rounds={completed} />'));

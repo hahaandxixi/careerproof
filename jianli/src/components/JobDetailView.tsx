@@ -122,7 +122,7 @@ export default function JobDetailView({
     : <Link className="btn-secondary btn-compact" href={backToManagement ? managementBackHref : backToApplication ? applicationBackHref : backToRecommendation ? recommendationBackHref : discoveryBackHref} tabIndex={backToApplication ? 0 : undefined}>
     {backToManagement ? "← 我的岗位" : backToApplication ? "← 求职工作台" : backToRecommendation ? "← 职业与岗位推荐" : "← 岗位发现"}
   </Link>;
-  if (error) return <div className="space-y-6">{back}<ErrorNotice message={error} retry={() => setRevision(value => value + 1)} /></div>;
+  if (error) return <div className="space-y-6">{back}<ErrorNotice message={error} retry={() => setRevision(value => value + 1)} />{!backToManagement && <Link className="action-link" href="/jobs">查看在招岗位</Link>}</div>;
   if (!job) return <p className="py-12 text-center text-slate-500">正在加载岗位…</p>;
   const display = experienceJobCopy(job);
   const matching = job.status === "published" && user?.role === "student";
@@ -141,7 +141,9 @@ export default function JobDetailView({
         </div>
         <span className="status-chip">{paused ? "暂停接收投递" : job.status === "published" ? (job.isDemo ? "体验岗位" : demoJobAlias(job.id) ? "已发布" : "招聘中") : job.status === "draft" ? "草稿" : "已关闭"}</span>
       </div>
-      {paused && matching && <p className="mt-2 text-sm text-amber-800">可先生成匹配报告，企业恢复招聘后再投递。</p>}
+      {paused && !backToManagement && <p className="mt-2 text-sm text-amber-800">
+        岗位暂停接收投递。 <Link className="action-link" href={`/jobs?category=${encodeURIComponent(job.category)}`}>查看相似在招岗位</Link>
+      </p>}
       {matching
         ? <JobFocus description={display.description || ""} requirements={job.requirements} />
         : <p className="mt-5 whitespace-pre-wrap text-sm leading-7 text-slate-600 [overflow-wrap:anywhere]">{display.description || "暂无岗位描述"}</p>}

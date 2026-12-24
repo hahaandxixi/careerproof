@@ -19,6 +19,7 @@ from app.models.identity import StudentProfile, User
 from app.models.recruitment import Application, ApplicationEvent, Job, JobRequirement
 from app.schemas.common import APIModel, ApiResponse, success
 from app.services.application_scope import department_jobs, full_report_clause, iso_utc
+from app.services.resume_screening import analysis_state, expire_screening
 from app.services.meeting_team import assign_review
 from app.services.recruitment_result import FINAL_RESULT_EVENT
 from app.services.workspace import lock_enterprise, require_workspace
@@ -113,6 +114,7 @@ async def reviews(
     tickets = _tickets(
         eid, user.id, Application.id, Job.id, Job.title, Department.name, Application.created_at,
         Application.version, Application.assigned_reviewer_id, candidate, completed,
+        case((direct, Application.report_snapshot["analysisAt"].as_string())),
         case((direct, Application.report_snapshot["analysisState"].as_string())),
         case((direct, Application.report_snapshot["overallScore"].as_integer())),
         case((direct, Application.report_snapshot["requirementBasis"])),
@@ -126,6 +128,16 @@ async def reviews(
             Application.assigned_reviewer_id == user.id,
         ))
     rows = (await session.execute(tickets.order_by(Application.created_at.desc(), Application.id))).all()
+    stale = [row[0] for row in rows if row[-3] in {"pending", "running"}
+             and analysis_state({"analysisAt": row[-4], "analysisState": row[-3]}) == "failed"]
+    if stale:
+        # Recheck both scope and current task under lock before persisting a timeout.
+        for item in await session.scalars(select(Application).where(
+            Application.id.in_(stale), Application.assigned_reviewer_id == user.id,
+        ).order_by(Application.id).with_for_update()):
+            await expire_screening(session, item)
+        await session.commit()
+        rows = (await session.execute(tickets.order_by(Application.created_at.desc(), Application.id))).all()
     ranked_jobs = {row[1] for row in rows if row[-3] == "completed"}
     criteria = {}
     if ranked_jobs:
@@ -135,10 +147,10 @@ async def reviews(
                 "weight": r.weight, "isRequired": r.is_required,
             })
     results = []
-    for *base, state, score, basis in rows:
+    for *base, started, state, score, basis in rows:
         ticket = _ticket(*base)
         if state and not ticket.get("completed"):
-            ticket["analysisState"] = state
+            ticket["analysisState"] = analysis_state({"analysisAt": started, "analysisState": state})
             if state == "completed" and score is not None:
                 if compare_requirements(basis, criteria.get(base[1], []))["status"] == "same":
                     ticket["coverage"] = score

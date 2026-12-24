@@ -32,11 +32,13 @@ export type ReviewTicket = {
 
 /** Only compare assigned submissions against the same job's current requirements. */
 export function rankedTickets(source: ReviewTicket[], top: number) {
-  const rows = source.filter(row => !row.completed);
-  rows.sort((a, b) => (b.coverage ?? -1) - (a.coverage ?? -1)
+  const active = source.filter(row => !row.completed);
+  const pending = active.filter(row => !Number.isFinite(row.coverage));
+  const rows = active.filter(row => Number.isFinite(row.coverage));
+  rows.sort((a, b) => b.coverage! - a.coverage!
     || a.submittedAt.localeCompare(b.submittedAt)
     || a.applicationId.localeCompare(b.applicationId));
-  return top ? rows.filter(row => row.coverage !== undefined).slice(0, top) : rows;
+  return [...(top > 0 ? rows.slice(0, top) : rows), ...pending];
 }
 
 function post<T>(url: string, data: object, binding?: ReturnType<typeof bindApiSession>) {
