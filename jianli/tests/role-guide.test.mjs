@@ -50,7 +50,7 @@ function page(ids, jobs) {
   const guide = mod.exports;
   const flush = () => { while (frames.length) frames.shift()(); };
   return {
-    guide, nodes, storage, flush, changed() { observer?.(); flush(); },
+    guide, nodes, storage, flush, window, tick() { frames.shift()(); }, changed() { observer?.(); flush(); },
     start(role) {
       guide.default({ userId: "A", role, ref: {} });
       effects[0]();
@@ -157,4 +157,53 @@ test("窄屏底部和桌面右侧的引导气泡留在视口内，不挡住目�
   assert.match(css, /pointer-events: none/);
   assert.match(css, /240ms ease-out/);
   assert.match(css, /prefers-reduced-motion: reduce[\s\S]*transition: none/);
+});
+
+test("按钮只改变位置时也跟随，滚出视口或目标消失时不留下空框", () => {
+  const ui = page([]);
+  const viewport = ui.window.visualViewport = { width: 1440, height: 925, offsetLeft: 0, offsetTop: 0 };
+  const rect = { left: 1170, top: 546, width: 165, height: 44 };
+  let scrolls = 0;
+  const button = control({ scrollIntoView() { scrolls++; }, getBoundingClientRect: () => ({
+    ...rect, right: rect.left + rect.width, bottom: rect.top + rect.height,
+  }) });
+  const ring = { style: {}, toggleAttribute() {} };
+  const bubble = { ...ring, style: {}, offsetWidth: 304, offsetHeight: 156 };
+  const stop = ui.guide.trackGuide(button, ring, bubble);
+  assert.equal(ring.style.top, "541px");
+  rect.top += 95;
+  ui.tick();
+  assert.equal(ring.style.top, "636px");
+  assert.equal(bubble.style.top, "585px");
+  assert.ok(parseFloat(bubble.style.left) + bubble.offsetWidth < rect.left);
+  viewport.height = 600;
+  ui.tick();
+  assert.equal(scrolls, 1);
+  assert.equal(ring.style.visibility, "hidden");
+  assert.equal(bubble.style.visibility, "hidden");
+  viewport.offsetTop = 120;
+  ui.tick();
+  assert.equal(scrolls, 1);
+  assert.equal(ring.style.visibility, "visible");
+  rect.width = 0;
+  ui.tick();
+  assert.equal(ring.style.visibility, "hidden");
+  rect.width = 165;
+  button.isConnected = false;
+  ui.tick();
+  assert.equal(ring.style.visibility, "hidden");
+  stop();
+});
+
+test("待反馈时引导只指向现有结果入口，不指向会记录查看的候选人按钮", () => {
+  const ui = page([]);
+  const nav = control();
+  ui.nodes.set('nav[aria-label="主导航"] a[href="/recruitment#results"]', [nav]);
+  assert.equal(ui.guide.guideTargets("hr", false).length, 0);
+  ui.nodes.set("[data-guide-results]", [control()]);
+  const [target] = ui.guide.guideTargets("hr", false);
+  assert.equal(target.step[0], "results");
+  assert.equal(target.element, nav);
+  nav.matches = () => true;
+  assert.equal(ui.guide.guideTargets("hr", false).length, 0);
 });

@@ -7,6 +7,8 @@
   border: 1px dashed var(--matched-focus);
   pointer-events: none;
   box-shadow: 0 0 0 150vmax color-mix(in srgb, var(--ink-nav) 35%, transparent);
+}
+.ring:where([data-moving]) {
   transition: left 240ms ease-out, top 240ms ease-out, width 240ms ease-out, height 240ms ease-out;
 }
 .bubble, .status {
@@ -22,7 +24,7 @@
   line-height: 1.55;
 }
 .status { inset-block-start: 72px; inset-inline-end: 14px; }
-.bubble { transition: left 240ms ease-out, top 240ms ease-out; }
+.bubble:where([data-moving]) { transition: left 240ms ease-out, top 240ms ease-out; }
 .line { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .line strong { font-size: 18px; font-weight: 650; }
 .line span { font-size: 13px; color: var(--ink-muted); font-variant-numeric: tabular-nums; }

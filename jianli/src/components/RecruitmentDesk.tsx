@@ -1017,7 +1017,9 @@ function MemberDesk({ userId, step }: { userId: string; step: RecruitmentStep })
                     <li key={item.applicationId}>
                       <button type="button" disabled={busy} aria-pressed={selected?.applicationId === item.applicationId}
                         data-guide={step === "preview" && !selected && !item.awaitingHrClaim && !item.archived && !item.finalResult
-                          ? item.stage === "feedback" ? "results" : !item.reviewed ? "candidate" : undefined : undefined}
+                          && item.stage !== "feedback" && !item.reviewed ? "candidate" : undefined}
+                        data-guide-results={step === "preview" && !selected && !item.awaitingHrClaim && !item.archived
+                          && !item.finalResult && item.stage === "feedback" ? "" : undefined}
                         onClick={() => {
                           select(item.applicationId);
                           if (step === "preview") void act({ kind: "view" }, item);
