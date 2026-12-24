@@ -1191,6 +1191,8 @@ test("HR 双评待办先引导完成面试，交分后退出待办并显示等�
   panelsNode(tree, h.Panels).props.onUpdated();
   tree = await h.settle();
   assert.match(text(tree), /HR 评分已提交。等待技术部评分/);
+  assert.doesNotMatch(text(tree), /暂无待评分/);
+  assert.ok(flat(tree).some(node => node.props?.href === "/recruitment?team=1#preview" && text(node) === "查看团队进度"));
   assert.equal(rosterButton(tree, "候选人1"), undefined);
   assert.equal(panelsNode(tree, h.Panels), undefined);
   assert.doesNotMatch(text(tree), /等用人部门提交建议/);

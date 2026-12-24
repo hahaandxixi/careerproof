@@ -989,7 +989,9 @@ function MemberDesk({ userId, step }: { userId: string; step: RecruitmentStep })
               ? <a className="action-link" href={`/recruitment?applicationId=${encodeURIComponent(submittedByMe.applicationId)}#results`}>查看双方评分</a>
               : "等待技术部评分，双方提交后可互看。"}
           </p>}
-          {taskView && !visible.length ? feedbackQueue.length || awaitingAdvice ? null : (
+          {taskView && !visible.length ? feedbackQueue.length ? null : submittedByMe ? (
+            <a className="action-link" href="/recruitment?team=1#preview">查看团队进度</a>
+          ) : (
             <section className={styles.empty} role="status">
               <h2>{paged ? "本页" : activeFilters ? "当前筛选下" : ""}{step === "score" ? "暂无待评分的面试" : "暂无待处理的结果"}</h2>
               {notice && !notice.error && notice.text && <p>{notice.text}</p>}
