@@ -168,16 +168,18 @@ function Radar({ axes, selectedId, onChoose, onHover }: Pick<Axes, "axes"> & {
       const end = point(i + 0.5, 98);
       const value = values[i];
       const active = axis.requirementId === selectedId;
+      const caption = axis.label.replace(/[^\x00-\xff]/g, "xx").length <= 10
+        ? axis.label : Array.from(axis.label).slice(0, 4).join("") + "…";
       return <g key={axis.requirementId} className={styles.radarAxis} data-active={active ? "true" : undefined}
         role="button" tabIndex={0} aria-label={`${axis.label} ${axis.base ?? "无材料分"}`} aria-pressed={active}
         onMouseEnter={() => onHover?.(axis.requirementId)} onMouseLeave={() => onHover?.("")}
         onClick={() => onChoose(axis.requirementId)} onKeyDown={event => activate(event, axis.requirementId)}>
-        <title>{axis.title}</title>
+        <title>{axis.label} · {axis.title}</title>
         <path d={`M205 124 L${start.join(" ")} A98 98 0 0 1 ${end.join(" ")} Z`} fill="transparent" />
         <line x1="205" y1="124" x2={x} y2={y} stroke="var(--border-hairline)" />
         <rect x={tx - (tx > 215 ? 3 : tx < 195 ? 78 : 39)} y={ty - 14} width={78} height={28} fill="transparent" />
         <text x={tx} y={ty} textAnchor={Math.abs(tx - 205) < 10 ? "middle" : tx > 205 ? "start" : "end"}
-          fontSize="18" fontWeight={active ? 700 : 600} dominantBaseline="middle" fill="var(--ink-primary)">{axis.label}</text>
+          fontSize="18" fontWeight={active ? 700 : 600} dominantBaseline="middle" fill="var(--ink-primary)">{caption}</text>
         {value && values.some(pt => !pt) && <line x1="205" y1="124" x2={value[0]} y2={value[1]} stroke="var(--sem-verified-fg)" strokeWidth="3" />}
         {value && <circle cx={value[0]} cy={value[1]} r="5" fill="var(--sem-verified-fg)" stroke="var(--bg-surface)" strokeWidth="2" />}
         <circle className={styles.radarHit} cx={value?.[0] ?? x} cy={value?.[1] ?? y} r="11" />
@@ -191,7 +193,7 @@ export function JobPortrait({ axes, onChoose, selectedId, onHover, embedded }: A
     && axes.every(a => a.label.replace(/[^\x00-\xff]/g, "xx").length <= 11);
   const selected = axes.find(axis => axis.requirementId === selectedId);
   if (embedded) return axes.length >= 3 && axes.length <= 8
-    ? <Radar axes={axes.map((a,i) => a.label.length > 7 ? {...a,label: "要求 " + (i+1)} : a)} selectedId={selectedId} onChoose={onChoose} onHover={onHover} /> : null;
+    ? <Radar axes={axes} selectedId={selectedId} onChoose={onChoose} onHover={onHover} /> : null;
   return <section aria-label="岗位画像" className={styles.panel}>
     <div className={styles.header}><h2>岗位画像</h2>
       {!!axes.length && <span>{axes.length} 项岗位要求</span>}

@@ -24,7 +24,7 @@ function History({ rounds }: { rounds: MeetingRequest[] }) {
       return <details key={row.id} className={styles.history}>
         <summary>{interviewName(row.roundNumber)}　{row.startsAt && new Date(row.startsAt).toLocaleDateString("zh-CN")}
           <span> · {both ? "双方已评分" : "历史记录"}</span></summary>
-        {row.ratings ? <RatingResults ratings={row.ratings} previous={rounds[i - 1]?.ratings} /> :
+        {row.ratings ? <RatingResults departmentName={row.departmentName} ratings={row.ratings} previous={rounds[i - 1]?.ratings} /> :
           row.scores?.map((score, j) => <p key={j}>{scoreLabels[j]}　{score} 分</p>)}
         {row.internalNote && <p>核验意见　{row.internalNote}</p>}
       </details>;
@@ -104,6 +104,7 @@ export default function TechnicalReview({ application, report, disabled, onRefre
     onChange={update} />);
   const feedbackDue = !current && !!completed.length && application.canRecommend;
   const state = application.finalResult ? "已结束" : application.reviewDecision ? "待 HR 反馈"
+    : waiting ? `${current?.departmentName || "用人部门"}已提交评分，等待 HR 评分`
     : !rows || scoring ? "" : feedbackDue ? "待提交本轮意见"
     : current?.startsAt ? "已安排面试" : current ? "已转交 HR"
     : completedLabel(completedCount(completed)) ?? (application.transferredToHr ? "已转交 HR" : "待核验");

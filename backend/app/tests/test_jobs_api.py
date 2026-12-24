@@ -264,6 +264,33 @@ def job_payload(enterprise, **values):
     }
 
 
+async def test_publish_and_initial_assignment_are_atomic(jobs_db):
+    from app.models.identity import EnterpriseDepartment
+
+    app, factory = jobs_db
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as hr:
+        await register(hr, "publish@example.com")
+        org = await organization(hr)
+        async with factory() as session:
+            dept = EnterpriseDepartment(enterprise_id=UUID(org["id"]), name="数据平台部")
+            session.add(dept)
+            await session.flush()
+            did = str(dept.id)
+            await session.commit()
+        bad = await hr.post("/api/v1/jobs", json=job_payload(org, departmentId=str(uuid4())))
+        assert bad.status_code == 409
+        created = await hr.post("/api/v1/jobs", json=job_payload(org, departmentId=did))
+        assert created.status_code == 201 and created.json()["data"]["staffingStatus"] == "missing_reviewer"
+        draft = await hr.post("/api/v1/jobs", json=job_payload(org, status="draft"))
+        path = "/api/v1/jobs/" + draft.json()["data"]["id"]
+        update = {"status": "published", "departmentId": did}
+        assert (await hr.patch(path, json=update)).status_code == 200
+        assert (await hr.patch(path, json=update)).status_code == 409
+        async with factory() as session:
+            jobs = (await session.scalars(select(Job).where(Job.enterprise_id == UUID(org["id"])))).all()
+            assert len(jobs) == 2 and all(str(j.department_id) == did for j in jobs)
+
+
 async def test_owner_creation_public_filters_and_private_drafts(jobs_db):
     app, _factory = jobs_db
     transport = ASGITransport(app=app)

@@ -95,7 +95,7 @@ export default function ResumePortrait({ application, report, state, children, s
           {rounds.map(r=><option key={r.number} value={r.number}>第 {r.number} 轮</option>)}
         </select> : <span>第 {round.number} 轮</span>)}
       </div>
-      {round ? <InterviewChart compact ratings={round.ratings} /> : <p className="mt-2 text-sm">{application.screening === "pending" ? "待初筛" : application.screening === "declined" ? "初筛未通过" : state || "暂无评分"}</p>}
+      {round ? <InterviewChart compact ratings={round.ratings} /> : <p className="mt-2 text-sm">{application.screening === "pending" ? "待初筛" : application.screening === "declined" ? "初筛未通过" : state || "待评分"}</p>}
     </section>
     <section className={styles.panel}>
       <div className={styles.header}><h2>作品材料</h2></div>

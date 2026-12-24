@@ -470,7 +470,7 @@ for (const side of ["technical", "hr"]) {
     const pending = await peer.settle();
     assert.ok(!buttonByText(pending, "确认结束"));
     assert.doesNotMatch(text(pending), /先交的评语不可预览|已提交|草稿已保存/);
-    assert.ok(!buttonByText(pending, side === "hr" ? "提醒 HR 评分" : "提醒技术部评分"));
+    assert.ok(!buttonByText(pending, side === "hr" ? "提醒 HR 评分" : "提醒用人部门评分"));
     const filled = await peer.fill("后交的评语");
     assert.doesNotMatch(text(filled), /先交的评语不可预览/);
     await peer.click("提交评分");
@@ -482,7 +482,7 @@ for (const side of ["technical", "hr"]) {
   test("双评 · " + side + " 提醒只发给同轮另一方，双击和刷新均不重发", async t => {
     const { mount, row, requests } = ratingPair(t);
     const editor = mount(side);
-    const label = side === "hr" ? "提醒技术部评分" : "提醒 HR 评分";
+    const label = side === "hr" ? "提醒用人部门评分" : "提醒 HR 评分";
     assert.ok(!buttonByText(await editor.settle(), label));
     await editor.fill("自己独立提交的意见");
     await editor.click("提交评分");
@@ -507,7 +507,7 @@ for (const side of ["technical", "hr"]) {
     const { mount, row, requests } = ratingPair(t);
     row.ratings[side].status = "submitted";
     const editor = mount(side);
-    const label = side === "hr" ? "提醒技术部评分" : "提醒 HR 评分";
+    const label = side === "hr" ? "提醒用人部门评分" : "提醒 HR 评分";
     assert.ok(buttonByText(await editor.settle(), label));
     row.ratings[side].reminderAvailableAt = new Date(Date.now() + 24 * 3600000).toISOString();
     const tree = await editor.click(label);
@@ -520,7 +520,7 @@ for (const side of ["technical", "hr"]) {
       const { mount, row, requests } = ratingPair(t);
       row.ratings[side].status = "submitted";
       const editor = mount(side);
-      const label = side === "hr" ? "提醒技术部评分" : "提醒 HR 评分";
+      const label = side === "hr" ? "提醒用人部门评分" : "提醒 HR 评分";
       assert.ok(buttonByText(await editor.settle(), label));
       if (transition === "submitted") row.status = "completed";
       if (transition === "next") row.roundNumber++;
@@ -1563,6 +1563,9 @@ test("HR queue validates and sends invitations, then supports reschedule resend"
     ]),
     actRequest: async (id, payload) => {
       if (id === "req-inv" && payload.action === "invite") {
+        if (payload.startsAt === new Date("2099-03-01T16:00").toISOString()) {
+          throw Object.assign(new Error("面试官该时段已有安排"), { status: 409, code: 4098 });
+        }
         queue = [{
           ...queue[0], version: 8, status: "invited",
           startsAt: payload.startsAt, location: payload.location,
@@ -1609,23 +1612,36 @@ test("HR queue validates and sends invitations, then supports reschedule resend"
   tree = await h.settle();
   form = formByLabel(tree, "发送面试邀请");
   assert.equal(inputByName(form, "startsAt").props.value, localTime, "自动刷新不覆盖 HR 手动修改");
+  inputByName(form, "startsAt").props.onChange({ target: { value: "2099-03-01T16:00" } });
+  const readCount = h.calls.listRequests.length;
+  formByLabel(await h.settle(), "发送面试邀请").props.onSubmit({ preventDefault() {} });
+  tree = await h.settle();
+  assert.match(text(tree), /面试官该时段已有安排/);
+  assert.equal(h.calls.listRequests.length, readCount);
+  form = formByLabel(tree, "发送面试邀请");
+  assert.equal(inputByName(form, "location").props.value, "A 会议室");
+  assert.equal(inputByName(form, "candidateMessage").props.value, "请提前十分钟到");
+  assert.equal(inputByName(form, "startsAt").props.value, "2099-03-01T16:00");
+  inputByName(form, "startsAt").props.onChange({ target: { value: localTime } });
+  form = formByLabel(await h.settle(), "发送面试邀请");
+  assert.equal(h.calls.actRequest.length, 1);
   form.props.onSubmit({ preventDefault() {} });
   tree = await h.settle();
-  assert.deepEqual(h.calls.actRequest[0], ["req-inv", {
+  assert.deepEqual(h.calls.actRequest[1], ["req-inv", {
     action: "invite", startsAt, location: "A 会议室",
     candidateMessage: "请提前十分钟到", version: 7,
   }]);
-  assert.equal(env.confirmCalls.length, 1);
-  assert.match(env.confirmCalls[0], /\n/);
-  assert.match(env.confirmCalls[0], /确认发送面试邀请？/);
-  assert.match(env.confirmCalls[0], /候选人：王五/);
-  assert.match(env.confirmCalls[0], /岗位：研发工程师/);
-  assert.match(env.confirmCalls[0], /轮次：一面/);
-  assert.match(env.confirmCalls[0], /时间：2099/);
-  assert.match(env.confirmCalls[0], /时长：30 分钟/);
-  assert.match(env.confirmCalls[0], /地点：A 会议室/);
-  assert.match(env.confirmCalls[0], /给候选人的留言：请提前十分钟到/);
-  assert.doesNotMatch(env.confirmCalls[0], /内部备注/);
+  assert.equal(env.confirmCalls.length, 2);
+  assert.match(env.confirmCalls[1], /\n/);
+  assert.match(env.confirmCalls[1], /确认发送面试邀请？/);
+  assert.match(env.confirmCalls[1], /候选人：王五/);
+  assert.match(env.confirmCalls[1], /岗位：研发工程师/);
+  assert.match(env.confirmCalls[1], /轮次：一面/);
+  assert.match(env.confirmCalls[1], /时间：2099/);
+  assert.match(env.confirmCalls[1], /时长：30 分钟/);
+  assert.match(env.confirmCalls[1], /地点：A 会议室/);
+  assert.match(env.confirmCalls[1], /给候选人的留言：请提前十分钟到/);
+  assert.doesNotMatch(env.confirmCalls[1], /内部备注/);
   assert.match(text(tree), /面试邀请已发送。/);
   assert.match(text(tree), /已通知求职者/);
 
@@ -1672,15 +1688,15 @@ test("HR queue validates and sends invitations, then supports reschedule resend"
   assert.deepEqual(rescheduleHarness.calls.actRequest[0], ["req-res", {
     action: "invite", startsAt: rescheduleStartsAt, location: "线上会议", version: 11,
   }]);
-  assert.equal(env.confirmCalls.length, 2);
-  assert.match(env.confirmCalls[1], /确认重新发送面试邀请？/);
-  assert.match(env.confirmCalls[1], /候选人：赵六/);
-  assert.match(env.confirmCalls[1], /岗位：前端工程师/);
-  assert.match(env.confirmCalls[1], /轮次：二面/);
-  assert.match(env.confirmCalls[1], /时间：2099/);
-  assert.match(env.confirmCalls[1], /时长：45 分钟/);
-  assert.match(env.confirmCalls[1], /地点：线上会议/);
-  assert.doesNotMatch(env.confirmCalls[1], /改期备注|给候选人的留言/);
+  assert.equal(env.confirmCalls.length, 3);
+  assert.match(env.confirmCalls[2], /确认重新发送面试邀请？/);
+  assert.match(env.confirmCalls[2], /候选人：赵六/);
+  assert.match(env.confirmCalls[2], /岗位：前端工程师/);
+  assert.match(env.confirmCalls[2], /轮次：二面/);
+  assert.match(env.confirmCalls[2], /时间：2099/);
+  assert.match(env.confirmCalls[2], /时长：45 分钟/);
+  assert.match(env.confirmCalls[2], /地点：线上会议/);
+  assert.doesNotMatch(env.confirmCalls[2], /改期备注|给候选人的留言/);
   assert.match(text(tree), /已重新发送面试邀请。/);
 });
 

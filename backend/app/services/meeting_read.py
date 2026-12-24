@@ -9,7 +9,7 @@ from sqlalchemy.orm import aliased
 from app.core.exceptions import AppError
 from app.models.enums import MembershipRole, UserRole
 from app.models.identity import EnterpriseMembership as Member
-from app.models.identity import StudentProfile, User
+from app.models.identity import EnterpriseDepartment, StudentProfile, User
 from app.models.recruitment import Application, ApplicationEvent, HiringRound, Job
 from app.models.scheduling import SchedulingRequest as Meeting
 from app.models.scheduling import SchedulingRequestEvent as Event
@@ -145,7 +145,10 @@ async def list_requests(session, user, application_id=None, *, request_id=None):
             User.display_name,
             interviewer.display_name,
             manager.display_name,
+            EnterpriseDepartment.name,
         )
+        .outerjoin(EnterpriseDepartment, (EnterpriseDepartment.id == Job.department_id)
+                   & (EnterpriseDepartment.enterprise_id == Job.enterprise_id))
         .join(User, StudentProfile.user_id == User.id)
         .join(
             interviewer,
@@ -182,7 +185,7 @@ async def list_requests(session, user, application_id=None, *, request_id=None):
         }
     now = datetime.now(UTC)
     result = []
-    for req, app, job, slot, name, examiner, hr in rows:
+    for req, app, job, slot, name, examiner, hr, department in rows:
         # A cancelled request may share the round number with a later attempt.
         show_slot = (
             slot and req.invited_at and req.status != "cancelled" and slot.status != "cancelled"
@@ -235,6 +238,7 @@ async def list_requests(session, user, application_id=None, *, request_id=None):
                 candidateName=name,
                 interviewerId="" if unclaimed else str(req.interviewer_id),
                 interviewerName="" if unclaimed else examiner,
+                departmentName=None if unclaimed else department,
                 assigneeHrId=str(req.assignee_hr_id) if req.assignee_hr_id else None,
                 assigneeName=hr,
                 preferredSlots=[] if unclaimed else req.preferred_slots,

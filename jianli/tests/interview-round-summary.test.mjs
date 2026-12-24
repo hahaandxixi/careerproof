@@ -290,7 +290,7 @@ test("单方提交不会进入分轮对比，双方提交后保留 0 分并隐�
   const waiting = text(renderToStaticMarkup(Comparison({ entries: list(), roundNumber: 1 })));
   assert.match(waiting, /待 HR 评分/);
   assert.doesNotMatch(waiting, /SQL 93|部门意见/);
-  assert.match(text(editor(meeting, "technical")), /等待HR评分/);
+  assert.match(text(editor({ ...meeting, departmentName: "数据平台部" }, "technical")), /数据平台部已提交.*等待 HR 评分/);
   assert.doesNotMatch(editor(meeting, "hr"), /SQL|部门意见|待提交/);
   assert.equal(ratingCards.RatingResults({ ratings: meeting.ratings }), null);
   round.status = "submitted";

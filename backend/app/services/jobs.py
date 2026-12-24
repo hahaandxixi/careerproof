@@ -6,8 +6,9 @@ from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import AppError
-from app.models.enums import UserRole
-from app.models.identity import User
+from app.models.audit import AuditLog
+from app.models.enums import MembershipRole, UserRole
+from app.models.identity import EnterpriseDepartment, User
 from app.models.recruitment import Application, Job, JobRequirement
 from app.repositories.jobs import JobRepository
 from app.schemas.common import PaginatedData
@@ -20,6 +21,7 @@ from app.schemas.jobs import (
 )
 from app.services.application_scope import hr_roster_scope, visible_applications
 from app.services.staffing import job_staffing, staffing_status
+from app.services.workspace import lock_enterprise, require_workspace
 from app.tools.fixture_provenance import is_fixture_job
 from app.tools.technical_careers import TAXONOMY, classify_title
 
@@ -154,9 +156,36 @@ class JobService:
         requirements = await self.jobs.requirements(job_id)
         return await self._view(job, requirements)
 
+    async def _publishing_enterprise(self, user: User) -> UUID:
+        eid, role = await require_workspace(self.session, user)
+        await lock_enterprise(self.session, eid)
+        if role != MembershipRole.HR or await require_workspace(self.session, user) != (eid, role):
+            raise AppError("请切换到当前企业的 HR 身份", status_code=403, code=4033)
+        return eid
+
+    async def _initial_assignment(self, job, user, eid, department_id):
+        if job.enterprise_id != eid or not await self.session.scalar(
+            select(EnterpriseDepartment.id).where(
+                EnterpriseDepartment.id == department_id, EnterpriseDepartment.enterprise_id == eid
+            )
+        ):
+            raise AppError("请选择本企业的部门", status_code=409, code=4098)
+        if job.department_id is not None:
+            raise AppError("岗位分工已更新，请刷新确认", status_code=409, code=4098)
+        job.department_id = department_id
+        self.session.add(AuditLog(
+            actor_id=user.id, action="workspace.assign", resource_type="job",
+            resource_id=str(job.id),
+            details={"department": str(department_id), "hr": str(job.hr_id or "")},
+        ))
+
     async def create(self, request: JobCreate, current_user: User) -> JobView:
         if current_user.role not in {UserRole.ENTERPRISE, UserRole.ADMIN}:
             raise AppError("只有企业用户可以发布岗位", code=4033, status_code=403)
+        if request.department_id:
+            if request.status != "published":
+                raise AppError("仅发布岗位时可指定部门", status_code=422, code=4221)
+            eid = await self._publishing_enterprise(current_user)
         enterprise = await self.jobs.managed_enterprise(request.enterprise_id, current_user.id)
         if enterprise is None:
             raise AppError("请切换到有发布权限的企业 HR 身份", code=4034, status_code=403)
@@ -175,6 +204,8 @@ class JobService:
         )
         self.jobs.add_job(job)
         await self.session.flush()
+        if request.department_id:
+            await self._initial_assignment(job, current_user, eid, request.department_id)
         requirements = self._requirements(job.id, request.requirements)
         self.jobs.add_requirements(requirements)
         await self.session.commit()
@@ -190,6 +221,8 @@ class JobService:
         return await self.jobs.managed_enterprise(job.enterprise_id, user.id) is not None
 
     async def update(self, job_id: UUID, request: JobUpdate, current_user: User) -> JobView:
+        if request.department_id:
+            eid = await self._publishing_enterprise(current_user)
         # Matching task creation takes the same row lock before saving requirement IDs.
         job = await self.jobs.get(job_id, lock=True)
         if job is None or not await self.can_manage(job, current_user):
@@ -197,6 +230,10 @@ class JobService:
         values = request.model_dump(exclude_unset=True)
         if any(value is None for value in values.values()):
             raise AppError("岗位字段不能设为空值", code=4221, status_code=422)
+        if values.pop("department_id", None):
+            if request.status != "published" or job.status == "published":
+                raise AppError("请通过岗位分工调整部门", status_code=409, code=4098)
+            await self._initial_assignment(job, current_user, eid, request.department_id)
         requirements = await self.jobs.requirements(job.id)
         effective_description = values.get("description", job.description)
         self._validate_requirement_sources(

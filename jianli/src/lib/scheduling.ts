@@ -82,6 +82,7 @@ export type MeetingRequest = Pick<RequestForm, "version" | "roundNumber" | "form
   historyClaim?: boolean;
   interviewerId?: string;
   interviewerName?: string;
+  departmentName?: string | null;
   assigneeHrId?: string | null;
   assigneeName?: string | null;
   preferredSlots?: string[];

@@ -9,6 +9,7 @@ import { api, ApiError, errorMessage } from "@/lib/api/client";
 import { CATEGORY_LABELS, EMPLOYMENT_LABELS, type Enterprise, type JobDraftResult, type JobOptions, type RequirementInput } from "@/lib/api/domain";
 import { ErrorNotice } from "./AccessGate";
 import { useAuth } from "./AuthProvider";
+import { departments, type Department } from "@/lib/departments";
 import { readWorkspace } from "@/lib/workspace";
 import { combineDraftRequirements, createDraftRequestGuard, currentDraftSource, quoteStillMatches, sourceSelectionRange } from "@/lib/job-draft";
 
@@ -31,6 +32,8 @@ export default function JobForm({ jobId, managementHref = "/jobs/mine" }: { jobI
   const [category, setCategory] = useState("software");
   const [city, setCity] = useState("不限");
   const [employmentType, setEmploymentType] = useState("internship");
+  const [groups, setGroups] = useState<Department[]>([]);
+  const [departmentId, setDepartmentId] = useState("");
   const [jobStatus, setJobStatus] = useState("draft");
   const [savedStatus, setSavedStatus] = useState("");
   const [staffing, setStaffing] = useState("");
@@ -96,6 +99,13 @@ export default function JobForm({ jobId, managementHref = "/jobs/mine" }: { jobI
       }
       const [choices, job] = await Promise.all([api.jobOptions(), jobId ? api.getJob(jobId) : Promise.resolve(null)]);
       if (!current) return;
+      setDepartmentId("");
+      setGroups([]);
+      if (user?.role === "enterprise" && (!job || job.staffingStatus === "pending_assignment")) {
+        void departments().then(rows => { if (current) setGroups(rows); }).catch(() => {
+          if (current) setGroups([]);
+        });
+      }
       setOrganizations(orgs); setOptions(choices);
       setSavedStatus(job?.status ?? "");
       setStaffing(job?.staffingStatus ?? "");
@@ -176,15 +186,13 @@ export default function JobForm({ jobId, managementHref = "/jobs/mine" }: { jobI
       !window.confirm(`确认关闭【${title.trim()}】？关闭后将停止接收新投递，原投递和固定报告保留。在办投递仍需跟进。`)) return;
     submitting.current = true; setBusy(true);
     // Keep the server's canonical source intact; JS trim has different Unicode rules.
-    const fields = { title: title.trim(), description, category, city: city.trim() || "不限", employmentType, status: jobStatus, requirements: requirements.map(r => ({ ...r, rawText: r.rawText.trim(), skillName: r.skillName.trim() })) };
+    const fields = { ...(jobStatus === "published" && departmentId ? { departmentId } : {}), title: title.trim(), description, category, city: city.trim() || "不限", employmentType, status: jobStatus, requirements: requirements.map(r => ({ ...r, rawText: r.rawText.trim(), skillName: r.skillName.trim() })) };
     let navigating = false;
     try {
       const { requirements: updatedRequirements, ...metadata } = fields;
       const update = requirementsLocked || JSON.stringify(updatedRequirements) === JSON.stringify(originalRequirements.current) ? metadata : fields;
       const job = jobId ? await api.updateJob(jobId, update) : await api.createJob({ ...fields, enterpriseId, companyName: organizations.find(item => item.id === enterpriseId)?.name ?? "" });
-      const assign = jobStatus === "published" && savedStatus !== "published"
-        && user?.role === "enterprise" && job.staffingStatus === "pending_assignment";
-      router.push(assign ? `/jobs/mine?jobId=${encodeURIComponent(job.id)}#assignments` : `/jobs/${job.id}`);
+      router.push(`/jobs/${job.id}`);
       router.refresh();
       navigating = true;
     } catch (reason) {
@@ -227,8 +235,13 @@ export default function JobForm({ jobId, managementHref = "/jobs/mine" }: { jobI
           <label className="form-label">工作城市<input className="field mt-1" maxLength={100} value={city} onChange={e => setCity(e.target.value)} placeholder="如：杭州 / 远程" /></label>
           <label className="form-label">工作类型<select className="field mt-1" value={employmentType} onChange={e => setEmploymentType(e.target.value)}>{Object.entries(EMPLOYMENT_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
           <label className="form-label">岗位状态<select className="field mt-1" value={jobStatus} onChange={e => setJobStatus(e.target.value)}><option value="draft">保存草稿</option><option value="published">公开发布</option><option value="closed">关闭</option></select></label>
-          {jobStatus === "published" && staffing !== "ready" && <p className="text-sm text-amber-800 sm:col-span-2">
-            {!jobId || staffing === "pending_assignment" ? "发布后待分工。请为岗位指定用人部门，HR 和核验人到位后才接收新投递。"
+          {jobStatus === "published" && savedStatus !== "published" && groups.length > 0 &&
+            <label className="form-label">负责部门<select className="field mt-1" value={departmentId} onChange={e => setDepartmentId(e.target.value)}>
+              <option value="">稍后分工</option>
+              {groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
+            </select></label>}
+          {jobStatus === "published" && !departmentId && staffing !== "ready" && <p className="text-sm text-amber-800 sm:col-span-2">
+            {!jobId || staffing === "pending_assignment" ? "未分工时暂不接收投递，可在岗位分工中补选部门。"
               : "人员尚未到位。请管理员补齐 HR 和本部门核验人，再接收新投递。"}
           </p>}
           {jobId && jobStatus === "closed" && <p className="text-sm text-amber-800 sm:col-span-2">

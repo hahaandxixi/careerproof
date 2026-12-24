@@ -69,7 +69,7 @@ async function fixture({ update, extract, existing = true }) {
     "next/navigation": { useRouter: () => ({ push: value => navigation.push(value), refresh() {} }) },
     "@/lib/api/client": { api, ApiError, errorMessage }, "@/lib/api/domain": domain,
     "@/lib/demo-display-identity.js": demoIdentity, "@/lib/job-draft": draft, "./AccessGate": { ErrorNotice: "test-error" },
-    "./AuthProvider": { useAuth: () => ({ user }) }, "@/lib/workspace": { readWorkspace: () => workspace },
+    "./AuthProvider": { useAuth: () => ({ user }) }, "@/lib/workspace": { readWorkspace: () => workspace }, "@/lib/departments": { departments: async () => [] },
   };
   const mod = { exports: {} };
   new Function("require", "module", "exports", "requestAnimationFrame", code)(

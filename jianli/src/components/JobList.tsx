@@ -13,10 +13,11 @@ import ListPagination from "./ListPagination";
 import OverflowMenu from "./OverflowMenu";
 import { useAuth } from "./AuthProvider";
 import { redirect } from "next/navigation";
+import { departments, type Department } from "@/lib/departments";
 import { readWorkspace, saveWorkspace, type Workspace } from "@/lib/workspace";
 
-export function ManagedJobCard({ job, changing, onStatusChange, managementQuery, canViewApplications, onViewApplications }: {
-  job: JobSummary; changing: string; onStatusChange(job: JobSummary): void; managementQuery?: string; canViewApplications: boolean;
+export function ManagedJobCard({ job, groups, changing, onStatusChange, managementQuery, canViewApplications, onViewApplications }: {
+  job: JobSummary; changing: string; groups?: Department[]; onStatusChange(job: JobSummary, departmentId?: string): void; managementQuery?: string; canViewApplications: boolean;
   onViewApplications?(): void;
 }) {
   const display = experienceJobCopy(job);
@@ -50,6 +51,17 @@ export function ManagedJobCard({ job, changing, onStatusChange, managementQuery,
       {draft || !canViewApplications ? <Link className="btn" href={editHref}>编辑岗位</Link>
         : <Link className="btn" {...applicationsLink}>{applicationsLabel}</Link>}
       {published ? canViewApplications && <Link className="btn-ghost" href={editHref}>编辑岗位</Link>
+        : groups?.length && job.staffingStatus === "pending_assignment"
+        ? <form className="flex items-center gap-2" onSubmit={event => {
+            event.preventDefault();
+            onStatusChange(job, String(new FormData(event.currentTarget).get("departmentId") || ""));
+          }}>
+            <select className="field" aria-label="负责部门" name="departmentId" disabled={!!changing}>
+              <option value="">稍后分工</option>
+              {groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
+            </select>
+            <button className="btn-ghost shrink-0" disabled={!!changing}>发布岗位</button>
+          </form>
         : <button type="button" className="btn-ghost" disabled={!!changing} onClick={() => onStatusChange(job)}>
           {changing === job.id ? "更新中…" : "发布岗位"}
         </button>}
@@ -248,14 +260,20 @@ function ManagedJobList({ ownerId, initialQuery, canViewApplications, embedded =
     setDraft(EMPTY_MANAGED_FILTER);
     applyFilter(EMPTY_MANAGED_FILTER, 1);
   }
-  async function changeStatus(job: JobSummary) {
+  const [groups, setGroups] = useState<Department[]>([]);
+  const needsDepartment = canViewApplications && data?.items.some(job => job.status !== "published" && job.staffingStatus === "pending_assignment");
+  useEffect(() => {
+    let current = true;
+    setGroups([]);
+    if (needsDepartment) void departments().then(rows => { if (current) setGroups(rows); }).catch(() => {});
+    return () => { current = false; };
+  }, [needsDepartment, ownerId, revision]);
+  async function changeStatus(job: JobSummary, departmentId?: string) {
     setChanging(job.id); setError("");
     try {
       const publishing = job.status !== "published";
-      const saved = await api.updateJob(job.id, { status: publishing ? "published" : "closed" });
-      if (publishing && canViewApplications && saved.staffingStatus === "pending_assignment") {
-        window.location.assign(`/jobs/mine?jobId=${encodeURIComponent(job.id)}#assignments`);
-      } else refresh();
+      await api.updateJob(job.id, { status: publishing ? "published" : "closed", ...(publishing && departmentId ? { departmentId } : {}) });
+      refresh();
     }
     catch (reason) { setError(errorMessage(reason)); }
     finally { setChanging(""); }
@@ -274,7 +292,7 @@ function ManagedJobList({ ownerId, initialQuery, canViewApplications, embedded =
     {!busy && !error && data?.items.length === 0 && <div className="panel space-y-3"><h2 className="section-title">{Object.values(filter).some(Boolean) ? "没有符合筛选的岗位" : "暂无岗位"}</h2>{Object.values(filter).some(Boolean) ? <button type="button" className="btn-ghost" onClick={clearFilters}>清除筛选</button> : <Link className="btn" href="/jobs/new" data-guide="publish">创建第一个岗位</Link>}</div>}
     {!busy && !error && <div className={data?.items.length ? "workspace-sheet workspace-list" : undefined}>{data?.items.map(job => <ManagedJobCard key={job.id} job={job} changing={changing}
       canViewApplications={canViewApplications} managementQuery={managedJobListQuery(filter, page)}
-      onViewApplications={() => saveManagedJobEntry(ownerId, filter, page, job.id)} onStatusChange={job => void changeStatus(job)}/>)}</div>}
+      onViewApplications={() => saveManagedJobEntry(ownerId, filter, page, job.id)} groups={groups} onStatusChange={changeStatus}/>)}</div>}
     {!error && data && readFilter === filter && <ListPagination label="岗位分页" value={data} busy={busy} onPage={next => applyFilter(filter, next)}/>}
   </div>;
 }

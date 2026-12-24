@@ -169,7 +169,7 @@ function ScheduleLink({ entry, now }: { entry: RecruitmentEntry; now?: number })
       row.startsAt && Date.parse(row.startsAt) <= (now ?? Date.now()));
     if (active?.ratings) {
       return active.ratings.hr.status === "submitted"
-        ? <span className={styles.muted}>已提交，等待技术部评分</span>
+        ? <span className={styles.muted}>已提交，等待{active.departmentName || "用人部门"}评分</span>
         : <a className="btn" href={`/recruitment?applicationId=${encodeURIComponent(entry.applicationId)}#score`}>
             {interviewLocked(active.ratings) ? "填写 HR 评分" : "查看面试"}
           </a>;

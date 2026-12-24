@@ -4010,6 +4010,18 @@
             "title": "Companyname",
             "type": "string"
           },
+          "departmentId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Departmentid"
+          },
           "description": {
             "default": "",
             "maxLength": 20000,
@@ -4879,6 +4891,18 @@
               }
             ],
             "title": "City"
+          },
+          "departmentId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Departmentid"
           },
           "description": {
             "anyOf": [

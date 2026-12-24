@@ -52,6 +52,7 @@ class JobDraftResult(APIModel):
 
 
 class JobCreate(APIModel):
+    department_id: UUID | None = None
     title: str = Field(min_length=1, max_length=200)
     company_name: str = Field(min_length=1, max_length=200)
     description: str = Field(default="", max_length=20_000)
@@ -64,6 +65,7 @@ class JobCreate(APIModel):
 
 
 class JobUpdate(APIModel):
+    department_id: UUID | None = None
     title: str | None = Field(default=None, min_length=1, max_length=200)
     description: str | None = Field(default=None, max_length=20_000)
     status: JobStatus | None = None

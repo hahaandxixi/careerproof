@@ -6,7 +6,10 @@ import { interviewLocked, interviewName } from "@/lib/interview-rounds";
 import { hrLabels, hrLevels, isHrLevel, scoreLabels, type HrLevel, type HrReview } from "@/lib/recruitment";
 import styles from "./InterviewRatings.module.css";
 
-const titles = { technical: "技术部", hr: "HR" } as const;
+const titles = { technical: "用人部门", hr: "HR" } as const;
+function ratingTitles(departmentName?: string | null) {
+  return { technical: departmentName || titles.technical, hr: titles.hr };
+}
 type Side = keyof TeamRatings;
 
 const comments = {
@@ -149,7 +152,8 @@ export function useStarted(startsAt?: string | null) {
 
 // Only the current assignee can remind the other interviewer. Read the
 // active request on click so an old roster cannot target a different round.
-export function ScoreReminder({ applicationId, roundNumber, side, viewer, availableAt, busy }: {
+export function ScoreReminder({ applicationId, roundNumber, side, viewer, availableAt, busy, departmentName }: {
+  departmentName?: string | null;
   applicationId: string; roundNumber: number; side: Side; viewer: string;
   availableAt?: string | null; busy?: boolean;
 }) {
@@ -165,7 +169,7 @@ export function ScoreReminder({ applicationId, roundNumber, side, viewer, availa
   const until = receipt || availableAt;
   const canSendAgain = useStarted(until);
   const other = side === "hr" ? "technical" : "hr";
-  const label = other === "hr" ? " HR " : titles[other];
+  const label = other === "hr" ? " HR " : ratingTitles(departmentName).technical;
   if (until && !canSendAgain) return <span role="status">已提醒{label.trimEnd()}</span>;
 
   async function remind() {
@@ -206,10 +210,12 @@ export function ScoreReminder({ applicationId, roundNumber, side, viewer, availa
   </>;
 }
 
-export function RatingResults({ ratings, compact = false, previous }: {
+export function RatingResults({ ratings, compact = false, previous, departmentName }: {
+  departmentName?: string | null;
   ratings: TeamRatings; compact?: boolean; previous?: TeamRatings | null;
 }) {
   if (ratings.technical.status !== "submitted" || ratings.hr.status !== "submitted") return null;
+  const titles = ratingTitles(departmentName);
   const compare = previous?.technical.status === "submitted" && previous.hr.status === "submitted";
   return <div className={styles.pair} data-compact={compact}>
     {(["technical", "hr"] as const).map(role => {
@@ -282,6 +288,7 @@ type EditorProps = {
 };
 
 export default function InterviewRatings({ meeting, side, busy, onSaved, onEvidence, onRecheck, buffer }: EditorProps) {
+  const titles = ratingTitles(meeting.departmentName);
   const historical = !meeting.ratings;
   const card = ownCard(meeting, side);
   const peer = side === "hr" ? "technical" : "hr";
@@ -320,9 +327,9 @@ export default function InterviewRatings({ meeting, side, busy, onSaved, onEvide
   if (!allowed) return <p role="alert">本轮已结束或负责人已变更，请返回任务列表核对。</p>;
   if (card.status === "submitted") return <div className={styles.editor}>
     <strong>{titles[side]}已提交{interviewName(meeting.roundNumber)}评分</strong>
-    {meeting.ratings![peer].status === "submitted" ? <RatingResults ratings={meeting.ratings!} />
-      : <p>等待{titles[peer]}评分。双方提交后可互看评分和评语。{" "}
-          <ScoreReminder applicationId={meeting.applicationId} roundNumber={meeting.roundNumber}
+    {meeting.ratings![peer].status === "submitted" ? <RatingResults departmentName={meeting.departmentName} ratings={meeting.ratings!} />
+      : <p>等待{peer === "hr" ? " HR " : titles.technical}评分。双方提交后可互看评分和评语。{" "}
+          <ScoreReminder departmentName={meeting.departmentName} applicationId={meeting.applicationId} roundNumber={meeting.roundNumber}
             side={side} viewer={viewer!} busy={busy} availableAt={card.reminderAvailableAt ?? meeting.reminderAvailableAt} />
         </p>}
   </div>;
@@ -403,7 +410,7 @@ export default function InterviewRatings({ meeting, side, busy, onSaved, onEvide
   return <section className={styles.editor} data-side={side} aria-label={titles[side] + "面试评分"}>
     <div className={styles.heading}>
       <div className={styles.roundTitle}>
-        <h3>{side === "hr" ? "HR 评分" : "技术部评分"}{(hr || !onEvidence) && ` · ${interviewName(meeting.roundNumber)}`}</h3>
+        <h3>{side === "hr" ? "HR 评分" : titles.technical + "评分"}{(hr || !onEvidence) && ` · ${interviewName(meeting.roundNumber)}`}</h3>
         {side === "hr" && progress}
       </div>
       {edit && <span role="status">{saving ? (edit.submit ? "正在提交…" : "正在保存…") :

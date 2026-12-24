@@ -139,6 +139,14 @@ function conflictMessage(reason: unknown) {
   return /^(?:该候选人已由 HR [^\r\n]{1,101}认领|你已认领该候选人|该候选人的负责人已变更)。请刷新待办。$/.test(summary) ? summary : "";
 }
 
+function bookingConflict(reason: unknown) {
+  if (errorStatus(reason) !== 409) return "";
+  const { code, message } = reason as { code?: number; message?: string };
+  return code === 4098 && message && [
+    "面试官该时段已有安排", "候选人该时段已有安排，请换一个时间", "该场地在此时段已有面试",
+  ].includes(message) ? message : "";
+}
+
 function failureText(reason: unknown) {
   const status = errorStatus(reason);
   if (status === 409) return conflictMessage(reason) || "记录已更新，请刷新后核对。";
@@ -412,8 +420,8 @@ function RequestDetail({ request, userId, hrStaff, busy, onAct }: DetailProps) {
 
       {mine && started && (request.status === "invited" || request.status === "confirmed") && request.ratings && (
         request.ratings.hr.status === "submitted"
-          ? <p className={styles.muted}>HR 评分已提交，等待技术部评分。{" "}
-              <ScoreReminder key={request.id} applicationId={request.applicationId} roundNumber={request.roundNumber}
+          ? <p className={styles.muted}>HR 评分已提交，等待{request.departmentName || "用人部门"}评分。{" "}
+              <ScoreReminder departmentName={request.departmentName} key={request.id} applicationId={request.applicationId} roundNumber={request.roundNumber}
                 side="hr" viewer={userId} busy={busy} availableAt={request.ratings.hr.reminderAvailableAt ?? request.reminderAvailableAt} />
             </p>
           : interviewLocked(request.ratings)
@@ -856,8 +864,9 @@ export default function HrInterviewQueue({ userId, workspace, applicationId, onC
       if (isAuthorizationFailure(reason)) {
         clearRevoked("当前授权已失效，面试请求已隐藏。");
       } else {
-        setActionError(failureText(reason));
-        if (errorStatus(reason) === 409) {
+        const conflict = payload.action === "invite" && bookingConflict(reason);
+        setActionError(conflict || failureText(reason));
+        if (!conflict && errorStatus(reason) === 409) {
           writeLock.current = false;
           pendingRefresh.current = false;
           await refresh({ background: false });
