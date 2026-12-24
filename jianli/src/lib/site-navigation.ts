@@ -54,6 +54,11 @@ const recruitment: SiteGroup = { title: "招聘管理", expandWhenActive: true, 
   { href: "/recruitment#results", label: "结果与反馈", icon: "results" },
   { href: "/recruitment#archive", label: "归档查询", icon: "archive" },
 ] };
+export const reviewerLinks: readonly SiteLink[] = [
+  { href: "/", label: "候选人核验", icon: "people" },
+  { href: "/#interviews", label: "面试安排", icon: "calendar" },
+  { href: "/#rating", label: "面试评分", icon: "score" },
+];
 const notifications: SiteGroup = { links: [{ href: "/notifications", label: "通知", icon: "bell" }] };
 
 export function enterpriseAccess(memberships: readonly Pick<Enterprise, "role">[]) {
@@ -78,7 +83,7 @@ export function siteNavigation(role: UserRole, access?: ReturnType<typeof enterp
   if (access === "hr") return { label: "HR", groups: [recruitment, hrJobs, notifications] };
   if (access === "owner") return { label: "企业管理员", groups: [team] };
   if (access === "reviewer") return { label: "用人部门", groups: [
-    { links: [{ href: "/", label: "面试与核验", icon: "desk" }] }, notifications,
+    { links: reviewerLinks }, notifications,
   ] satisfies SiteGroup[] };
   return { label: "企业空间", groups: [dashboard] };
 }
@@ -93,8 +98,12 @@ export function currentSiteHref(path: string, query: Pick<URLSearchParams, "has"
     return recruitment.links.find(link => link.href === path + hash)?.href ?? recruitment.links[0].href;
   }
   if (path === "/hr-team" && (hash === "#invite" || hash === "#codes")) return "/hr-team#invite";
-  if (access === "reviewer" && (path === "/jobs/mine" || path === "/jobs/manage" || /^\/jobs\/[^/]+\/applications$/.test(path)
-    || (/^\/jobs\/[^/]+$/.test(path) && query.has("review")))) return "/";
+  if (access === "reviewer" && (path === "/" || path === "/jobs/mine" || path === "/jobs/manage" || /^\/jobs\/[^/]+\/applications$/.test(path)
+    || (/^\/jobs\/[^/]+$/.test(path) && query.has("review")))) {
+    const section = (query.get("queue") ?? query.get("review") ?? hash.slice(1)).replace(/^job-/, "");
+    if (section === "interviews" || section === "rating") return `/#${section}`;
+    return "/";
+  }
   if (path === "/jobs/mine" && hash === "#assignments") return path + hash;
   if (path === "/jobs/new") return access === "hr" ? "/jobs/mine" : path;
   if (path === "/jobs/manage" || path === "/jobs/mine" || /^\/jobs\/[^/]+\/(applications|edit)$/.test(path)) return "/jobs/mine";

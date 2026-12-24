@@ -354,14 +354,14 @@ test("verified enterprise duties and unanswered confirmations cannot cross works
   await ask("如何确认结束？");
   assert.match(view.html(), /「查看面试」.*「确认结束」/);
   await ask("怎么保存评分草稿？");
-  assert.match(view.html(), /「待评分」.*「保存草稿」/);
+  assert.match(view.html(), /「面试评分」.*「保存草稿」/);
   await ask("如何发送反馈？");
   assert.match(view.html(), /href="\/#mine"/);
   assert.match(view.html(), /href="\/#rating"/);
   assert.match(view.html(), /由 HR 负责/);
   assert.doesNotMatch(view.html(), /href="\/recruitment|发送给/);
   view.type("/");
-  assert.deepEqual(view.options(), ["review", "mine-review", "rating", "mine", "jobs"]);
+  assert.deepEqual(view.options(), ["review", "mine-review", "interviews", "rating", "mine", "jobs"]);
   view.selectIdentity({ id: "b", role: "owner" });
   view.render();
   assert.deepEqual(view.options(), ["team", "invite", "jobs"]);

@@ -100,7 +100,7 @@ export default function JobDetailView({
   sourceRequirement?: string;
   discoveryBackHref?: string;
   managementBackHref?: string;
-  reviewTab?: "available" | "mine" | "rating";
+  reviewTab?: "available" | "mine" | "rating" | "interviews";
   recommendationBackHref?: string;
   applicationBackHref?: string;
 }) {
@@ -119,7 +119,7 @@ export default function JobDetailView({
   const backToRecommendation = recommendationBackHref && user?.role === "student";
   const backToApplication = applicationBackHref && user?.role === "student";
   const back = reviewTab && user?.role === "enterprise"
-    ? <Link className="btn-secondary btn-compact" href={`/jobs/${encodeURIComponent(id)}/applications#${reviewTab}`}>← 面试与核验</Link>
+    ? <Link className="btn-secondary btn-compact" href={`/jobs/${encodeURIComponent(id)}/applications#${reviewTab}`}>← {reviewTab === "interviews" ? "面试安排" : reviewTab === "rating" ? "面试评分" : "候选人核验"}</Link>
     : <Link className="btn-secondary btn-compact" href={backToManagement ? managementBackHref : backToApplication ? applicationBackHref : backToRecommendation ? recommendationBackHref : discoveryBackHref} tabIndex={backToApplication ? 0 : undefined}>
     {backToManagement ? "← 我的岗位" : backToApplication ? "← 求职工作台" : backToRecommendation ? "← 职业与岗位推荐" : "← 岗位发现"}
   </Link>;

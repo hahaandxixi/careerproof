@@ -64,7 +64,7 @@ test("单角色企业身份按角色开放对应入口，多角色与失效选�
   assert.deepEqual(hrefs("enterprise", owner), ["/hr-team", "/hr-team#invite"]);
   const reviewer = enterpriseAccess([{ role: "reviewer" }]);
   assert.equal(siteNavigation("enterprise", reviewer).label, "用人部门");
-  assert.deepEqual(hrefs("enterprise", reviewer), ["/", "/notifications"]);
+  assert.deepEqual(hrefs("enterprise", reviewer), ["/", "/#interviews", "/#rating", "/notifications"]);
   for (const scope of [undefined, enterpriseAccess([]), enterpriseAccess([{ role: "owner" }, { role: "hr" }])]) {
     assert.equal(siteNavigation("enterprise", scope).label, "企业空间");
     assert.deepEqual(hrefs("enterprise", scope), ["/"]);
@@ -80,13 +80,19 @@ test("单角色企业身份按角色开放对应入口，多角色与失效选�
   }
 });
 
-test("用人部门的岗位、候选详情与待评分统一高亮面试与核验，其他身份不变", () => {
+test("用人部门按核验、面试安排、面试评分区分入口和岗位回链，其他身份不变", () => {
   const path = "/jobs/id/applications";
   const query = new URLSearchParams("applicationId=abc");
   for (const hash of ["", "#application-abc", "#technical-handoff", "#technical-history"]) {
     assert.equal(currentSiteHref(path, query, hash, "reviewer"), "/");
   }
   assert.equal(currentSiteHref(path, query, "#technical-score", "reviewer"), "/");
+  for (const section of ["interviews", "rating"]) {
+    const href = "/#" + section;
+    assert.equal(currentSiteHref("/", new URLSearchParams(), "#" + section, "reviewer"), href);
+    assert.equal(currentSiteHref(path, new URLSearchParams("queue=job-" + section), "#technical-score", "reviewer"), href);
+    assert.equal(currentSiteHref("/jobs/id", new URLSearchParams("review=" + section), "", "reviewer"), href);
+  }
   assert.equal(currentSiteHref(path, new URLSearchParams(), "", "reviewer"), "/");
   assert.equal(currentSiteHref("/jobs/mine", new URLSearchParams(), "", "reviewer"), "/");
   assert.equal(currentSiteHref("/jobs/id", new URLSearchParams("review=mine"), "", "reviewer"), "/");

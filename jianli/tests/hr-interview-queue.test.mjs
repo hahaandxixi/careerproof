@@ -293,6 +293,10 @@ function environment({ search = "", confirm = () => true } = {}) {
   }
   return {
     historyCalls,
+    goHash(hash) {
+      location.hash = hash;
+      for (const fn of listeners.window.get("hashchange") ?? []) fn();
+    },
     confirmCalls,
     intervals,
     restore() {
@@ -724,7 +728,7 @@ test("负责的岗位只列出该岗可处理记录，零投递和分工变化�
   const refresh = () => { for (const timer of env.intervals.values()) timer.fn(); return h.settle(); };
   let tree = await h.settle();
   assert.match(text(tree), /已发布.*当前可处理 0 条投递.*全部岗位.*数据开发.*暂无待处理投递/);
-  assert.match(text(tree), /待认领 0.*我负责的 0.*待评分 0.*已归档记录不在这里显示/);
+  assert.match(text(tree), /待认领 0.*我负责的 0.*已归档记录不在这里显示/);
   assert.ok(flat(tree).some(node => node.props?.href === "/jobs/chosen?review=available#job-requirements-title"));
   assert.equal(flat(tree).find(node => node.props?.["aria-label"] === "按岗位筛选").props.value, "chosen");
   assert.doesNotMatch(text(tree), /去我负责的|其他岗位/);
@@ -744,7 +748,7 @@ test("负责的岗位只列出该岗可处理记录，零投递和分工变化�
   tickets.splice(1, 0, available);
   tickets.at(-1).completed = true;
   tree = await refresh();
-  assert.match(text(tree), /当前可处理 1 条投递.*待认领 1.*我负责的 0.*待评分 0/);
+  assert.match(text(tree), /当前可处理 1 条投递.*待认领 1.*我负责的 0/);
   assert.match(text(tree), /已完成核验 · 1 份.*本人投递/);
   assert.doesNotMatch(text(tree), /未认领姓名|其他岗位/);
   assert.ok(flat(tree).some(node => node.props?.href === "/jobs/chosen/applications?applicationId=b&queue=job-mine#application-b"));
@@ -795,7 +799,7 @@ test("同岗位待办逐行展示，面试进度按本人的投递和岗位匹�
   let tree = await h.settle();
   const rows = view => flat(view).filter(node => node.type === "tbody");
   const pageTitle = view => text(flat(view).find(node => node.type === "h1"));
-  assert.equal(pageTitle(tree), "面试与核验");
+  assert.equal(pageTitle(tree), "候选人核验");
   assert.match(text(tree), /云栈科技 · 研发部 · 当前可处理 4 条投递/);
   assert.equal(flat(tree).filter(node => node.type === "button" && text(node) === "刷新待办").length, 1);
   assert.doesNotMatch(text(tree), /核验队列/);
@@ -806,38 +810,50 @@ test("同岗位待办逐行展示，面试进度按本人的投递和岗位匹�
   assert.equal(flat(tree).filter(node => node.type === "button" && text(node) === "认领并继续").length, 2);
   assert.doesNotMatch(text(tree), /上一项|下一项|不应出现|a0000000-1234/);
   assert.deepEqual(reads, [[]]);
-  assert.match(text(tree), /待认领 2.*我负责的 2.*待评分 0/);
+  assert.match(text(tree), /待认领 2.*我负责的 2/);
   buttonByText(tree, "我负责的 2").props.onClick();
   tree = await h.settle();
-  assert.equal(pageTitle(tree), "面试与核验");
-  assert.equal(flat(tree).filter(node => node.props?.role === "tab").length, 3);
+  assert.equal(pageTitle(tree), "候选人核验");
+  assert.equal(flat(tree).filter(node => node.props?.role === "tab").length, 2);
   assert.equal(flat(tree).find(node => node.props?.role === "tabpanel").props["aria-labelledby"], "review-queue-tab-mine");
   assert.equal(flat(tree).filter(node => node.props?.role === "tab" && node.props["aria-selected"]).length, 1);
   assert.deepEqual(reads, [[]], "多行进度只读一次");
   const [first, second] = rows(tree);
-  assert.match(text(first), /二面 · 待确认结束.*已完成 1 轮.*查看面试/);
-  assert.ok(flat(first).some(node => node.type === "a" && node.props.href.endsWith("#technical-score")));
-  assert.doesNotMatch(text(first), /三面|补充可约时间/);
-  assert.match(text(second), /一面 · HR 需要更多时段.*补充可约时间/);
+  assert.match(text(first), /二面 · 待确认结束.*已完成 1 轮.*核验证据/);
+  assert.doesNotMatch(text(first), /三面|补充可约时间|查看面试|填写评分/);
+  assert.match(text(second), /一面 · HR 需要更多时段.*核验证据/);
   assert.ok(flat(first).find(node => node.type === "a").props.href.includes(tickets[2].applicationId));
   buttonByText(second, "转交同事").props.onClick();
   tree = await h.settle();
   assert.doesNotMatch(text(rows(tree)[0]), /本部门同事/);
   assert.match(text(rows(tree)[1]), /本部门同事/);
   assert.doesNotMatch(text(tree), /其他部门/);
+  env.goHash("#interviews");
+  tree = await h.settle();
+  assert.equal(pageTitle(tree), "面试安排");
+  assert.match(text(tree), /面试时间.*二面 · 待确认结束.*已完成 1 轮.*查看面试.*补充可约时间/);
+  assert.ok(flat(rows(tree)[0]).some(node => node.props?.href?.endsWith("&queue=interviews#technical-score")));
+  assert.doesNotMatch(text(tree), /转交同事|待认领|填写评分/);
+  env.goHash("#rating");
+  tree = await h.settle();
+  assert.equal(pageTitle(tree), "面试评分");
+  assert.equal(rows(tree).length, 0);
+  assert.match(text(tree), /暂无待评分的面试/);
   finished = true;
   for (const timer of env.intervals.values()) timer.fn();
   tree = await h.settle();
-  assert.match(text(tree), /当前可处理 4 条投递.*我负责的 2.*待评分 1.*二面 · 待评分.*填写评分/);
-  buttonByText(tree, "待评分 1").props.onClick();
-  tree = await h.settle();
+  assert.match(text(tree), /二面 · 待评分.*填写评分/);
   assert.equal(rows(tree).length, 1);
   assert.ok(flat(rows(tree)[0]).some(node => node.props?.href?.endsWith("&queue=rating#technical-score")));
-  buttonByText(tree, "我负责的 2").props.onClick();
+  env.goHash("#interviews");
+  tree = await h.settle();
+  assert.equal(rows(tree).length, 1);
+  assert.doesNotMatch(text(tree), /二面 · 待评分|填写评分/);
+  env.goHash("#mine");
   tickets[2].completed = true;
   for (const timer of env.intervals.values()) timer.fn();
   tree = await h.settle();
-  assert.match(text(tree), /当前可处理 3 条投递.*待认领 2.*我负责的 1.*待评分 0/);
+  assert.match(text(tree), /当前可处理 3 条投递.*待认领 2.*我负责的 1/);
   assert.equal(rows(tree).length, 1);
   assert.doesNotMatch(text(rows(tree)), /填写评分/);
   assert.ok(flat(tree).some(node => node.type === "summary" && text(node) === "已完成核验 · 1 份"));
