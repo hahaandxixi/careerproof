@@ -526,11 +526,8 @@ async def test_unknown_requirement_ownership_is_not_released(monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "inputs,outputs,exhausted",
-    [(30, 60, None), (20, 60, ProviderInputBudgetError), (30, 40, ProviderOutputBudgetError)],
-)
-async def test_retry_spends_only_remaining_budget(monkeypatch, inputs, outputs, exhausted):
+@pytest.mark.parametrize("inputs,outputs", [(30, 60), (20, 60), (30, 40)])
+async def test_failed_targeted_retry_never_buys_another_repair(monkeypatch, inputs, outputs):
     result, contexts = _two_context_result()
     good_a, good_b = map(_valid_item, contexts)
     bad = good_b.model_copy(update={"citation_ids": ["R9-E9"]})
@@ -541,13 +538,39 @@ async def test_retry_spends_only_remaining_budget(monkeypatch, inputs, outputs, 
     monkeypatch.setattr(settings, "ai_local_fallback_enabled", False)
     monkeypatch.setattr(settings, "ai_per_report_input_token_limit", inputs)
     monkeypatch.setattr(settings, "ai_per_report_output_token_limit", outputs)
+    with pytest.raises(ValueError, match="unknown or cross-requirement citation"):
+        await run_evidence_workflow(result, provider_override=provider)
+    assert len(provider.calls) == 2 and len(provider.responses) == 1
+    assert provider.calls[1]["contexts"] == [contexts[1].requirement_id]
+    assert provider.calls[1]["input_token_limit"] == inputs - 10
+    assert provider.calls[1]["output_token_limit"] == outputs - 20
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "inputs,outputs,exhausted",
+    [(30, 60, None), (20, 60, ProviderInputBudgetError), (30, 40, ProviderOutputBudgetError)],
+)
+async def test_retry_spends_only_remaining_budget(monkeypatch, inputs, outputs, exhausted):
+    result, contexts = _two_context_result()
+    good_a, good_b = map(_valid_item, contexts)
+    # All rows fail, so the only allowed correction is a full repair.
+    first = _analysis([
+        item.model_copy(update={"citation_ids": ["R9-E9"]}) for item in (good_a, good_b)
+    ])
+    first.usage = ModelUsage(input_tokens=20, output_tokens=40)
+    provider = _ScriptedProvider([first, _analysis([good_a, good_b])])
+    monkeypatch.setattr(settings, "ai_external_enabled", True)
+    monkeypatch.setattr(settings, "ai_local_fallback_enabled", False)
+    monkeypatch.setattr(settings, "ai_per_report_input_token_limit", inputs)
+    monkeypatch.setattr(settings, "ai_per_report_output_token_limit", outputs)
     if exhausted:
         with pytest.raises(exhausted):
             await run_evidence_workflow(result, provider_override=provider)
-        assert len(provider.calls) == 2
+        assert len(provider.calls) == 1
     else:
         outcome = await run_evidence_workflow(result, provider_override=provider)
-        assert len(provider.calls) == 3
+        assert len(provider.calls) == 2
         assert provider.calls[-1]["input_token_limit"] == 10
         assert provider.calls[-1]["output_token_limit"] == 20
         assert outcome.analysis.usage.input_tokens == 30
