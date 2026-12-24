@@ -35,6 +35,9 @@ class MatchCreate(MaterialSelection):
 
 
 class JobRecommendationRequest(MaterialSelection):
+    recommendation_ai_consent: StrictBool = False
+    desired_role: str = Field(default="", max_length=60)
+    desired_city: str = Field(default="", max_length=40)
     limit: int = Field(default=5, ge=1, le=10)
 
 
@@ -70,6 +73,7 @@ class RecommendationRequirement(APIModel):
 
 
 class JobRecommendationView(APIModel):
+    match_reasons: list[str] = Field(default_factory=list)
     job_id: UUID
     job_title: str
     company_name: str
@@ -108,6 +112,9 @@ class ReportMaterial(APIModel):
 
 
 class JobRecommendationResult(APIModel):
+    ranking_source: Literal["local", "ai", "fallback"] = "local"
+    ranking_model: str | None = None
+    ranking_task_id: UUID | None = None
     primary_direction: str | None = None
     summary: str
     materials: list[ReportMaterial] = Field(default_factory=list)

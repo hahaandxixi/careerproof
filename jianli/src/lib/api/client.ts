@@ -521,6 +521,7 @@ export interface McpGrant {
 }
 
 export interface ApplicationView {
+  interviewRounds?: { number: number; ratings: import("../scheduling").TeamRatings }[];
   directResume?: boolean;
   screening?: "pending" | "passed" | "declined";
   technicalAxes?: import("../scheduling").TechnicalAxis[];

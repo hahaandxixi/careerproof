@@ -15,12 +15,13 @@ from app.agents.provider import OpenAICompatibleProvider, get_ai_provider, redac
 from app.core.config import settings
 from app.core.database import async_session_factory
 from app.core.exceptions import AppError
-from app.models.analysis import AiUsageLog, AnalysisTask
+from app.models.analysis import AnalysisTask
 from app.models.enums import TaskStatus
 from app.models.identity import StudentProfile
 from app.models.recruitment import Application, JobRequirement
 from app.services.budget.usage import _daily_ai_budget
 from app.services.matching_materials import _read_project_file, resolve_materials
+from app.services.model_usage import add_usage
 from app.tools.resume_parser import mask_resume_text
 from app.tools.storage import LocalStorage
 
@@ -173,15 +174,7 @@ async def analyze_resume(application_id):
             result["model"] = provider.model
         except (Exception, asyncio.CancelledError) as exc:
             logger.warning("Resume analysis %s unavailable (%s)", task.id, type(exc).__name__)
-        for record in getattr(provider, "usage_records", []):
-            if record.usage_present:
-                usage = record.usage
-                session.add(AiUsageLog(
-                    analysis_task_id=task.id, request_seq=record.seq, model=provider.model,
-                    input_tokens=usage.input_tokens, output_tokens=usage.output_tokens,
-                    cache_hit_tokens=usage.cache_hit_tokens, latency_ms=usage.latency_ms,
-                    unit_price_snapshot={"provider": provider.name, "priceVerified": False},
-                ))
+        add_usage(session, provider, task)
         item = await session.scalar(statement.execution_options(populate_existing=True))
         valid = (item and item.status != "withdrawn" and item.consent_at
                  and item.report_snapshot.get("taskId") == str(task.id))

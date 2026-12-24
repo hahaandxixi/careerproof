@@ -825,7 +825,7 @@ function MemberDesk({ userId, step }: { userId: string; step: RecruitmentStep })
       </header>
       {notice?.id === entry.applicationId && notice.text &&
         <p role={notice.error ? "alert" : "status"} className={notice.error ? styles.warning : styles.notice}>{notice.text}</p>}
-      <RecruitmentDeskPanels entry={entry} step="feedback" resultShown={resultShown}
+      <RecruitmentDeskPanels entry={entry} step="feedback" resultShown={resultShown} onUpdated={() => void refresh()}
         application={application?.id === entry.applicationId ? application : null}
         busy={busy || checking} act={action => act(action, entry)} buffer={[ratingEdit, setRatingEdit, userId]} />
     </div>;

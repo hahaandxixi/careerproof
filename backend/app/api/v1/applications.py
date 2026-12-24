@@ -16,6 +16,7 @@ from app.schemas.recruitment import (
     FinalResultEdit,
     HandoffEdit,
     ReviewDecisionEdit,
+    RoundReportEdit,
     ScheduleEdit,
     ScoreEdit,
     WorkflowEdit,
@@ -28,6 +29,7 @@ from app.services.applications import ApplicationService
 from app.services.recruitment import RecruitmentService
 from app.services.recruitment_stage import RecruitmentStage
 from app.services.resume_screening import analyze_resume
+from app.services.round_reports import round_report
 from app.services.task_runner import FastAPIBackgroundTaskRunner, TaskSubmissionService
 
 router = APIRouter()
@@ -115,6 +117,14 @@ async def score(
     user: User = Depends(get_current_user), session: AsyncSession = Depends(get_session),
 ):
     return success(await RecruitmentService(session).score(application_id, number, user, payload))
+
+
+@router.post("/applications/{application_id}/rounds/{number}/report", response_model=ApiResponse[dict])
+async def interview_report(
+    application_id: UUID, number: int, payload: RoundReportEdit,
+    user: User = Depends(get_current_user), session: AsyncSession = Depends(get_session),
+):
+    return success(await round_report(RecruitmentService(session), application_id, number, user, payload))
 
 
 @router.post("/applications/{application_id}/review-decision", response_model=ApiResponse[dict])

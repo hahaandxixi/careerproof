@@ -107,7 +107,7 @@ function panel(step) {
       react: hooks, "@/lib/scheduling": {}, "@/lib/interview-rounds": interviewRounds,
       "@/lib/recruitment": desk, "./InterviewRatings.module.css": {},
     }),
-    "./TechnicalReview.module.css": {}, "./ResumePortrait": {}, "./ApplicationFixedReport": {}, "./ApplicationReply": {}, "./RecruitmentDesk.module.css": {},
+    "./TechnicalReview.module.css": {}, "./RoundReport": {__esModule:true,default:()=>null}, "./ResumePortrait": {}, "./ApplicationFixedReport": {}, "./ApplicationReply": {}, "./RecruitmentDesk.module.css": {},
     "./RecruitmentDeskFinalResult": { FinalResultRecord: () => null },
   }).default;
   function draw(item = entry, busy = false) {

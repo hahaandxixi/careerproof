@@ -42,6 +42,7 @@ class MatchMaterials:
     resume_text: str
     files: list[dict]
     snapshots: list[dict]
+    major: str | None = None
 
 
 async def resolve_materials(
@@ -159,7 +160,7 @@ async def resolve_materials(
         raise AppError("选中材料过多，请减少项目数量后重试", code=4023, status_code=413)
     if len(resume_text) > settings.max_document_characters:
         raise AppError("简历文字过多，请精简后重新上传", code=4023, status_code=413)
-    return MatchMaterials(resume_text, files, snapshots)
+    return MatchMaterials(resume_text, files, snapshots, major=student.major)
 
 
 def analyze_materials(

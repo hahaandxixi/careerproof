@@ -232,6 +232,7 @@ export interface VisualReview {
   usage: { input_tokens?: number; output_tokens?: number; latency_ms?: number } | null;
 }
 export interface JobRecommendation {
+  matchReasons?: string[];
   jobId: string; jobTitle: string; companyName: string; category: string; city: string; employmentType: string;
   priority: "high" | "medium" | "explore"; assessedCount: number; requirementCount: number;
   /** Older snapshots combined full and partial support in supportedCount. */
@@ -244,6 +245,9 @@ export interface JobRecommendation {
   evidence: { requirementId?: string | null; citationId?: string | null; projectFileId?: string | null; projectVersionId?: string | null; skill: string; filePath: string; lineStart: number; lineEnd: number; strength: string; explanation: string; snippet?: string; contentHash?: string }[];
 }
 export interface JobRecommendationResult {
+  rankingSource?: "local" | "ai" | "fallback";
+  rankingModel?: string | null;
+  rankingTaskId?: string | null;
   primaryDirection: string | null; summary: string;
   materials: { kind: string; id: string; title: string; versionNumber: number; contentHash: string }[];
   /** Missing or null means the skipped count was not recorded. Zero is a known count. */

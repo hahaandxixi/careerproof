@@ -15,6 +15,7 @@ import { CompleteFixedRequirements, FixedReportOverview, frozenReport } from "./
 import profileStyles from "./TechnicalReview.module.css";
 import ResumePortrait from "./ResumePortrait";
 import ApplicationReply from "./ApplicationReply";
+import RoundReport from "./RoundReport";
 import RecruitmentDeskFinalResult from "./RecruitmentDeskFinalResult";
 import styles from "./RecruitmentDesk.module.css";
 
@@ -555,10 +556,13 @@ export default function RecruitmentDeskPanels(props: PanelProps) {
           <h3>内部评估 · 仅企业可见</h3>
           <RoundHistory entry={props.entry} showScores showOutcome={false} />
         </section>}
+        {props.entry.teamReview && <RoundReport {...props} />}
         <section className={styles.feedback} aria-label="给求职者的反馈">
           <h3>给求职者的反馈</h3>
           {!props.entry.teamReview && !props.entry.finalResult && <Reply {...props} />}
-          <RecruitmentDeskFinalResult {...props} />
+          {props.entry.directResume && !props.entry.finalResult && props.entry.rounds.some(
+            r => r.status === "submitted" && !r.interviewReport?.confirmedAt)
+            ? <p className={styles.muted}>确认面试报告后，可单独发送结果。</p> : <RecruitmentDeskFinalResult {...props} />}
           {(props.entry.finalResult || props.entry.teamReview) && props.entry.replyKind && (
             <details className={styles.choose}>
               <summary>查看此前发送的站内回复</summary>
@@ -576,6 +580,6 @@ export default function RecruitmentDeskPanels(props: PanelProps) {
         ) : !props.entry.teamReview && <p className={styles.muted}>确认结果或回复后可归档。</p>}
       </>
     );
-    case "archive": return <Archive {...props} />;
+    case "archive": return <>{props.entry.teamReview && <RoundReport {...props} />}<Archive {...props} /></>;
   }
 }

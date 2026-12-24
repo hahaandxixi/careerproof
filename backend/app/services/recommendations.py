@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections import defaultdict
 
 from sqlalchemy import select
@@ -19,6 +20,7 @@ from app.schemas.analysis import (
     ReportMaterial,
 )
 from app.services.matching_materials import analyze_recommendation_materials, resolve_materials
+from app.services.recommendation_ai import order_jobs
 from app.services.task_runner import run_isolated
 from app.tools.code_analyzer import canonical_skill
 from app.tools.evidence_levels import CANDIDATE_TYPES
@@ -42,6 +44,28 @@ def material_rank(score: float, backed: list[MatchItemResult]) -> tuple[float, i
         if item.verdict == "supported":
             complete.add(skill)
     return round(score, 10), len(complete), len(skills)
+
+
+def _preferences(request, resume):
+    def extract(labels):
+        match = re.search(rf"(?:{labels})[：: ]+([^，。；、,;\n]{{2,24}})", resume)
+        return match[1].strip() if match else ""
+    return (request.desired_role.strip() or extract("求职意向|意向岗位|目标岗位"),
+            request.desired_city.strip() or extract("意向城市|期望城市|工作城市"))
+
+
+def _fit(job, role, city, major, skills):
+    reasons = []
+    if role and (role.casefold() in job.title.casefold() or job.title.casefold() in role.casefold()):
+        reasons.append("岗位符合意向")
+    if city and city.removesuffix("市") == job.city.removesuffix("市"):
+        reasons.append("地点符合意向")
+    preference = len(reasons)
+    if major and any(major[i:i+2] in job.title for i in range(len(major)-1)):
+        reasons.append(f"专业相关 · {major}")
+    if skills:
+        reasons.append("材料涉及 " + "、".join(skills[:3]))
+    return (preference, len(reasons) - preference), reasons
 
 
 async def recommend_jobs(
@@ -133,6 +157,9 @@ async def recommend_jobs(
     for requirement in requirements:
         by_job[requirement.job_id].append(requirement)
 
+    desired_role, desired_city = _preferences(request, materials.resume_text)
+    major = materials.major
+    fit = {}
     ranked: list[tuple[tuple[float, int, int], JobRecommendationView]] = []
     for job in jobs:
         job_requirements = by_job.get(job.id, [])
@@ -166,7 +193,7 @@ async def recommend_jobs(
         gaps = list(
             dict.fromkeys(
                 (
-                    f"{item.requirement_title.rstrip('。；：: ')}（简历中提到，还缺作品示例）"
+                    f"{item.requirement_title.rstrip('。；：: ')}（简历中提到，可补充相关经历）"
                     if item.verdict == "claimed_only" else item.requirement_title
                 )
                 for item in sorted(assessed, key=lambda row: row.verdict == "partial")
@@ -206,10 +233,12 @@ async def recommend_jobs(
                     content_hash=source.content_hash,
                 )
             )
+        fit[job.id], reasons = _fit(job, desired_role, desired_city, major, matched_skills)
         ranked.append(
             (
                 material_rank(ranking_score, backed),
                 JobRecommendationView(
+                    match_reasons=reasons,
                     job_id=job.id,
                     job_title=job.title,
                     company_name=job.company_name,
@@ -248,27 +277,45 @@ async def recommend_jobs(
     priority_order = {"high": 3, "medium": 2, "explore": 1}
     ranked.sort(
         key=lambda entry: (
+            fit[entry[1].job_id][0],
             priority_order[entry[1].priority],
+            fit[entry[1].job_id][1],
             entry[0],
             entry[1].claimed_count,
             entry[1].job_title,
         ),
         reverse=True,
     )
+    trace = {}
+    ordering = []
+    if request.recommendation_ai_consent:
+        ordering, trace = await order_jobs(
+            session, user, jobs, by_job, materials.resume_text, major, desired_role, desired_city,
+        )
     # A job can be closed, hidden or edited during analysis. Apply the limit
     # after rechecking so a stale top match cannot displace an eligible job.
     active = await repository.current_recommendation_ids(jobs)
-    recommendations = [job for _, job in ranked if job.job_id in active][: request.limit]
+    available = {job.job_id: job for _, job in ranked if job.job_id in active}
+    recommendations = [
+        available[key].model_copy(update={"match_reasons": [
+            *[fact for fact in available[key].match_reasons if not fact.startswith("材料涉及")], reason,
+        ]})
+        for key, reason in ordering if key in available
+    ][:request.limit]
+    source = "ai" if recommendations else "fallback" if request.recommendation_ai_consent else "local"
+    if not recommendations:
+        recommendations = list(available.values())[: request.limit]
     evidence_jobs = sum(
         item.supported_count > 0 or bool(item.partial_count) for item in recommendations
     )
     summary = (
         f"已用所选材料检索 {len(active)} 个已发布岗位。前 {len(recommendations)} 个结果中，"
-        f"{evidence_jobs} 个岗位找到了项目证据。推荐顺序只表示当前材料与岗位要求的证据贴合度，"
+        f"{evidence_jobs} 个岗位找到了项目证据。排序参考求职意向、专业及材料与岗位的关联，"
         "不代表能力认证或录用概率。"
         if active else "分析期间岗位信息已变动，请重新获取推荐。"
     )
     return JobRecommendationResult(
+        ranking_source=source, ranking_task_id=trace.get("taskId"), ranking_model=trace.get("model"),
         primary_direction=recommendations[0].category if recommendations else None,
         summary=summary,
         materials=material_views,

@@ -69,6 +69,7 @@ def _summary(item, job, candidate, rounds, result_event=None, *, viewer_id=None)
         "version": item.version,
         "archived": item.hr_archived_at is not None,
         "teamReview": item.consent_version == TEAM_CONSENT,
+        **({"directResume": True} if (item.report_snapshot or {}).get("directResume") else {}),
         "awaitingInterviewStart": not submitted_rounds_started(
             (row for row in rounds if row.enterprise_id == job.enterprise_id), _now()
         ),
@@ -85,6 +86,9 @@ def _summary(item, job, candidate, rounds, result_event=None, *, viewer_id=None)
                 "location": r.location if r.status != "cancelled" else "",
                 "status": r.status,
                 "ratings": rating_view(item, r, viewer_id) if r.assessments else None,
+                **({"interviewReport": r.assessments["roundReport"]} if (
+                    r.status == "submitted" and (r.assessments or {}).get("roundReport")
+                ) else {}),
                 **({"hrReview": r.assessments["hrOnly"]} if (
                     r.assessments and "hrOnly" in r.assessments
                     and item.consent_version != TEAM_CONSENT and r.status != "cancelled"
@@ -584,6 +588,10 @@ class RecruitmentService:
             else:
                 _require(item.review_decision, "请等用人部门提交本轮意见。")
                 _require(item.review_decision == kind, "与用人部门意见不一致，请核对后再发送。")
+        if (item.report_snapshot or {}).get("directResume"):
+            _require(all((r.assessments or {}).get("roundReport", {}).get("confirmedAt")
+                         for r in rounds if r.status == "submitted"),
+                     "请先核对并确认各轮面试报告。")
         message = payload.message.strip()
         _require(redact_external_text(message) == message,
                  "留言中有联系方式或个人信息，请删去后再确认。")

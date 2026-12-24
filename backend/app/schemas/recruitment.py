@@ -13,6 +13,13 @@ class WorkflowEdit(APIModel):
     version: int = Field(ge=1, strict=True)
 
 
+class RoundReportEdit(WorkflowEdit):
+    action: Literal["draft", "confirm"]
+    comment: str = Field(default="", max_length=1800)
+    external_ai_consent: StrictBool = False
+    confirmed: StrictBool = False
+
+
 class HandoffEdit(WorkflowEdit):
     transferred: StrictBool
 

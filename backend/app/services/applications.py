@@ -39,7 +39,7 @@ from app.services.application_scope import (
     revoke_handoff,
     visible_applications,
 )
-from app.services.interview_assessments import technical_axes
+from app.services.interview_assessments import both_submitted, rating_view, technical_axes
 from app.services.jobs import JobService
 from app.services.meeting_ops import revoke_requests
 from app.services.notifications import notify_application_event
@@ -249,7 +249,7 @@ class ApplicationService:
             role = await access_role(self.session, item, job, viewer)
             if role is None:
                 raise AppError("投递不存在或无权访问", status_code=404, code=4049)
-        return self._render(
+        result = self._render(
             item,
             job,
             current_requirements,
@@ -262,6 +262,16 @@ class ApplicationService:
             department=role == MembershipRole.REVIEWER,
             hr=role == MembershipRole.HR,
         )
+        if include_report and role and result.get("directResume"):
+            rounds = await self.session.scalars(select(HiringRound).where(
+                HiringRound.application_id == item.id, HiringRound.enterprise_id == job.enterprise_id,
+                HiringRound.status == "submitted",
+            ).order_by(HiringRound.round_number))
+            result["interviewRounds"] = [
+                {"number": r.round_number, "ratings": rating_view(item, r, viewer.id)}
+                for r in rounds if both_submitted(r.assessments or {}) and rating_view(item, r)
+            ]
+        return result
 
     def _render(
         self, item, job, current_requirements, student, user, events, *, staffing,

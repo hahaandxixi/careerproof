@@ -309,12 +309,12 @@ test("shared matched list keeps first-only primary action, truthful reason, corr
   assert.ok(html.includes("1 项还需补充"));
   assert.ok(html.includes("1 项只在简历里提到"));
   assert.doesNotMatch(html, /最匹配|最佳|最适合|最优/);
-  assert.ok(html.includes("成果展示（简历中提到，还缺作品示例）"));
-  assert.ok(html.includes("接口设计（简历中提到，还缺作品示例）"));
+  assert.ok(html.includes("成果展示（简历中提到，可补充相关经历）"));
+  assert.ok(html.includes("接口设计（简历中提到，可补充相关经历）"));
   assert.ok(html.includes("还需说明　沟通协作"));
   assert.doesNotMatch(html, /当前仅见简历声明/);
-  assert.equal(displayGap("岗位要求 5：当前仅见简历声明，缺少可定位项目证据"), "岗位要求 5（简历中提到，还缺作品示例）");
-  assert.equal(displayGap("岗位要求 5。：当前仅见简历声明，缺少可定位项目证据。"), "岗位要求 5（简历中提到，还缺作品示例）");
+  assert.equal(displayGap("岗位要求 5：当前仅见简历声明，缺少可定位项目证据"), "岗位要求 5（简历中提到，可补充相关经历）");
+  assert.equal(displayGap("岗位要求 5。：当前仅见简历声明，缺少可定位项目证据。"), "岗位要求 5（简历中提到，可补充相关经历）");
   assert.ok(html.includes('id="recommendation-job-j1"'));
   const links = Array.from(html.matchAll(/href="([^"]+)"/g), match => new URL(match[1].replaceAll("&amp;", "&"), "http://localhost"));
   const jobLinks = links.filter(url => url.pathname.startsWith("/jobs/"));
@@ -404,6 +404,7 @@ function createEntryHarness(ReactHooks, Component, props) {
     },
   };
   ReactHooks.useState = hooks.useState;
+  ReactHooks.useRef = initial => hooks.useState({current: initial})[0];
   ReactHooks.useEffect = hooks.useEffect;
   function draw() {
     stateIndex = 0;

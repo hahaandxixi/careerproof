@@ -2104,6 +2104,18 @@
       },
       "CareerPlanRequest": {
         "properties": {
+          "desiredCity": {
+            "default": "",
+            "maxLength": 40,
+            "title": "Desiredcity",
+            "type": "string"
+          },
+          "desiredRole": {
+            "default": "",
+            "maxLength": 60,
+            "title": "Desiredrole",
+            "type": "string"
+          },
           "externalAiConsent": {
             "default": false,
             "title": "Externalaiconsent",
@@ -2137,6 +2149,11 @@
             "maxItems": 10,
             "title": "Projectversionids",
             "type": "array"
+          },
+          "recommendationAiConsent": {
+            "default": false,
+            "title": "Recommendationaiconsent",
+            "type": "boolean"
           },
           "resumeVersionId": {
             "format": "uuid",
@@ -2266,6 +2283,39 @@
               }
             ],
             "title": "Primarydirection"
+          },
+          "rankingModel": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rankingmodel"
+          },
+          "rankingSource": {
+            "default": "local",
+            "enum": [
+              "local",
+              "ai",
+              "fallback"
+            ],
+            "title": "Rankingsource",
+            "type": "string"
+          },
+          "rankingTaskId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rankingtaskid"
           },
           "recommendations": {
             "items": {
@@ -4210,6 +4260,18 @@
       },
       "JobRecommendationRequest": {
         "properties": {
+          "desiredCity": {
+            "default": "",
+            "maxLength": 40,
+            "title": "Desiredcity",
+            "type": "string"
+          },
+          "desiredRole": {
+            "default": "",
+            "maxLength": 60,
+            "title": "Desiredrole",
+            "type": "string"
+          },
           "limit": {
             "default": 5,
             "maximum": 10.0,
@@ -4225,6 +4287,11 @@
             "maxItems": 10,
             "title": "Projectversionids",
             "type": "array"
+          },
+          "recommendationAiConsent": {
+            "default": false,
+            "title": "Recommendationaiconsent",
+            "type": "boolean"
           },
           "resumeVersionId": {
             "format": "uuid",
@@ -4257,6 +4324,39 @@
               }
             ],
             "title": "Primarydirection"
+          },
+          "rankingModel": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rankingmodel"
+          },
+          "rankingSource": {
+            "default": "local",
+            "enum": [
+              "local",
+              "ai",
+              "fallback"
+            ],
+            "title": "Rankingsource",
+            "type": "string"
+          },
+          "rankingTaskId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rankingtaskid"
           },
           "recommendations": {
             "items": {
@@ -4348,6 +4448,13 @@
           "jobTitle": {
             "title": "Jobtitle",
             "type": "string"
+          },
+          "matchReasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Matchreasons",
+            "type": "array"
           },
           "matchedSkills": {
             "items": {
@@ -7636,6 +7743,39 @@
             ],
             "title": "Primarydirection"
           },
+          "rankingModel": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rankingmodel"
+          },
+          "rankingSource": {
+            "default": "local",
+            "enum": [
+              "local",
+              "ai",
+              "fallback"
+            ],
+            "title": "Rankingsource",
+            "type": "string"
+          },
+          "rankingTaskId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rankingtaskid"
+          },
           "recommendations": {
             "items": {
               "$ref": "#/components/schemas/JobRecommendationView"
@@ -8782,6 +8922,46 @@
           "confirmed"
         ],
         "title": "ReviewDecisionEdit",
+        "type": "object"
+      },
+      "RoundReportEdit": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "draft",
+              "confirm"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "comment": {
+            "default": "",
+            "maxLength": 1800,
+            "title": "Comment",
+            "type": "string"
+          },
+          "confirmed": {
+            "default": false,
+            "title": "Confirmed",
+            "type": "boolean"
+          },
+          "externalAiConsent": {
+            "default": false,
+            "title": "Externalaiconsent",
+            "type": "boolean"
+          },
+          "version": {
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "action"
+        ],
+        "title": "RoundReportEdit",
         "type": "object"
       },
       "ScheduleEdit": {
@@ -10834,6 +11014,73 @@
           }
         ],
         "summary": "Schedule",
+        "tags": [
+          "applications"
+        ]
+      }
+    },
+    "/api/v1/applications/{application_id}/rounds/{number}/report": {
+      "post": {
+        "operationId": "interview_report_api_v1_applications__application_id__rounds__number__report_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "application_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Application Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "title": "Number",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoundReportEdit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_dict_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Interview Report",
         "tags": [
           "applications"
         ]

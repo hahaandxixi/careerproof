@@ -333,7 +333,7 @@ function createPanels(props) {
     "@/lib/recruitment-review": review,
     "@/lib/application-display": labels,
     "./InterviewRatings": ratingsStub,
-    "./TechnicalReview.module.css": {}, "./ResumePortrait": {}, "./ApplicationFixedReport": {
+    "./TechnicalReview.module.css": {}, "./RoundReport": {__esModule:true,default:()=>null}, "./ResumePortrait": {}, "./ApplicationFixedReport": {
       __esModule: true,
       AuthorizedReportReader: () => null,
       CompleteFixedRequirements: () => null,

@@ -4,7 +4,7 @@ import { applicantGuidance } from "@/lib/applicant-guidance";
 import { matchingOutcome } from "@/lib/matching-funnel";
 
 import Link from "next/link";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, errorMessage, request, type ProjectHistory, type ResumeHistory } from "@/lib/api/client";
 import type { JobRecommendation, JobRecommendationResult } from "@/lib/api/domain";
 import { skippedProjectNotice, workbenchMaterials, workbenchRecommendationError } from "@/lib/applicant-workbench";
@@ -33,7 +33,7 @@ const UNAVAILABLE_SELECTION = "链接中的部分材料版本不可用或不属�
 
 export function displayGap(gap: string) {
   return applicantGuidance(displayFixtureText(gap))
-    .replace(/[。；]?\s*[：:]?\s*当前仅见简历声明，缺少可定位项目证据[。；]?$/u, "（简历中提到，还缺作品示例）")
+    .replace(/[。；]?\s*[：:]?\s*当前仅见简历声明，缺少可定位项目证据[。；]?$/u, "（简历中提到，可补充相关经历）")
     .trim();
 }
 
@@ -132,11 +132,11 @@ export function MatchedJobs({ result, workbenchOrigin, jobsContext = "", compact
           <div className={styles.info}>
             <h3>{title}{compact && first && job.priority === "high" && <span className={styles.priority}>优先推荐</span>}</h3>
             <p className={styles.company}>{[displayJobCompany(job.companyName, job.jobId), job.city, compact && skills].filter(Boolean).join(" · ")}</p>
-            {compact ? first && <MatchSummary job={job} /> : first ? <p className={styles.reason}>{firstJobReason(job, skills)}</p> : <>
+            {job.matchReasons?.length ? <p className={styles.reason}>{job.matchReasons.join(" · ")}</p> : compact ? first && <MatchSummary job={job} /> : first ? <p className={styles.reason}>{firstJobReason(job, skills)}</p> : <>
               {skills && <p className={styles.reason}>相关技能　{skills}</p>}
               {job.supportedCount > 0 && <p>有作品依据的要求　{job.supportedCount} / {job.requirementCount} 项</p>}
             </>}
-            {!compact && job.gaps[0] && <p className={styles.gap}>还需说明　{displayGap(job.gaps[0])}</p>}
+            {!compact && result.rankingSource !== "ai" && job.gaps[0] && <p className={styles.gap}>还需说明　{displayGap(job.gaps[0])}</p>}
           </div>
           <Link href={href} className={styles.open} data-primary={primary || undefined}
             aria-label={`${action} · ${title}`}>{action}<span aria-hidden="true"> →</span></Link>
@@ -231,6 +231,8 @@ export function RecommendationsEntry({ explicitSelection = false, fromUpload = f
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [resultRevision, setResultRevision] = useState(0);
+  const recommendOnce = useRef(false);
+  const [preferences,setPreferences] = useState<{desiredRole?:string;desiredCity?:string}>({});
   const selectionKey = selection ? JSON.stringify([selection.resumeVersionId, selection.projectVersionIds]) : "";
 
   useEffect(() => {
@@ -294,8 +296,11 @@ export function RecommendationsEntry({ explicitSelection = false, fromUpload = f
     setError("");
     setLoading(true);
     const endpoint = hasResume ? "/job-recommendations" : "/project-job-previews";
+    const consent = recommendOnce.current;
+    recommendOnce.current = false;
     const body = JSON.stringify({
-      ...(hasResume ? { resumeVersionId: selection.resumeVersionId } : {}),
+      ...(hasResume ? { resumeVersionId: selection.resumeVersionId, ...preferences } : {}),
+      ...(hasResume && consent ? {recommendationAiConsent:true} : {}),
       projectVersionIds: selection.projectVersionIds,
     });
     void request<Results>(endpoint, {
@@ -311,7 +316,7 @@ export function RecommendationsEntry({ explicitSelection = false, fromUpload = f
       setLoading(false);
     });
     return () => controller.abort();
-  }, [selection, resultRevision]);
+  }, [selection, resultRevision, preferences]);
 
   useEffect(() => {
     if (!result || typeof window === "undefined" || typeof document === "undefined") return;
@@ -378,6 +383,21 @@ export function RecommendationsEntry({ explicitSelection = false, fromUpload = f
               projectVersionIds={selection?.projectVersionIds ?? EMPTY_PROJECT_IDS}
               onChange={changeSelection} />
           </div>
+          {selection?.resumeVersionId && <form className="my-4 flex flex-wrap items-end gap-3 text-sm"
+            onSubmit={e => {
+              e.preventDefault();
+              const submitter = (e.nativeEvent as SubmitEvent).submitter;
+              const ai = submitter?.getAttribute("value") === "ai";
+              if (ai && !window.confirm("允许 DeepSeek 根据脱敏简历、专业、岗位和城市意向及招聘要求推荐岗位？不发送作品。脱敏可能遗漏个人信息。")) return;
+              recommendOnce.current = ai;
+              const data = new FormData(e.currentTarget);
+              setPreferences({desiredRole:String(data.get("role") ?? "").trim(),desiredCity:String(data.get("city") ?? "").trim()});
+            }}>
+            <label>意向岗位<input className="field mt-1" name="role" maxLength={60} placeholder="如数据分析师" /></label>
+            <label>工作城市<input className="field mt-1" name="city" maxLength={40} placeholder="如广州" /></label>
+            <button className="btn" type="submit" value="ai" disabled={loading}>AI 推荐</button>
+            <button className="btn-secondary" type="submit" disabled={loading}>站内匹配</button>
+          </form>}
           {emptySelection
             ? <EmptyMaterialState resumes={materials.resumes} projects={materials.projects} explicitSelection={explicitSelection} />
             : error
@@ -386,6 +406,7 @@ export function RecommendationsEntry({ explicitSelection = false, fromUpload = f
                 ? <p role="status" className={styles.note}>正在对照已发布的岗位…</p>
                 : <>
                   <p className={styles.note}>
+                    {selection?.resumeVersionId && (result.rankingSource === "ai" ? "DeepSeek 推荐 · " : result.rankingSource === "fallback" ? "AI 暂不可用，已显示站内匹配 · " : "站内匹配 · ")}
                     {result.materials.map(item => displayMaterialTitle(item.title, item.id)).filter(Boolean).join("、")}
                     {result.materials.length ? " · " : ""}本次匹配不会投递材料
                   </p>
@@ -398,7 +419,7 @@ export function RecommendationsEntry({ explicitSelection = false, fromUpload = f
     <div className={styles.heading}>
       <div>
         <h1 id="matching-title" className="page-title">匹配岗位</h1>
-        <p className={styles.entryNote}>按当前材料与岗位要求比对排序，供核对参考；不代表能力认证或录用概率。</p>
+        <p className={styles.entryNote}>根据求职意向、专业和已选材料推荐。</p>
       </div>
     </div>
     {contents}

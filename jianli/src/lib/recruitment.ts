@@ -50,6 +50,10 @@ export const finalResultLabels = {
 export type FinalResultKind = keyof typeof finalResultLabels;
 
 export interface InterviewRound {
+  interviewReport?: {
+    comment: string; model?: string; taskId?: string; ratings?: TeamRatings;
+    confirmedAt?: string; startsAt?: string; reviewer?: string; company?: string; job?: string; candidate?: string;
+  };
   roundNumber: number;
   startsAt: string;
   location: string;
@@ -60,6 +64,7 @@ export interface InterviewRound {
 }
 
 export interface RecruitmentEntry {
+  directResume?: boolean;
   stage?: RecruitmentStage;
   applicationId: string;
   candidateId: string;
