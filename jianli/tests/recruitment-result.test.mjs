@@ -75,7 +75,7 @@ test("团队双评后等待技术部决定，HR 不能改结论，也不能用�
     assert.deepEqual(desk.finalResultOptions({...ready,rounds:[submitted]}),[]);
     assert.deepEqual(desk.finalResultOptions({...ready,stage:"arrange"}),[]);
     assert.deepEqual(desk.finalResultOptions({...ready,managedByAnotherHr:true}),[]);
-    assert.match(render("feedback", ready), /技术部意见.*给求职者的留言.*预览并发送结果/s);
+    assert.match(render("feedback", ready), /用人部门意见.*给求职者的留言.*预览并发送结果/s);
     assert.doesNotMatch(render("feedback", ready), /type="radio"|确认发送站内回复/);
     assert.equal(desk.readyToArchive({...ready, finalResult:{kind:decision,at}}), true);
   }

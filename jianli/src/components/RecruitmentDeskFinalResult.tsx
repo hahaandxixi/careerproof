@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import {
   archiveStep, finalResultLabels, finalResultOptions,
   type FinalResultKind, type RecruitmentEntry,
@@ -30,6 +30,18 @@ type Props = {
   act: (action: RecruitmentAction) => Promise<void>;
 };
 
+function DepartmentOpinion({ jobId }: { jobId: string }) {
+  const [name, setName] = useState("");
+  useEffect(() => {
+    let active = true;
+    void import("@/lib/scheduling").then(({ workspaceJobs }) => workspaceJobs()).then(jobs => {
+      if (active) setName(jobs.find(job => job.jobId === jobId)?.departmentName?.trim() || "");
+    }).catch(() => { if (active) setName(""); });
+    return () => { active = false; };
+  }, [jobId]);
+  return <>{name || "用人部门"}意见</>;
+}
+
 function ResultChoice({ entry, busy, act }: Props) {
   const group = useId();
   const [selected, setSelected] = useState<FinalResultKind | null>(null);
@@ -59,7 +71,7 @@ function ResultChoice({ entry, busy, act }: Props) {
   return (
     <>
       {entry.teamReview ? <p className={styles.notice}>
-        {entry.reviewDecision ? "技术部意见" : "面试已取消"} · <strong>{finalResultLabels[options[0]]}</strong>
+        {entry.reviewDecision ? <DepartmentOpinion jobId={entry.jobId} /> : "面试已取消"} · <strong>{finalResultLabels[options[0]]}</strong>
       </p> : <fieldset disabled={busy}>
         <legend className={styles.muted}>
           {options.includes("closed_without_interview")
