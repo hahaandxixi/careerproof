@@ -74,7 +74,7 @@ function EnterpriseJobApplicationsLink({ jobId, enterpriseId, staffing }: {
   }, [enterpriseId]);
   if (!canManage) return null;
   return <div className="card-actions mt-5">
-    {staffing && staffing !== "ready" && <Link className="btn" href="/jobs/mine#assignments">
+    {staffing && staffing !== "ready" && <Link className="btn" href={`/jobs/mine?jobId=${encodeURIComponent(jobId)}#assignments`}>
       {staffing === "pending_assignment" ? "待分工 · 指定用人部门" : "查看岗位分工"}
     </Link>}
     <Link className="btn-secondary" href={`/jobs/${jobId}/applications`}>查看投递</Link>

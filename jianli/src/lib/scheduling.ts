@@ -9,6 +9,8 @@ export type Assignment = {
   jobId: string;
   enterpriseId: string;
   title: string;
+  city?: string;
+  employmentType?: string;
   status: string;
   departmentId: string | null;
   departmentName: string | null;

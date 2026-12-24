@@ -75,7 +75,7 @@ function successText(action: RecruitmentAction) {
     case "score": return action.submit ? "评分已提交，可在面试结果中查看。" : "评分草稿已保存，尚未计入面试结果。";
     case "reply": return "站内回复已发送。";
     case "claim-feedback": return "已认领这份投递，请核对后发送结果。";
-    case "result": return "最终结果已确认，求职者可在站内查看。";
+    case "result": return "";
     case "archive": return "这份投递已归档。";
     case "export": return "已请求下载该投递的已提交评分。";
   }
@@ -101,6 +101,20 @@ function readDeskWorkspace(userId: string): HrDeskWorkspace {
   }
 }
 
+function waitingForDepartment(entry: RecruitmentEntry) {
+  const round = entry.rounds.at(-1);
+  return entry.teamReview && !entry.archived && !entry.finalResult && !entry.reviewDecision &&
+    round?.status === "submitted" && round.ratings?.hr.status === "submitted" &&
+    round.ratings.technical.status === "submitted";
+}
+
+// Direct appointments may have no corresponding invitation or receipt.
+function rosterAppointment(row: RecruitmentEntry) {
+  const last = row.rounds.at(-1);
+  if (row.teamReview || row.managedByAnotherHr || !last || last.status !== "pending") return null;
+  return Number.isFinite(Date.parse(last.startsAt)) ? last.startsAt : null;
+}
+
 function initialDesk(userId: string, step: RecruitmentStep) {
   const scope = readDeskWorkspace(userId);
   const params = new URLSearchParams(typeof window === "undefined" ? "" : window.location.search);
@@ -109,12 +123,15 @@ function initialDesk(userId: string, step: RecruitmentStep) {
   const direct = !!applicationId || !!jobId || params.has("requestId") || params.get("queue") === "all" || params.get("team") === "1";
   // A search or stage saved in the candidate directory must not hide other tasks or archives.
   const restore = !direct && (step === "preview" || step === "feedback" || step === "schedule");
-  const key = restore && scope?.role === "hr" ? `cp:roster:${userId}:${scope.id}` : "";
+  const scheduleList = step === "schedule" && !applicationId && !jobId;
+  const key = scope?.role !== "hr" ? "" : scheduleList ? `cp:schedule:${userId}:${scope.id}`
+    : restore ? `cp:roster:${userId}:${scope.id}` : "";
   let value: unknown;
   try {
     if (key) value = JSON.parse(sessionStorage.getItem(key) ?? "null");
   } catch { /* Tab storage is optional. */ }
   const context = recruitmentContext(value);
+  if (scheduleList && params.has("requestId")) context.picked = "";
   if (applicationId) {
     context.view.applicationId = applicationId;
     context.picked = applicationId;
@@ -152,6 +169,7 @@ function MemberDesk({ userId, step }: { userId: string; step: RecruitmentStep })
   const [busy, setBusy] = useState(false);
   const [picked, setPicked] = useState(initial.picked);
   const [historyStep, setHistoryStep] = useState<RecruitmentStep | null>(null);
+  const [scheduledRounds, setScheduledRounds] = useState<Set<string>>(() => new Set());
   const [schedule, setSchedule] = useState<{ pending: number; queued: number } | "failed" | null>(null);
   const scheduleCount = schedule && schedule !== "failed" ? schedule.pending : schedule;
   const claimable = schedule && schedule !== "failed" ? schedule.queued : 0;
@@ -423,7 +441,7 @@ function MemberDesk({ userId, step }: { userId: string; step: RecruitmentStep })
 
   useEffect(() => {
     if (!initial.key || !entries || checking || workspace?.role !== "hr" ||
-        initial.key !== `cp:roster:${userId}:${workspace.id}`) return;
+        (initial.key !== `cp:roster:${userId}:${workspace.id}` && initial.key !== `cp:schedule:${userId}:${workspace.id}`)) return;
     const list = rosterRef.current;
     const url = window.location.href;
     const row = entries.find(entry => entry.applicationId === picked);
@@ -629,12 +647,28 @@ function MemberDesk({ userId, step }: { userId: string; step: RecruitmentStep })
     : !item.archived && (!item.stage || item.stage === "feedback" || item.finalResult ||
       (step === "feedback" && item.applicationId === picked)));
   const visible = taskView ? (inHistory ? history : tasks) : team;
-  const roster = step === "schedule" && !view.applicationId
-    ? team.filter(row => !row.teamReview && !row.archived && !row.finalResult) : visible;
+  const appointments = step === "schedule" && !view.applicationId;
+  const roster = appointments
+    ? team.filter(row => {
+      if (row.teamReview || row.archived || row.finalResult) return false;
+      const round = row.rounds.at(-1);
+      return !round || round.status === "submitted" ||
+        !scheduledRounds.has(`${row.applicationId}:${round.roundNumber}`);
+    }) : visible;
+  const planned = appointments ? roster.filter(row => rosterAppointment(row)).length : 0;
+  const waiting = appointments ? roster.filter(row => !row.managedByAnotherHr && row.stage === "arrange" && !rosterAppointment(row)).length : 0;
+  if (planned) {
+    const start = (row: RecruitmentEntry) => {
+      const time = rosterAppointment(row);
+      return time ? Date.parse(time) : Infinity;
+    };
+    roster.sort((a, b) => start(a) - start(b));
+  }
   const selected = visible.find(item => item.applicationId === picked);
   const submittedByMe = step === "score" && taskView && !inHistory && !selected
     ? owned.find(item => item.applicationId === picked && item.teamReview && item.rounds.at(-1)?.ratings?.hr.status === "submitted")
     : null;
+  const awaitingAdvice = submittedByMe && waitingForDepartment(submittedByMe);
   const bounds = pagination ? pageBounds(pagination) : null;
   const hrQueueActive = workspace?.role === "hr" && Boolean(workspace.id) && step === "schedule"
     && entries !== null && !checking && (!view.applicationId || Boolean(selected));
@@ -648,7 +682,7 @@ function MemberDesk({ userId, step }: { userId: string; step: RecruitmentStep })
     ? claimConflict.text : "";
   const showViewNotice = step === "preview" && roster.some(item => !item.managedByAnotherHr);
   const showOwnerNotice = roster.some(item => item.managedByAnotherHr);
-  const showRoster = step !== "schedule" || roster.some(item => !item.teamReview);
+  const showRoster = step !== "schedule" || roster.some(item => !item.teamReview) || activeFilters || !!bounds?.previous || !!bounds?.next;
   const showDirectory = !selected || selected.managedByAnotherHr || !roster.includes(selected);
   const paged = !!bounds && (bounds.previous || bounds.next);
   const showFilters = !view.applicationId &&
@@ -802,8 +836,8 @@ function MemberDesk({ userId, step }: { userId: string; step: RecruitmentStep })
         <h1 id={step}>{recruitmentSteps[step]}</h1>
         <div className={styles.topActions}>
           {view.applicationId && <a className="action-link" href="/recruitment">返回候选人名单</a>}
-          <Link className="btn-secondary btn-compact" href="/jobs/mine" data-guide-check-jobs={showScheduleCount && !loadError &&
-            !activeFilters && scheduleCount === 0 && !entries?.length && !pagination?.total && !jobOptions.length || undefined}>岗位管理</Link>
+          {step !== "schedule" && <Link className="btn-secondary btn-compact" href="/jobs/mine" data-guide-check-jobs={showScheduleCount && !loadError &&
+            !activeFilters && scheduleCount === 0 && !entries?.length && !pagination?.total && !jobOptions.length || undefined}>岗位管理</Link>}
           {showScheduleCount && scheduleCount === "failed" &&
             <span className={styles.muted} role="status">约面待办未能加载，请刷新名单。</span>}
           {showScheduleCount && scheduleCount === 0 && team.length > 0 &&
@@ -819,7 +853,7 @@ function MemberDesk({ userId, step }: { userId: string; step: RecruitmentStep })
               select();
               setHistoryStep(inHistory ? null : step);
             }}>{inHistory ? "返回待办" : `查看历史 ${history.length} 份`}</button>}
-          {showRoster && <button className="btn-secondary btn-compact" type="button" disabled={checking || busy}
+          {showRoster && !queueActions && !(hrQueueActive && assignedElsewhere) && <button className="btn-secondary btn-compact" type="button" disabled={checking || busy}
             onClick={refreshWithPendingFilters}>
             刷新名单
           </button>}
@@ -839,6 +873,9 @@ function MemberDesk({ userId, step }: { userId: string; step: RecruitmentStep })
       </nav>
       {hrQueueActive && workspace && !assignedElsewhere
         ? <HrInterviewQueue userId={userId} workspace={workspace} renderHeader={pageHeader}
+            onRefreshRoster={showRoster ? refreshWithPendingFilters : undefined}
+            onScheduledRounds={setScheduledRounds}
+            hasDirectAppointments={selected ? !selected.teamReview : !!roster.length}
             applicationId={selected?.applicationId ?? view.applicationId}
             onClaimConflict={issue => { if (mounted.current) setClaimConflict(issue); }} />
         : pageHeader()}
@@ -848,7 +885,7 @@ function MemberDesk({ userId, step }: { userId: string; step: RecruitmentStep })
             <strong>{selected.name} · {selected.jobTitle}</strong>
             <p role={recentClaim ? "alert" : "status"}>{recentClaim || teamProgress(selected)}</p>
           </div>
-          <a className="btn btn-compact" href="/recruitment?queue=all#schedule">刷新约面待办</a>
+          <a className="btn btn-compact" href="/recruitment?queue=all#schedule">查看所有约面</a>
         </div>
       )}
       {!view.applicationId && step === "preview" && !loadError && (
@@ -909,8 +946,16 @@ function MemberDesk({ userId, step }: { userId: string; step: RecruitmentStep })
                   applySearchNow();
                 }} />
             </label>
+            {step === "preview" && view.jobId && workspace?.role === "hr" &&
+              team.some(row => row.jobId === view.jobId && !row.managedByAnotherHr && !row.awaitingHrClaim) &&
+              <a className="action-link" href={`/jobs/${encodeURIComponent(view.jobId)}/applications`}>查看投递</a>}
             {pagination && !taskView && <span className={styles.muted} aria-live="polite">
-              {step === "schedule" ? "本页可安排" : archiveList ? "已归档" : view.stage || view.q ? "符合筛选" : view.mine ? "我负责" : "团队投递"} {step === "schedule" ? roster.length : pagination.total} 份
+              {appointments ? <>
+                {planned > 0 && `本页已安排 ${planned} 场`}
+                {planned > 0 && waiting > 0 && " · "}
+                {waiting > 0 && `本页待安排 ${waiting} 份`}
+              </>
+                : <>{archiveList ? "已归档" : view.stage || view.q ? "符合筛选" : view.mine ? "我负责" : "团队投递"} {pagination.total} 份</>}
               {step === "preview" && !view.mine && pagination.visibleMaterialCount != null && <> · 我可查看的材料 {pagination.visibleMaterialCount} 份</>}
             </span>}
             {taskView && visible.length + feedbackQueue.length > 0 && <strong aria-live="polite">{paged && "本页"}{inHistory ? `历史记录 ${visible.length} 份` : step === "score" ? scoreSummary : `待处理结果 ${visible.length + feedbackQueue.length} 份`}</strong>}
@@ -939,11 +984,12 @@ function MemberDesk({ userId, step }: { userId: string; step: RecruitmentStep })
             </div>)}
           </section>}
           {submittedByMe && <p role="status" className={styles.notice}>
-            {submittedByMe.name} · HR 评分已提交。{submittedByMe.rounds.at(-1)?.status === "submitted"
+            {submittedByMe.name} · {awaitingAdvice ? "已评分，等用人部门提交建议 " : "HR 评分已提交。"}
+            {submittedByMe.rounds.at(-1)?.status === "submitted"
               ? <a className="action-link" href={`/recruitment?applicationId=${encodeURIComponent(submittedByMe.applicationId)}#results`}>查看双方评分</a>
               : "等待技术部评分，双方提交后可互看。"}
           </p>}
-          {taskView && !visible.length ? feedbackQueue.length ? null : (
+          {taskView && !visible.length ? feedbackQueue.length || awaitingAdvice ? null : (
             <section className={styles.empty} role="status">
               <h2>{paged ? "本页" : activeFilters ? "当前筛选下" : ""}{step === "score" ? "暂无待评分的面试" : "暂无待处理的结果"}</h2>
               {notice && !notice.error && notice.text && <p>{notice.text}</p>}
@@ -970,9 +1016,10 @@ function MemberDesk({ userId, step }: { userId: string; step: RecruitmentStep })
             </div>
           ) : step === "score" && selected && view.applicationId && !hrScoreDue(selected, clock) ? (
             <div className={styles.empty} role="status">
-              <h2>{selected.name} · {selected.rounds.at(-1)?.ratings?.hr.status === "submitted" ? "HR 评分已提交" : "本轮无需评分"}</h2>
+              <h2>{selected.name} · {waitingForDepartment(selected) ? "已评分，等用人部门提交建议"
+                : selected.rounds.at(-1)?.ratings?.hr.status === "submitted" ? "HR 评分已提交" : "本轮无需评分"}</h2>
               {selected.archived || selected.finalResult || selected.rounds.at(-1)?.status === "submitted"
-                ? <a className="action-link" href="#results">查看结果</a>
+                ? <a className="action-link" href="#results">{waitingForDepartment(selected) ? "查看双方评分" : "查看结果"}</a>
                 : selected.rounds.at(-1)?.ratings?.hr.status === "submitted"
                   ? <p>等待技术部评分，双方提交后可互看。</p>
                   : <a className="action-link" href="#schedule">查看面试安排</a>}
@@ -1002,6 +1049,7 @@ function MemberDesk({ userId, step }: { userId: string; step: RecruitmentStep })
                 </p>}
               {!view.applicationId && <ul ref={rosterRef} aria-label="候选人名单" className={styles.roster}>
                 {roster.map(item => {
+                  const startsAt = appointments && rosterAppointment(item);
                   if (item.managedByAnotherHr) return (
                     <li key={item.applicationId}>
                       <div className={styles.teamProgress}>
@@ -1029,6 +1077,9 @@ function MemberDesk({ userId, step }: { userId: string; step: RecruitmentStep })
                         {archiveList ? (
                           !view.mine && managedByMe(item) && <small>我负责</small>
                         ) : <small>
+                          {startsAt && <time dateTime={startsAt}>{new Date(startsAt).toLocaleString("zh-CN", {
+                            dateStyle: "medium", timeStyle: "short", hour12: false,
+                          })} · </time>}
                           {item.archived ? "已归档" : step === "archive" && readyToArchive(item) ? "待归档" : item.finalResult ? finalResultLabels[item.finalResult.kind]
                             : item.stage && ["arrange", "verify", "feedback"].includes(item.stage) ? recruitmentStages[item.stage]
                             : rosterProgress(item.rounds, clock, item.teamReview)}

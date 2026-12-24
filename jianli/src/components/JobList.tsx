@@ -1,6 +1,6 @@
 "use client";
 
-import { demoJobAlias, displayJobCompany, displayJobTitle, jobScenario, experienceJobCopy } from "@/lib/demo-display-identity.js";
+import { displayJobCompany, displayJobTitle, experienceJobCopy } from "@/lib/demo-display-identity.js";
 import Link from "next/link";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, errorMessage } from "@/lib/api/client";
@@ -19,7 +19,6 @@ export function ManagedJobCard({ job, changing, onStatusChange, managementQuery,
   job: JobSummary; changing: string; onStatusChange(job: JobSummary): void; managementQuery?: string; canViewApplications: boolean;
   onViewApplications?(): void;
 }) {
-  const alias = demoJobAlias(job.id);
   const display = experienceJobCopy(job);
   const published = job.status === "published";
   const draft = job.status === "draft";
@@ -33,13 +32,12 @@ export function ManagedJobCard({ job, changing, onStatusChange, managementQuery,
   const applicationsLabel = teamOnly ? "查看团队进度" : "查看投递";
   return <article className="workspace-row managed-job-card grid items-start gap-3 lg:grid-cols-[minmax(0,1fr)_auto]">
     <div className="min-w-0 space-y-2">
-    <div className="flex items-start justify-between gap-3"><div className="min-w-0"><Link className="break-words text-lg font-semibold hover:text-brand-primary" href={`/jobs/${job.id}${managementQuery === undefined ? "" : `?manage=${encodeURIComponent(managementQuery)}`}`}>{displayJobTitle(job.title, job.id)}</Link>{jobScenario(job.title, job.id) && <span className="status-chip job-scenario">项目场景 · {jobScenario(job.title, job.id)}</span>}<p className="mt-1 text-sm text-slate-600">{displayJobCompany(display.companyName, job.id)} · {job.city || "城市未填写"} · {EMPLOYMENT_LABELS[job.employmentType] ?? job.employmentType}</p></div><span className="status-chip">{({ draft: "草稿", published: "已发布", closed: "已关闭" } as Record<string, string>)[job.status] ?? job.status}</span></div>
+    <div className="flex items-start justify-between gap-3"><div className="min-w-0"><Link className="break-words text-lg font-semibold hover:text-brand-primary" href={`/jobs/${job.id}${managementQuery === undefined ? "" : `?manage=${encodeURIComponent(managementQuery)}`}`}>{displayJobTitle(job.title, job.id)}</Link><p className="mt-1 text-sm text-slate-600">{displayJobCompany(display.companyName, job.id)} · {job.city || "城市未填写"} · {EMPLOYMENT_LABELS[job.employmentType] ?? job.employmentType}</p></div><span className="status-chip">{({ draft: "草稿", published: "已发布", closed: "已关闭" } as Record<string, string>)[job.status] ?? job.status}</span></div>
     {paused && <p className="text-sm text-amber-800">
       {job.staffingStatus === "pending_assignment" ? "待分工，暂不接收新投递。" : job.staffingStatus === "missing_hr"
         ? "暂停接收新投递，请管理员邀请 HR。" : "暂停接收新投递，请管理员邀请本部门核验人。"}
-      <Link className="action-link ml-2" href="/jobs/mine#assignments">岗位分工</Link>
+      <Link className="action-link ml-2" href={`/jobs/mine?jobId=${encodeURIComponent(job.id)}#assignments`}>岗位分工</Link>
     </p>}
-    <p className="line-clamp-3 text-sm leading-6 text-slate-600">{(alias?.description ?? display.description) || "暂无描述"}</p>
     <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-slate-600">
       <span>{CATEGORY_LABELS[job.category] ?? job.category} · {job.requirementCount} 项要求</span>
       {canViewApplications && job.teamApplicationCount != null && <span>团队投递 {job.teamApplicationCount} 份</span>}
@@ -252,7 +250,13 @@ function ManagedJobList({ ownerId, initialQuery, canViewApplications, embedded =
   }
   async function changeStatus(job: JobSummary) {
     setChanging(job.id); setError("");
-    try { await api.updateJob(job.id, { status: job.status === "published" ? "closed" : "published" }); refresh(); }
+    try {
+      const publishing = job.status !== "published";
+      const saved = await api.updateJob(job.id, { status: publishing ? "published" : "closed" });
+      if (publishing && canViewApplications && saved.staffingStatus === "pending_assignment") {
+        window.location.assign(`/jobs/mine?jobId=${encodeURIComponent(job.id)}#assignments`);
+      } else refresh();
+    }
     catch (reason) { setError(errorMessage(reason)); }
     finally { setChanging(""); }
   }

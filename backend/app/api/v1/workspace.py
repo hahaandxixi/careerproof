@@ -38,11 +38,12 @@ class AssignmentEdit(APIModel):
     hr_id: UUID | None
 
 
-def _summary(job, department, staffing):
+def _summary(job, department, staffing, *, for_assignment=True):
     return {
         "jobId": str(job.id),
         "enterpriseId": str(job.enterprise_id),
         "title": job.title,
+        **({"city": job.city, "employmentType": job.employment_type} if for_assignment else {}),
         "status": job.status,
         "staffingStatus": staffing,
         "departmentId": str(job.department_id) if job.department_id else None,
@@ -97,7 +98,8 @@ async def jobs(
     if role == MembershipRole.REVIEWER:
         statement = statement.where(department_jobs(user.id))
     rows = await session.execute(statement.order_by(Job.created_at.desc(), Job.id))
-    return success([_summary(*row) for row in rows])
+    for_assignment = role in (MembershipRole.OWNER, MembershipRole.HR)
+    return success([_summary(*row, for_assignment=for_assignment) for row in rows])
 
 
 @router.put("/workspace/jobs/{job_id}", response_model=ApiResponse[dict])

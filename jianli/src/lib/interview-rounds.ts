@@ -1,9 +1,28 @@
 import type { InterviewRound } from "./recruitment";
-import type { TeamRatings } from "./scheduling";
+import type { MeetingRequest, TeamRatings } from "./scheduling";
 
 export function interviewName(roundNumber: number) {
   const names = ["一面", "二面", "三面", "四面", "五面", "六面", "七面", "八面", "九面", "十面"];
   return names[roundNumber - 1] ?? `第 ${roundNumber} 次面试`;
+}
+
+// An old time on a reschedule request is no longer an appointment.
+export function appointmentTime(row?: MeetingRequest | null) {
+  if (!row?.startsAt || (row.status !== "invited" && row.status !== "confirmed")) return null;
+  const time = Date.parse(row.startsAt);
+  return Number.isFinite(time) ? time : null;
+}
+
+const dayTime = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short", hour12: false });
+const endTime = new Intl.DateTimeFormat("zh-CN", { timeStyle: "short", hour12: false });
+
+export function appointmentRange(row: MeetingRequest) {
+  const start = appointmentTime(row);
+  if (start === null) return "";
+  const from = dayTime.format(start);
+  if (!(row.durationMin > 0)) return from;
+  const end = start + row.durationMin * 60_000;
+  return from + "–" + (new Date(start).toDateString() === new Date(end).toDateString() ? endTime : dayTime).format(end);
 }
 
 type RoundProgress = Pick<InterviewRound, "roundNumber" | "startsAt" | "status" | "ratings">;

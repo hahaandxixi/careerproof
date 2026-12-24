@@ -1193,6 +1193,12 @@ test("HR 双评待办先引导完成面试，交分后退出待办并显示等�
   assert.match(text(tree), /HR 评分已提交。等待技术部评分/);
   assert.equal(rosterButton(tree, "候选人1"), undefined);
   assert.equal(panelsNode(tree, h.Panels), undefined);
+  assert.doesNotMatch(text(tree), /等用人部门提交建议/);
+  round.status = "submitted";
+  round.ratings.technical = { status: "submitted", interviewFinished: true };
+  tree = await h.settle();
+  assert.match(text(tree), /已评分，等用人部门提交建议.*查看双方评分/);
+  assert.doesNotMatch(text(tree), /暂无待评分/);
 });
 
 test("默认只读我负责，无任务时能切到团队认领，切回后名单和权限一起刷新", async t => {
@@ -1336,7 +1342,7 @@ test("待认领保留进度和约面队列，认领后才可访问详情", async
   tree = await h.settle();
   const queue = flat(tree).find(el => el.props?.onClaimConflict);
   assert.equal(queue?.props.applicationId, "a2");
-  assert.doesNotMatch(text(tree), /其他 HR 跟进|刷新约面待办/);
+  assert.doesNotMatch(text(tree), /其他 HR 跟进|查看所有约面/);
   assert.equal(h.calls.update.length, 0);
   h.unmount();
   env.windowMock.location.hash = "#preview";
@@ -1382,12 +1388,12 @@ test("抢单反馈只在名单重新授权、负责人和投递版本相符时�
   const refusal = await h.settle();
   assert.match(text(refusal), /方雨欣认领/);
   assert.ok(text(refusal).includes(row.name) && text(refusal).includes(row.jobTitle));
-  const retry = flat(refusal).find(el => el.type === "a" && text(el) === "刷新约面待办");
+  const retry = flat(refusal).find(el => el.type === "a" && text(el) === "查看所有约面");
   assert.equal(retry?.props.href, "/recruitment?queue=all#schedule");
   assert.doesNotMatch(text(await update(7, true)), /方雨欣/);
   const released = await update(8, false);
   assert.ok(flat(released).some(el => el.props?.onClaimConflict));
-  assert.doesNotMatch(text(released), /方雨欣|其他 HR 跟进|刷新约面待办/);
+  assert.doesNotMatch(text(released), /方雨欣|其他 HR 跟进|查看所有约面/);
 });
 
 test("HR 的面试确认和评分分开计数，尚无评分表时也要先确认结束", async t => {
@@ -1430,4 +1436,64 @@ test("HR 空页只按真实可认领数提示，不把需改期、已认领或�
     assert.doesNotMatch(text(tree), /待认领/);
   }
   assert.equal(h.calls.update.length, 0);
+});
+
+test("约面名单按真实阶段计数，已安排的旧投递按时间排序，不计入待安排", async t => {
+  const env = environment();
+  env.windowMock.location.hash = "#schedule";
+  const planned = (n, hour) => makeEntry(n, { stage: "interview", teamReview: false, rounds: [
+    { roundNumber: 1, status: "pending", startsAt: `2099-01-02T${hour}:00:00Z`, scores: null },
+  ] });
+  const page = pageResult([planned(1, 16), makeEntry(2, { stage: "arrange" }), planned(3, 12),
+    makeEntry(4, { stage: "arrange", teamReview: true }), makeEntry(5, { stage: "feedback" })], { total: 5 });
+  const h = createHarness({ read: async () => page, access: async () => accessFor(page) });
+  t.after(() => { h.unmount(); env.restore(); });
+  const tree = await h.settle();
+  assert.match(text(tree), /本页已安排 2 场 · 本页待安排 1 份/);
+  const list = flat(tree).find(node => node.props?.["aria-label"] === "候选人名单");
+  assert.match(text(list), /候选人3.*2099.*候选人1.*2099.*候选人2/);
+  assert.doesNotMatch(text(list), /候选人4/);
+});
+
+test("日程只去掉同一投递同一轮，保留同人另一岗、其他轮、待安排和筛选", async t => {
+  const env = environment();
+  env.windowMock.location.hash = "#schedule";
+  const planned = (n, roundNumber) => makeEntry(n, { candidateId: "s1", stage: "interview", teamReview: false,
+    rounds: [{ roundNumber, status: "pending", startsAt: "2099-01-02T15:00:00Z", scores: null }] });
+  const page = pageResult([planned(1, 1), planned(2, 1), planned(3, 2), makeEntry(4, { stage: "arrange" })], { total: 4 });
+  const h = createHarness({ workspace: { id: "org", role: "hr" }, read: async () => page, access: async () => accessFor(page) });
+  t.after(() => { h.unmount(); env.restore(); });
+  let tree = await h.settle();
+  const report = flat(tree).find(node => node.props?.onScheduledRounds).props.onScheduledRounds;
+  report(new Set(["a1:1", "a3:1"]));
+  tree = await h.settle();
+  assert.match(text(tree), /本页已安排 2 场 · 本页待安排 1 份/);
+  assert.ok(select(tree) && input(tree));
+  assert.ok(!rosterButton(tree, "候选人1") && rosterButton(tree, "候选人2") && rosterButton(tree, "候选人3"));
+  assert.ok(rosterButton(tree, "候选人4"));
+  report(new Set());
+  tree = await h.settle();
+  assert.ok(rosterButton(tree, "候选人1"));
+  assert.equal(h.calls.update.length, 0);
+});
+
+test("只有当前轮双方交齐、尚未交建议时才提示等用人部门，并保留查看双方评分", async t => {
+  const env = environment();
+  env.windowMock.location.hash = "#score";
+  env.windowMock.location.search = "?applicationId=a1";
+  const round = { roundNumber: 1, status: "submitted", startsAt: "2020-06-01T09:00:00Z",
+    ratings: { technical: { status: "submitted" }, hr: { status: "submitted" } } };
+  let page = pageResult([makeEntry(1, { teamReview: true, rounds: [round] })], { total: 1 });
+  const h = createHarness({ read: async () => page, access: async () => accessFor(page) });
+  t.after(() => { h.unmount(); env.restore(); });
+  const tree = await h.settle();
+  assert.match(text(tree), /已评分，等用人部门提交建议.*查看双方评分/);
+  assert.doesNotMatch(text(tree), /暂无待评分/);
+  for (const [i, extra] of [{ reviewDecision: "passed" }, { archived: true },
+    { finalResult: { kind: "passed", at: "2026-10-15" } }, { teamReview: false }].entries()) {
+    page = pageResult([makeEntry(1, { teamReview: true, rounds: [round], version: i + 2, ...extra })], { total: 1 });
+    h.watchers.at(-1).accept(accessFor(page));
+    const after = await h.settle();
+    assert.doesNotMatch(text(after), /等用人部门提交建议/);
+  }
 });

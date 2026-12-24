@@ -675,7 +675,7 @@ test("technical review opens only the chosen fixed item and restores its focus a
  assert.equal(h.button(tree,"材料与依据").props["aria-pressed"],true);
  assert.equal(h.nodes(tree).find(n=>n.type?.name==="ApplicationFixedReport").props.requirementId,"r2");
  h.radar(tree).props.onRequirementChange("r1");tree=h.render();
- h.button(tree,"候选人概览").props.onClick();tree=await h.settle();
+ h.button(tree,"岗位要求").props.onClick();tree=await h.settle();
  assert.equal(row().props["aria-pressed"],true);
  assert.deepEqual(calls,[{preventScroll:true},{block:"nearest"}]);
  assert.match(text(profile()),/入库练习 · 第 2 版/);

@@ -84,3 +84,20 @@ test("successful create keeps the submit lock until navigation unmounts the form
   await submit({ preventDefault() {} });
   assert.equal(calls, 1, "successful navigation must not unlock duplicate creation");
 });
+
+test("同名岗位发布后按返回的岗位编号定位分工，已有分工仍去详情", async () => {
+  const row = { rawText: "SQL 查询", skillName: "SQL", weight: 3, isRequired: true };
+  const routes = [];
+  for (const staffingStatus of ["pending_assignment", "ready"]) {
+    const context = { submitting: { current: false }, setError() {}, setBusy() {}, user: { role: "enterprise" },
+      requirements: [row], description: "", enterpriseId: "org", title: "分析师", category: "software",
+      city: "不限", employmentType: "internship", jobStatus: "published", savedStatus: "draft",
+      originalRequirements: { current: [row] }, requirementsLocked: false, needsRequirementRestore: false,
+      jobId: "new-job", quoteStillMatches: () => true,
+      api: { async updateJob(id) { return { id, staffingStatus }; } },
+      router: { push(url) { routes.push(url); }, refresh() {} }, errorMessage: String };
+    const submit = Function(...Object.keys(context), `${body}; return submit;`)(...Object.values(context));
+    await submit({ preventDefault() {} });
+  }
+  assert.deepEqual(routes, ["/jobs/mine?jobId=new-job#assignments", "/jobs/new-job"]);
+});

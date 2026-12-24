@@ -34,3 +34,5 @@
   .job p { grid-column: 1 / -1; }
   .status { text-align: end; }
 }
+
+.job[data-current] { background-color: var(--tone-blue-bg); outline: 1px solid var(--tone-blue-edge); }

@@ -115,6 +115,8 @@ async def test_owner_without_hr_role_cannot_publish_or_read_applicants(jobs_db):
         summaries = (
             await owner.get("/api/v1/workspace/jobs", headers=scope(org["id"], "owner"))
         ).json()["data"]
+        assert summaries[0]["city"] == job["city"]
+        assert summaries[0]["employmentType"] == job["employmentType"]
         assert [(item["jobId"], item["title"]) for item in summaries] == [
             (job["id"], job["title"]),
         ]
@@ -206,6 +208,7 @@ async def test_multi_role_optin_requires_explicit_scope_selection(jobs_db):
             await member.get("/api/v1/workspace/jobs", headers=reviewer_headers)
         ).json()["data"]
         assert [item["jobId"] for item in reviewer_rows] == [job["id"]]
+        assert {"city", "employmentType"}.isdisjoint(reviewer_rows[0])
         assert (await member.get(
             "/api/v1/workspace/jobs", headers=scope(other["id"], "owner")
         )).status_code == 403
@@ -295,6 +298,8 @@ async def test_assignment_scope_reassignment_and_last_owner_guard(jobs_db):
         assert assigned.status_code == 200, assigned.text
         assert assigned.json()["data"]["departmentId"] == department_id
         assert assigned.json()["data"]["departmentName"] == "技术部"
+        assert assigned.json()["data"]["city"] == job["city"]
+        assert assigned.json()["data"]["employmentType"] == job["employmentType"]
         assert assigned.json()["data"]["hrId"] == hr_user["id"]
 
         staff = (
