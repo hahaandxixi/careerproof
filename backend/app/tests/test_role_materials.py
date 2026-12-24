@@ -20,7 +20,7 @@ BANNED_ZIP_MARKERS = tuple(
     marker.encode("utf-8")
     for marker in (
         "合成演示", "合成验收", "离线合成", "演示学生", "演示企业", "合成静态测试作品",
-        "（合成）", "(合成)",
+        "（合成）", "(合成)", "合成", "测试同学", "虚构", "测试案例", "演示",
     )
 )
 
@@ -33,6 +33,11 @@ def test_nine_packs_match_jobs_and_named_versions(tmp_path):
     for case in cases:
         resume = (tmp_path / case["resumeFilename"]).read_text("utf-8")
         steps = (tmp_path / case["scriptFilename"]).read_text("utf-8")
+        assert "仅供练习" in resume and "不代表真实个人" in resume
+        assert "样例简历" in case["resumeName"] and "样例项目" in case["projectName"]
+        assert (public_assets / case["resumeFilename"]).read_text("utf-8") == resume
+        for text in (resume, steps, case["boundary"]):
+            assert not any(marker in text.encode("utf-8") for marker in BANNED_ZIP_MARKERS)
         assert case["caseId"] in resume and case["projectFilename"] in resume
         assert case["resumeName"] in steps and case["projectName"] in steps
         assert case["jobTitle"] in steps

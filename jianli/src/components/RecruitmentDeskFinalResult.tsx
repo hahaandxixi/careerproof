@@ -57,6 +57,7 @@ function ResultChoice({ entry, busy, act }: Props) {
   }
   const fixed = entry.teamReview && options.length === 1;
   const choice = fixed ? options[0] : selected && options.includes(selected) ? selected : null;
+  const differs = entry.teamReview && choice && entry.reviewDecision && choice !== entry.reviewDecision;
   const ready = !busy && length <= 500 && (fixed || confirmed);
   return (
     <>
@@ -92,6 +93,9 @@ function ResultChoice({ entry, busy, act }: Props) {
             <span>只发送结果和留言，发出后无法修改。</span>
             {length > 500 ? <strong role="alert">请删减 {length - 500} 字</strong> : <span>{length} / 500</span>}
           </div>
+          {differs && <p className={styles.warning} role="status">
+            你的选择与{department}的建议不同，请核对后再发送。
+          </p>}
           {!fixed && <label className={styles.check}>
             <input type="checkbox" checked={confirmed} disabled={busy}
               onChange={event => setConfirmed(event.target.checked)} />

@@ -1,4 +1,4 @@
-合成测试材料，不对应真实个人或组织。代码片段未执行，指标为虚构数据，不证明本人贡献或生产能力。
+练习样例，不代表真实个人或组织。代码未运行，指标仅作举例，不能据此认定个人贡献或实际效果。
 作品：任务表数据库管理方案
 SQL：CREATE TABLE tasks (id bigint PRIMARY KEY, owner_id bigint NOT NULL, state text NOT NULL);
 索引优化：CREATE INDEX tasks_owner_state ON tasks(owner_id, state);

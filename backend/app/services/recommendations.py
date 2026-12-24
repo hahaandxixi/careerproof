@@ -62,7 +62,7 @@ def _fit(job, role, city, major, skills):
         reasons.append("地点符合意向")
     preference = len(reasons)
     if major and any(major[i:i+2] in job.title for i in range(len(major)-1)):
-        reasons.append(f"专业相关 · {major}")
+        reasons.append(f"账号专业「{major}」与岗位相关")
     if skills:
         reasons.append("材料涉及 " + "、".join(skills[:3]))
     return (preference, len(reasons) - preference), reasons

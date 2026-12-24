@@ -32,8 +32,13 @@ function AccountDemoCaseImport({ sample, userId }: { sample: Sample; userId: str
     try {
       session.assertCurrent();
       const [resumes, projects] = await Promise.all([api.listResumes(true), api.listProjects(true)]);
-      const matchingResumes = resumes.filter(value => value.title === sample.resumeName);
-      const matchingProjects = projects.filter(value => value.name === sample.projectName);
+      // Preserve previously imported versions, including archived ones, under their original titles.
+      const matchingResumes = resumes.filter(value => value.title === sample.resumeName ||
+        (value.title === sample.resumeName.replace(/｜样例简历$/, "｜测试简历") &&
+          value.versions.some(version => version.originalFilename === sample.resumeFilename)));
+      const matchingProjects = projects.filter(value => value.name === sample.projectName ||
+        (value.name === sample.projectName.replace(/｜样例项目$/, "｜测试项目") &&
+          value.versions.some(version => version.originalFilename === sample.projectFilename)));
       if (matchingResumes.length > 1 || matchingProjects.length > 1) throw new Error("存在同名材料，请先在「我的材料」中核对；不会覆盖已有版本。");
       const [resume] = matchingResumes;
       const [existingProject] = matchingProjects;

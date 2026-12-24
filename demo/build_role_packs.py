@@ -37,6 +37,37 @@ def display_job_title(title):
     )
 
 
+# Only the published copies are edited. Keep technical terms, source line numbers and example limits.
+PRACTICE_COPY = {
+    "合成测试材料，不对应真实个人或组织。代码片段未执行，指标为虚构数据，不证明本人贡献或生产能力。": "练习样例，不代表真实个人或组织。代码未运行，指标仅作举例，不能据此认定个人贡献或实际效果。",
+    "有用例、断言和合成缺陷记录；未执行，不提供通过率。": "含用例、断言和缺陷记录样例，未实际运行，无通过率数据。",
+    "有活动方案、内容样稿和虚构指标；没有执行记录或真实用户反馈。": "含活动方案、内容样稿和示例指标，未提供实际执行记录或用户反馈。",
+    "合成静态测试项目，未执行，不证明生产运行、本人贡献或能力等级。": "练习样例，未实际运行，不能据此认定个人贡献或能力水平。",
+    "合成静态练习": "练习样例",
+    "合成测试设计": "测试设计样例",
+    "虚构案例": "练习样例",
+    "虚构缺陷记录": "缺陷记录样例",
+    "虚构活动漏斗分析": "活动漏斗分析样例",
+    "虚构练习": "练习样例",
+    "效果分析：虚构曝光": "示例数据：曝光",
+    "虚构指标": "示例指标",
+    "合成静态脚本": "练习脚本",
+    "合成查询": "查询样例",
+    "合成静态 ETL": "ETL 练习样例",
+    "合成 CSV": "示例 CSV",
+    "合成新增源码": "新增练习代码",
+    "Synthetic Redis cache example": "Redis cache practice example",
+    "测试案例：": "练习样例：",
+    "name: synthetic-check": "name: practice-check"
+}
+
+
+def practice_copy(text):
+    for source, label in PRACTICE_COPY.items():
+        text = text.replace(source, label)
+    return text
+
+
 def project_files(case):
     source = DEMO / (
         "evidence-api" if case["slug"] == "backend" else f"roles/{case['slug']}/project"
@@ -54,10 +85,10 @@ def project_files(case):
     if not files:
         raise ValueError("Missing role-specific project material")
     files["案例说明.txt"] = (
-        f"测试案例：{case['caseId']} {case['title']}\n"
+        f"练习样例：{case['caseId']} {case['title']}\n"
         f"作品：{case['projectTitle']}；材料版本：{case['version']}\n"
         f"配套简历：{case['resumeFilename']}\n配套岗位：{case['jobTitle']}\n"
-        "合成静态练习，不对应真实个人或组织。脚本未执行，不证明本人贡献。\n"
+        "本材料仅供练习，不代表真实个人或组织。脚本未运行，不证明个人贡献。\n"
         f"已知边界：{case['boundary']}\n"
     ).encode("utf-8")
     return files
@@ -78,7 +109,7 @@ def refresh_redis_follow_up(archive):
                         lambda match: f"配套岗位：{display_job_title(match[1])}",
                         content.decode("utf-8"),
                     ).encode("utf-8")
-                target.writestr(member, content)
+                target.writestr(member, practice_copy(content.decode("utf-8")).encode("utf-8"))
         updated.replace(archive)
     finally:
         updated.unlink(missing_ok=True)
@@ -91,52 +122,45 @@ def build(output=None):
     public_cases = []
     for case in cases:
         job_title = display_job_title(case["jobTitle"])
-        public_case = {**case, "jobTitle": job_title}
+        public_case = {
+            **case, "jobTitle": job_title, "boundary": practice_copy(case["boundary"]),
+            "resumeName": case["resumeName"].replace("｜测试简历", "｜样例简历"),
+            "projectName": case["projectName"].replace("｜测试项目", "｜样例项目"),
+        }
         public_cases.append(public_case)
         skills = "、".join(
             r["skillName"] for r in jobs[case["jobTitle"]]["requirements"]
         )
         resume = (
-            f"测试案例：{case['caseId']} {case['title']}；简历版本：{case['version']}\n"
-            f"合成候选人：{case['caseId']} 测试同学（虚构，不对应真实个人）\n"
+            f"练习样例：{case['caseId']} {case['title']}；简历版本：{case['version']}\n"
+            "简历样例，仅供练习，不代表真实个人或求职经历。\n"
             f"求职方向：{case['title']}\n学习接触：{skills}\n"
             f"练习作品：{case['projectTitle']}\n配套项目文件：{case['projectFilename']}\n"
-            f"材料范围及缺口：{case['boundary']}\n"
-            "以上是合成自述；不能以简历自述代替源码或作品证据。\n"
+            f"材料范围及缺口：{public_case['boundary']}\n"
+            "简历中的自述需要结合对应作品核对。\n"
         )
-        (output / case["resumeFilename"]).write_text(resume, encoding="utf-8")
+        (output / case["resumeFilename"]).write_text(resume, encoding="utf-8", newline="\n")
         with ZipFile(
             output / case["projectFilename"], "w", compression=ZIP_DEFLATED
         ) as bundle:
             for name, content in sorted(project_files(public_case).items()):
                 info = ZipInfo(name, date_time=(2026, 9, 28, 0, 0, 0))
                 info.compress_type = ZIP_DEFLATED
-                bundle.writestr(info, content)
+                bundle.writestr(info, practice_copy(content.decode("utf-8")).encode("utf-8"))
         steps = (
-            f"{case['caseId']}｜{case['title']}｜人工测试步骤 {case['version']}\n\n"
-            "所有材料都是合成练习。ZIP 只上传，不在测试电脑执行其中脚本。\n"
-            "1. 登录学生账号，从“学生账户”打开“个人材料”。\n"
-            "   初始化后已有同名材料可直接使用。若要测试重新上传，在材料名称末尾加本轮日期，避免重名。\n"
-            f"2. 简历名称填写：{case['resumeName']}；选择：{case['resumeFilename']}。\n"
-            f"3. 项目名称填写：{case['projectName']}；选择：{case['projectFilename']}。\n"
-            "   项目说明填：公开样例作品，未执行，不代表本人贡献。材料角色选个人作品。\n"
-            "4. 等两份材料均解析完成，预览内容，对照案例编号及文件名。\n"
-            f"5. 岗位发现搜索并打开：{job_title}。\n"
-            "   选择云栈科技的同名岗位，不混用其他企业的要求。\n"
-            f"6. 仅选择 {case['caseId']} 的对应简历与一个项目版本，不混入其他职业或历史难例。\n"
-            "7. 不勾选外部 AI 同意，点击“生成我的匹配报告”，先体验不外发材料的本地规则报告。\n"
-            "   需要 AI 解释时，再阅读发送范围和费用说明，明确同意后生成；不要连点重试。\n"
-            f"8. 检查每条引用确实来自 {case['projectFilename']} 中的原文件。\n"
-            f"9. 特别检查已知边界：{case['boundary']}\n"
-            "   不能把计划说成完成、把静态代码说成运行成功，不能给无依据的高评级。\n"
-            "10. 本人核对记录可选，无需填写也能继续；记录通过/失败/未测及报告地址。\n"
-            "    本人采纳不是独立认证；无需追求固定分数。\n"
-            "11. 如测职业推荐，仍仅选择同一套材料。AI 推荐其他方向并不自动算失败，\n"
-            "    应检查推荐理由与引用是否得到材料支持。生成职业规划会另外调用模型。\n"
+            f"{case['title']} · 材料核对步骤 {case['version']}\n\n"
+            "本套样例仅供练习，不代表真实个人或求职经历。无需运行压缩包中的代码。\n\n"
+            f"1. 用求职者账号导入本套材料，在「我的材料」查看：\n"
+            f"   {public_case['resumeName']}\n   {public_case['projectName']}\n"
+            f"2. 在岗位发现中查找「{job_title}」，选择云栈科技的同名岗位（如有）。\n"
+            "3. 用配套简历与作品查看匹配情况。是否使用外部 AI 由你决定。\n"
+            f"4. 对照 {case['projectFilename']} 中的原文，核实报告引用与岗位要求。\n"
+            f"5. 注意材料范围：{public_case['boundary']}\n\n"
+            "练习时无需投递。请勿将样例当作个人经历。\n"
         )
-        (output / case["scriptFilename"]).write_text(steps, encoding="utf-8")
+        (output / case["scriptFilename"]).write_text(steps, encoding="utf-8", newline="\n")
     (output / "catalog.json").write_text(
-        json.dumps(public_cases, ensure_ascii=False, indent=2), "utf-8"
+        json.dumps(public_cases, ensure_ascii=False, indent=2), "utf-8", newline="\n"
     )
     return public_cases
 
@@ -145,6 +169,6 @@ if __name__ == "__main__":
     cases = build()
     refresh_redis_follow_up(PUBLIC_CASES / REDIS_FOLLOW_UP)
     (ROOT / "jianli/src/app/demo/samples.json").write_text(
-        json.dumps(cases, ensure_ascii=False, indent=2) + "\n", "utf-8"
+        json.dumps(cases, ensure_ascii=False, indent=2) + "\n", "utf-8", newline="\n"
     )
     print(f"Built {len(cases)} paired role cases and refreshed the Redis follow-up ZIP.")

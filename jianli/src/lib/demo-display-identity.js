@@ -242,6 +242,7 @@ export function demoCaseMaterialTitle(title) {
   const name = caseRoleName(rawName);
   const kind = caseNameKinds.get(`${caseId}|${name}`);
   if (!kind) return undefined;
+  if (/｜样例(?:简历|项目)$/.test(title)) return kind === "project" ? `${name} · 样例作品` : `${name} · 样例简历`;
   return kind === "project" ? name : `${seededCandidateName} · ${name}简历`;
 }
 

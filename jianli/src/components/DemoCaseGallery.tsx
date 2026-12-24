@@ -57,7 +57,7 @@ export default function DemoCaseGallery({ samples }: { samples: Sample[] }) {
         <div className="case-actions">
           <a href={asset(sample.resumeFilename)} download={sample.resumeFilename}>下载简历</a>
           <a href={asset(sample.projectFilename)} download={sample.projectFilename}>下载项目</a>
-          <a href={asset(sample.scriptFilename)} download={sample.scriptFilename}>核对步骤</a>
+          <a href={asset(sample.scriptFilename)} download={sample.scriptFilename.replace("人工测试步骤", "核对步骤")}>核对步骤</a>
         </div>
         <DemoCaseImport sample={sample} />
         <Link className="case-find-job" href={discoveryHref({ ...EMPTY_DISCOVERY, ...(jobFilters[sample.slug] ?? { q: jobTitle }) })}>查看相关岗位 →</Link>

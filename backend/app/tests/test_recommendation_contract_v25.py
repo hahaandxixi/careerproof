@@ -17,6 +17,14 @@ VERSION_ID = UUID(int=600)
 FILE_ID = UUID(int=700)
 
 
+def test_major_reason_names_account_and_keeps_one_signal():
+    job = SimpleNamespace(title="数据分析师", city="广州")
+    fit, reasons = service._fit(job, "", "", "数据科学与大数据技术", [])
+    assert fit == (0, 1)
+    assert reasons == ["账号专业「数据科学与大数据技术」与岗位相关"]
+    assert service._fit(job, "", "", None, []) == ((0, 0), [])
+
+
 async def _recommend(monkeypatch, rows):
     """Use intentionally identical skill labels and shuffled match output."""
     job = SimpleNamespace(
