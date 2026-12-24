@@ -513,7 +513,7 @@ test("HR can still read authorized reports without mounting technical interview 
   let tree=await h.settle();h.button(tree,"候选人a").props.onClick();tree=await h.settle();
   assert.equal(walk(tree).find(node=>node.type?.name==="ApplicationFixedReport")?.props.application.report.id,"report-a");
   assert.ok(!walk(tree).some(node=>node.type?.testName==="verification"));
-  assert.doesNotMatch(text(tree),/面试追问与代码依据/);
+  assert.doesNotMatch(text(tree),/面试追问与材料依据/);
   h.unmount();
  }
 });
@@ -525,7 +525,7 @@ test("verification questions preserve the selected reply type and stay with the 
    fixedItems:()=>[{requirementId:"r1",requirementTitle:"Python要求",skill:"Python",evidenceList:[]}]});
  const h=workspace(first);
  let tree=await h.settle();
- assert.match(text(tree),/面试追问与代码依据/);
+ assert.match(text(tree),/面试追问与材料依据/);
  const kind=()=>walk(tree).find(node=>node.type==="select"&&walk(node).some(child=>child.type==="option"&&child.props.value==="continue"));
  const editor=()=>walk(tree).find(node=>node.type==="textarea");
  const confirmation=()=>walk(walk(tree).find(node=>node.type==="label"&&text(node).includes("我已核对正文"))).find(node=>node.type==="input");

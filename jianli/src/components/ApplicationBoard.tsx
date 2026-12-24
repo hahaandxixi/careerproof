@@ -467,7 +467,7 @@ function BoardEntry({jobId,ownerId}:{jobId:string;ownerId:string}) {
       <p role="alert">授权已变化或暂时无法确认，已隐藏名单和材料。</p>
       <div className="flex items-center gap-4">
         <button type="button" className="btn-secondary" onClick={() => setUnverified("")}>重新核对权限</button>
-        <Link className="action-link" href="/">返回部门待办</Link>
+        <Link className="action-link" href="/">返回面试与核验</Link>
       </div>
     </section>;
     return <ReviewerWorkspace jobId={jobId} selected={reviewId} onSelect={id => {
@@ -526,7 +526,7 @@ function Workspace({jobId,ownerId,reviewId,onUnverified}:{jobId:string;ownerId:s
     list:reviewId ? async () => {
       const item = await api.applicationDetail(reviewId);
       if (item.id !== reviewId || item.jobId !== jobId || !item.canTransfer || item.status === "withdrawn") {
-        throw new Error("当前投递已不可核对，请返回部门待办。");
+        throw new Error("当前投递已不可核对，请返回面试与核验。");
       }
       return [item];
     } : boardListLoader({jobId,filters,page,listRevision,mountedRef,workspace,setStatistics,setAnchorNotice}),
@@ -1145,7 +1145,7 @@ function Workspace({jobId,ownerId,reviewId,onUnverified}:{jobId:string;ownerId:s
             saving={handoffBusy} onConfirm={confirmHandoff} onRefreshSelected={refreshSelectedAfterRequest}
             stateStore={reviewStore.current} />}>
         <details className="rounded-xl border border-slate-200 p-4">
-          <summary className="cursor-pointer text-sm font-medium text-brand-hover">面试追问与代码依据</summary>
+          <summary className="cursor-pointer text-sm font-medium text-brand-hover">面试追问与材料依据</summary>
           <div className="mt-4">
             <ApplicationVerification key={`${selected.id}:${report.id}`} applicationId={selected.id} report={report}
               requirementComparison={selected.requirementComparison} onUnavailable={verificationUnavailable}
@@ -1161,7 +1161,7 @@ function Workspace({jobId,ownerId,reviewId,onUnverified}:{jobId:string;ownerId:s
   }
   if (reviewId) {
     return <div ref={workspace} className="space-y-4">
-      <Link className="action-link" href="/">返回部门待办</Link>
+      <Link className="action-link" href="/">返回面试与核验</Link>
       <p role={error ? "alert" : "status"}>{error || notice || (busy || !queueEntry ? "正在读取投递…" : "暂时无法核对这份投递。")}</p>
       {!busy && (queueEntry || error) && <button type="button" className="btn-secondary"
         onClick={() => window.location.reload()}>重新核对权限</button>}

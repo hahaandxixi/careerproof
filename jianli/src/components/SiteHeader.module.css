@@ -255,12 +255,7 @@
   padding-inline: var(--workspace-gutter);
 }
 .header[data-sidebar] .account :global(.account-menu) > summary > [title] > span { display: none; }
-.header[data-sidebar] .account :global(.account-unread) {
-  border-color: transparent;
-  border-radius: 999px;
-  background: var(--workbench-neutral);
-  color: var(--workbench-muted);
-}
+.header[data-role="enterprise"] .account :global(.account-unread),
 .header[data-role="student"] .account :global(.account-unread) {
   min-inline-size: 20px;
   padding: 1px 5px;

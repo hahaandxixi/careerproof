@@ -72,7 +72,8 @@ export default function SiteHeader({ workspaceTools, compactLinks = [], membersh
   const restart = guideIdentity ? () => guide.current?.() : undefined;
   const publicHome = pathname === "/" && !user;
   const hasSidebar = Boolean(workspaceTools);
-  const primaryLinks = user ? primaryByRole[user.role] : publicHome ? [discoveryLink, ["/demo", "示例材料库"] as const] : publicLinks;
+  const primaryLinks = guideRole === "reviewer" ? [["/", "面试与核验"]] as const
+    : user ? primaryByRole[user.role] : publicHome ? [discoveryLink, ["/demo", "示例材料库"] as const] : publicLinks;
   const otherLinks: readonly (readonly [string, string])[] = user ? otherByRole[user.role] : [];
   const moreLinks: AccountMoreLink[] = user?.role === "student"
     ? (hasSidebar ? [] : studentCompactMore.map(link => ({ href: link.href, label: link.label, current: current(link.href) })))

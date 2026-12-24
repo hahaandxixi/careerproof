@@ -107,10 +107,10 @@ export function assistantCommands(
       jobs,
     ];
     if (access === "reviewer") return [
-      { id: "review", label: "核验工作区", group: "技术核验", href: "/", aliases: "部门待办 认领 候选人" },
+      { id: "review", label: "面试与核验", group: "技术核验", href: "/", aliases: "部门待办 认领 候选人" },
       { id: "mine-review", label: "我负责的", group: "技术核验", href: "/#mine", aliases: "约面 查看材料" },
       { id: "rating", label: "待评分", group: "技术核验", href: "/#rating", aliases: "面试评分 打分 评分草稿" },
-      { ...managedJobs, label: "负责的岗位", aliases: "岗位投递" },
+      { ...managedJobs, label: "全部岗位", href: "/", aliases: "负责的岗位 岗位投递" },
       jobs,
     ];
     if (access !== "hr") return [
@@ -404,7 +404,7 @@ export async function answerAssistant(
         actions: actions("mine-review"),
       };
       if (verify) return {
-        text: "先在「部门待办」认领，再从「我负责的」打开投递。点有材料依据的技能，查看对应原文。",
+        text: "先在「待认领」认领，再从「我负责的」打开投递。点有材料依据的技能，查看对应原文。",
         actions: actions("review", "mine-review"),
       };
     }
@@ -438,7 +438,7 @@ export async function answerAssistant(
       if (!access) return { text: "请先确认企业身份，再查看你能处理的任务。", actions: actions("workspace") };
       return access === "owner"
         ? { text: "请由负责招聘的同事处理。企业管理员可在「团队成员与分工」核对分工。", actions: actions("team") }
-        : { text: "这项操作由 HR 负责。你可以在核验工作区查看自己的任务。", actions: actions("review") };
+        : { text: "这项操作由 HR 负责。你可以在面试与核验查看自己的任务。", actions: actions("review") };
     }
     if (access === "hr" && (verify || compare)) {
       const onBoard = applicationBoardPath.test(pathname);
