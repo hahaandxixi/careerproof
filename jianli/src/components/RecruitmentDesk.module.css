@@ -192,6 +192,16 @@
 .choose { border-top: 1px solid var(--workbench-line); padding-top: 10px; }
 .choose summary { cursor: pointer; color: var(--ink-secondary); font-weight: 550; width: fit-content; }
 .feedback + .choose > summary { color: var(--ink-nav); font-weight: 650; padding-block: .5rem; }
+.feedback + .choose > .archiveAction {
+  padding: .65rem 1rem;
+  border-radius: 10px;
+  background: var(--header-bg);
+  color: var(--bg-surface);
+}
+.feedback + .choose[open] > .archiveAction {
+  background: var(--bg-subtle);
+  color: var(--ink-nav);
+}
 .choose[open] summary { margin-bottom: 10px; }
 .check, .checklist .check { display: flex; flex-wrap: nowrap; font-weight: 400; padding-block: 5px; gap: 8px; cursor: pointer; }
 .comparison { min-width: 0; }

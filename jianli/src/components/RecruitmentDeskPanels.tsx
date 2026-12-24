@@ -562,7 +562,9 @@ export default function RecruitmentDeskPanels(props: PanelProps) {
         </section>
         {props.entry.archived || readyToArchive(props.entry) ? (
           <details className={styles.choose}>
-            <summary>{props.entry.archived ? "已归档 · 查看记录" : "下一步 · 核对归档清单"}</summary>
+            <summary className={props.entry.archived ? undefined : styles.archiveAction}>
+              {props.entry.archived ? "已归档 · 查看记录" : "下一步 · 核对归档清单"}
+            </summary>
             <div className={styles.stack}><Archive {...props} /></div>
           </details>
         ) : !props.entry.teamReview && <p className={styles.muted}>确认结果或回复后可归档。</p>}

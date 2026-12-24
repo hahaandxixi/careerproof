@@ -67,7 +67,9 @@ test("岗位待分工与关闭提示使用团队在办数", () => {
     });
     const html = render(tree);
     assert.match(html, /待分工，暂不接收新投递/);
-    assert.match(html, /href="\/jobs\/mine#assignments"/);
+    assert.match(html, /href="\/jobs\/mine\?jobId=job-a#assignments"/);
+    assert.doesNotMatch(html, /原岗位描述|项目场景/);
+    assert.match(html, /\/jobs\/job-a\/applications.*查看投递/);
     assert.match(html, /团队投递 5 份.*在办 4 份.*我可查看的材料 3 份/);
     nodes(tree).find(n => n.type === "button").props.onClick();
     assert.match(prompts[0], /Python 后端.*团队在办 4 份.*保留/s);

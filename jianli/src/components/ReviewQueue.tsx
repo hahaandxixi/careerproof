@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { claimReview, reviewTickets, transferReview, type ReviewTicket } from "@/lib/departments";
 import { listRequests, staff, workspaceJobs, type Assignment, type MeetingRequest, type StaffMember } from "@/lib/scheduling";
-import { completedCount, completedLabel, interviewName, ratingStage } from "@/lib/interview-rounds";
+import { appointmentRange, appointmentTime, completedCount, completedLabel, interviewName, ratingStage } from "@/lib/interview-rounds";
 import type { Workspace } from "@/lib/workspace";
 import styles from "./ReviewQueue.module.css";
 
@@ -178,7 +178,7 @@ function interviewHint(request: MeetingRequest | null, now: number, userId: stri
       }
       const startsAt = timestamp(request.startsAt);
       if (!(startsAt > 0 && startsAt <= now)) {
-        return { label: "已邀请", detail: formatTime(request.startsAt) || "面试时间待安排", action: null };
+        return { label: request.status === "confirmed" ? "已确认参加" : "已邀请 · 待回复", detail: appointmentRange(request) || "面试时间待安排", action: null };
       }
       return request.ratings && !request.ratings.technical.interviewFinished
         ? { label: "待确认结束", detail: "", action: "查看面试", scoreStep: "finish" }
@@ -461,14 +461,19 @@ export default function ReviewQueue({
     interviews: [] as ReviewTicket[],
     rating: [] as ReviewTicket[],
   };
+  let awaitingEnd = 0;
   if (progress && progress !== "error") {
     for (const ticket of mineTickets) {
       const request = progress.get(ticket.applicationId)?.request;
       if (!request || !["queued", "claimed", "needs_update", "invited", "confirmed", "reschedule"].includes(request.status)) continue;
       if (request.ratings?.technical.status === "submitted") continue;
-      if (interviewHint(request, now, userId).scoreStep === "rate") groups.rating.push(ticket);
+      const step = interviewHint(request, now, userId).scoreStep;
+      if (step === "finish") awaitingEnd++;
+      if (step === "rate") groups.rating.push(ticket);
       else groups.interviews.push(ticket);
     }
+    const time = (ticket: ReviewTicket) => appointmentTime(progress.get(ticket.applicationId)?.request) ?? Infinity;
+    groups.interviews.sort((a, b) => time(a) - time(b));
   }
   // Only an unselected landing page follows the available work. A chosen
   // tab, including an empty department queue, survives refresh and Back.
@@ -761,7 +766,8 @@ export default function ReviewQueue({
         {tickets && !visible.length && (
           !roster ? <p className={styles.empty} role="status">
             {progress === "error" ? "面试进度读取失败，请刷新待办。" : loadingProgress ? "正在读取面试进度…"
-              : tab === "rating" ? "暂无待评分的面试" : "暂无面试安排"}
+              : tab === "rating" && awaitingEnd ? <>有 {awaitingEnd} 场待确认结束 · <a className="action-link" href="#interviews">去面试安排</a></>
+              : tab === "rating" ? "暂无待评分的面试" : <>暂无面试安排 · <a className="action-link" href="#mine">我负责的</a></>}
           </p> : jobId && !pending.length ? (
             <div className={styles.empty}>
               <h2 className="section-title">这个岗位暂无待处理投递</h2>
@@ -803,7 +809,8 @@ export default function ReviewQueue({
               {visible.map((ticket, index) => {
                 const state = progress && progress !== "error" ? progress.get(ticket.applicationId) : null;
                 const hint = state ? interviewHint(state.request, now, userId) : null;
-                const date = roster ? ticket.submittedAt : state?.request?.startsAt;
+                const meeting = state?.request;
+                const date = roster ? ticket.submittedAt : appointmentTime(meeting) !== null ? meeting?.startsAt : null;
                 const open = roster && mine && transferId === ticket.applicationId && peers.length > 0;
                 return (
                   <tbody key={ticket.applicationId}>
@@ -817,12 +824,13 @@ export default function ReviewQueue({
                         <strong className={styles.jobTitle}>{ticket.jobTitle?.trim() || "未命名岗位"}</strong>
                         <span className={styles.meta}>{ticket.departmentName?.trim()}</span>
                       </td>
-                      <td>{date ? <time dateTime={date}>{formatTime(date)}</time> : "待安排"}</td>
+                      <td>{date ? <time dateTime={date}>{roster || !meeting ? formatTime(date) : appointmentRange(meeting)}</time> : meeting?.status === "reschedule" ? "待改期" : "待安排"}</td>
                       {mine && (
                         <td>
                           {state && hint ? <>
                             {state.request?.status === "completed" ? <strong>{completedLabel(state.completed)}</strong> : <>
                               <strong>{state.request && `${interviewName(state.request.roundNumber)} · `}{hint.label}</strong>
+                              {!roster && hint.scoreStep && <span className={styles.meta}>{state.request?.status === "confirmed" ? "已确认参加" : "未回复"}</span>}
                               {state.completed > 0 && <span className={styles.meta}>{completedLabel(state.completed)}</span>}
                             </>}
                             {roster && hint.detail && !hint.action && <span className={styles.meta}>{hint.detail}</span>}

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { EMPLOYMENT_LABELS } from "@/lib/api/domain";
 import { readWorkspace } from "@/lib/workspace";
 import { departments, type Department } from "@/lib/departments";
 import { assignJob, workspaceJobs, type Assignment } from "@/lib/scheduling";
@@ -42,6 +43,37 @@ export default function JobAssignments({ showHeading = false }: { showHeading?: 
     return cancelLoad;
   }, [load]);
 
+  const target = typeof window === "undefined" ? null : new URLSearchParams(window.location?.search).get("jobId");
+  const located = useRef("");
+  useEffect(() => {
+    if (!target || located.current === target || !jobs?.some(row => row.jobId === target)) return;
+    const select = document.getElementById(prefix + "-" + target + "-department");
+    if (!select) return;
+    select.scrollIntoView({ block: "center" });
+    select.focus({ preventScroll: true });
+    located.current = target;
+  }, [jobs, prefix, target]);
+
+  const titles = new Map<string, Assignment[]>();
+  for (const job of jobs ?? []) {
+    const title = job.title.trim();
+    if (!titles.has(title)) titles.set(title, []);
+    titles.get(title)!.push(job);
+  }
+  function jobLabel(job: Assignment) {
+    const matches = titles.get(job.title.trim())!;
+    if (matches.length === 1) return job.title;
+    const location = (row: Assignment) => [row.city, row.employmentType && (EMPLOYMENT_LABELS[row.employmentType] ?? row.employmentType)]
+      .filter(Boolean).join(" · ");
+    const details = location(job);
+    const label = details ? `${job.title} · ${details}` : job.title;
+    const peers = matches.filter(row => row.jobId !== job.jobId && location(row) === details);
+    if (!peers.length) return label;
+    let length = 6;
+    while (length < job.jobId.length && peers.some(row => row.jobId.slice(-length) === job.jobId.slice(-length))) length++;
+    return `${label} · #${job.jobId.slice(-length)}`;
+  }
+
   async function submit(job: Assignment, value: string) {
     if (saving || value === (job.departmentId ?? "")) return;
     const seq = latest.current;
@@ -57,7 +89,7 @@ export default function JobAssignments({ showHeading = false }: { showHeading?: 
         delete next[job.jobId];
         return next;
       });
-      setNotice(`已保存「${job.title}」的分工。`);
+      setNotice(`已保存「${jobLabel(job)}」的分工。`);
     } catch (reason) {
       if (seq !== latest.current) return;
       if ([403, 404, 409].includes((reason as { status?: number })?.status ?? 0)) {
@@ -91,9 +123,9 @@ export default function JobAssignments({ showHeading = false }: { showHeading?: 
       const dirty = value !== (job.departmentId ?? "");
       const paused = job.status === "published" && job.staffingStatus !== undefined && job.staffingStatus !== "ready";
       const id = prefix + "-" + job.jobId + "-department";
-      return <form key={job.jobId} className={styles.job} data-dirty={dirty ? "true" : undefined}
+      return <form key={job.jobId} className={styles.job} data-current={target === job.jobId || undefined} data-dirty={dirty ? "true" : undefined}
         onSubmit={event => { event.preventDefault(); void submit(job, value); }}>
-        <label htmlFor={id}>{job.title}</label>
+        <label htmlFor={id}>{jobLabel(job)}</label>
         <span id={id + "-status"} className={styles.status} data-pending={!job.departmentId && job.status !== "closed" || undefined}>
           {job.departmentName && (dirty || !groups.some(group => group.id === job.departmentId))
             ? `已分配给${job.departmentName}` : job.departmentId ? "已分配" : "未分配部门"}{dirty && " · 尚未保存"}

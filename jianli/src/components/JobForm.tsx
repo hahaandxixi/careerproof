@@ -182,7 +182,10 @@ export default function JobForm({ jobId, managementHref = "/jobs/mine" }: { jobI
       const { requirements: updatedRequirements, ...metadata } = fields;
       const update = requirementsLocked || JSON.stringify(updatedRequirements) === JSON.stringify(originalRequirements.current) ? metadata : fields;
       const job = jobId ? await api.updateJob(jobId, update) : await api.createJob({ ...fields, enterpriseId, companyName: organizations.find(item => item.id === enterpriseId)?.name ?? "" });
-      router.push(`/jobs/${job.id}`); router.refresh();
+      const assign = jobStatus === "published" && savedStatus !== "published"
+        && user?.role === "enterprise" && job.staffingStatus === "pending_assignment";
+      router.push(assign ? `/jobs/mine?jobId=${encodeURIComponent(job.id)}#assignments` : `/jobs/${job.id}`);
+      router.refresh();
       navigating = true;
     } catch (reason) {
       if (jobId && reason instanceof ApiError && reason.code === 4095) {

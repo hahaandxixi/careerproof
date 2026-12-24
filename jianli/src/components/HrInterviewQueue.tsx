@@ -1,7 +1,7 @@
 "use client";
 
 import { useStarted } from "./InterviewRatings";
-import { interviewLocked, interviewName, ratingStage } from "@/lib/interview-rounds";
+import { appointmentRange, appointmentTime, interviewLocked, interviewName, ratingStage } from "@/lib/interview-rounds";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   actRequest,
@@ -177,6 +177,9 @@ type QueueProps = {
   workspace: QueueWorkspace;
   applicationId?: string;
   onClaimConflict?: (issue: ClaimConflict) => void;
+  onRefreshRoster?: () => void;
+  onScheduledRounds?: (keys: Set<string>) => void;
+  hasDirectAppointments?: boolean;
   renderHeader?: (actions: ReactNode) => ReactNode;
 };
 
@@ -321,11 +324,6 @@ function RequestDetail({ request, userId, hrStaff, busy, onAct }: DetailProps) {
             <h3>{request.teamReview ? request.candidateName || "候选人" : "候选人信息待认领"}</h3>
             <p>{request.jobTitle} · {interviewName(request.roundNumber)}</p>
           </div>
-          <div className={styles.badges}>
-            {request.urgent && <span className={styles.urgentBadge}>加急</span>}
-            {request.overdue && <span className={styles.overdueBadge}>超时 24 小时</span>}
-            <span className="status-chip">{statusLabel(request, started)}</span>
-          </div>
         </header>
         <p className={styles.muted}>{request.teamReview ? "认领后可查看候选人材料和内部记录。" : "认领后才能查看候选人资料、时间偏好和内部备注。"}</p>
         <div className={styles.actions}>
@@ -345,32 +343,16 @@ function RequestDetail({ request, userId, hrStaff, busy, onAct }: DetailProps) {
           <h3>{displayName}</h3>
           <p>{request.jobTitle} · {interviewName(request.roundNumber)}</p>
         </div>
-        <div className={styles.badges}>
-          {request.urgent && <span className={styles.urgentBadge}>加急</span>}
-          {request.overdue && <span className={styles.overdueBadge}>超时 24 小时</span>}
-          <span className="status-chip">{statusLabel(request, started)}</span>
-        </div>
+        {started && request.ratings && appointmentTime(request) !== null &&
+          <span className="status-chip">{statusLabel(request, started)}</span>}
       </header>
 
-      <div className={styles.presets} role="group" aria-label="预设面试形式与时长">
-        <div>
-          <span>面试形式</span>
-          <strong>{formatLabel(request.format)}</strong>
-        </div>
-        <div>
-          <span>时长</span>
-          <strong>
-            {typeof request.durationMin === "number" && Number.isFinite(request.durationMin)
-              ? `${trimNumber(request.durationMin)} 分钟`
-              : "未设置"}
-          </strong>
-        </div>
-        {request.assigneeName && (
-          <div>
-            <span>负责 HR</span>
-            <strong>{request.assigneeName}</strong>
-          </div>
-        )}
+      <div className={styles.presets}>
+        {request.startsAt && !canInvite && <p>
+          <time dateTime={request.startsAt}>{appointmentRange(request)}</time> · {request.location || "地点待定"}
+        </p>}
+        <p>{formatLabel(request.format)}{request.durationMin > 0 && ` · ${trimNumber(request.durationMin)} 分钟`}
+          {request.assigneeName && ` · 负责 HR ${request.assigneeName}`}</p>
       </div>
 
       {canInvite && <section className={styles.section} aria-label="建议可约时间">
@@ -416,30 +398,31 @@ function RequestDetail({ request, userId, hrStaff, busy, onAct }: DetailProps) {
       )}
       {request.status === "confirmed" && (
         <p className={styles.confirmedState}>
-          候选人已确认面试{request.confirmedAt ? ` · ${formatTime(request.confirmedAt)}` : ""}。
+          候选人已确认参加{request.confirmedAt ? ` · ${formatTime(request.confirmedAt)}` : ""}。
         </p>
       )}
       {request.status === "reschedule" && (
         <p className={styles.warning}>原时间已暂停，请确认新时间后重新发送邀请。</p>
       )}
       {!canInvite && request.candidateMessage && (
-        <p className={styles.noteText}>给候选人的留言　{request.candidateMessage}</p>
-      )}
-
-      {request.startsAt && !canInvite && (
-        <p className={styles.scheduleLine}>
-          <strong>安排</strong>{" "}
-          <time dateTime={request.startsAt}>{formatTime(request.startsAt)}</time>
-          {" · "}{request.location || "地点待定"}
-        </p>
+        <details className={styles.section}><summary>给候选人的留言</summary>
+          <p className={styles.noteText}>{request.candidateMessage}</p>
+        </details>
       )}
 
       {mine && started && (request.status === "invited" || request.status === "confirmed") && request.ratings && (
         request.ratings.hr.status === "submitted"
           ? <p className={styles.muted}>HR 评分已提交，等待技术部评分。</p>
-          : <a className="btn" href={`/recruitment?applicationId=${encodeURIComponent(request.applicationId)}#score`}>
-              {request.ratings.hr.interviewFinished ? "填写 HR 评分" : "查看面试"}
-            </a>
+          : request.ratings.hr.interviewFinished
+            ? <a className="btn" href={`/recruitment?applicationId=${encodeURIComponent(request.applicationId)}#score`}>填写 HR 评分</a>
+            : <button className="btn" type="button" disabled={busy} onClick={() => {
+                if (!window.confirm([
+                  `确认与${displayName}的${interviewName(request.roundNumber)}已结束？`,
+                  `${request.jobTitle} · ${appointmentRange(request)}`,
+                  "确认后无法改期、取消或标记未出席。评分需单独提交。",
+                ].join("\n"))) return;
+                return onAct({ action: "finish_interview" }, "已确认面试结束。");
+              }}>确认面试结束</button>
       )}
       {canInvite && (
         <form className={styles.form} aria-label={request.status === "reschedule" ? "重新发送面试邀请" : "发送面试邀请"} onSubmit={invite}>
@@ -500,39 +483,42 @@ function RequestDetail({ request, userId, hrStaff, busy, onAct }: DetailProps) {
       )}
 
       {(canReassign || canRelease || canCancel) && (
-        <div className={styles.manage}>
-          {canReassign && (
-            <div className={styles.inlineForm}>
-              <label>
-                转交给其他 HR
-                <select className="field" value={chosenTarget} disabled={busy}
-                  onChange={event => setTargetHr(event.target.value)}>
-                  {otherHrs.map(member => (
-                    <option key={member.userId} value={member.userId}>
-                      {member.displayName?.trim() || "未命名 HR"}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <button className="btn-secondary btn-compact" type="button" disabled={busy || !chosenTarget}
-                onClick={reassign}>转交</button>
-            </div>
-          )}
-          {canRelease && (
-            <button className="btn-secondary btn-compact" type="button" disabled={busy}
-              onClick={() => onAct({ action: "release" }, "已释放回待认领队列。")}>
-              释放回队列
-            </button>
-          )}
-          {canMarkAbsent && (
-            <button className="btn-secondary btn-compact" type="button" disabled={busy}
-              onClick={() => closeRound("no_show")}>标记未出席</button>
-          )}
-          {canCancel && (
-            <button className="btn-ghost btn-ghost-danger" type="button" disabled={busy}
-              onClick={() => closeRound("cancel")}>取消面试</button>
-          )}
-        </div>
+        <details className={styles.section}>
+          <summary>更多操作</summary>
+          <div className={styles.manage}>
+            {canReassign && (
+              <div className={styles.inlineForm}>
+                <label>
+                  转交给其他 HR
+                  <select className="field" value={chosenTarget} disabled={busy}
+                    onChange={event => setTargetHr(event.target.value)}>
+                    {otherHrs.map(member => (
+                      <option key={member.userId} value={member.userId}>
+                        {member.displayName?.trim() || "未命名 HR"}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button className="btn-secondary btn-compact" type="button" disabled={busy || !chosenTarget}
+                  onClick={reassign}>转交</button>
+              </div>
+            )}
+            {canRelease && (
+              <button className="btn-secondary btn-compact" type="button" disabled={busy}
+                onClick={() => onAct({ action: "release" }, "已释放回待认领队列。")}>
+                释放回队列
+              </button>
+            )}
+            {canMarkAbsent && (
+              <button className="btn-secondary btn-compact" type="button" disabled={busy}
+                onClick={() => closeRound("no_show")}>标记未出席</button>
+            )}
+            {canCancel && (
+              <button className="btn-ghost btn-ghost-danger" type="button" disabled={busy}
+                onClick={() => closeRound("cancel")}>取消面试</button>
+            )}
+          </div>
+        </details>
       )}
     </>
   );
@@ -582,6 +568,8 @@ function RequestCard({ request, selected, onSelect, busy }: {
   return (
     <li>
       <button type="button" disabled={busy} aria-pressed={selected} onClick={onSelect}>
+        {!queued && request.startsAt && appointmentTime(request) !== null &&
+          <time dateTime={request.startsAt}>{appointmentRange(request)}</time>}
         <span className={styles.itemTop}>
           <strong>{name}</strong>
           {request.urgent && <span className={styles.urgentBadge}>加急</span>}
@@ -590,14 +578,16 @@ function RequestCard({ request, selected, onSelect, busy }: {
         <span>{request.jobTitle} · {interviewName(request.roundNumber)}</span>
         <small>
           {statusLabel(request, started)}
-          {!queued && request.assigneeName ? ` · ${request.assigneeName}` : ""}
+          {started && request.ratings && appointmentTime(request) !== null &&
+            (request.status === "confirmed" ? " · 已确认参加" : " · 未回复")}
+          {request.status === "invited" && (!started || !request.ratings) && " · 待回复"}
         </small>
       </button>
     </li>
   );
 }
 
-export default function HrInterviewQueue({ userId, workspace, applicationId, onClaimConflict, renderHeader }: QueueProps) {
+export default function HrInterviewQueue({ userId, workspace, applicationId, onClaimConflict, renderHeader, onRefreshRoster, onScheduledRounds, hasDirectAppointments }: QueueProps) {
   const enterpriseId = workspace?.id ?? "";
   const active = workspace?.role === "hr" && Boolean(enterpriseId) && Boolean(userId);
 
@@ -791,6 +781,18 @@ export default function HrInterviewQueue({ userId, workspace, applicationId, onC
   }, [active, enterpriseId, userId, refresh]);
 
   const deepLink = readRequestIdFromUrl();
+  // A legacy invitation can also appear as an interview in the paged roster.
+  useEffect(() => {
+    if (!onScheduledRounds || applicationId) return;
+    const keys = new Set<string>();
+    for (const row of requests ?? []) {
+      if (row.status === "invited" || row.status === "confirmed" || row.status === "reschedule") {
+        keys.add(`${row.applicationId}:${row.roundNumber}`);
+      }
+    }
+    onScheduledRounds(keys);
+  }, [applicationId, requests, onScheduledRounds]);
+
   const pending = requests?.filter(request => !isEnded(request)) ?? [];
   const single = pending.length === 1 ? pending[0] : null;
 
@@ -888,14 +890,17 @@ export default function HrInterviewQueue({ userId, workspace, applicationId, onC
   const reschedule = pending.filter(request => request.status === "reschedule");
   const ended = requests?.filter(isEnded) ?? [];
   const inHistory = ended.length > 0 && (historyOpen ?? Boolean(historyTarget));
-  const mine = pending.filter(request => request.status !== "queued" && request.status !== "reschedule");
+  const scheduled = pending.filter(row => row.status === "confirmed" || row.status === "invited")
+    .sort((a, b) => (appointmentTime(a) ?? Infinity) - (appointmentTime(b) ?? Infinity));
+  const waiting = pending.filter(row => row.status === "claimed" || row.status === "needs_update");
   const groups = [
-    { key: "queued", title: "待认领", items: queued },
-    { key: "mine", title: "我的处理", items: mine },
-    { key: "reschedule", title: "待改期", items: reschedule },
+    { key: "scheduled", title: "已安排", items: scheduled, unit: "场" },
+    { key: "reschedule", title: "待改期", items: reschedule, unit: "份" },
+    { key: "queued", title: "待认领", items: queued, unit: "份" },
+    { key: "waiting", title: "待安排", items: waiting, unit: "份" },
   ].filter(group => group.items.length > 0);
-  const firstAction = queued[0] ?? mine.find(row => row.status === "claimed") ?? reschedule[0];
-  const firstPending = firstAction ?? mine[0];
+  const firstAction = queued[0] ?? waiting.find(row => row.status === "claimed") ?? reschedule[0];
+  const hasPending = groups.length > 0;
 
   const actions = <>
     {ended.length > 0 && <button type="button" className="action-link" disabled={busy}
@@ -904,17 +909,21 @@ export default function HrInterviewQueue({ userId, workspace, applicationId, onC
         setHistoryOpen(!inHistory);
       }}>{inHistory ? "返回待办" : `查看历史 ${ended.length} 条`}</button>}
     <button className="btn-secondary btn-compact" type="button" disabled={checking || busy}
-      onClick={() => void refresh({ background: false })}>
+      onClick={() => onRefreshRoster ? onRefreshRoster() : void refresh({ background: false })}>
       刷新约面
     </button>
   </>;
+
+  if (hasDirectAppointments && requests?.length === 0 && !error && !actionError && !deepMissing) {
+    return <>{renderHeader?.(actions)}</>;
+  }
 
   return <>
     {renderHeader?.(actions)}
     <section className={styles.queue} aria-labelledby="hr-queue-title" data-hr-queue>
       <header className={styles.head}>
         <div>
-          <h2 id="hr-queue-title">{inHistory ? "约面历史" : applicationId ? "这份投递的约面记录" : "面试邀请"}</h2>
+          <h2 id="hr-queue-title">{inHistory ? "约面历史" : applicationId ? "这份投递的约面记录" : "面试日程"}</h2>
         </div>
         {!renderHeader && <div className={styles.headActions}>{actions}</div>}
       </header>
@@ -944,43 +953,37 @@ export default function HrInterviewQueue({ userId, workspace, applicationId, onC
           <a className="btn-secondary btn-compact" href="/recruitment">返回候选人名单</a>
         </div>
       )}
-      {requests && !inHistory && !firstPending && (!applicationId || ended.length > 0) && (
+      {requests && !hasDirectAppointments && !inHistory && !hasPending && (!applicationId || ended.length > 0) && (
         <div className={styles.empty} role="status">
           <p>暂无待约面</p>
           {!applicationId && <a className="btn-secondary btn-compact" href="/recruitment">查看候选人名单</a>}
         </div>
       )}
-      {firstPending && (!inHistory || (selected && !historyTarget)) && (
-        <div className={styles.workspace} hidden={inHistory} data-single={single ? true : undefined}>
-          {(!single || deepMissing) && <div className={styles.rail}>
+      {hasPending && (!inHistory || (selected && !historyTarget)) && (
+        <div className={styles.workspace} hidden={inHistory}>
+          <div className={styles.rail}>
             {groups.map(group => (
               <section key={group.key} className={styles.group} aria-label={group.title}>
-                <h3 className={styles.groupTitle}>{group.title} <span>{group.items.length}</span></h3>
+                <h3 className={styles.groupTitle}>{group.title} <span>{group.items.length} {group.unit}</span></h3>
                 <ul className={styles.list}>
                   {group.items.map(request => (
                     <RequestCard key={request.id} request={request}
-                      selected={request.id === selectedId} busy={busy}
+                      selected={request.id === selected?.id} busy={busy}
                       onSelect={() => selectRequest(request.id)} />
                   ))}
                 </ul>
               </section>
             ))}
-          </div>}
-          {(!single || !deepMissing) && <div className={styles.detail}>
+          </div>
+          <div className={styles.detail}>
             {selected && !historyTarget ? (
               <RequestDetail key={`${selected.id}:${selected.version}`} request={selected}
                 userId={userId} hrStaff={hrStaff} busy={busy || checking}
                 onAct={(payload, successText) => runAction(selected, payload, successText)} />
             ) : (
-              <div className={styles.empty} role="status">
-                <p>选择一条约面请求，查看用人部门的建议。</p>
-                <button className="btn-secondary btn-compact" type="button" disabled={busy || checking}
-                  onClick={() => selectRequest(firstPending.id)}>
-                  打开第一条请求
-                </button>
-              </div>
+              <p className={styles.empty} role="status">选择一场面试查看详情</p>
             )}
-          </div>}
+          </div>
         </div>
       )}
       {inHistory && (

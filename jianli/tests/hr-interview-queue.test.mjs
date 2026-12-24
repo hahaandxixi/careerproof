@@ -838,7 +838,9 @@ test("同岗位待办逐行展示，面试进度按本人的投递和岗位匹�
   tree = await h.settle();
   assert.equal(pageTitle(tree), "面试评分");
   assert.equal(rows(tree).length, 0);
-  assert.match(text(tree), /暂无待评分的面试/);
+  assert.match(text(tree), /有 1 场待确认结束 · 去面试安排/);
+  assert.ok(flat(tree).some(node => node.props?.href === "#interviews" && text(node) === "去面试安排"));
+  assert.doesNotMatch(text(tree), /填写评分/);
   finished = true;
   for (const timer of env.intervals.values()) timer.fn();
   tree = await h.settle();
@@ -885,6 +887,7 @@ function createAssignmentHarness({ user }, handlers = {}) {
   };
   const vm = makeVm();
   const component = compileTsx("components/JobAssignments.tsx", {
+    "@/lib/api/domain": loadTs("lib/api/domain.ts"),
     "react": vm.hooks,
     "react/jsx-runtime": runtime,
     "@/lib/workspace": workspaceStore,
@@ -1109,7 +1112,8 @@ test("HR 到时可标记未出席，正式评分后不能结束本轮", async t 
   buttonByText(tree, "刷新约面").props.onClick();
   tree = await h.settle();
   assert.doesNotMatch(text(tree), /标记未出席|取消面试|填写 HR 评分/);
-  assert.ok(flat(tree).some(node => node.props?.href === "/recruitment?applicationId=app-77#score" && text(node) === "查看面试"));
+  assert.ok(buttonByText(tree, "确认面试结束"));
+  assert.ok(!flat(tree).some(node => node.props?.href?.endsWith("#score")));
   row = { ...row, ratings: { technical: { status: "pending" }, hr: { status: "pending", interviewFinished: true } } };
   buttonByText(tree, "刷新约面").props.onClick();
   tree = await h.settle();
@@ -1204,7 +1208,7 @@ test("等待补充和已邀请可查看，不催办、不显示空统计或同�
   });
   t.after(() => { h.unmount(); env.restore(); });
   const tree = await h.settle();
-  assert.match(text(tree), /丁宁.*待用人部门补充.*方梅.*已邀请/);
+  assert.match(text(tree), /已安排 1 场.*方梅.*已邀请 · 待回复.*待安排 1 份.*丁宁.*待用人部门补充/);
   assert.doesNotMatch(text(tree), /同事人选|选一位候选人|处理统计|待约面|查看历史/);
   assert.equal(h.calls.actRequest.length, 0);
 });
@@ -1223,12 +1227,11 @@ test("HR 单条预约直接显示安排，忽略历史和同事记录，不自�
   });
   t.after(() => { h.unmount(); env.restore(); });
   const tree = await h.settle();
-  assert.match(text(tree), /唐启.*一面.*待确认结束.*三楼会议室.*查看面试/);
+  assert.match(text(tree), /唐启.*一面.*待确认结束 · 已确认参加.*三楼会议室.*确认面试结束/);
   assert.doesNotMatch(text(tree), /打开第一条请求|选择一条约面|其他候选人|丁宁|去完成面试|填写 HR 评分/);
-  assert.equal(requestButton(tree, "唐启"), undefined);
-  assert.equal(buttonByText(tree, "确认结束"), undefined);
-  assert.deepEqual(flat(tree).filter(node => node.type === "a").map(node => node.props.href),
-    ["/recruitment?applicationId=app-b#score"]);
+  assert.equal(requestButton(tree, "唐启").props["aria-pressed"], true);
+  assert.ok(buttonByText(tree, "确认面试结束"));
+  assert.deepEqual(flat(tree).filter(node => node.type === "a").map(node => node.props.href), []);
   assert.deepEqual(h.calls.listRequests, [[]]);
   assert.deepEqual(h.calls.actRequest, []);
   assert.deepEqual(env.historyCalls, []);
@@ -1255,7 +1258,7 @@ test("HR 预约刷新时从单条变为多条再变回单条，保留原候选�
   queue = [own];
   buttonByText(tree, "刷新约面").props.onClick();
   tree = await h.settle();
-  assert.equal(requestButton(tree, "丁宁"), undefined);
+  assert.equal(requestButton(tree, "丁宁").props["aria-pressed"], true);
   assert.equal(location().props.value, "三楼");
   assert.deepEqual(h.calls.actRequest, []);
   assert.deepEqual(env.historyCalls, []);
@@ -1283,7 +1286,7 @@ test("HR 历史深链精确定位，返回时直显唯一进行中的预约并�
   assert.doesNotMatch(text(tree), /丁宁|查看结果/);
   assert.match(text(tree), /唐启/);
   assert.doesNotMatch(text(tree), /打开第一条请求|选择一条约面/);
-  assert.equal(requestButton(tree, "唐启"), undefined);
+  assert.equal(requestButton(tree, "唐启").props["aria-pressed"], true);
   assert.ok(formByLabel(tree, "发送面试邀请"));
   inputByName(formByLabel(tree, "发送面试邀请"), "location").props.onChange({ target: { value: "三楼" } });
   buttonByText(tree, "查看历史 2 条").props.onClick();
@@ -1312,7 +1315,7 @@ test("统计样本为空时保留待认领和超时任务，隐藏空统计", as
   t.after(() => { h.unmount(); env.restore(); });
   const body = text(await h.settle());
   assert.doesNotMatch(body, /处理统计|中位时长/);
-  assert.match(body, /候选人信息待认领.*超时 24 小时.*认领/);
+  assert.match(body, /待认领候选人.*超时 24 小时.*候选人信息待认领.*认领/);
   assert.equal(body.match(/24 小时/g)?.length, 1);
   assert.doesNotMatch(body, /选一位候选人，确认时间和地点/);
   assert.equal(h.calls.actRequest.length, 0);
@@ -1464,7 +1467,7 @@ test("HR queue validates and sends invitations, then supports reschedule resend"
   let tree = await h.settle();
   assert.equal(h.calls.actRequest.length, 0);
   assert.doesNotMatch(text(tree), /打开第一条请求|选择一条约面/);
-  assert.equal(requestButton(tree, "王五"), undefined);
+  assert.equal(requestButton(tree, "王五").props["aria-pressed"], true);
   assert.equal(env.historyCalls.length, 0);
   let form = formByLabel(tree, "发送面试邀请");
   assert.ok(form);
@@ -1545,7 +1548,7 @@ test("HR queue validates and sends invitations, then supports reschedule resend"
   t.after(() => { rescheduleHarness.unmount(); });
   tree = await rescheduleHarness.settle();
   assert.equal(rescheduleHarness.calls.actRequest.length, 0);
-  assert.equal(requestButton(tree, "赵六"), undefined);
+  assert.equal(requestButton(tree, "赵六").props["aria-pressed"], true);
   assert.doesNotMatch(text(tree), /打开第一条请求/);
   assert.match(text(tree), /原时间已暂停，请确认新时间后重新发送邀请。/);
   const rescheduleForm = formByLabel(tree, "重新发送面试邀请");
@@ -1823,7 +1826,7 @@ test("HR queue asks the reviewer for updates and reassigns to another HR with ve
 
   let tree = await h.settle();
   assert.equal(h.calls.actRequest.length, 0);
-  assert.equal(requestButton(tree, "王五"), undefined);
+  assert.equal(requestButton(tree, "王五").props["aria-pressed"], true);
   const askForm = formByLabel(tree, "请部门补充时间");
   assert.ok(askForm);
   askForm.props.onSubmit({ preventDefault() {} });
@@ -1876,7 +1879,7 @@ test("HR queue releases a claimed request back to queued with its version and hi
 
   let tree = await h.settle();
   assert.equal(h.calls.actRequest.length, 0);
-  assert.equal(requestButton(tree, "王五"), undefined);
+  assert.equal(requestButton(tree, "王五").props["aria-pressed"], true);
   assert.match(text(tree), /认领后可见备注/);
   assert.ok(buttonByText(tree, "释放回队列"));
 
@@ -2147,4 +2150,82 @@ test("job assignment conflict reloads latest assignments and keeps the error vis
     /岗位分工或成员状态已更新，已重新读取最新分工，请核对后再保存。/);
   assert.equal(selectBySuffix(tree, "-job-1-department").props.value, "dep-2");
   assert.equal(formForSelect(tree, "-job-1-department").props["data-dirty"], undefined);
+});
+
+test("HR 原地确认本轮结束，拒绝或尚未到点均不写入，成功仅显示独立打分入口", async t => {
+  let accept = false;
+  const env = environment({ confirm: () => accept });
+  let row = { ...pastRequest, status: "confirmed", durationMin: 45, startsAt: "2099-01-01T00:00Z",
+    ratings: { technical: { status: "pending" }, hr: { status: "pending" } } };
+  const h = createQueueHarness({ userId: "hr-1", workspace: { id: "ent-1", role: "hr" } }, {
+    listRequests: async () => [row],
+    actRequest: async () => {
+      row = { ...row, version: row.version + 1, ratings: { ...row.ratings, hr: { status: "pending", interviewFinished: true } } };
+      return row;
+    },
+  });
+  t.after(() => { h.unmount(); env.restore(); });
+  let tree = await h.settle();
+  assert.doesNotMatch(text(tree), /确认面试结束|填写 HR 评分/);
+  assert.match(text(tree), /已确认参加/);
+  row = { ...row, startsAt: "2020-01-01T00:00Z" };
+  buttonByText(tree, "刷新约面").props.onClick();
+  tree = await h.settle();
+  buttonByText(tree, "确认面试结束").props.onClick();
+  assert.match(env.confirmCalls[0], /丁宁.*一面[\s\S]*无法改期、取消或标记未出席。评分需单独提交/);
+  assert.deepEqual(h.calls.actRequest, []);
+  accept = true;
+  await buttonByText(tree, "确认面试结束").props.onClick();
+  tree = await h.settle();
+  assert.deepEqual(h.calls.actRequest, [["finished", { action: "finish_interview", version: 2 }]]);
+  assert.ok(flat(tree).some(node => node.props?.href === "/recruitment?applicationId=app-77#score" && text(node) === "填写 HR 评分"));
+  assert.equal(buttonByText(tree, "确认面试结束"), undefined);
+  assert.doesNotMatch(text(tree), /取消面试|标记未出席/);
+});
+
+test("同岗双人和同人多岗按面试时间排序，改期不再展示旧时段", async t => {
+  const env = environment();
+  const row = { ...pastRequest, durationMin: 45, status: "confirmed", startsAt: "2099-01-01T10:00Z" };
+  const h = createQueueHarness({ userId: "hr-1", workspace: { id: "ent-1", role: "hr" } }, {
+    listRequests: async () => [row,
+      { ...row, id: "move", jobTitle: "岗位乙", status: "reschedule" },
+      { ...row, id: "earlier", candidateName: "王明", status: "invited", startsAt: "2099-01-01T09:00Z" }],
+  });
+  t.after(() => { h.unmount(); env.restore(); });
+  const tree = await h.settle();
+  assert.match(text(tree), /已安排 2 场.*王明.*已邀请.*丁宁.*已确认参加.*待改期 1 份.*丁宁.*岗位乙/);
+  assert.match(text(requestButton(tree, "王明")), /2099.*:00–.*:45/);
+  assert.doesNotMatch(text(requestButton(tree, "岗位乙")), /2099/);
+  assert.equal(pressedButtons(tree).length, 0);
+  assert.deepEqual(h.calls.actRequest, []);
+});
+
+test("仅重名岗位附唯一短编号，后六位相同仍能分清", async t => {
+  const env = environment();
+  withSessionStorage(t);
+  workspaceStore.saveWorkspace("hr-1", { id: "ent-1", name: "星河科技", role: "hr", code: "C-1" });
+  const ids = ["ab123456", "cd123456", "x123456"];
+  const h = createAssignmentHarness({ user: { id: "hr-1", role: "enterprise" } }, {
+    workspaceJobs: async () => ids.map((jobId, i) => ({ jobId, enterpriseId: "ent-1",
+      title: i === 2 ? "产品经理" : "业务分析师", status: "published", version: 1 })),
+  });
+  t.after(() => { h.unmount(); env.restore(); });
+  const labels = flat(await h.settle()).filter(node => node.type === "label").map(text);
+  assert.deepEqual(labels, ["业务分析师 · #b123456", "业务分析师 · #d123456", "产品经理"]);
+});
+
+test("重名岗位先按岗位列表的城市与类型区分，只有仍相同的两行附短编号", async t => {
+  const env = environment();
+  withSessionStorage(t);
+  workspaceStore.saveWorkspace("hr-1", { id: "ent-1", name: "星河科技", role: "hr", code: "C-1" });
+  const h = createAssignmentHarness({ user: { id: "hr-1", role: "enterprise" } }, {
+    workspaceJobs: async () => ["a123456", "b234567", "c345678", "d456789", "e567890"].map((jobId, i) => ({
+      jobId, enterpriseId: "ent-1", title: i === 4 ? "产品经理" : "业务分析师", status: "published",
+      city: i === 0 ? "不限" : "南京", employmentType: i === 1 ? "internship" : "campus", version: 1,
+    })),
+  });
+  t.after(() => { h.unmount(); env.restore(); });
+  const labels = flat(await h.settle()).filter(node => node.type === "label").map(text);
+  assert.deepEqual(labels, ["业务分析师 · 不限 · 校园招聘", "业务分析师 · 南京 · 实习",
+    "业务分析师 · 南京 · 校园招聘 · #345678", "业务分析师 · 南京 · 校园招聘 · #456789", "产品经理"]);
 });

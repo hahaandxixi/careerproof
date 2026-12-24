@@ -46,7 +46,7 @@ export function SingleReadingSwitch({ technical = false, busy, onScreen, onVerif
   technical?: boolean; busy: boolean; onScreen: MouseEventHandler<HTMLButtonElement>; onVerify(): void;
 }) {
   return <fieldset className="pair-reading-switch" aria-label="单人核验阶段">
-    <button type="button" aria-pressed={!technical} disabled={busy} onClick={onScreen}>候选人概览</button>
+    <button type="button" aria-pressed={!technical} disabled={busy} onClick={onScreen}>岗位要求</button>
     <button type="button" aria-pressed={technical} disabled={busy} onClick={onVerify}>材料与依据</button>
   </fieldset>;
 }

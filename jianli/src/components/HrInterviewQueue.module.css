@@ -171,10 +171,6 @@
   margin-top: 16px;
 }
 
-.workspace[data-single] {
-  grid-template-columns: minmax(0, 1fr);
-}
-
 .rail {
   display: grid;
   align-content: start;
@@ -324,36 +320,16 @@
   color: var(--workbench-muted);
 }
 
-.badges {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
 .presets {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr));
-  gap: 8px 12px;
-}
-
-.presets > div {
-  display: grid;
-  gap: 2px;
-  padding: 9px 12px;
-  background: var(--bg-paper);
-  border: 1px solid var(--workbench-line);
-  border-radius: 8px;
-}
-
-.presets span {
+  gap: 4px;
+  overflow-wrap: anywhere;
   color: var(--workbench-muted);
-  font-size: 12px;
 }
-
-.presets strong {
+.presets time, .list time {
   color: var(--workbench-ink);
-  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
 }
 
 .section {
@@ -449,8 +425,7 @@
 }
 
 .inviteState,
-.confirmedState,
-.scheduleLine {
+.confirmedState {
   margin: 0;
   padding: 10px 14px;
   border-radius: 8px;
@@ -466,11 +441,6 @@
   color: var(--workbench-supported);
   background: var(--tone-green-bg);
   border-inline-start: 3px solid var(--tone-green-edge);
-}
-
-.scheduleLine {
-  background: var(--bg-paper);
-  border: 1px solid var(--workbench-line);
 }
 
 .form,
