@@ -432,5 +432,13 @@ async def test_late_receipt_and_no_show_cannot_erase_submitted_score_or_previous
     [ticket] = (await c.tech.get(queue)).json()["data"]
     assert ticket["completed"] and ticket["applicationId"] == c.aid
     data["version"] = decision.json()["data"]["workflowVersion"]
+    blocked = await c.hr.post(c.result, json={**data, "kind": "passed"})
+    assert blocked.status_code == 409 and "报告" in blocked.json()["message"]
+    # Only the completed first round requires a report. Round two was declined.
+    report = await c.hr.post(f"{API}/applications/{c.aid}/rounds/1/report", json={
+        **data, "action": "confirm", "comment": "已核对第一轮双方评分。",
+    })
+    assert report.status_code == 200, report.text
+    data["version"] = report.json()["data"]["version"]
     final = await c.hr.post(c.result, json={**data, "kind": "passed"})
     assert final.status_code == 200, final.text
