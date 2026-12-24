@@ -58,6 +58,7 @@ test("print-only sheet omits controls, internal remarks and original snippets", 
   const application = fixture();
   assert.equal(verificationSnapshot(application), application.report);
   const sheet = renderSheet(application);
+  assert.match(sheet, /投递核验摘要 · 智能捷聘/);
   assert.doesNotMatch(sheet, /button|仅限站内查看|导出内容/);
   assert.match(sheet, /清洗工具 · 第 1 版.*校验输入.*有证据支持.*src\/check\.py.*L4–L10/);
   assert.doesNotMatch(sheet, /PRIVATE_|version-first|version-second|<pre|<code/);

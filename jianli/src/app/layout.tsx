@@ -16,7 +16,8 @@ import "./styles/supplement-reading.css";
 import "./styles/consent.css";
 
 export const metadata: Metadata = {
-  title: "可追溯人才匹配平台",
+  title: "智能捷聘",
+  applicationName: "智能捷聘",
   description:
     "关联真实简历、项目版本与岗位要求，提供可追溯的材料证据和匹配报告",
 };

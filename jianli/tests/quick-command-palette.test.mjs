@@ -763,7 +763,7 @@ test("product questions need a separate consent click and only send the latest q
 test("guests stay local and pending AI answers are isolated by account", async () => {
   const guest = palette("/",{initialRole:null});
   guest.open();guest.type("这个网站有什么用");guest.enter();await new Promise(setImmediate);
-  assert.match(guest.html(), /职证把项目和岗位要求逐项对照/);
+  assert.match(guest.html(), /智能捷聘把项目和岗位要求逐项对照/);
   assert.doesNotMatch(guest.html(), /发送给/);
   let resolve;
   const view = palette("/jobs",{askProductAssistant:()=>new Promise(done=>{resolve=done;})});

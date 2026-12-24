@@ -24,7 +24,7 @@ export default function VerificationPrintSheet({ application, report }: {
   return (
     <article className="verification-print-sheet" aria-label="投递核验摘要">
       <header>
-        <h1>投递核验摘要</h1>
+        <h1>投递核验摘要 · 智能捷聘</h1>
         <dl className="verification-print-meta">
           <dt>固定材料</dt>
           <dd>{materials.length ? materials.map(material => (

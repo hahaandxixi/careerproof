@@ -211,7 +211,7 @@ test("report and application lists no longer duplicate the cross-page workbench 
     assert.doesNotMatch(source, /WorkbenchTabs|active="(?:tracking|reports)"/, file);
   }
   const application = readFileSync(new URL("../src/components/ApplicationList.tsx", import.meta.url), "utf8");
-  assert.match(application, /<EditorialPageHeader kicker="职证 \/ 求职者端" title="投递记录"/);
+  assert.match(application, /<EditorialPageHeader kicker="智能捷聘 \/ 求职者端" title="投递记录"/);
   assert.match(application, /className=\{styles\.layout\}/);
   assert.doesNotMatch(application, /workbench-rail|JobWorkspaceNextStep/);
   const reports = readFileSync(new URL("../src/components/ReportList.tsx", import.meta.url), "utf8");

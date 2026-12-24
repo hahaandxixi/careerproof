@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from urllib.parse import unquote
 from uuid import UUID
 
 import pytest
@@ -194,6 +195,7 @@ async def test_hr_only_grades_survive_a_legacy_round_and_export(jobs_db, tmp_pat
         archived = await _archive(hr, aid, result.json()["data"]["version"])
         exported = await hr.post(f"{url}/archive/export", json={"version": archived["version"]})
         assert exported.status_code == 200
+        assert "智能捷聘-面试评分-" in unquote(exported.headers["content-disposition"])
         rows = list(csv.reader(exported.content.decode("utf-8-sig").splitlines()))
         assert [r[6] for r in rows[1:5]] == list(map(str, old_scores))
         assert [r[7] for r in rows[5:]] == payload["levels"]

@@ -44,20 +44,20 @@ test("the shared masthead renders the breadcrumb kicker, serif page title and as
     react: React, "react/jsx-runtime": require("react/jsx-runtime"), "./EditorialPageHeader.module.css": styleSheet,
   });
   const html = renderToStaticMarkup(React.createElement(EditorialPageHeader, {
-    kicker: "职证 / 求职者端",
+    kicker: "智能捷聘 / 求职者端",
     title: "求职工作台",
     subtitle: "先处理需要你确认的事。",
     aside: React.createElement("a", { href: "#start-interview", className: "btn" }, "开始练习"),
   }));
   assert.match(html, /^<header class="masthead"/);
   assert.doesNotMatch(html, /<span class="grid"/, "业务页标题不铺背景网格");
-  assert.match(html, /<p class="kicker">职证 \/ 求职者端<\/p>/);
+  assert.match(html, /<p class="kicker">智能捷聘 \/ 求职者端<\/p>/);
   assert.match(html, /<h1 class="title">求职工作台<\/h1>/);
   assert.match(html, /<p class="subtitle">先处理需要你确认的事。<\/p>/);
   assert.match(html, /<a href="#start-interview" class="btn">开始练习<\/a>/);
   assert.doesNotMatch(html, RETIRED_STUDENT_TERM);
 
-  const bare = renderToStaticMarkup(React.createElement(EditorialPageHeader, { kicker: "职证 / 公开体验", title: "模拟面试" }));
+  const bare = renderToStaticMarkup(React.createElement(EditorialPageHeader, { kicker: "智能捷聘 / 公开体验", title: "模拟面试" }));
   assert.doesNotMatch(bare, /class="subtitle"|class="aside"/, "没有副标题与动作时不渲染空容器");
 });
 
@@ -131,7 +131,7 @@ test("a workbench without an employer reply titles the rail by its next step", (
 
 test("the workbench and interview hub place their content in two calm columns", () => {
   const applications = readFileSync(path.join(SRC, "components/ApplicationList.tsx"), "utf8");
-  assert.match(applications, /<EditorialPageHeader kicker="职证 \/ 求职者端" title="投递记录"/);
+  assert.match(applications, /<EditorialPageHeader kicker="智能捷聘 \/ 求职者端" title="投递记录"/);
   assert.match(applications, /className=\{styles\.list\}[\s\S]+className=\{styles\.detail\}/);
   assert.doesNotMatch(applications, /workbench-rail|JobWorkspaceNextStep|面试安排与企业回复/);
   const tracking = readFileSync(path.join(SRC, "components/ApplicationList.module.css"), "utf8");
@@ -139,7 +139,7 @@ test("the workbench and interview hub place their content in two calm columns", 
   assert.match(applications, /data-status=\{item\.status\}/, "列表状态使用胶囊色阶");
 
   const practice = readFileSync(path.join(SRC, "components/InterviewPractice.tsx"), "utf8");
-  assert.match(practice, /<EditorialPageHeader kicker="职证 \/ 求职者端" title="面试练习"/);
+  assert.match(practice, /<EditorialPageHeader kicker="智能捷聘 \/ 求职者端" title="面试练习"/);
   assert.doesNotMatch(practice, /<h1\b/, "练习页只保留一个报头标题");
 
   const globals = readFileSync(path.join(SRC, "app/globals.css"), "utf8");
@@ -173,7 +173,7 @@ test("the interview hub renders one masthead and the saved-practice / quick-star
   const tree = mod.exports.Workspace({ ownerId: "student-a" });
   assert.equal(tree.props.className, "interview-hub");
   const [masthead, grid] = React.Children.toArray(tree.props.children);
-  assert.equal(masthead.props.kicker, "职证 / 求职者端");
+  assert.equal(masthead.props.kicker, "智能捷聘 / 求职者端");
   assert.equal(masthead.props.title, "面试练习");
   assert.equal(grid.props.className, "interview-hub-grid");
   const [main, rail] = React.Children.toArray(grid.props.children);

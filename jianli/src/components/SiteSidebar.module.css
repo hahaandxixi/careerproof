@@ -54,7 +54,6 @@
   font: 700 clamp(20px, 1.65vw, 23px)/26px var(--font-display);
   letter-spacing: -.035em;
 }
-.brand span { font-size: .92em; }
 .brand:focus-visible { outline-offset: -4px; }
 
 .navigation {
@@ -187,7 +186,7 @@
 
 .shell[data-collapsed] { --sidebar-width: 72px; }
 .shell[data-collapsed] .navigation { padding-inline: 10px; }
-.shell[data-collapsed] .brand span,
+.shell[data-collapsed] .brand { font-size: 15px; white-space: nowrap; }
 .shell[data-collapsed] .chevron { display: none; }
 .shell[data-collapsed] .trigger, .shell[data-collapsed] .link { justify-content: center; padding-inline: 0; }
 .shell[data-collapsed] .trigger span, .shell[data-collapsed] .link span {

@@ -20,7 +20,7 @@ def validate_base_url(value):
         or parts.fragment
         or parts.path not in {"", "/"}
     ):
-        raise ValueError("MCP bridge must use the local CareerProof backend")
+        raise ValueError("MCP 连接必须使用本机的智能捷聘服务")
     return value.rstrip("/")
 
 
@@ -47,7 +47,7 @@ class ReadOnlyBridge:
             return response.json()["data"]
         except (httpx.HTTPError, KeyError):
             # Do not leak request headers, tokens or upstream response bodies.
-            raise ValueError("CareerProof read-only service is unavailable") from None
+            raise ValueError("智能捷聘只读服务暂不可用") from None
 
 
 def create_server(bridge):

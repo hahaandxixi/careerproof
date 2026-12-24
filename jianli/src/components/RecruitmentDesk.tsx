@@ -745,7 +745,7 @@ function MemberDesk({ userId, step }: { userId: string; step: RecruitmentStep })
         const url = URL.createObjectURL(result.file);
         const anchor = document.createElement("a");
         anchor.href = url;
-        anchor.download = `interview-${id}.csv`;
+        anchor.download = `智能捷聘-面试评分-${id}.csv`;
         anchor.click();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
       }

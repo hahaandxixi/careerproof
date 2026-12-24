@@ -37,7 +37,7 @@ function accessSummary(materials: MatchReport["materials"], canDownload: boolean
 }
 
 function withdrawalNotice(canDownload: boolean) {
-  return `撤回后企业不能再通过职证查看，未完成的面试安排会取消。${canDownload ? "已下载的副本无法收回。" : ""}再次投递需重新授权。`;
+  return `撤回后企业不能再通过智能捷聘查看，未完成的面试安排会取消。${canDownload ? "已下载的副本无法收回。" : ""}再次投递需重新授权。`;
 }
 
 function materialTitle(material: MatchReport["materials"][number]) {

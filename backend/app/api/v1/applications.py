@@ -178,7 +178,7 @@ async def export_archive(
     content = await RecruitmentService(session).export_archive(application_id, user, payload)
     return Response(content, media_type="text/csv", headers={
         "Cache-Control": "private, no-store",
-        "Content-Disposition": f"attachment; filename*=UTF-8''interview-{application_id}.csv",
+        "Content-Disposition": f"attachment; filename*=UTF-8''{quote('智能捷聘-面试评分-')}{application_id}.csv",
     })
 
 

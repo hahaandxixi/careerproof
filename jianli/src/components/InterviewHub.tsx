@@ -57,7 +57,7 @@ export default function InterviewHub() {
 
 function Workspace({ ownerId }: { ownerId: string }) {
   return <div className="interview-hub">
-    <EditorialPageHeader kicker="职证 / 求职者端" title="面试练习" />
+    <EditorialPageHeader kicker="智能捷聘 / 求职者端" title="面试练习" />
     <div className="interview-hub-grid">
       <div className="interview-hub-main">
         <Suspense fallback={<p role="status">正在读取练习…</p>}><Sessions ownerId={ownerId} /></Suspense>

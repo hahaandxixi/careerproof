@@ -398,7 +398,7 @@ def _authorization_request(request: Request) -> AuthorizationRequest | Response:
 def _consent_page(content: str) -> HTMLResponse:
     return HTMLResponse(
         '<!doctype html><html lang="zh-CN"><meta charset="utf-8">'
-        '<title>CareerProof 报告授权</title><main><h1>授权读取报告</h1>'
+        '<title>智能捷聘报告授权</title><main><h1>授权读取报告</h1>'
         + content + "</main></html>", headers=_CONSENT_HEADERS,
     )
 
@@ -406,7 +406,7 @@ def _consent_page(content: str) -> HTMLResponse:
 def _login_page(error: str = "", status: int = 200) -> HTMLResponse:
     message = f'<p role="alert">{escape(error)}</p>' if error else ""
     page = _consent_page(
-        "<p>登录 CareerProof 学生账号后，可选择要授权的报告。</p>"
+        "<p>登录智能捷聘学生账号后，可选择要授权的报告。</p>"
         f'{message}<form method="post"><input type="hidden" name="decision" value="login">'
         '<p><label>邮箱 <input type="email" name="email" autocomplete="username" '
         'required></label></p><p><label>密码 <input type="password" name="password" '

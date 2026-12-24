@@ -169,8 +169,8 @@ export default function SiteSidebar({ children }: { children: ReactNode }) {
 
   return <div className={styles.shell} data-sidebar={sidebar ? true : undefined} data-collapsed={collapsed || undefined}>
     {sidebar && <aside className={styles.rail}>
-      <Link className={styles.brand} href={account?.role === "student" ? "/applications" : "/"} aria-label="职证 CareerProof">
-        职证 <span>CareerProof</span>
+      <Link className={styles.brand} href={account?.role === "student" ? "/applications" : "/"} aria-label="智能捷聘">
+        智能捷聘
       </Link>
       <Suspense fallback={null}><Navigation key={account?.id} groups={sidebar.groups} access={membership?.access} /></Suspense>
     </aside>}

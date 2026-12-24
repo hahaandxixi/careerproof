@@ -67,8 +67,9 @@ function links(html, label) {
 test("public header keeps job discovery and the authentication entry points", () => {
   const anonymous = render(null);
   assert.ok(anonymous.includes('href="/login"') && anonymous.includes('href="/register"'));
-  assert.match(anonymous, /aria-label="职证 CareerProof"/);
-  assert.match(anonymous, /<span>CAREERPROOF<\/span>/);
+  assert.match(anonymous, /aria-label="智能捷聘"/);
+  assert.match(anonymous, />智能捷聘<\/span>/);
+  assert.doesNotMatch(anonymous, /职证|CareerProof/i);
   assert.doesNotMatch(anonymous, /\bV2(?:\.4)?\b/);
   assert.ok(!anonymous.includes("交互示例") && !anonymous.includes('href="/growth"'));
   assert.deepEqual(links(anonymous, "主导航"), [["/jobs", "岗位发现"]]);

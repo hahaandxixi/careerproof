@@ -417,7 +417,7 @@ function Workspace() {
   };
 
   return <div className="application-workspace student-job-workspace">
-    <EditorialPageHeader kicker="职证 / 求职者端" title="投递记录" />
+    <EditorialPageHeader kicker="智能捷聘 / 求职者端" title="投递记录" />
     <section className={styles.panel} aria-label="投递记录">
       <form className={styles.toolbar} onSubmit={event => { event.preventDefault(); filter(query, view); }}>
         <div role="group" aria-label="投递状态" className={styles.options}>

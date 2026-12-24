@@ -339,7 +339,7 @@ function PracticeWorkspace({ id, userId, from }: { id: string; userId?: string; 
 
   return <div className={`interview-practice-page ${styles.page}`}>
     {loadError && <ErrorNotice message={loadError} retry={() => void load()} />}
-    <EditorialPageHeader kicker="职证 / 求职者端" title="面试练习"
+    <EditorialPageHeader kicker="智能捷聘 / 求职者端" title="面试练习"
       subtitle={jobTitle || "岗位名称未记录"}
       aside={skillReturn.checking ? <span role="status">正在核对原报告…</span> :
         <Link className="action-link" href={reportHref}>{returnLabel} <span aria-hidden="true">→</span></Link>} />

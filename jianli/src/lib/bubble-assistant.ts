@@ -258,7 +258,7 @@ export function matchingCommands(commands: AssistantCommand[], query: string) {
 export function assistantPage(pathname: string, role?: UserRole, access?: Access) {
   if (isAssistantGuest(role))
     return {
-      title: "职证助手",
+      title: "智能捷聘助手",
       greeting: "访客可以看公开岗位和示例。管理岗位、查看获授权的投递，请先登录企业账号。",
       prompts: ["企业如何管理岗位？", "去哪里找岗位？", "怎么看公开示例？"],
       placeholder: "问公开岗位、示例或登录入口",
@@ -294,7 +294,7 @@ export function assistantPage(pathname: string, role?: UserRole, access?: Access
     };
   if (role === "admin")
     return {
-      title: "职证助手",
+      title: "智能捷聘助手",
       greeting: "我可以带你查看匹配报告和岗位管理。",
       prompts: ["如何查看匹配报告？", "打开岗位管理"],
       placeholder: "问岗位或报告",
@@ -303,7 +303,7 @@ export function assistantPage(pathname: string, role?: UserRole, access?: Access
   const inMaterials =
     pathname === "/portfolio" || pathname.startsWith("/materials/");
   return {
-    title: "职证助手",
+    title: "智能捷聘助手",
     greeting: inReport
       ? "我可以帮你看这份报告缺什么材料，也能带你打开对应的要求和原文。"
       : inMaterials
@@ -369,7 +369,7 @@ export async function answerAssistant(
     if (personalPage.test(question) || /材料|报告|原文|上传|投递/.test(question))
       return { text: `${personalLoginHint}也可以先看公开示例。`, actions: actions("demo") };
     return {
-      text: "职证把项目和岗位要求逐项对照，学生能找出还要补的材料，企业能核对获授权的作品。可以先看公开示例。",
+      text: "智能捷聘把项目和岗位要求逐项对照，学生能找出还要补的材料，企业能核对获授权的作品。可以先看公开示例。",
       actions: actions("jobs", "demo"),
     };
   }

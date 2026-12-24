@@ -99,7 +99,7 @@ function Editor({entry,round,busy,onUpdated}: Props & {round: InterviewRound}) {
     {locked ? <>
       <button className="btn-secondary" disabled={disabled} onClick={printReport}>打印报告</button>
       {printing && createPortal(<article className={styles.print}>
-        <p>{report!.company}</p><h1>面试报告 · 第 {round.roundNumber} 轮</h1>{content}
+        <p className={styles.row}><span>{report!.company}</span><span>智能捷聘</span></p><h1>面试报告 · 第 {round.roundNumber} 轮</h1>{content}
       </article>,document.body)}
     </> : entry.archived || entry.finalResult ? <p>本轮未确认报告</p> : preview ?
       <><p>确认后保存本轮安排、双方评价和报告。招聘结果需单独发送。</p>

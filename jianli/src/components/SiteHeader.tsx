@@ -129,13 +129,13 @@ export default function SiteHeader({ workspaceTools, compactLinks = [], membersh
   return <header ref={header} className={`site-header ${styles.header}`} data-public-home={publicHome || undefined} data-public={!user || undefined} data-role={user?.role} data-sidebar={hasSidebar || undefined}>
     <div className={`site-frame ${styles.inner}`}>
       {workspaceTools ?? <>
-        <Link href={user?.role === "student" ? "/applications" : "/"} className={styles.brand} aria-label="职证 CareerProof">
+        <Link href={user?.role === "student" ? "/applications" : "/"} className={styles.brand} aria-label="智能捷聘">
           <span className={styles.logo} aria-hidden="true">
             <svg width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" focusable="false">
               <path d="M4.5 3.5h4.3a2.7 2.7 0 0 1 0 5.4H4.5v3.6m4.2-3.6 3.1 3.6" />
             </svg>
           </span>
-          <span className={styles.wordmark}>职证 <span>{publicHome ? "CareerProof" : "CAREERPROOF"}</span></span>
+          <span className={styles.wordmark}>智能捷聘</span>
         </Link>
         <nav ref={primaryNav} aria-label="主导航" className={styles.primary}>
           <span className={styles.activeIndicator} aria-hidden="true" />
