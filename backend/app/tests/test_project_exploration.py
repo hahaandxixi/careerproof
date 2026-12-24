@@ -113,7 +113,8 @@ class ReadOnlySession:
         if "FROM jobs" in sql:
             assert "jobs.discovery_visible IS true" in sql and "published" in params.values()
             assert "ORDER BY jobs.created_at DESC, jobs.id DESC" in sql
-            assert query._limit == 100
+            assert "ready" in params.values()
+            assert query._limit is None
             self.reads.append("visible")
             return self.jobs[: query._limit]
         assert "FROM job_requirements" in sql
@@ -237,13 +238,15 @@ async def test_older_relevant_job_survives_unrelated_python_roles(preview):
         db.job(i, text=text, title="仓储开发实习生", skill="Python")
         db.jobs[-1].company_name = f"仓储企业{i}"
     db.job(99, title="订单数据分析实习生")
-    db.job(100, title="查询范围以外的订单岗位")
+    db.job(100, title="订单统计实习生")
 
     response = await preview.client.post(URL, json=body(1))
     assert response.status_code == 200
     data = response.json()["data"]
-    assert data["scannedCount"] == data["candidateCount"] == 100
-    assert [row["jobTitle"] for row in data["recommendations"]] == ["订单数据分析实习生"]
+    assert data["scannedCount"] == data["candidateCount"] == 101
+    assert [row["jobTitle"] for row in data["recommendations"]] == [
+        "订单数据分析实习生", "订单统计实习生",
+    ]
 
 
 def test_equal_scores_favor_distinct_project_skills_not_repeated_labels():
@@ -272,7 +275,7 @@ async def test_no_jobs_no_hits_and_bounded_scan(preview):
     for i in range(2, 101):
         db.job(i, title=f"岗位 {i}")
     data = (await preview.client.post(URL, json=body(1))).json()["data"]
-    assert (data["scannedCount"], data["candidateCount"], data["resultCount"]) == (100, 99, 5)
+    assert (data["scannedCount"], data["candidateCount"], data["resultCount"]) == (101, 100, 5)
     assert all(r["jobId"] != str(uid(200)) for r in data["recommendations"])
 
 

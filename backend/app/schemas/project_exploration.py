@@ -24,7 +24,7 @@ class SkippedProject(APIModel):
 
 
 class ProjectPreviewResult(JobRecommendationResult):
-    scanned_count: int = Field(ge=0, le=100)
-    candidate_count: int = Field(ge=0, le=100)
+    scanned_count: int = Field(ge=0)
+    candidate_count: int = Field(ge=0)
     result_count: int = Field(ge=0, le=5)
     skipped_projects: list[SkippedProject]
