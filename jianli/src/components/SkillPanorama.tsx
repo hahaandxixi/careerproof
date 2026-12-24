@@ -12,7 +12,7 @@ import {
   hasAssessedRecord, skillMaterialRows, type PanoramaFilter, type PanoramaSkill, type PanoramaState, type SkillContext,
 } from "@/lib/skill-panorama";
 import { applicantRequirementLabel } from "@/lib/report-workspace";
-import { skillEvidence, skillExcerptLinks, type SkillExcerpt } from "@/lib/skill-evidence";
+import { needsSkillReview, skillEvidence, skillExcerptLinks, type SkillExcerpt } from "@/lib/skill-evidence";
 import { compactSourceLabel, sourceRelativePath } from "@/lib/source-label";
 import { plainRequirementTitle } from "@/lib/applicant-brief";
 import { reportVersionHref, skillEvidenceReturnHref } from "@/lib/report-navigation";
@@ -118,6 +118,7 @@ function SelectedContext({ context, origin, report, restoredSource, requirementS
 }) {
   const { item } = context;
   const { first, rows, material, sourceCount, notices, unavailable } = skillEvidence(context);
+  const pendingReview = needsSkillReview(context);
   const referenceOnly = rows.length > 0 && rows.every(row => row.reference);
   const reportLink = (anchor: string, ordinal?: number) => {
     const from = origin && ordinal ? `${origin}&source=${ordinal}` : origin;
@@ -130,8 +131,10 @@ function SelectedContext({ context, origin, report, restoredSource, requirementS
       <p className={styles.originalSkill}>原报告技能名 · {item.skill}</p>}
     <div className={styles.contextMeta}>
       <h3 className={styles.selectedRequirement}>{plainRequirementTitle(item.requirementTitle)}</h3>
-      {requirementScore !== undefined && <small>本项支持度　{formatSupport(requirementScore)}</small>}
-      <span data-status={panoramaStatus(item.verdict)}>原报告 · {applicantRequirementLabel({ ...item, confirmationStatus: null }, false)}</span>
+      {pendingReview ? <small>本项支持度　待核对</small> : <>
+        {requirementScore !== undefined && <small>本项支持度　{formatSupport(requirementScore)}</small>}
+        <span data-status={panoramaStatus(item.verdict)}>原报告 · {applicantRequirementLabel({ ...item, confirmationStatus: null }, false)}</span>
+      </>}
       {item.confirmationStatus && item.confirmationStatus !== "pending" && <strong className={styles.reviewMark}>本人核对：{{ accepted: "已采纳", rejected: "已驳回，需复核", corrected: "已标记修正，需复核" }[item.confirmationStatus]}</strong>}
     </div>
     {panoramaStatus(item.verdict) === "unknown" && <p className={styles.date}>原始状态：{item.verdict || "未提供"}</p>}
@@ -139,6 +142,7 @@ function SelectedContext({ context, origin, report, restoredSource, requirementS
       <summary>{material ? compactSourceLabel(first.source, context.materials).material : "固定材料"}</summary>
       <p>{context.materials.map(material => `${displayMaterialTitle(material.title, material.id)} v${material.versionNumber}${material.materialRole === "reference" ? "（参考）" : ""}`).join(" · ")}</p>
     </details>}
+    {item.verdict === "claimed_only" && item.claimText?.trim() && <p>简历原文　{item.claimText}</p>}
     {sourceCount ? <div className={styles.contextEvidence}>
       <div className={styles.sourceCount}><h4>引用原文</h4><span>{sourceCount} 条记录 · {rows.length} 段{unavailable.size > 0 && "可读"}原文</span></div>
       {referenceOnly && <p className={styles.contextNoSource}>以下原文均为第三方参考，不计评级。</p>}
@@ -355,7 +359,9 @@ export function SkillPanoramaView({ comparisonOrigin, state, selected, filter = 
   const reports = state.summaries.flatMap(summary => state.reports.filter(report => report.id === summary.id));
   const landscape = buildSkillPanorama(reports);
   const skill = landscape.skills.find(value => value.key === selected);
-  const summary = skillMaterialRows(landscape);
+  const unverified = new Set(landscape.skills.flatMap(skill => skill.contexts
+    .filter(context => context.currentForOverview && needsSkillReview(context)).map(context => context.key)));
+  const summary = skillMaterialRows(landscape, unverified);
   const pages = Math.ceil(state.summaries.length / PANORAMA_PAGE_SIZE);
   const labels = jobLabels(landscape.currentReports);
   const [readingTable, setReadingTable] = useState(restoredInTable);

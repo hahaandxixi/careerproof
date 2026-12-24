@@ -69,7 +69,8 @@ test("only the current-job table reports support percentages, regardless of repo
   }));
   for (const count of [1, 2, 3, 12]) {
     const first = report("a", "one", rows.slice(0, count));
-    const second = report("b", "two", [{ ...item("SQL", "supported"), finalScore: 1 }]);
+    const second = report("b", "two", [{ ...item("SQL", "supported"), finalScore: 1,
+      evidenceList: [{skill:"SQL", snippet:"SELECT count(*) FROM orders", lineStart:1, lineEnd:1}] }]);
     for (const reports of [[first], [first, second]]) {
       const html = render(complete(reports));
       const [table, details] = html.split('<details class="statistics"');

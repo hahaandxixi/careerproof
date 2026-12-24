@@ -187,7 +187,8 @@ const mean = (values: number[]) => values.length ? values.reduce((sum, value) =>
 /** The report resolves its scale across all requirements before choosing a skill.
  * A real zero is valid. Missing, invalid and unassessed scores are not zeroes.
  * Aggregate within a job first so a longer requirements list never gets more votes. */
-export function skillMaterialRows({ currentReports, skills }: ReturnType<typeof buildSkillPanorama>) {
+export function skillMaterialRows({ currentReports, skills }: ReturnType<typeof buildSkillPanorama>, unverified = new Set<string>()) {
+  const statusOf = (context: SkillContext) => unverified.has(context.key) ? "review" : materialStatus(context.item);
   const scales = new Map(currentReports.map(report => [report.id, resolveSupportScale(report.items)]));
   const rows = skills.flatMap(skill => {
     const contexts = skill.contexts.filter(context => context.currentForOverview);
@@ -196,8 +197,9 @@ export function skillMaterialRows({ currentReports, skills }: ReturnType<typeof 
     const requirementScores = new Map<string, number>();
     let unrecorded = 0;
     const jobs = groups.map(group => {
-      const scores = group.contexts.flatMap(({ key, reportId, item }) => {
-        if (materialStatus(item) === "review") return [];
+      const scores = group.contexts.flatMap(context => {
+        if (statusOf(context) === "review") return [];
+        const { key, reportId, item } = context;
         const scale = scales.get(reportId)!;
         const { value } = supportMeasure({ score: item.finalScore, formulaVersion: item.formulaVersion, verdict: item.verdict }, scale);
         if (typeof value === "number") {
@@ -210,12 +212,13 @@ export function skillMaterialRows({ currentReports, skills }: ReturnType<typeof 
       return { ...group, score: mean(scores) };
     });
     const score = mean(jobs.flatMap(job => job.score === null ? [] : [job.score]));
-    const pending = contexts.filter(({ item }) => reportStatusTone(item) === "gap");
+    const pending = contexts.filter(context => !unverified.has(context.key) && reportStatusTone(context.item) === "gap");
     const pendingJobs = skillJobCount(pending);
-    const order = (context: SkillContext) => statusOrder[materialStatus(context.item)];
+    // Open an included record first when a different job lacks a verifiable source.
+    const order = (context: SkillContext) => unverified.has(context.key) ? 4 : statusOrder[statusOf(context)];
     contexts.sort((a, b) => order(a) - order(b) || b.item.weight - a.item.weight);
-    const status = materialStatus(contexts[0].item);
-    const review = contexts.filter(({ item }) => materialStatus(item) === "review").length;
+    const status = statusOf(contexts[0]);
+    const review = contexts.filter(context => statusOf(context) === "review").length;
     return [{ skill, contexts, status, jobs, score, requirementScores, unrecorded, pendingJobs, pending, review }];
   });
   rows.sort((a, b) => statusOrder[a.status] - statusOrder[b.status] || b.pendingJobs - a.pendingJobs

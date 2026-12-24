@@ -753,6 +753,32 @@ function renderCurrent(rows, options = {}) {
   return render({state:{...state,reports:rows,summaries:rows,total:rows.length,hasMore:false},...options});
 }
 
+test("untraceable support stays pending without borrowing a different skill's original", () => {
+  const sql = citation({skill:"SQL", snippet:"SELECT channel FROM orders"});
+  const stat = { ...item("stats","统计基础","supported"), finalScore:50.7, formulaVersion:"evidence-v5" };
+  for (const evidenceList of [[], [sql], [{...sql,skill:""}], [citation({skill:"统计基础",snippet:" "})],
+    [citation({skill:"统计基础",projectVersionId:"other"})], [citation({skill:"统计基础",provenance:"reference"})]]) {
+    const html = renderCurrent([report("cur", [{...stat,evidenceList}], 1)], {selected:"统计基础",restoredInTable:true});
+    assert.match(html, /本项支持度　待核对/);
+    assert.doesNotMatch(html, /78%|SELECT channel FROM orders|原报告 · 材料里有依据/);
+  }
+});
+
+test("same-skill aliases retain original citation ordinals and exclude unrelated or unavailable scores", () => {
+  const js = {...item("req","JS","supported"), finalScore:52, formulaVersion:"evidence-v5"};
+  const valid = report("current", [{...js, evidenceList:[
+    citation({skill:"SQL",snippet:"unrelated SQL",citationId:"R1-E1"}),
+    citation({skill:"JavaScript",snippet:"const active = true",citationId:"R1-E2"}),
+  ]}], 1);
+  const other = report("other", [{...js, finalScore:13, evidenceList:[]}], 1);
+  const html = renderCurrent([valid,other], {selected:"javascript",restoredInTable:true});
+  assert.match(html, /本项支持度　80%/);
+  assert.match(html, /const active = true/);
+  assert.match(html, /data-skill-sources="2"/);
+  assert.match(html, /1 条待核对，未计入/);
+  assert.doesNotMatch(html, /unrelated SQL|style="width:50%"/);
+});
+
 test("latest skills table separates diagnosis from support, and keeps the two detail sections collapsed", () => {
   const a = report("a", [item("a1", "JS", "partial"), item("a2", "Gantt", "supported")], 1);
   const b = report("b", [{ ...item("b1", "JavaScript", "supported"), evidenceList: [citation()] },
@@ -798,7 +824,7 @@ test("pending skills use the saved requirement and never fill a missing diagnosi
 
 test("single supplement targets the exact requirement, multi-job choices return to that skill and report", () => {
   const a = report("a", [item("a1", "SQL", "partial"), item("a2", "Git", "gap")], 1);
-  const b = report("b", [{ ...item("b1", "SQL", "claimed_only"), formulaVersion:"evidence-v6", finalScore: 13 }], 1);
+  const b = report("b", [{ ...item("b1", "SQL", "claimed_only"), claimText:"熟悉 SQL", formulaVersion:"evidence-v6", finalScore: 13 }], 1);
   const first = renderCurrent([a,b]);
   assert.match(first, /优先补充 <b>SQL<\/b> · 2 个岗位的 2 条要求待完善/);
   assert.match(first, /选择要补充的 SQL 要求.*?选择岗位/);

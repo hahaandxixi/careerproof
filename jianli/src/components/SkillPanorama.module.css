@@ -180,11 +180,12 @@
   font-size: 12px; font-weight: 400; color: var(--ink-muted); font-variant-numeric: tabular-nums;
 }
 .materialTable tbody tr { position: relative; isolation: isolate; }
-.materialTable tbody tr::before {
+/* A pseudo-element directly on tr can create an anonymous table cell in Chromium. */
+.rowEvidence::before {
   content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
   border-radius: 10px; transition: background-color 180ms ease-out;
 }
-.materialTable tr:has(.rowEvidence:is(:hover, :focus-visible))::before { background-color: var(--matched-row-hover); }
+.rowEvidence:is(:hover, :focus-visible)::before { background-color: var(--matched-row-hover); }
 .materialTable tbody th:first-child { padding-inline-start: 18px; }
 .materialTable tbody td:last-child { padding-inline-end: 18px; }
 .rowAction {
@@ -320,6 +321,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   .record, .unclassified, .read, .skillName, .unclassified > span:first-child,
-  .materialTable tbody tr::before, .rowAction strong { transition: none; }
+  .rowEvidence::before, .rowAction strong { transition: none; }
   .record:is(:hover, :focus-visible) .read, .unclassified:is(:hover, :focus-visible) .read { transform: none; }
 }

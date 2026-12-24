@@ -1,5 +1,5 @@
 import type { MatchReport, ReportEvidence, ReportItem } from "./api/domain";
-import { skillDisplayName, panoramaStatus, type SkillContext } from "./skill-panorama";
+import { skillDisplayName, skillIdentity, panoramaStatus, type SkillContext } from "./skill-panorama";
 import { reportVersionHref, skillPracticeOrigin } from "./report-navigation";
 import { sourceLocationId } from "./source-label";
 import { sourceLimit } from "./source-limits";
@@ -39,6 +39,15 @@ export function skillEvidence(context: Pick<SkillContext, "item" | "materials" |
   const notices = new Set<string>();
   const unavailable = new Map<string, number>();
   sources.forEach((source, index) => {
+    // Keep the original citation ordinal. A different skill's excerpt is not a fallback.
+    const skill = skillIdentity(context.item.skill ?? "").key;
+    const sourceSkill = skillIdentity(source.skill ?? "").key;
+    if (skill && (sourceSkill ? sourceSkill !== skill :
+        (context.item.finalScore ?? 0) > 0 && !source.snippet?.toLowerCase().includes(skill))) {
+      const label = "引用与当前技能不一致";
+      unavailable.set(label, (unavailable.get(label) ?? 0) + 1);
+      return;
+    }
     const limit = sourceLimit(context, source);
     if (limit?.readable === false) {
       unavailable.set(limit.label, (unavailable.get(limit.label) ?? 0) + 1);
@@ -76,6 +85,13 @@ export function skillEvidence(context: Pick<SkillContext, "item" | "materials" |
   const material = version && rows.every(row => row.source.projectVersionId === version)
     ? context.materials.find(m => m.kind === "project" && m.id === version) : undefined;
   return { first, rows, material, sourceCount: sources.length, notices, unavailable };
+}
+
+export function needsSkillReview(context: SkillContext) {
+  const { item } = context;
+  if (!(typeof item.finalScore === "number" && item.finalScore > 0)) return false;
+  if (item.verdict === "claimed_only" && item.claimText?.trim()) return false;
+  return !skillEvidence(context).rows.some(row => !row.reference);
 }
 
 /** Resolve against the immutable report. Interview evidence can omit unreadable

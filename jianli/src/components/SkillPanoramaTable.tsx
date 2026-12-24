@@ -18,7 +18,7 @@ const icons: Record<string, string> = {
 
 function diagnosis({ contexts, status, pending, review }: Row) {
   const { item } = contexts[0];
-  if (status === "review") return applicantRequirementLabel(item, false);
+  if (status === "review") return "请核对原报告与材料";
   if (pending.length) {
     const requirement = item.requirementTitle?.trim();
     if (!requirement || requirement === item.skill?.trim()) return null;
