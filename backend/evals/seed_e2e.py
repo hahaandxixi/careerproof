@@ -25,8 +25,8 @@ point and enforces the isolation guards itself:
   issues a one-seat HR join code plus a reviewer department code; a temporary HR
   redeems the HR code, then publishes and assigns both jobs to the reviewer
   department; the persistent enterprise account redeems the reviewer code, and the
-  reviewer claims each submission. The student, department reviewer and sole
-  HR receive the submission notice under the full team consent.
+  sole reviewer is auto-assigned each submission. Only the student and
+  department reviewer receive the submission notice before screening.
 - A run id seeds exactly once. Re-running with the same run id only verifies the
   recorded fixture (business HTTP GETs plus fixture-row reads; authentication still
   writes session and rate-limit records); it never creates a
@@ -64,7 +64,7 @@ from app.models.analysis import AnalysisTask, MatchItem, MatchReport
 from app.models.enums import TaskStatus
 from app.models.identity import StudentProfile
 from app.models.notification import Notification
-from app.models.portfolio import Resume, ResumeVersion
+from app.models.portfolio import Project, ProjectFile, ProjectVersion, Resume, ResumeVersion
 from app.models.recruitment import Application, ApplicationEvent, Job
 from app.services.application_scope import TEAM_CONSENT
 
@@ -480,6 +480,9 @@ def _evidence_snapshot(job: dict, material: dict) -> dict:
             {
                 "citationId": "R1-E1",
                 "evidenceType": "resume_claim",
+                "provenance": "reference",
+                "projectVersionId": material["referenceId"],
+                "projectFileId": material["referenceFileId"],
                 "skill": "Python",
                 "filePath": "e2e/合成简历.txt",
                 "lineStart": material["citationLineStart"],
@@ -521,6 +524,28 @@ async def _insert_student_resume(
     )
     session.add(version)
     await session.flush()
+    # The reply-link exercise cites a file. Store the same fixed text as reference
+    # material, never as proof of a working implementation.
+    project = Project(student_id=profile.id, name="技能声明原文")
+    session.add(project)
+    await session.flush()
+    reference = ProjectVersion(
+        project_id=project.id, version_number=1, material_role="reference",
+        archive_storage_key=storage_key, content_hash=material["contentHash"],
+        original_filename="合成简历.txt", size_bytes=len(material["bytes"]),
+        analysis_status="completed",
+    )
+    session.add(reference)
+    await session.flush()
+    source = ProjectFile(
+        project_version_id=reference.id, relative_path="e2e/合成简历.txt",
+        content_hash=reference.content_hash, size_bytes=reference.size_bytes,
+        line_count=len(material["bytes"].splitlines()), storage_key=storage_key,
+        analysis_status="completed",
+    )
+    session.add(source)
+    await session.flush()
+    material.update(referenceId=str(reference.id), referenceFileId=str(source.id))
     return str(version.id)
 
 
@@ -572,7 +597,12 @@ async def _insert_student_report(
                 "title": f"E2E 合成简历{student_label}（合成材料）",
                 "versionNumber": 1,
                 "contentHash": material["contentHash"],
-            }
+            },
+            {
+                "kind": "project", "materialRole": "reference",
+                "id": material["referenceId"], "title": "技能声明原文",
+                "versionNumber": 1, "contentHash": material["contentHash"],
+            },
         ],
         gaps=[],
         claimed_only=["能够使用 Python 编写数据处理脚本"],
@@ -792,6 +822,9 @@ async def _create_fixture(
             response = await clients[student_key].post(
                 "/applications",
                 json={"reportId": reports[slot], "shareConsent": True, "includeHr": True,
+                      "confirmedMaterialIds": [
+                          versions[student_key], material_by_student[student_key]["referenceId"],
+                      ],
                       "expectedReviewRevision": report["reviewRevision"]},
             )
             if response.status_code != 201:
@@ -803,7 +836,7 @@ async def _create_fixture(
             if delivery["status"] != "submitted":
                 raise IsolationError(f"synthetic delivery {slot} did not start as submitted")
             deliveries[slot] = delivery
-        # The department reviewer claims every submitted delivery through the queue.
+        # The sole reviewer must already own each submission in the queue.
         tickets = _payload(await enterprise_client.get("/workspace/reviews"))
         tickets_by_application: dict[str, dict] = {}
         for ticket in tickets:
@@ -818,16 +851,8 @@ async def _create_fixture(
             )
         for slot, delivery in deliveries.items():
             ticket = tickets_by_application[delivery["id"]]
-            if ticket.get("state") != "available":
-                raise IsolationError(f"review ticket for delivery {slot} is not available")
-            claimed = _payload(
-                await enterprise_client.post(
-                    f"/workspace/reviews/{delivery['id']}/claim",
-                    json={"version": ticket["version"]},
-                )
-            )
-            if claimed.get("applicationId") != delivery["id"] or claimed.get("state") != "mine":
-                raise IsolationError(f"reviewer did not claim delivery {slot}")
+            if ticket.get("state") != "mine":
+                raise IsolationError(f"reviewer was not assigned delivery {slot}")
         snapshots = await _load_application_snapshots(
             session_factory, [delivery["id"] for delivery in deliveries.values()]
         )
@@ -974,7 +999,6 @@ async def _verify_fixture(
                 expected_notice_recipients = {
                     state["accounts"][record["student"]]["userId"],
                     state["accounts"]["enterprise"]["userId"],
-                    state["enterprise"]["hrId"],
                 }
                 if (
                     submitted_events != 1
@@ -983,7 +1007,7 @@ async def _verify_fixture(
                 ):
                     raise IsolationError(
                         f"delivery {slot} must keep exactly one submitted event with one "
-                        "notice per student, reviewer and HR"
+                        "notice each for the student and reviewer only"
                     )
                 if str(row.assigned_reviewer_id) != state["accounts"]["enterprise"]["userId"]:
                     raise IsolationError(f"delivery {slot} is not claimed by the fixture reviewer")

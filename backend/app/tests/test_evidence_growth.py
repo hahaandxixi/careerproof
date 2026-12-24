@@ -232,7 +232,7 @@ async def test_uploaded_version_report_diff_and_frozen_enterprise_snapshot(
         assert (await hr.get(url)).status_code == 403
         async with factory() as session:
             saved = await session.get(Application, UUID(app_id))
-            assert saved.report_snapshot == original
+            assert saved.report_snapshot == {**original, "screening": "pending"}
             assert await session.scalar(select(func.count(AiUsageLog.id))) == 0
             assert await session.scalar(select(func.count(EvidenceGrowthTask.id))) == (
                 2 if scenario == "implementation" else 1

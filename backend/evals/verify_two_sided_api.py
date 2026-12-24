@@ -520,6 +520,7 @@ async def run_case(record, reused_draft=None):
                         "reportId": report_id,
                         "shareConsent": True,
                         "includeHr": True,
+                        "confirmedMaterialIds": [resume["versionId"], version["versionId"]],
                         "expectedReviewRevision": report["reviewRevision"],
                     },
                 )
@@ -528,14 +529,9 @@ async def run_case(record, reused_draft=None):
             tickets = data(await reviewer.get("/api/v1/workspace/reviews"))
             ticket = next(item for item in tickets if item["applicationId"] == application_id)
             verification_path = f"/api/v1/applications/{application_id}/verification"
-            assert (await reviewer.get(verification_path)).status_code == 404
-            claimed = data(
-                await reviewer.post(
-                    f"/api/v1/workspace/reviews/{application_id}/claim",
-                    json={"version": ticket["version"]},
-                )
-            )
-            assert claimed["applicationId"] == application_id and claimed["state"] == "mine"
+            assert ticket["state"] == "mine"  # Single reviewer receives the submission.
+            assert (await hr.get(verification_path)).status_code == 404
+            assert (await hr.get(f"/api/v1/applications/{application_id}")).status_code == 404
             assert (await reviewer.get(verification_path)).status_code == 200
             record["stage"] = "database_verification"
             async with factory() as session:

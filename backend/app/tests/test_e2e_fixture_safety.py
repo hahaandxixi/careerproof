@@ -380,9 +380,9 @@ async def test_seed_creates_two_students_three_frozen_deliveries_and_notificatio
     assert "identityKey" not in state["accounts"]["student"]
     counts = await fixture_counts(factory)
     # Five users (two students, the reviewer, plus the ephemeral owner and temporary HR),
-    # three deliveries, one submitted event each, three notices per event
+    # three deliveries, one submitted event each, two notices per event
     # (one for the delivering student, one for the department reviewer).
-    assert counts == {"users": 5, "applications": 3, "events": 3, "notifications": 9}
+    assert counts == {"users": 5, "applications": 3, "events": 3, "notifications": 6}
     # Citation fidelity: each frozen snapshot cites the real line in the stored file.
     for slot, student_key in (("A", "student"), ("B", "student"), ("A2", "studentA2")):
         material = state["materials"][student_key]
@@ -396,6 +396,10 @@ async def test_seed_creates_two_students_three_frozen_deliveries_and_notificatio
             ]
             assert cited == [evidence["snippet"]]
             assert evidence["contentHash"] == material["contentHash"]
+            resume, reference = row.report_snapshot["materials"]
+            assert resume["id"] == material["resumeVersionId"]
+            assert evidence["projectVersionId"] == reference["id"] != resume["id"]
+            assert evidence["provenance"] == reference["materialRole"] == "reference"
             assert normalized_snapshot_hash(row.report_snapshot) == state["applications"][slot][
                 "snapshotSha256"
             ]
@@ -413,7 +417,6 @@ async def test_seed_creates_two_students_three_frozen_deliveries_and_notificatio
             assert notice_recipients == {
                 state["accounts"][student_key]["userId"],
                 state["accounts"]["enterprise"]["userId"],
-                state["enterprise"]["hrId"],
             }
     async with factory() as session:
         memberships = list(await session.scalars(select(EnterpriseMembership)))
