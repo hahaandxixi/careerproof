@@ -655,8 +655,15 @@ function renderMaterialListRows({ emptyRows, versionRows, selectedKey, uploadOpe
   );
 }
 
-function renderResumeUploadForm({ matching, returning, currentVersion, title, file, busy, error, onTitleChange, onFileChange, onError, onSubmit }: {
+const resumeFields = ["姓名", "求职意向", "学校", "专业", "毕业时间", "联系方式", "相关经历与技能"] as const;
+type ResumeDraft = Partial<Record<typeof resumeFields[number], string>>;
+
+function renderResumeUploadForm({ online, setOnline, draft, setDraft, matching, returning, currentVersion, title, file, busy, error, onTitleChange, onFileChange, onError, onSubmit }: {
   matching: boolean;
+  online: boolean;
+  setOnline: (value: boolean) => void;
+  draft: ResumeDraft;
+  setDraft: React.Dispatch<React.SetStateAction<ResumeDraft>>;
   returning?: boolean;
   currentVersion?: number;
   title: string;
@@ -683,14 +690,38 @@ function renderResumeUploadForm({ matching, returning, currentVersion, title, fi
             className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm outline-none focus:border-brand-primary focus:ring-2 focus:ring-brand-halo"
           />
         </label>}
-        <MaterialFileDropzone id="resume-file" kind="resume" file={file} target={title.trim() || "新简历"} disabled={busy} error={error} onChange={onFileChange} onError={onError} />
+        <div className="flex gap-2" role="group" aria-label="简历来源">
+          {["上传文件", "在线填写"].map((label, index) =>
+            <button key={label} type="button" className="selection-toggle" disabled={busy}
+              aria-pressed={online === (index === 1)} onClick={() => { setOnline(index === 1); onError(""); }}>{label}</button>)}
+        </div>
+        {online ? <fieldset disabled={busy} className="grid gap-4 sm:grid-cols-2">
+          {resumeFields.map(key => {
+            const note = key === "相关经历与技能";
+            const required = note || key === "姓名";
+            const props = {
+              required, className: "field mt-1 w-full", value: draft[key] ?? "",
+              onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+                const value = event.target.value;
+                setDraft(prev => ({ ...prev, [key]: value }));
+                onError("");
+              },
+            };
+            return <label key={key} className={note ? "sm:col-span-2" : undefined}>
+              {key}{required && <span className="text-sm text-slate-500">（必填）</span>}
+              {note ? <textarea {...props} rows={5} maxLength={6000} placeholder="写下课程、实习或工作中做过的事，以及用到的技能。" />
+                : <input {...props} maxLength={60} />}
+            </label>;
+          })}
+          {error && <p className="text-red-800 sm:col-span-2" role="alert">{error}</p>}
+        </fieldset> : <MaterialFileDropzone id="resume-file" kind="resume" file={file} target={title.trim() || "新简历"} disabled={busy} error={error} onChange={onFileChange} onError={onError} />}
       </div>
       <button
         type="submit"
         disabled={busy}
         className="mt-5 w-full rounded-lg bg-brand-primary px-4 py-2.5 text-sm font-medium text-white hover:bg-brand-hover disabled:opacity-60"
       >
-        {busy ? "正在上传…" : currentVersion ? "上传新版本" : returning ? "上传简历并返回岗位" : matching ? "上传并查看匹配岗位" : "上传并解析简历"}
+        {busy ? "正在上传…" : online ? (returning ? "保存简历并返回岗位" : matching ? "保存并查看匹配岗位" : currentVersion ? "保存新版本" : "保存简历") : currentVersion ? "上传新版本" : returning ? "上传简历并返回岗位" : matching ? "上传并查看匹配岗位" : "上传并解析简历"}
       </button>
     </form>
   );
@@ -919,24 +950,39 @@ function PortfolioWorkspace({ userId, matching = false, router }: { userId: stri
   useActiveAnalysisTasks(uploads, loadHistory);
   const [pendingJobReturn, setPendingJobReturn] = useState<PendingJobReturn | null>(null);
   const jobReturnReplaced = useRef<string | null>(null);
+  const [online, setOnline] = useState(false);
+  const [draft, setDraft] = useState<ResumeDraft>({});
+  const onlineFile = useRef<{ text: string; file: File } | null>(null);
 
   async function submitResume(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setResumeError("");
-    if (!resumeFile) {
+    let sourceFile = resumeFile;
+    if (online) {
+      if (!draft["姓名"]?.trim() || !draft["相关经历与技能"]?.trim()) {
+        setResumeError("请填写姓名和相关经历与技能。");
+        return;
+      }
+      const text = resumeFields.filter(key => draft[key]?.trim()).map(key => key + "：" + draft[key]!.trim()).join("\n");
+      if (onlineFile.current?.text !== text) {
+        onlineFile.current = { text, file: new File([text], "求职简历.txt", { type: "text/plain;charset=utf-8" }) };
+      }
+      sourceFile = onlineFile.current.file;
+    }
+    if (!sourceFile) {
       setResumeError("请选择简历文件");
       return;
     }
-    const invalid = materialFileError("resume", resumeFile);
+    const invalid = materialFileError("resume", sourceFile);
     if (invalid) { setResumeError(invalid); return; }
     if (resumeTargetId && !resumeTarget) {
       setResumeError("找不到当前简历，请刷新材料库后重新选择。");
       return;
     }
     const title = resumeTitle.trim();
-    const attempt = resumeAttemptMatches(resumeAttempt.current, title, resumeFile, resumeTargetId)
+    const attempt = resumeAttemptMatches(resumeAttempt.current, title, sourceFile, resumeTargetId)
       ? resumeAttempt.current
-      : newResumeAttempt(title, resumeFile, resumeTargetId);
+      : newResumeAttempt(title, sourceFile, resumeTargetId);
     resumeAttempt.current = attempt;
     writeResumeAttempt(window.sessionStorage, userId, attempt);
     const pendingReturn = returnTarget && !matching && historyLoaded && !historyError
@@ -948,8 +994,8 @@ function PortfolioWorkspace({ userId, matching = false, router }: { userId: stri
     try {
       const binding = bindApiSession(userId, "student");
       const saved = resumeTargetId
-        ? await api.uploadResumeVersion(resumeTargetId, resumeFile, attempt.requestId, binding)
-        : await api.uploadResume(title, resumeFile, attempt.requestId, binding);
+        ? await api.uploadResumeVersion(resumeTargetId, sourceFile, attempt.requestId, binding)
+        : await api.uploadResume(title, sourceFile, attempt.requestId, binding);
       if (resumeTargetId && saved.resumeId !== resumeTargetId) throw new Error("请刷新材料库核对本次上传。");
       setResumeTargetId(undefined);
       uploadOutcome(tracking, saved.versionId);
@@ -961,6 +1007,7 @@ function PortfolioWorkspace({ userId, matching = false, router }: { userId: stri
       setNotice("");
       await loadHistory();
       setResumeFile(null);
+      setOnline(false); setDraft({}); onlineFile.current = null;
     } catch (reason) {
       uploadOutcome(tracking, undefined, reason);
       setResumeError(errorMessage(reason));
@@ -1025,6 +1072,7 @@ function PortfolioWorkspace({ userId, matching = false, router }: { userId: stri
     if (trigger) uploadOpener.current = trigger;
     setUploadOpen(true);
     setUploadKind(kind);
+    setOnline(false); setDraft({}); onlineFile.current = null;
     setResumeTargetId(undefined);
     setResumeTitle("求职简历");
     setResumeFile(null);
@@ -1151,6 +1199,7 @@ function PortfolioWorkspace({ userId, matching = false, router }: { userId: stri
       <div className="max-w-3xl">
         {uploadKind === "resume" && renderResumeUploadForm({
             matching, currentVersion: resumeTarget?.versionNumber, title: resumeTitle, file: resumeFile, busy: resumeBusy, error: resumeError,
+            online, setOnline, draft, setDraft,
             onTitleChange: setResumeTitle, onFileChange: setResumeFile, onError: setResumeError,
             onSubmit: submitResume,
           })}
@@ -1180,13 +1229,14 @@ function PortfolioWorkspace({ userId, matching = false, router }: { userId: stri
       <header>
         <h1 id="find-work-title" className="page-title">{recentUpload ? failed ? "这份材料没能解析" : returnToJob ? "正在解析简历" : "正在匹配岗位" : returnToJob ? "补充简历" : "用你的材料找岗位"}</h1>
         {returnToJob && !failed && <p>解析完成后会自动回到{jobTitle ? `「${jobTitle}」` : "原岗位"}，并选好这份简历。不会自动投递。</p>}
-        {!returnToJob && !recentUpload && <p>上传简历或本人项目，自动匹配岗位。投递前，企业看不到你的材料。</p>}
+        {!returnToJob && !recentUpload && <p>上传或在线填写简历，查看匹配岗位。作品选填。投递前，企业看不到你的材料。</p>}
       </header>
       {!recentUpload && returnToJob ? <div className="material-upload-surface">
         {historyError ? <ErrorNotice message={historyError} retry={() => void loadHistory(true)} />
           : !historyLoaded ? <p role="status">正在读取材料…</p>
           : renderResumeUploadForm({
             matching: false, returning: true, title: resumeTitle, file: resumeFile, busy: resumeBusy, error: resumeError,
+            online, setOnline, draft, setDraft,
             onTitleChange: setResumeTitle, onFileChange: setResumeFile, onError: setResumeError, onSubmit: submitResume,
           })}
       </div> : !recentUpload ? form : <div className="material-upload-surface">

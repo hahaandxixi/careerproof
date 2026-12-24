@@ -1113,9 +1113,9 @@ function Workspace({jobId,ownerId,reviewId,onUnverified}:{jobId:string;ownerId:s
   </>;
   const reportActions = selected?.report && <>
       <div className="verification-export-actions">
-        {selected.canDownloadResume
+        {!selected.directResume && (selected.canDownloadResume
           ? <button type="button" className="btn-secondary" disabled={busy || handoffBusy} onClick={()=>void download()}>下载本次授权简历</button>
-          : <p className="text-sm text-slate-600">本次未授权下载简历。</p>}
+          : <p className="text-sm text-slate-600">本次未授权下载简历。</p>)}
         {verificationSnapshot(selected) && <button type="button" className="btn-secondary"
           title="仅打印逐项判断、材料名称和引用位置，不含材料原文"
           disabled={busy || printBusy || handoffBusy}

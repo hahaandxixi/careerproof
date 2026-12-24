@@ -174,7 +174,7 @@ test("a restored requirement stays selected and the home link keeps its normal d
   assert.match(text(view.activePanel(tree)), /用 SQL 按日汇总订单销售额/);
   assert.match(html, /href="\/login\?next=%2Fportfolio%3Fmatch%3D1"/);
   assert.match(html, /href="\/demo\/enterprise-scenario"/);
-  assert.match(html, /href="\/demo\/lab"/);
+  assert.doesNotMatch(html, /href="\/demo\/lab"/);
   assert.match(html, /href="\/demo"[^>]*>去示例材料库/);
   assert.match(html, /href="\/"[^>]*>← 返回首页/);
 });

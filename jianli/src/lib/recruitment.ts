@@ -64,6 +64,7 @@ export interface InterviewRound {
 }
 
 export interface RecruitmentEntry {
+  departmentName?: string | null;
   directResume?: boolean;
   stage?: RecruitmentStage;
   applicationId: string;
@@ -93,7 +94,7 @@ export function displayEntry(entry: RecruitmentEntry): RecruitmentEntry {
     applicationId: entry.applicationId, jobId: entry.jobId, version: entry.version,
     jobTitle: displayJobTitle(entry.jobTitle, entry.jobId) || "未命名岗位",
     name: entry.candidateId ? "已隐藏姓名" : entry.name, candidateId: "",
-    managedByAnotherHr: true, assignedHrName: entry.assignedHrName, awaitingHrClaim: entry.awaitingHrClaim,
+    managedByAnotherHr: true, departmentName: entry.departmentName, assignedHrName: entry.assignedHrName, awaitingHrClaim: entry.awaitingHrClaim,
     archived: entry.archived, stage: entry.stage, teamReview: entry.teamReview,
     rounds: [], reviewed: false, replyKind: null, replyText: null,
   };
@@ -258,7 +259,7 @@ export function comparisonRows(entries: RecruitmentEntry[], selected: ReadonlySe
       name: item.name,
       jobTitle: item.jobTitle,
       status: round?.status ?? ("not_scheduled" as const),
-      stage: round ? roundLabel(round, Date.now(), item.teamReview) : "尚未安排",
+      stage: round ? roundLabel(round, Date.now(), item.teamReview, item.departmentName) : "尚未安排",
       scores: submittedScores(round),
       ...(submittedHrReview(round) ? { hrReview: round?.hrReview } : {}),
       ...(validTeamRatings(round) ? { ratings: round?.ratings } : {}),

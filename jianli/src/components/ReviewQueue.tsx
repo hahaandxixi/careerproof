@@ -182,7 +182,7 @@ function interviewHint(request: MeetingRequest | null, now: number, userId: stri
       }
       return request.ratings && !interviewLocked(request.ratings)
         ? { label: "待确认结束", detail: "", action: "查看面试", scoreStep: "finish" }
-        : { label: ratingStage(request.ratings), detail: "", action: "填写评分", scoreStep: "rate" };
+        : { label: ratingStage(request.ratings, request.departmentName), detail: "", action: "填写评分", scoreStep: "rate" };
     }
     case "reschedule":
       return { label: "待 HR 改期并重发邀请", detail: "", action: null };
@@ -511,6 +511,16 @@ export default function ReviewQueue({
     const origin = roster ? (job ? "job-mine" : "") : job ? `job-${tab}` : tab;
     return `/jobs/${jobId}/applications?applicationId=${applicationId}${origin ? `&queue=${origin}` : ""}${ranking ? `&top=${top}` : ""}#${section}`;
   }
+
+  // Only an assigned, single pending review may open automatically. Explicit list returns stay put.
+  const sole = job?.status === "published" && tab === "mine" && pending.length === 1 && visible.length === 1
+    && visible[0].state === "mine" && visible[0].analysisState && !busy && !checking && !loadError
+    ? ticketHref(visible[0]) : "";
+  useEffect(() => {
+    if (!sole || !active || !window.location?.replace || document.hidden) return;
+    const params = new URLSearchParams(window.location.search);
+    if (!params.has("focus") && !params.has("top") && !params.has("applicationId")) window.location.replace(sole);
+  }, [sole, active]);
 
   useEffect(() => {
     if (!active || !tickets?.some(ticket => ticket.state === "mine" && !ticket.completed)) {

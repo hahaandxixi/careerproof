@@ -24,11 +24,11 @@ export default function HomePage() {
   return <HomeWorkspace><div className={styles.landing}>
     <section className={styles.hero} aria-labelledby="home-title">
       <div className={styles.intro}>
-        <h1 id="home-title" className={styles.lead}><span>用做过的项目</span><span>找合适的工作</span></h1>
-        <p className={styles.lede}>上传简历或项目，看看哪些岗位需要你会的技能。</p>
+        <h1 id="home-title" className={styles.lead}><span>用一份简历</span><span>找合适的工作</span></h1>
+        <p className={styles.lede}>上传简历，查看匹配岗位。投递时可附上作品。</p>
         <nav aria-label="工作入口" className={styles.entries}>
           <div className={styles.entryGroup}>
-            <Link data-match-start="true" href={authEntry("/login", "/portfolio?match=1")} className={`btn ${styles.primary}`}>上传材料，查看匹配岗位 <span aria-hidden="true">→</span></Link>
+            <Link data-match-start="true" href={authEntry("/login", "/portfolio?match=1")} className={`btn ${styles.primary}`}>上传简历，查看匹配岗位 <span aria-hidden="true">→</span></Link>
             <Link href="/jobs" className={styles.secondary}>先看岗位</Link>
           </div>
           <p className={styles.enterpriseEntry}><Link href="/jobs/manage">企业岗位管理</Link></p>
@@ -37,7 +37,7 @@ export default function HomePage() {
       <section aria-labelledby="home-example-title" className={styles.paperStack}>
         <div className={styles.example}>
           <header className={styles.exampleHeader}>
-            <h2 id="home-example-title">从作品看岗位要求</h2><span>公开样例</span>
+            <h2 id="home-example-title">岗位要求与相关经历</h2><span>公开样例</span>
             <HomeSampleAutoRotate />
           </header>
           <fieldset className={styles.examples}>
@@ -85,8 +85,5 @@ export default function HomePage() {
 
     <Suspense fallback={<p role="status">正在读取岗位…</p>}><JobDiscovery compact preview /></Suspense>
 
-    <aside className="home-boundary">
-      <Link className="action-link" href="/demo/lab">了解匹配过程和判断依据 →</Link>
-    </aside>
   </div></HomeWorkspace>;
 }

@@ -40,7 +40,7 @@ export default function ReportAgentEvidence({ report, canGrow }: { report: Match
   const hasValidatedAi = !report.aiFallbackUsed && rows.some(row => row.item?.aiStatus === "validated");
   return <details className="min-w-0 space-y-3 border-t border-slate-200 pt-2">
     <summary id="agent-evidence-title" className="disclosure">检索记录（{rows.length}）</summary>
-    {mock && <p className="rounded-lg border border-brand-line bg-brand-surface p-3 text-sm font-medium text-brand-ink">演示结果：材料与片段可核对，工具选择和模型输出为预设。</p>}
+    {mock && <p className="rounded-lg border border-brand-line bg-brand-surface p-3 text-sm font-medium text-brand-ink">预设样例，未调用真实 AI。可核对材料和引用片段。</p>}
     <p className="text-sm leading-7 text-slate-700">{agentProcessSummary(report)}</p>
     <dl className="grid min-w-0 gap-2 rounded-lg border border-slate-200 bg-white p-3 text-xs text-slate-600 sm:grid-cols-2">
       <div><dt className="inline">已保存记录：</dt><dd className="inline">{rows.length} 条（实际调用 {executedCalls} 次）</dd></div>

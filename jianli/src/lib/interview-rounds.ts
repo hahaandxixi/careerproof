@@ -59,11 +59,11 @@ export function outdatedScoreLink(applicationId: string, roundNumber?: number) {
   return params.get("applicationId") !== applicationId || params.get("round") !== String(roundNumber);
 }
 
-export function ratingStage(ratings?: TeamRatings | null) {
+export function ratingStage(ratings?: TeamRatings | null, department?: string | null) {
   if (ratings?.technical.status === "submitted") {
     return ratings.hr.status === "submitted" ? "已完成" : "待 HR 评分";
   }
-  return ratings?.hr.status === "submitted" ? "待技术部评分" : "待评分";
+  return ratings?.hr.status === "submitted" ? `待${department || "用人部门"}评分` : "待评分";
 }
 
 // The roster can omit both cards until the first interviewer confirms the
@@ -74,21 +74,21 @@ export function hrFinishDue(round: RoundProgress, teamReview: boolean | undefine
     && !interviewLocked(round.ratings);
 }
 
-export function roundLabel(round: RoundProgress, now = Date.now(), teamReview = false) {
+export function roundLabel(round: RoundProgress, now = Date.now(), teamReview = false, department?: string | null) {
   if (hrFinishDue(round, teamReview, now)) return "待确认结束";
   switch (round.status) {
     case "cancelled": return "已取消";
-    case "submitted": return round.ratings ? ratingStage(round.ratings) : "已提交";
-    case "draft": return round.ratings ? ratingStage(round.ratings) : "评分草稿";
+    case "submitted": return round.ratings ? ratingStage(round.ratings, department) : "已提交";
+    case "draft": return round.ratings ? ratingStage(round.ratings, department) : "评分草稿";
     case "pending": return Date.parse(round.startsAt) > now ? "待面试" : "待评分";
   }
 }
 
-export function rosterProgress(rounds: readonly RoundProgress[], now = Date.now(), teamReview = false) {
+export function rosterProgress(rounds: readonly RoundProgress[], now = Date.now(), teamReview = false, department?: string | null) {
   const last = rounds.at(-1);
   if (!last) return "尚未预约";
   const summary = completedLabel(completedCount(rounds));
   if (isComplete(last)) return summary;
-  const stage = `${interviewName(last.roundNumber)} · ${roundLabel(last, now, teamReview)}`;
+  const stage = `${interviewName(last.roundNumber)} · ${roundLabel(last, now, teamReview, department)}`;
   return summary ? `${stage} · ${summary}` : stage;
 }

@@ -81,7 +81,7 @@ function questionSession() {
     status: "in_progress", currentTurn: 0, maxTurns: 3,
     consentAt: "2026-12-06T00:00:00Z", consentScope: "scope-v1",
     materials: [{ id: "project-v1", kind: "project", versionNumber: 1, title: "项目源码" }],
-    evidence: [{ citationId: "c1", projectVersionId: "project-v1", filePath: "src/check.py", lineStart: 7, lineEnd: 7, snippet: "return checked_result" }],
+    evidence: [{ citationId: "c1", provenance: "portfolio", projectVersionId: "project-v1", filePath: "src/check.py", lineStart: 7, lineEnd: 7, snippet: "return checked_result" }],
     knowledge: [], summary: null, failureReason: null, questionTask: null,
     turns: [{
       turnIndex: 0, kind: "first", state: "question", question: "如何检查接口结果？", focus: "响应模型、输入校验",
@@ -129,6 +129,23 @@ function mount({ start, submit, session }) {
 }
 
 const settle = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
+
+test("a draft without knowledge or personal evidence offers a return before consent", async t => {
+  const base = questionSession();
+  const draft = { ...base, status: "draft", consentAt: null, turns: [],
+    knowledge: [], evidence: [{ ...base.evidence[0], provenance: "reference" }] };
+  const start = t.mock.fn();
+  const view = mount({ session: () => draft, start });
+  t.after(() => view.restore());
+  view.render();
+  view.hooks.flush();
+  await settle();
+  const tree = view.render();
+  assert.equal(tree.some(node => node.props["aria-labelledby"] === "practice-consent"), false);
+  assert.doesNotMatch(content(tree), /等待确认发送范围|生成首问/);
+  assert.ok(tree.some(node => node.props.href === `/reports/${base.reportId}#requirement-${base.requirementId}` && content(node) === "核对材料"));
+  assert.equal(start.mock.callCount(), 0);
+});
 
 test("consent and first-question retry show the workspace without session materials", async t => {
   const base = questionSession();

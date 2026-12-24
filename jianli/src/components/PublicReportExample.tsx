@@ -132,7 +132,6 @@ export default function PublicReportExample({ initialRequirementId, fromHome = f
     <footer className={styles.foot}>
       <nav aria-label="更多公开示例" className={styles.footNav}>
         <Link href="/demo/enterprise-scenario">我是企业/HR，想看多人对比示例 →</Link>
-        <Link href="/demo/lab">想了解检索召回与防幻觉机制？查看底层技术实验台 →</Link>
       </nav>
       <p className={styles.note}>固定公开样例，不读取你的材料。</p>
     </footer>

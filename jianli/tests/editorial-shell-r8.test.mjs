@@ -63,8 +63,8 @@ test("the shared masthead renders the breadcrumb kicker, serif page title and as
 
 test("the public home keeps the split hero and names its two concrete entries", () => {
   const source = readFileSync(path.join(SRC, "app/page.tsx"), "utf8");
-  assert.ok(source.includes('<span>用做过的项目</span><span>找合适的工作</span>'));
-  assert.ok(source.includes('href={authEntry("/login", "/portfolio?match=1")} className={`btn ${styles.primary}`}>上传材料，查看匹配岗位'));
+  assert.ok(source.includes('<span>用一份简历</span><span>找合适的工作</span>'));
+  assert.ok(source.includes('href={authEntry("/login", "/portfolio?match=1")} className={`btn ${styles.primary}`}>上传简历，查看匹配岗位'));
   assert.ok(source.includes('href="/jobs" className={styles.secondary}>先看岗位'));
   assert.ok(source.includes('href="/jobs/manage">企业岗位管理'));
   assert.doesNotMatch(source, /浏览岗位/);

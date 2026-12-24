@@ -1214,7 +1214,7 @@ test("HR 双评待办先引导完成面试，交分后退出待办并显示等�
   round.ratings.hr = { status: "submitted", interviewFinished: true };
   panelsNode(tree, h.Panels).props.onUpdated();
   tree = await h.settle();
-  assert.match(text(tree), /HR 评分已提交。等待技术部评分/);
+  assert.match(text(tree), /HR 评分已提交。等待用人部门评分/);
   assert.doesNotMatch(text(tree), /暂无待评分/);
   assert.ok(flat(tree).some(node => node.props?.href === "/recruitment?team=1#preview" && text(node) === "查看团队进度"));
   assert.equal(rosterButton(tree, "候选人1"), undefined);
@@ -1351,7 +1351,7 @@ test("待认领保留进度和约面队列，认领后才可访问详情", async
   let h = harness();
   t.after(() => { h.unmount(); env.restore(); });
   let tree = await h.settle();
-  assert.match(text(tree), /待技术部发起约面/);
+  assert.match(text(tree), /待用人部门发起约面/);
   assert.doesNotMatch(text(tree), /其他 HR 跟进|去约面待办认领/);
   assert.equal(button(tree, "团队进度").props["aria-pressed"], true);
   assert.equal(rosterButton(tree, "何**"), undefined);

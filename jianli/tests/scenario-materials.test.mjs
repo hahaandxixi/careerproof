@@ -49,7 +49,7 @@ test("ordinary jobs and unrecognized samples do not get unrelated materials", ()
   ]) assert.equal(renderToStaticMarkup(React.createElement(Component, props)), "");
 });
 
-test("demo page delegates cases to the gallery, links the enterprise and lab demos, and retains usage boundaries", () => {
+test("demo page delegates cases to the gallery, links only the enterprise example, and retains usage boundaries", () => {
   const samples = JSON.parse(readFileSync(new URL("../src/app/demo/samples.json", import.meta.url), "utf8"));
   const page = readFileSync(new URL("../src/app/demo/page.tsx", import.meta.url), "utf8");
   const mod = { exports: {} };
@@ -69,8 +69,8 @@ test("demo page delegates cases to the gallery, links the enterprise and lab dem
   assert.match(html, /<h1[^>]*>示例材料库<\/h1>/);
   assert.match(html, /href="\/portfolio"[^>]*>进入我的材料/);
   assert.match(html, /href="\/demo\/enterprise-scenario"[^>]*>企业对照示例/);
-  assert.match(html, /href="\/demo\/lab"[^>]*>底层技术实验台/);
-  assert.match(html, /这些材料可用于练习岗位核对/);
+  assert.doesNotMatch(html, /href="\/demo\/lab"/);
+  assert.match(html, /以下为练习样例，不代表真实求职经历/);
   assert.match(html, /代码不会执行，报告和投递由你发起/);
   assert.doesNotMatch(html, /规则覆盖与来源演示|demo\/heatmap/);
 });

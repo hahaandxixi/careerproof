@@ -92,7 +92,7 @@ test("public report example is one job × one work with four requirement tabs an
   assert.ok(html.includes("定位到了订单创建接口与参数校验逻辑。"));
   assert.ok(html.includes("建议补充什么"));
   assert.match(html, /href="\/demo\/enterprise-scenario"[^>]*>我是企业\/HR，想看多人对比示例 →/);
-  assert.match(html, /href="\/demo\/lab"[^>]*>想了解检索召回与防幻觉机制？查看底层技术实验台 →/);
+  assert.doesNotMatch(html, /href="\/demo\/lab"/);
   assert.doesNotMatch(html, /公开证据实验台|守卫 Diff 演练|守卫拦截|Recall@2|ONNX|候选人|61\.5|15\.4|<table\b|<svg\b|type="search"/);
   assert.doesNotMatch(html, /证据支持|仅简历声明|部分支持|规则暂未支持/);
 });

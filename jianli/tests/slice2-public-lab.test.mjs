@@ -374,15 +374,12 @@ test("首页公开样例把亮色 IDE 开发示例放在三方向切换后，/de
     assert.ok(introHtml.includes(`href="${href}"`), href);
   }
   assert.match(introHtml, /找合适的工作/);
-  assert.match(introHtml, />上传材料，查看匹配岗位 /);
+  assert.match(introHtml, />上传简历，查看匹配岗位 /);
   assert.match(introHtml, />先看岗位</);
   assert.match(introHtml, />企业岗位管理</);
   assert.equal(jobs.props.children.props.compact, true);
   assert.equal(jobs.props.children.props.preview, true);
-  assert.equal(aside.props.className, "home-boundary");
-  const asideHtml = renderToStaticMarkup(aside);
-  assert.match(asideHtml, /href="\/demo\/lab"[^>]*>了解匹配过程和判断依据/);
-  assert.equal(React.Children.toArray(aside.props.children).length, 1, "首页只保留去 /demo/lab 的一个边界入口");
+  assert.equal(aside, undefined, "首页不展示实验台入口");
 
   const labTree = LabPage();
   const labHtml = renderToStaticMarkup(labTree);

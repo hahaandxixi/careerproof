@@ -21,7 +21,7 @@ test("non-AI and fallback reports render no analysis badge while validated AI ke
   assert.equal(reportModeLabel(report("ai_evidence", true, [item("ai_preliminary")])), "");
   assert.equal(reportModeLabel(report("ai_evidence", false, [item("rules")])), "");
   assert.equal(reportModeLabel(report("ai_evidence", false, [item("ai_preliminary"), item("rules")])), "AI 分析");
-  assert.equal(reportModeLabel({...report("ai_evidence", false, [item("rules")]), aiProvider:"mock"}), "演示结果");
+  assert.equal(reportModeLabel({...report("ai_evidence", false, [item("rules")]), aiProvider:"mock"}), "预设样例");
   assert.equal(reportModeLabel(report("unknown_future_mode", false, [item("rules")])), "");
   assert.equal(reportAiRatedCount(report("ai_evidence", false, [item("ai_preliminary"), item("rules")])), 1);
 });

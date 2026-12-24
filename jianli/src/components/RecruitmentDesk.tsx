@@ -62,7 +62,7 @@ function teamProgress(entry: RecruitmentEntry) {
   if (historyHandoff(entry)) return `${stage}　待接手`;
   if (canClaimFeedback(entry)) return "待认领反馈";
   if (entry.awaitingHrClaim && !entry.archived) {
-    return entry.stage === "verify" ? "待技术部发起约面" : [stage, "待认领"].filter(Boolean).join("　");
+    return entry.stage === "verify" ? `待${entry.departmentName || "用人部门"}发起约面` : [stage, "待认领"].filter(Boolean).join("　");
   }
   const owner = entry.assignedHrName ? `负责人 · ${entry.assignedHrName}` : "其他 HR 跟进中";
   return [stage, owner].filter(Boolean).join("　");
@@ -671,7 +671,7 @@ function MemberDesk({ userId, step }: { userId: string; step: RecruitmentStep })
   const awaitingAdvice = submittedByMe && waitingForDepartment(submittedByMe);
   function waitingForScore(entry: RecruitmentEntry) {
     const round = entry.rounds.at(-1);
-    return <>等待技术部评分，双方提交后可互看。{" "}
+    return <>等待{entry.departmentName || "用人部门"}评分，双方提交后可互看。{" "}
       {managedByMe(entry) && !entry.archived && !entry.finalResult && round?.ratings?.hr.status === "submitted"
         && round.ratings.technical.status !== "submitted" && ["draft", "pending"].includes(round.status) &&
         <ScoreReminder key={`${entry.applicationId}:${round.roundNumber}`} applicationId={entry.applicationId}
@@ -994,7 +994,7 @@ function MemberDesk({ userId, step }: { userId: string; step: RecruitmentStep })
             </div>)}
           </section>}
           {submittedByMe && <p role="status" className={styles.notice}>
-            {submittedByMe.name} · {awaitingAdvice ? "已评分，等用人部门提交建议 " : "HR 评分已提交。"}
+            {submittedByMe.name} · {awaitingAdvice ? `已评分，等${submittedByMe.departmentName || "用人部门"}提交建议 ` : "HR 评分已提交。"}
             {submittedByMe.rounds.at(-1)?.status === "submitted"
               ? <a className="action-link" href={`/recruitment?applicationId=${encodeURIComponent(submittedByMe.applicationId)}#results`}>查看双方评分</a>
               : waitingForScore(submittedByMe)}
@@ -1030,7 +1030,7 @@ function MemberDesk({ userId, step }: { userId: string; step: RecruitmentStep })
             <p role="status">此轮评分提醒已失效。 <a className="action-link" href="/recruitment#score">查看待评分面试</a></p>
           ) : step === "score" && selected && view.applicationId && !hrScoreDue(selected, clock) ? (
             <div className={styles.empty} role="status">
-              <h2>{selected.name} · {waitingForDepartment(selected) ? "已评分，等用人部门提交建议"
+              <h2>{selected.name} · {waitingForDepartment(selected) ? `已评分，等${selected.departmentName || "用人部门"}提交建议`
                 : selected.rounds.at(-1)?.ratings?.hr.status === "submitted" ? "HR 评分已提交" : "本轮无需评分"}</h2>
               {selected.archived || selected.finalResult || selected.rounds.at(-1)?.status === "submitted"
                 ? <a className="action-link" href="#results">{waitingForDepartment(selected) ? "查看双方评分" : "查看结果"}</a>
@@ -1044,7 +1044,7 @@ function MemberDesk({ userId, step }: { userId: string; step: RecruitmentStep })
                 {history.map(item => <li key={item.applicationId}>
                   <a className={styles.historyRow} href={`/recruitment?applicationId=${encodeURIComponent(item.applicationId)}#results`}>
                     <strong>{item.name}</strong><span>{item.jobTitle}</span>
-                    <small>{item.archived ? "已归档" : rosterProgress(item.rounds, clock, item.teamReview)}　查看结果 <span aria-hidden="true">→</span></small>
+                    <small>{item.archived ? "已归档" : rosterProgress(item.rounds, clock, item.teamReview, item.departmentName)}　查看结果 <span aria-hidden="true">→</span></small>
                   </a>
                 </li>)}
               </ul>
@@ -1096,7 +1096,7 @@ function MemberDesk({ userId, step }: { userId: string; step: RecruitmentStep })
                           })} · </time>}
                           {item.archived ? "已归档" : step === "archive" && readyToArchive(item) ? "待归档" : item.finalResult ? finalResultLabels[item.finalResult.kind]
                             : item.stage && ["arrange", "verify", "feedback"].includes(item.stage) ? recruitmentStages[item.stage]
-                            : rosterProgress(item.rounds, clock, item.teamReview)}
+                            : rosterProgress(item.rounds, clock, item.teamReview, item.departmentName)}
                           {!view.mine && managedByMe(item) && "　我负责"}
                         </small>}
                       </button>

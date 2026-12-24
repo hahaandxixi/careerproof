@@ -6,6 +6,24 @@ import { InterviewChart } from "./RoundReport";
 import { JobPortrait } from "./TechnicalEvidence";
 import styles from "./TechnicalReview.module.css";
 
+// Read only the resume text authorized for this application, never the current account profile.
+function resumeProfile(text: string) {
+  const fields = new Map<string, string>();
+  const excerpt: string[] = [];
+  for (const row of text.split("\n")) {
+    if (/^姓名[：:]\s*\[已脱敏姓名\]$/.test(row.trim())) continue;
+    const match = row.trim().match(/^(学校|毕业院校|院校|专业|所学专业|毕业时间|预计毕业时间|毕业年份)\s*[:：]\s*(.{1,60})$/);
+    if (!match || /[|｜；;]/.test(row) || /^(?:无|未知|未填写|未提供|待定|[-—]+)$/.test(match[2])) {
+      excerpt.push(row);
+      continue;
+    }
+    const label = match[1].includes("专业") ? "专业" : /学校|院校/.test(match[1]) ? "学校" : match[1];
+    if (!fields.has(label)) fields.set(label, match[2]);
+    else excerpt.push(row);
+  }
+  return { education: Array.from(fields, ([key, value]) => key + "　" + value), excerpt: excerpt.join("\n").trim() };
+}
+
 export default function ResumePortrait({ application, report, state, children, selected, onSelect }: {
   application: ApplicationView; report: MatchReport; state: string; children?: ReactNode;
   selected?: string; onSelect?: (id: string) => void;
@@ -41,6 +59,7 @@ export default function ResumePortrait({ application, report, state, children, s
   const axis = axes.find(row => row.requirementId === id);
   const resume = report.materials.find(m => m.kind === "resume");
   const projects = report.materials.filter(m => m.kind === "project");
+  const { education, excerpt } = resumeProfile(report.resumeText ?? "");
   const ready = report.analysisState === "completed";
   const select = (key: string) => { setChosen(key); onSelect?.(key); };
   async function download() {
@@ -62,7 +81,10 @@ export default function ResumePortrait({ application, report, state, children, s
         <div className={styles.avatar} data-avatar aria-hidden="true"><span>{application.candidateName.slice(0,1)}</span></div>
         <div className={styles.identity}><h2 className={styles.candidateName}>{application.candidateName}</h2><p>{application.jobTitle}</p></div>
       </div>
-      <div className="my-4 max-h-40 overflow-auto whitespace-pre-wrap break-words text-sm leading-7">{report.resumeText}</div>
+      {education.length > 0 && <div className="mt-3 space-y-1 break-words text-sm">
+        {education.map(line => <p key={line}>{line}</p>)}
+      </div>}
+      {excerpt && <div className="my-4 max-h-40 overflow-auto whitespace-pre-wrap break-words text-sm leading-7">{excerpt}</div>}
       {application.canDownloadResume && <button className="action-link" type="button" onClick={download}>下载简历 · 第 {resume?.versionNumber} 版</button>}
       {error && <p role="alert">{error}</p>}
     </section>
@@ -81,10 +103,11 @@ export default function ResumePortrait({ application, report, state, children, s
         {axes.map(a => <button type="button" key={a.requirementId} aria-pressed={a.requirementId === id}
           className={a.requirementId === id ? "btn btn-compact" : "btn-secondary btn-compact"}
           onMouseEnter={() => setHover(a.requirementId)} onMouseLeave={() => setHover("")}
-          onClick={() => select(a.requirementId)}>{a.label} · {a.base ?? "待核对"}</button>)}
+          onClick={() => select(a.requirementId)}>{a.label} · {a.base == null ? "待核对" : `材料相关度 ${a.base}`}</button>)}
       </div>
       <div className="space-y-1 break-words text-sm leading-6">
         <strong>{axis?.title}</strong>
+        {axis?.base != null && <p className="text-sm text-slate-600">分值反映材料与要求的相关程度，实际能力待面试核实。</p>}
         {finding?.quote && <blockquote className="border-l-2 border-brand-line pl-3 text-slate-600">“{finding.quote}”</blockquote>}
         {finding && <>{!finding.quote && <p>简历中尚无可核对的依据。</p>}<p>待核实　{finding.check?.replace(/^(?:需|待)?核实[：，、 ]?/, "")}</p></>}
       </div>

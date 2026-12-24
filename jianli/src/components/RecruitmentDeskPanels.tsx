@@ -75,7 +75,7 @@ export function RoundHistory({ entry, showScores = false, detailsOnly = false, n
         return (
           <li key={round.roundNumber}>
             <div className={styles.line}>
-              <strong>{interviewName(round.roundNumber)} · {roundLabel(round, now, entry.teamReview)}</strong>
+              <strong>{interviewName(round.roundNumber)} · {roundLabel(round, now, entry.teamReview, entry.departmentName)}</strong>
               <AppointmentInfo round={round} />
             </div>
             {scores && <RatingList scores={scores} />}
@@ -354,7 +354,7 @@ function Score({ entry, busy, act }: PanelProps) {
       <RoundPicker rounds={entry.rounds.map(item => item.roundNumber)} value={round.roundNumber} onChange={setNumber} disabled={busy} />
       <div className={styles.line}>
         <AppointmentInfo round={round} />
-        <span className="status-chip">{roundLabel(round, Date.now(), entry.teamReview)}</span>
+        <span className="status-chip">{roundLabel(round, Date.now(), entry.teamReview, entry.departmentName)}</span>
       </div>
       {(round.status === "pending" || round.status === "draft") && !entry.archived && !entry.finalResult
         ? <ScoreEditor key={round.roundNumber} entry={entry} round={round} busy={busy} act={act} />
@@ -491,7 +491,7 @@ function Archive(props: PanelProps) {
         ) : (
           <div className={styles.line}>
             {step === "invalid" && <p role="alert">面试记录异常，暂时无法归档。请刷新后重新核对。</p>}
-            {step === "schedule" && entry.teamReview && <p className={styles.muted}>请等待技术部提交核验意见或发起约面。</p>}
+            {step === "schedule" && entry.teamReview && <p className={styles.muted}>请等待{entry.departmentName || "用人部门"}提交核验意见或发起约面。</p>}
             {step === "schedule" && !entry.teamReview && <>
               <p className={styles.muted}>尚无已提交的面试评分。若不再安排面试，确认招聘结果后即可归档。</p>
               <a href="#schedule" className="action-link">面试预约</a>
@@ -534,7 +534,7 @@ function HrScores({ entry, busy, onUpdated, buffer }: PanelProps) {
       : current ? <p className={styles.muted}>{scheduled ? "本轮沿用历史评分记录。" : "面试结束后可评分。"}
           {!scheduled && <a className="action-link" href={`/recruitment?applicationId=${entry.applicationId}#schedule`}>查看安排</a>}
         </p>
-        : !past.rounds.length && <p className={styles.muted}>尚无面试安排，请等待用人部门转交。</p>}
+        : !past.rounds.length && <p className={styles.muted}>尚无面试安排，请等待{entry.departmentName || "用人部门"}转交。</p>}
     {past.rounds.length > 0 && <RoundHistory entry={past} showScores />}
     {!current && completedCount(past.rounds) > 0 && <div className={styles.actions}>
       <a className="btn-secondary" href={`/recruitment?applicationId=${encodeURIComponent(entry.applicationId)}#results`}>查看结果与反馈</a>

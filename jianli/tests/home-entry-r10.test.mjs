@@ -88,12 +88,12 @@ const html = renderToStaticMarkup(React.createElement(HomePage));
 const links = [...html.matchAll(/<a\b[^>]*>.*?<\/a>/g)].map(([tag]) => tag);
 
 test("the hero offers exactly one upload and match action plus a job-browsing alternative", () => {
-  assert.equal([...html.matchAll(/>上传材料，查看匹配岗位 /g)].length, 1, "只保留一个「上传材料，查看匹配岗位」");
+  assert.equal([...html.matchAll(/>上传简历，查看匹配岗位 /g)].length, 1, "只保留一个「上传简历，查看匹配岗位」");
   assert.equal([...html.matchAll(/>先看岗位</g)].length, 1, "「先看岗位」只出现一次");
   assert.doesNotMatch(html, /浏览岗位/, "合并后不应再有「浏览岗位」");
   assert.doesNotMatch(html, /整理我的材料/, "首页入口不再分散材料整理");
   assert.doesNotMatch(html, /href="#technical-jobs"/, "不再用页内锚点重复岗位入口");
-  const primary = links.find(link => link.includes("上传材料，查看匹配岗位"));
+  const primary = links.find(link => link.includes("上传简历，查看匹配岗位"));
   const destination = new URL(primary.match(/href="([^"]+)"/)[1], "https://test.invalid");
   assert.equal(destination.pathname, "/login");
   assert.equal(auth.roleReturnPath(destination.searchParams.get("next"), "student"), "/portfolio?match=1");
@@ -157,7 +157,7 @@ test("the home hero keeps the light IDE developer example behind the 数据分�
 test("technical benchmarks and guard drills now live on /demo/lab instead of the home hero", () => {
   assert.doesNotMatch(html, /<details\b/);
   assert.doesNotMatch(html, /home-benchmark-strip|检索基准|守卫演练/);
-  assert.match(html, /href="\/demo\/lab"[^>]*>了解匹配过程和判断依据/);
+  assert.doesNotMatch(html, /href="\/demo\/lab"/);
 
   const LabPage = loadLabPage();
   const labHtml = renderToStaticMarkup(React.createElement(LabPage));

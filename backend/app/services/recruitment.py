@@ -13,7 +13,7 @@ from app.agents.provider import redact_external_text
 from app.core.exceptions import AppError
 from app.models.audit import AuditLog
 from app.models.enums import MembershipRole, UserRole
-from app.models.identity import Enterprise, EnterpriseMembership, StudentProfile, User
+from app.models.identity import Enterprise, EnterpriseDepartment, EnterpriseMembership, StudentProfile, User
 from app.models.notification import Notification
 from app.models.recruitment import Application, ApplicationEvent, HiringRound, Job
 from app.models.scheduling import SchedulingRequest
@@ -344,9 +344,12 @@ class RecruitmentService:
                     "page_size": page_size,
                 }
             return {"versions": versions}
+        department = select(EnterpriseDepartment.name).where(
+            EnterpriseDepartment.id == Job.department_id, EnterpriseDepartment.enterprise_id == Job.enterprise_id
+        ).correlate(Job).scalar_subquery()
         statement = (
             scoped(
-                select(Application, Job, User, ApplicationEvent, stage_value,
+                select(Application, Job, User, ApplicationEvent, stage_value, department,
                        detailed, owner.display_name), filters, events=True
             )
             .order_by(Application.created_at.desc(), Application.id.asc())
@@ -358,10 +361,10 @@ class RecruitmentService:
             [item.id for item, *_, can_read, _name in rows if can_read]
         )
         items = [
-            {**_summary(item, job, user, grouped.get(item.id, []), event, viewer_id=actor.id),
-             "stage": current}
-            if can_read else _team_progress(item, job, user, current, owner_name)
-            for item, job, user, event, current, can_read, owner_name in rows
+            dict({**_summary(item, job, user, grouped.get(item.id, []), event, viewer_id=actor.id),
+                  "stage": current} if can_read else _team_progress(item, job, user, current, owner_name),
+                 departmentName=department_name)
+            for item, job, user, event, current, department_name, can_read, owner_name in rows
         ]
         if paged:
             options = (
@@ -398,6 +401,9 @@ class RecruitmentService:
         rounds = (await self._rounds([item.id])).get(item.id, [])
         await self.session.flush()
         result = _summary(item, job, candidate, rounds, await self._result_event(item.id))
+        result["departmentName"] = await self.session.scalar(select(EnterpriseDepartment.name).where(
+            EnterpriseDepartment.id == job.department_id, EnterpriseDepartment.enterprise_id == job.enterprise_id
+        )) if job.department_id else None
         result["stage"] = await self.session.scalar(
             select(recruitment_stage(_now()))
             .select_from(Application)

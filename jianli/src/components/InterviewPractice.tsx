@@ -336,16 +336,18 @@ function PracticeWorkspace({ id, userId, from }: { id: string; userId?: string; 
   const busyIdle = busy === null;
   const canWriteAnswer = busyIdle && canSubmit(session, turn);
   const knowledgeOutdated = Boolean(session.knowledgeOutdated);
+  const missingBasis = session.status === "draft" && !session.knowledge?.length &&
+    !session.evidence?.some(item => item.provenance === "portfolio" && item.citationId);
 
   return <div className={`interview-practice-page ${styles.page}`}>
     {loadError && <ErrorNotice message={loadError} retry={() => void load()} />}
     <EditorialPageHeader kicker="智能捷聘 / 求职者端" title="面试练习"
       subtitle={jobTitle || "岗位名称未记录"}
-      aside={skillReturn.checking ? <span role="status">正在核对原报告…</span> :
+      aside={missingBasis && !knowledgeOutdated ? undefined : skillReturn.checking ? <span role="status">正在核对原报告…</span> :
         <Link className="action-link" href={reportHref}>{returnLabel} <span aria-hidden="true">→</span></Link>} />
     <div className={styles.practiceNav}>
       <div className={styles.metaRow}>
-        <span className={styles.status}>{practiceStatusLabel(session.status)}</span>
+        {!missingBasis && <span className={styles.status}>{practiceStatusLabel(session.status)}</span>}
         <p className={styles.requirement}>
           <span>岗位要求</span>
           <strong>{session.requirementTitle || session.skill}</strong>
@@ -385,7 +387,14 @@ function PracticeWorkspace({ id, userId, from }: { id: string; userId?: string; 
         </div>
       </section>}
 
-      {session.status === "draft" && !knowledgeOutdated && <section className={styles.consent} aria-labelledby="practice-consent">
+      {missingBasis && !knowledgeOutdated && <section className={styles.consent}>
+        <h2>这项要求暂时缺少出题依据</h2>
+        <div className={styles.actions}>
+          {skillReturn.checking ? <span role="status">正在核对原报告…</span> : <Link className="btn" href={reportHref}>核对材料</Link>}
+          <Link className="btn-secondary" href="/interview">换一项练习</Link>
+        </div>
+      </section>}
+      {session.status === "draft" && !knowledgeOutdated && !missingBasis && <section className={styles.consent} aria-labelledby="practice-consent">
         <h2 id="practice-consent">开始练习</h2>
         <ConsentField title="面试练习授权" checked={consent} onChange={setConsent}>
           <p>本次向 DeepSeek 发送以下内容，用于生成这项要求的练习问题与点评。</p>

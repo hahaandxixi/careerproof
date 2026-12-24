@@ -5,7 +5,7 @@ const AI_MODES = new Set(["ai_evidence", "ai_evidence_manual"]);
 export function reportReadingStatus(report: Pick<MatchReport, "analysisMode" | "aiFallbackUsed"> & {
   aiProvider?: string | null; aiProcess?: MatchReport["aiProcess"]; items?: MatchReport["items"];
 }): { label: string; reason: string } | null {
-  if (report.aiProvider?.startsWith("mock")) return { label: "演示结果", reason: "本报告未调用真实 AI。" };
+  if (report.aiProvider?.startsWith("mock")) return { label: "预设样例", reason: "本报告未调用真实 AI。" };
   const hasRulesResult = !!report.items?.length;
   if (report.aiFallbackUsed) {
     const validationFailure = /invalid_output|output_token_limit|validation/i.test(report.aiProcess?.fallbackReason ?? "");
@@ -54,7 +54,7 @@ export function reportAiRatedCount(report: Pick<MatchReport, "items">): number {
 export function reportModeLabel(
   report: Pick<MatchReport, "analysisMode" | "aiFallbackUsed" | "items"> & { aiProvider?: string | null },
 ): string {
-  if (report.aiProvider?.startsWith("mock")) return "演示结果";
+  if (report.aiProvider?.startsWith("mock")) return "预设样例";
   if (report.aiFallbackUsed || !AI_MODES.has(report.analysisMode)) return "";
   const validated = report.items?.some(item => item.aiStatus === "validated") ?? false;
   return validated || reportAiRatedCount(report) > 0 ? "AI 分析" : "";

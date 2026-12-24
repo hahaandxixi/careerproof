@@ -31,7 +31,7 @@ function InterviewProgress({ row, scoring }: { row: MeetingRequest; scoring: boo
       <p>{row.status === "needs_update" ? "原可约时间（保留）" : "建议时间"}　{row.preferredSlots.map(when).join("、")}</p>}
     {!!row.focusLabels?.length && <p>面试重点　{row.focusLabels.join("、")}</p>}
     {row.feedback && row.status === "needs_update" && <p>{row.feedback}</p>}
-    {row.internalNote && <details><summary>技术核验意见</summary><p>{row.internalNote}</p></details>}
+    {row.internalNote && <details><summary>核验意见</summary><p>{row.internalNote}</p></details>}
   </div>;
 }
 
@@ -222,7 +222,7 @@ export default function TechnicalHandoff({ application, current, nextRound, scor
         </label>)}
       </fieldset>}
     </details>
-    <label>技术核验意见 <span>供 HR 参考</span>
+    <label>核验意见 <span>供 HR 参考</span>
       <textarea rows={3} maxLength={4000} disabled={locked} value={note} onChange={e => setNote(e.target.value)}
         placeholder="已核实的内容、面试要追问的问题" />
     </label>

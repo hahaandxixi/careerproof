@@ -55,10 +55,11 @@ function statusLabel(request: MeetingRequest, started: boolean) {
     if (request.cancellationReason === "decline") return "候选人已放弃本轮";
     if (request.cancellationReason === "no_show") return "未出席";
   }
+  if (request.status === "needs_update" && request.departmentName) return `待${request.departmentName}补充时间`;
   if (request.status === "reschedule" && request.suggestedAt) return "候选人申请改期";
   if (started && (request.status === "invited" || request.status === "confirmed") && request.ratings) {
     if (!interviewLocked(request.ratings)) return "待确认结束";
-    return ratingStage(request.ratings);
+    return ratingStage(request.ratings, request.departmentName);
   }
   return STATUS_LABELS[request.status] ?? request.status;
 }

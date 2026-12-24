@@ -15,11 +15,11 @@ type PublicRole = Exclude<UserRole, "admin">;
 function registrationHint(initialRole: PublicRole, role: PublicRole) {
   if (initialRole === "enterprise") {
     return role === "enterprise"
-      ? "注册后系统会生成个人身份密钥，请保存到密码管理器。"
+      ? "注册后系统会生成个人身份密钥，仅显示一次，请保存到密码管理器。"
       : "你选择了求职者账号，注册后将进入「我的材料」。管理岗位请选择企业账号。";
   }
   return role === "enterprise"
-    ? "注册后系统会生成个人身份密钥，请保存到密码管理器。"
+    ? "注册后系统会生成个人身份密钥，仅显示一次，请保存到密码管理器。"
     : "注册后返回刚才的页面。仅能查看自己有权访问的内容。";
 }
 
@@ -105,7 +105,7 @@ export default function RegisterPage() {
           <h1 className="page-title">{invitation ? "注册企业账号" : "注册"}</h1>
         </div>
 
-        {returnTo && <p className="mb-4 rounded-lg bg-slate-50 p-3 text-sm text-slate-600" aria-live="polite">
+        {(returnTo || role === "enterprise") && <p className="mb-4 rounded-lg bg-slate-50 p-3 text-sm text-slate-600" aria-live="polite">
           {registrationHint(initialRole, role)}
         </p>}
         <form onSubmit={onSubmit} className="centered-form">
@@ -113,7 +113,7 @@ export default function RegisterPage() {
             <legend className="text-sm font-medium text-slate-700">账号类型</legend>
             <div className="mt-2 grid grid-cols-2 gap-3">
               {[
-                { value: "student" as const, title: "求职者", detail: "上传简历与项目" },
+                { value: "student" as const, title: "求职者", detail: "投递简历，作品选填" },
                 { value: "enterprise" as const, title: "企业", detail: "加入或创建企业" },
               ].map((item) => (
                 <label

@@ -84,7 +84,7 @@ const report = { id: "original", jobId: "job", candidateId: "owner", jobTitle: "
   materials: [{ id: "project-v1", kind: "project", title: "订单接口", versionNumber: 1 }] };
 const session = { id: "draft", reportId: report.id, requirementId: item.requirementId, skill: "Redis",
   jobId: report.jobId, jobTitle: report.jobTitle, requirementTitle: item.requirementTitle, status: "draft",
-  turns: [], materials: report.materials, evidence: [source], knowledge: [], maxTurns: 2 };
+  turns: [], materials: report.materials, evidence: [{ ...source, provenance: "portfolio" }], knowledge: [], maxTurns: 2 };
 const from = "/skills?report=original&requirement=cache&skill=redis&filter=supported&source=2";
 const detailURL = navigation.reportVersionHref(report.id, from, "#citation-R3-E2");
 const applicationURL = path => new URL(path, "https://test.invalid");

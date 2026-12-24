@@ -113,7 +113,7 @@ export default function JobDiscovery({ compact = false, preview = false }: { com
   const Heading = compact ? "h2" : "h1";
   return <section aria-labelledby="technical-jobs-title" className="job-workspace job-discovery min-w-0 scroll-mt-24" data-compact={compact} id="technical-jobs">
     <div className="job-discovery-header flex flex-wrap items-center justify-between gap-2"><div>
-      <Heading id="technical-jobs-title" className={compact ? "section-title" : "page-title"}>{compact ? "探索技术岗位" : "发现技术岗位"}</Heading>
+      <Heading id="technical-jobs-title" className={compact ? "section-title" : "page-title"}>{compact ? "探索岗位" : "发现岗位"}</Heading>
     </div>{compact ? <Link className="btn-ghost" href={moreHref}>查看全部岗位 →</Link> : status === "authenticated" && user?.role === "student" ?
       <Link className="btn-ghost job-recommendation-link shrink-0" href={discoveryRecommendationHref(query)} onNavigate={event => {
         if (window.scrollY <= 0) return;
@@ -124,7 +124,7 @@ export default function JobDiscovery({ compact = false, preview = false }: { com
       <form id="job-discovery-search" role="search" aria-label="岗位搜索" className="job-discovery-search flex min-w-0 items-center gap-2" onSubmit={event => { event.preventDefault(); choose({}); setCustomCity(false); }}>
         <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" className="ml-2 h-5 w-5 shrink-0 text-brand-primary"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m13 13 4 4"/></svg>
         <label htmlFor="job-discovery-keyword" className="sr-only">关键词</label>
-        <input id="job-discovery-keyword" type="search" className="job-discovery-keyword min-h-12 min-w-0 flex-1 bg-transparent px-1 text-base text-slate-900 outline-none placeholder:text-sm placeholder:text-slate-600" value={draft.q} maxLength={200} placeholder="搜索岗位名称或技术关键词" onChange={event => setDraft({ ...draft, q: event.target.value })}/>
+        <input id="job-discovery-keyword" type="search" className="job-discovery-keyword min-h-12 min-w-0 flex-1 bg-transparent px-1 text-base text-slate-900 outline-none placeholder:text-sm placeholder:text-slate-600" value={draft.q} maxLength={200} placeholder="搜索岗位名称或关键词" onChange={event => setDraft({ ...draft, q: event.target.value })}/>
         <button type="submit" className="btn min-h-12 shrink-0 whitespace-nowrap px-4 sm:px-7">搜索岗位</button>
       </form>
       <div className="job-discovery-filters grid min-w-0 grid-cols-2 items-start gap-2 sm:grid-cols-[repeat(3,minmax(0,1fr))_auto]">
@@ -143,7 +143,7 @@ export default function JobDiscovery({ compact = false, preview = false }: { com
       {!!query.category && <p className="mt-3 text-xs text-slate-500">旧分类条件：{CATEGORY_LABELS[query.category]} <button type="button" className="btn-ghost ml-2" onClick={() => choose({ category: "" })}>清除此条件</button></p>}
     </div>
     <div className="job-discovery-body">
-      <nav aria-label="技术职业方向" className="job-direction-rail career-directions lg:flex-col lg:self-start">
+      <nav aria-label="职业方向" className="job-direction-rail career-directions lg:flex-col lg:self-start">
         <button type="button" aria-pressed={!query.direction} onClick={() => choose({ direction: "", specialty: "", category: "" })} className={`career-direction lg:min-h-11 lg:rounded-lg lg:py-2 ${!query.direction ? "career-direction-active" : ""}`}><span className="flex h-6 w-6 items-center justify-center rounded-md border border-current text-sm" aria-hidden="true">⊞</span><span>全部岗位</span></button>
         {CAREER_DIRECTIONS.map(item => <button key={item.id} type="button" aria-pressed={query.direction === item.id} onClick={() => choose({ direction: item.id, specialty: "", category: "" })} className={`career-direction lg:min-h-11 lg:rounded-lg lg:py-2 ${query.direction === item.id ? "career-direction-active" : ""}`}><CareerDirectionIcon direction={item.id}/><span>{item.label}</span></button>)}
       </nav>
@@ -190,7 +190,7 @@ export function DiscoveryJobCard({ job, compact = false, href = `/jobs/${job.id}
     </div>
     <div className="min-w-0">
       <p className="discovery-job-direction">{directionLabel(job.careerDirection) ?? (`${CATEGORY_LABELS[job.category] ?? "其他方向"} · 未细分`)}</p>
-      {!!job.technicalTags?.length && <ul aria-label="岗位要求中已列出的技术" className="discovery-job-skills">{job.technicalTags.slice(0, 4).map(tag => <li key={tag} data-skill={tag}>{tag}</li>)}</ul>}
+      {!!job.technicalTags?.length && <ul aria-label="岗位所需技能" className="discovery-job-skills">{job.technicalTags.slice(0, 4).map(tag => <li key={tag} data-skill={tag}>{tag}</li>)}</ul>}
     </div>
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 md:justify-end">
       <span className="workspace-meta tabular-nums">{job.requirementCount} 项要求{job.isDemo && " · 体验岗位"}{job.staffingStatus && job.staffingStatus !== "ready" && " · 暂不可投递"}</span>

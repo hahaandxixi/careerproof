@@ -65,7 +65,7 @@ test("团队双评后等待部门建议，HR 核对报告后可独立决定，�
   assert.deepEqual(desk.finalResultOptions(waiting), []);
   assert.equal(desk.readyToArchive(waiting), false);
   const html = render("feedback", waiting);
-  assert.match(html, /等待技术部提交面试意见/);
+  assert.match(html, /等待用人部门提交面试意见/);
   assert.match(html, /此前发送的提醒/);
   assert.doesNotMatch(html, /发送站内回复|预览并发送结果|确认归档|textarea/);
   for (const decision of ["passed","declined"]) {
@@ -492,7 +492,7 @@ test("双方交齐才累计轮数，区分一面待评、单方已交、二面�
   first.ratings.hr.interviewFinished = true;
   assert.match(preview([first]), /一面 · 待评分/);
   for (const [tech, hr, expected] of [
-    ["draft", "draft", "待评分"], ["submitted", "draft", "待 HR 评分"], ["pending", "submitted", "待技术部评分"],
+    ["draft", "draft", "待评分"], ["submitted", "draft", "待 HR 评分"], ["pending", "submitted", "待用人部门评分"],
   ]) {
     const round = { ...first, status: "draft", ratings: ratings(tech, hr) };
     round.ratings.hr.interviewFinished = true;
