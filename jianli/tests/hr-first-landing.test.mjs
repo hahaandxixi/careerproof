@@ -479,7 +479,8 @@ test("multiple verified roles show the explicit chooser without guessing a desk 
     assert.match(html, /当前用户 · 企业账号/);
     assert.match(html, /管理员 · YUNZ1234/);
     assert.match(html, /HR · YUNZ1234/);
-    assert.doesNotMatch(html, /邀请|成员与邀请/);
+    assert.match(html, /管理员的邀请链接.*企业编号.*岗位分工/);
+    assert.doesNotMatch(html, /邀请成员|成员与邀请|用其他身份密钥登录/);
     assert.equal(findChoices(home).length, 2);
   } finally {
     home.restore();
@@ -501,7 +502,7 @@ test("switch mode ignores the saved workspace and waits for an explicit choice b
     const html = await home.settle();
     assert.deepEqual(home.navigations, []);
     assert.match(html, /切换企业或身份/);
-    assert.doesNotMatch(html, /返回当前工作台|邀请/);
+    assert.doesNotMatch(html, /返回当前工作台|邀请成员|用其他身份密钥登录/);
     assert.deepEqual(JSON.parse(storage.get(workspaceKey)), saved);
     const choices = findChoices(home);
     assert.equal(choices.length, 2);

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
-import { actRequest, listRequests, type MeetingRequest, type RatingCard, type TeamRatings } from "@/lib/scheduling";
+import { actRequest, draftRatingComment, listRequests, type MeetingRequest, type RatingCard, type TeamRatings } from "@/lib/scheduling";
 import { interviewLocked, interviewName } from "@/lib/interview-rounds";
 import { hrLabels, hrLevels, isHrLevel, scoreLabels, type HrLevel, type HrReview } from "@/lib/recruitment";
 import styles from "./InterviewRatings.module.css";
@@ -13,53 +13,87 @@ function ratingTitles(departmentName?: string | null) {
 type Side = keyof TeamRatings;
 
 const comments = {
-  hr: [
-    ["乐观", "面对困难时态度乐观。"],
-    ["内向", "交流时偏内向。"],
-    ["表达清晰", "能把自己的想法讲清楚。"],
-    ["善于倾听", "能听取不同意见，再回应对方的顾虑。"],
-    ["应变灵活", "面对追问，能及时调整思路。"],
-    ["主动学习", "能主动说明自己如何学习新知识。"],
-    ["有责任心", "能说清自己承担的工作和责任。"],
-    ["需要引导", "需要进一步追问，才能说清具体经历。"],
-  ],
-  technical: [
-    ["思路清晰", "能分步骤讲清解决问题的思路。"],
-    ["熟悉实现", "能解释关键代码的作用和实现方式。"],
-    ["能讲取舍", "能比较不同方案的成本和适用场景。"],
-    ["考虑边界", "考虑到了边界条件和异常情况。"],
-    ["定位问题", "能说明如何复现问题并定位原因。"],
-    ["测试明确", "能给出测试用例和预期结果。"],
-    ["原理待深入", "对底层原理的解释还不够具体。"],
-    ["测试待补", "还需要补充测试用例和验证方法。"],
-  ],
+  hr: ["乐观", "内向", "表达清晰", "善于倾听", "应变灵活", "主动学习", "有责任心", "需要引导"],
+  technical: ["思路清晰", "熟悉实现", "能讲取舍", "考虑边界", "定位问题", "测试明确", "原理待深入", "测试待补"],
 } as const;
 
-export function RatingComment({ side, note, disabled, onChange }: {
-  side: Side; note: string; disabled: boolean; onChange: (value: string) => void;
+type CommentTarget = Pick<MeetingRequest, "applicationId" | "roundNumber" | "version">;
+
+export function RatingComment({ side, note, disabled, onChange, target }: {
+  side: Side; note: string; disabled: boolean; onChange: (value: string) => void; target: CommentTarget;
 }) {
-  // A chip only owns a complete, unchanged line. Edited text stays with the author.
-  const lines = note.split("\n");
+  const [tags, setTags] = useState<string[]>([]);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const [preview, setPreview] = useState("");
+  const [generated, setGenerated] = useState("");
+  const latest = useRef({ note, disabled, onChange });
+  latest.current = { note, disabled, onChange };
+  const requestId = useRef(0);
+  useEffect(() => () => { requestId.current++; }, []);
+  const combined = note + (note && !note.endsWith("\n") ? "\n" : "") + preview;
+
+  async function generate() {
+    if (disabled || pending || !tags.length) return;
+    const id = ++requestId.current;
+    setPending(true);
+    setPreview("");
+    setError("");
+    try {
+      const result = await draftRatingComment(target.applicationId, target.roundNumber, {
+        version: target.version, side, tags, externalAiConsent: true,
+      });
+      if (id !== requestId.current || latest.current.disabled) return;
+      const current = latest.current.note;
+      if (!current || (current === generated && current === note)) {
+        latest.current.onChange(result.comment);
+        setGenerated(result.comment);
+      } else {
+        setPreview(result.comment);
+      }
+    } catch (reason) {
+      if (id === requestId.current) setError(reason instanceof Error && "status" in reason
+        ? reason.message : "AI 生成失败，可重试或手写评语。");
+    } finally {
+      if (id === requestId.current) setPending(false);
+    }
+  }
+
   return <div className={styles.comment}>
     <span>面试评语<span className={styles.optional}>（选填）</span></span>
     <div className={styles.tags} role="group" aria-label={titles[side] + "评语标签"}>
-      {comments[side].map(([label, sentence]) => {
-        const index = lines.indexOf(sentence);
-        const selected = index >= 0;
-        const next = selected ? lines.filter((_, i) => i !== index).join("\n")
-          : note + (note && !note.endsWith("\n") ? "\n" : "") + sentence;
-        const overLimit = next.length > 1000;
+      {comments[side].map(label => {
+        const selected = tags.includes(label);
         return <button key={label} type="button" aria-pressed={selected}
-          title={overLimit ? "剩余字数不足，请先精简评语" : sentence}
-          disabled={disabled || overLimit} onClick={() => onChange(next)}>{label}</button>;
+          disabled={disabled || pending} onClick={() => {
+            setTags(selected ? tags.filter(t => t !== label) : [...tags, label]);
+            setPreview(""); setError("");
+          }}>{label}</button>;
       })}
     </div>
-    <textarea aria-label="面试评语（选填）" placeholder="选择标签或直接写评语" value={note}
+    {tags.length > 0 && <div className={styles.actions}>
+      <button type="button" className="action-link" disabled={pending || disabled} onClick={generate}>
+        {pending ? "生成中…" : generated || preview ? "AI 重新生成" : "AI 生成评语"}
+      </button>
+      <span className={styles.optional}>仅将所选标签发送给模型</span>
+    </div>}
+    {error && <p role="alert" className={styles.error}>{error}</p>}
+    {preview && <div className={styles.conflict}>
+      <strong>AI 草稿</strong><p>{preview}</p>
+      {combined.length > 1000 && <p>追加后将超过 1000 字，请先精简评语。</p>}
+      <div className={styles.actions}>
+        <button type="button" className="action-link" disabled={disabled || combined.length > 1000}
+          onClick={() => { onChange(combined); setGenerated(preview); setPreview(""); }}>追加到评语</button>
+        <button type="button" className="action-link" onClick={() => setPreview("")}>放弃草稿</button>
+      </div>
+    </div>}
+    <textarea aria-label="面试评语（选填）" placeholder="选择标签生成评语，或直接填写" value={note}
       rows={4} maxLength={1000} disabled={disabled} onChange={event => onChange(event.target.value)} />
   </div>;
 }
 
-export function HrRatingFields({ labels = hrLabels, group, values, disabled, onChange, oldScores, note, onNote }: {
+export function HrRatingFields({ labels = hrLabels, group, values, disabled, onChange, oldScores, note, onNote, target }: {
+  target: CommentTarget;
   labels?: readonly string[]; group: string; values: (HrLevel | null)[]; disabled: boolean;
   onChange: (values: (HrLevel | null)[]) => void; oldScores?: (number | null)[] | null;
   note: string; onNote: (text: string) => void;
@@ -80,7 +114,7 @@ export function HrRatingFields({ labels = hrLabels, group, values, disabled, onC
       </div>
     ))}
     </div>
-    <RatingComment side="hr" note={note} disabled={disabled} onChange={onNote} />
+    <RatingComment key={target.version} target={target} side="hr" note={note} disabled={disabled} onChange={onNote} />
   </div>;
 }
 
@@ -417,7 +451,7 @@ export default function InterviewRatings({ meeting, side, busy, onSaved, onEvide
         checking ? "正在核对…" : saved ? "尚未提交" : "尚未保存"}</span>}
     </div>
     {historical && <p className={styles.muted}>本轮沿用已保存的四项评分草稿。</p>}
-    {levels ? <HrRatingFields group={"hr-" + meeting.id} labels={card.axes.map(axis => axis.label)}
+    {levels ? <HrRatingFields target={meeting} group={"hr-" + meeting.id} labels={card.axes.map(axis => axis.label)}
       oldScores={card.scores} values={levels} disabled={locked}
       note={note} onNote={next => change({ values, note: next })}
       onChange={next => change({ values: next.map(value => value ?? ""), note })} />
@@ -434,7 +468,7 @@ export default function InterviewRatings({ meeting, side, busy, onSaved, onEvide
           onChange={event => change({ values: values.map((v, j) => i === j ? event.target.value : v), note })} />
       </div>)}
     </div>}
-    {!hr && !historical && <RatingComment side={side} note={note} disabled={locked}
+    {!hr && !historical && <RatingComment key={meeting.version} target={meeting} side={side} note={note} disabled={locked}
       onChange={next => change({ values, note: next })} />}
     {invalid >= 0 && <p role="alert" className={styles.error}>「{card.axes[invalid].label}」请填 0 到 100 的整数。</p>}
     {checking && <p role="status">保存结果待核对，已保留本页输入。<button type="button" className="action-link"

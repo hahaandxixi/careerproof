@@ -16,6 +16,7 @@ from app.schemas.recruitment import (
     FinalResultEdit,
     HandoffEdit,
     ReviewDecisionEdit,
+    RatingCommentRequest,
     RoundReportEdit,
     ScheduleEdit,
     ScoreEdit,
@@ -29,6 +30,7 @@ from app.services.applications import ApplicationService
 from app.services.recruitment import RecruitmentService
 from app.services.recruitment_stage import RecruitmentStage
 from app.services.resume_screening import analyze_resume
+from app.services.rating_comments import rating_comment
 from app.services.round_reports import round_report
 from app.services.task_runner import FastAPIBackgroundTaskRunner, TaskSubmissionService
 
@@ -117,6 +119,14 @@ async def score(
     user: User = Depends(get_current_user), session: AsyncSession = Depends(get_session),
 ):
     return success(await RecruitmentService(session).score(application_id, number, user, payload))
+
+
+@router.post("/applications/{application_id}/rounds/{number}/rating-comment", response_model=ApiResponse[dict])
+async def draft_rating_comment(
+    application_id: UUID, number: int, payload: RatingCommentRequest,
+    user: User = Depends(get_current_user), session: AsyncSession = Depends(get_session),
+):
+    return success(await rating_comment(RecruitmentService(session), application_id, number, user, payload))
 
 
 @router.post("/applications/{application_id}/rounds/{number}/report", response_model=ApiResponse[dict])

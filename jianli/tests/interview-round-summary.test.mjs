@@ -248,26 +248,53 @@ test("分轮对比、归档和导出承认完整的四档评价，保留旧百�
   assert.equal(recruitment.validTeamRatings({ ...round, ratings: { technical, hr: { ...hr, scores: [1, 2, 3, 4] } } }), false);
 });
 
-test("评语标签按角色独立，保留手写与改过的句子，达到上限不截断", () => {
-  let note = "我的观察。";
-  function tags(side) {
-    const view = ratingCards.RatingComment({ side, note, onChange: next => { note = next; }, disabled: false });
-    return Object.fromEntries(view.props.children[1].props.children.map(el => [el.props.children, el.props]));
-  }
-  tags("hr")["乐观"].onClick();
-  tags("hr")["内向"].onClick();
-  assert.equal(note, "我的观察。\n面对困难时态度乐观。\n交流时偏内向。");
-  assert.equal(tags("hr")["乐观"]["aria-pressed"], true);
-  tags("hr")["乐观"].onClick();
-  assert.equal(note, "我的观察。\n交流时偏内向。");
-  note = note.replace("偏内向", "开始有点拘谨，随后很自然");
-  assert.equal(tags("hr")["内向"]["aria-pressed"], false);
-  tags("technical")["考虑边界"].onClick();
-  assert.match(note, /随后很自然。\n考虑到了边界条件和异常情况。$/);
-  assert.equal(tags("technical")["乐观"], undefined);
-  assert.equal(tags("hr")["考虑边界"], undefined);
-  note = "长".repeat(999);
-  assert.equal(tags("hr")["乐观"].disabled, true);
+test("标签按角色隔离，改选不拼接固定句，不覆盖手写评语", async () => {
+  const state = [], payloads = [];
+  let cursor, note = "本人观察。", result = "表达简明，也能耐心倾听。";
+  const ui = component("InterviewRatings", {
+    "@/lib/interview-rounds": interviewRounds,
+    "@/lib/scheduling": { draftRatingComment: async (...args) => {
+      payloads.push(args);
+      if (!result) throw Error("unavailable");
+      return {comment: result};
+    }},
+    react: {
+      useRef(value) { return state[cursor++] ??= { current: value }; },
+      useEffect() {},
+      useState(value) { const i = cursor++; state[i] ??= value; return [state[i], next => state[i] = next]; },
+    },
+  });
+  const render = (side="hr") => {
+    cursor = 0;
+    const view = ui.RatingComment({side, note, disabled:false, target:{applicationId:"a",roundNumber:2,version:4},onChange:value=>note=value});
+    const buttons = {};
+    function walk(child) {
+      if (Array.isArray(child)) return child.forEach(walk);
+      if (!child?.props) return;
+      if (child.type==="button") buttons[child.props.children] = child.props;
+      walk(child.props.children);
+    }
+    walk(view);
+    return buttons;
+  };
+  assert.equal(render("technical")["乐观"],undefined);
+  assert.equal(render()["测试明确"],undefined);
+  render()["表达清晰"].onClick();
+  render()["善于倾听"].onClick();
+  assert.equal(note,"本人观察。");
+  await render()["AI 生成评语"].onClick();
+  assert.deepEqual(payloads[0], ["a",2,{side:"hr",tags:["表达清晰","善于倾听"],version:4,externalAiConsent:true}]);
+  assert.equal(note,"本人观察。");
+  note="句".repeat(1000);
+  assert.equal(render()["追加到评语"].disabled,true);
+  note="本人观察。";
+  render()["追加到评语"].onClick();
+  assert.equal(note,"本人观察。\n"+result);
+  render()["善于倾听"].onClick();
+  const before=note;
+  result="";
+  await render()["AI 重新生成"].onClick();
+  assert.equal(note,before);
 });
 
 test("未来的面试在分轮对比中仍为待面试", () => {

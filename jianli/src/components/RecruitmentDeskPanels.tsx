@@ -308,6 +308,7 @@ function ScoreEditor({ entry, round, busy, act }: Pick<PanelProps, "entry" | "bu
       <div ref={fields}>
         <h3>HR 评分 · <span aria-live="polite">{missing ? `待选 ${missing} 项` : "已选齐"}</span></h3>
         <HrRatingFields group={"hr-" + entry.applicationId + "-" + round.roundNumber}
+          target={{ applicationId: entry.applicationId, roundNumber: round.roundNumber, version: entry.version }}
           values={values} oldScores={round.scores} disabled={busy} note={note}
           onNote={text => { setNote(text); setReviewed(false); }}
           onChange={next => { setValues(next); setReviewed(false); setError(""); }} />

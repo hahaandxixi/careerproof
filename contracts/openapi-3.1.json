@@ -1363,6 +1363,33 @@
         "title": "ApiResponse[WorkbenchSummary]",
         "type": "object"
       },
+      "ApiResponse_bool_": {
+        "properties": {
+          "code": {
+            "default": 0,
+            "title": "Code",
+            "type": "integer"
+          },
+          "data": {
+            "title": "Data",
+            "type": "boolean"
+          },
+          "message": {
+            "default": "success",
+            "title": "Message",
+            "type": "string"
+          },
+          "requestId": {
+            "title": "Requestid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "ApiResponse[bool]",
+        "type": "object"
+      },
       "ApiResponse_dict_": {
         "properties": {
           "code": {
@@ -7942,6 +7969,47 @@
         "title": "ProtectedResourceMetadata",
         "type": "object"
       },
+      "RatingCommentRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "externalAiConsent": {
+            "title": "Externalaiconsent",
+            "type": "boolean"
+          },
+          "side": {
+            "enum": [
+              "hr",
+              "technical"
+            ],
+            "title": "Side",
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "maxLength": 12,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 8,
+            "minItems": 1,
+            "title": "Tags",
+            "type": "array"
+          },
+          "version": {
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "side",
+          "tags",
+          "externalAiConsent"
+        ],
+        "title": "RatingCommentRequest",
+        "type": "object"
+      },
       "RecommendationEvidence": {
         "properties": {
           "citationId": {
@@ -11038,6 +11106,73 @@
           }
         ],
         "summary": "Schedule",
+        "tags": [
+          "applications"
+        ]
+      }
+    },
+    "/api/v1/applications/{application_id}/rounds/{number}/rating-comment": {
+      "post": {
+        "operationId": "draft_rating_comment_api_v1_applications__application_id__rounds__number__rating_comment_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "application_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Application Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "title": "Number",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RatingCommentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_dict_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Draft Rating Comment",
         "tags": [
           "applications"
         ]
@@ -17538,6 +17673,77 @@
           }
         ],
         "summary": "Me",
+        "tags": [
+          "users"
+        ]
+      }
+    },
+    "/api/v1/users/me/guide": {
+      "get": {
+        "operationId": "guide_state_api_v1_users_me_guide_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_bool_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Guide State",
+        "tags": [
+          "users"
+        ]
+      },
+      "put": {
+        "operationId": "complete_guide_api_v1_users_me_guide_put",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "scope",
+            "required": true,
+            "schema": {
+              "title": "Scope",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_bool_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Complete Guide",
         "tags": [
           "users"
         ]

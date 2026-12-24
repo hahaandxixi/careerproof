@@ -13,6 +13,12 @@ class WorkflowEdit(APIModel):
     version: int = Field(ge=1, strict=True)
 
 
+class RatingCommentRequest(WorkflowEdit):
+    side: Literal["hr", "technical"]
+    tags: list[Annotated[str, Field(min_length=1, max_length=12)]] = Field(min_length=1, max_length=8)
+    external_ai_consent: StrictBool
+
+
 class RoundReportEdit(WorkflowEdit):
     action: Literal["draft", "confirm"]
     comment: str = Field(default="", max_length=1800)

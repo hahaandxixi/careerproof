@@ -218,32 +218,20 @@ test("工作台换行时仅约束装饰下划线，保留标签焦点、滑动�
   assert.equal(declarations(media("(forced-colors: active)"), ".tabIndicator::before").get("background"), "Highlight");
 });
 
-test("工作台只移动箭头，完整推荐列表只过渡底色和标题颜色", () => {
+test("匹配岗位的悬停底色避开分隔线，不同时高亮标题与按钮", () => {
   const jobs = parse(readFileSync(new URL("../src/components/MatchedJobs.module.css", import.meta.url), "utf8"));
   assert.equal(declarations(jobs, ".list li").get("overflow"), "visible");
-  assert.equal(declarations(jobs, ".result .list li").get("transition"), "background-color 180ms ease-out");
-  assert.equal(declarations(jobs, ".result .list h3").get("transition"), "color 180ms ease-out");
-  const active = ".result .list li:is(:hover, :focus-within)";
-  assert.deepEqual([...declarations(jobs, active)], [["background-color", "var(--matched-row-hover)"]]);
-  assert.deepEqual([...declarations(jobs, active + " h3")], [["color", "var(--matched-title-hover)"]]);
-  const compact = ".list[data-compact] li";
-  const highlight = compact + ":is(:hover, :focus-within)";
-  const arrow = highlight + " .open span";
-  assert.equal(declarations(jobs, compact).get("transition"), "background-color 180ms ease-out");
-  assert.equal(declarations(jobs, compact).get("border-radius"), "10px");
-  assert.equal(declarations(jobs, highlight).get("background-color"), "var(--matched-row-hover)");
-  assert.equal(declarations(jobs, highlight + " h3").get("color"), "var(--matched-title-hover)");
+  const inset = declarations(jobs, ".list li::before");
+  assert.equal(inset.get("inset"), "4px 0");
+  assert.equal(inset.get("pointer-events"), "none");
+  assert.equal(inset.get("border-radius"), "8px");
+  assert.equal(declarations(jobs, ".list li:is(:hover, :focus-within)::before").get("background-color"), "var(--matched-row-hover)");
+  jobs.walkRules(rule => assert.doesNotMatch(rule.selector, /:hover.* h3/));
+  const arrow = ".list[data-compact] li:is(:hover, :focus-within) .open span";
   assert.equal(declarations(jobs, arrow).get("transform"), "translateX(3px)");
-  jobs.walkDecls(/^(transform|translate|scale|box-shadow)$/, decl => {
-    assert.equal(decl.parent.selector, arrow);
-    assert.equal(decl.prop, "transform");
-  });
   const reduced = jobs.nodes.find(node => node.type === "atrule" && node.params === "(prefers-reduced-motion: reduce)");
   assert.equal(declarations(reduced, arrow).get("transform"), "none");
-  for (const selector of [".result .list li", ".result .list h3", compact,
-    ".list[data-compact] h3", ".list[data-compact] .open span"]) {
-    assert.equal(declarations(reduced, selector).get("transition"), "none");
-  }
+  assert.equal(declarations(reduced, ".list li::before").get("transition"), "none");
 });
 
 test("workbench keeps a stable surface and highlights actionable rows without motion", () => {

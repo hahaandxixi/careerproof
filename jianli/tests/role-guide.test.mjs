@@ -13,7 +13,7 @@ function control(options = {}) {
     focus() {}, click() { assert.fail("引导不能代替用户执行业务操作"); }, ...options };
 }
 
-function page(ids, jobs) {
+function page(ids, jobs, completed = false) {
   const nodes = new Map(ids.map(id => ['[data-guide="' + id + '"]', [control()]]));
   const main = { querySelectorAll: key => nodes.get(key) ?? [], querySelector: key => nodes.get(key)?.[0] };
   const document = { body: {}, querySelectorAll: main.querySelectorAll,
@@ -40,7 +40,7 @@ function page(ids, jobs) {
   };
   const imports = {
     react, "react-dom": {}, "react/jsx-runtime": {}, "./RoleGuide.module.css": {},
-    "@/lib/api/client": { api: { listJobs: jobs } },
+    "@/lib/api/client": { api: { listJobs: jobs, guideCompleted: async () => completed, completeGuide: async () => true } },
   };
   const mod = { exports: {} };
   new Function("require", "module", "exports", "document", "window", "localStorage", "MutationObserver",
@@ -51,9 +51,10 @@ function page(ids, jobs) {
   const flush = () => { while (frames.length) frames.shift()(); };
   return {
     guide, nodes, storage, flush, window, tick() { frames.shift()(); }, changed() { observer?.(); flush(); },
-    start(role) {
+    async start(role) {
       guide.default({ userId: "A", role, ref: {} });
       effects[0]();
+      await Promise.resolve();
       flush();
     },
     get frame() { return values[1]; },
@@ -75,10 +76,10 @@ test("只按本角色能用的现有入口排序，没有候选人时不凑满�
   assert.deepEqual(ids("student"), []);
 });
 
-test("下一步只移动引导，完成和跳过分别按用户、企业和角色记录", () => {
+test("下一步只移动引导，完成和跳过分别按用户、企业和角色记录", async () => {
   const ui = page(["queue", "claim"]);
   const key = ui.guide.guideKey;
-  ui.start("reviewer");
+  await ui.start("reviewer");
   assert.equal(ui.frame.target.step[0], "queue");
   assert.equal(ui.frame.total, 2);
   ui.actions.next();
@@ -91,33 +92,36 @@ test("下一步只移动引导，完成和跳过分别按用户、企业和角�
   assert.equal(ui.storage.has(key("B", "reviewer")), false);
   assert.equal(ui.storage.has(key("A", "hr")), false);
   assert.equal(ui.storage.has(key("A", "reviewer", "other")), false);
+  const fresh = page(["queue", "claim"], undefined, true);
+  await fresh.start("reviewer");
+  assert.equal(fresh.frame, null);
   const skip = page(["queue", "claim"]);
-  skip.start("reviewer");
+  await skip.start("reviewer");
   skip.actions.close();
   skip.changed();
   assert.equal(skip.frame, null);
   assert.equal(skip.storage.get(key("A", "reviewer")), "done");
 });
 
-test("已有报告的求职者不自动打扰，已跳过的账号不再检查岗位", () => {
+test("已有报告的求职者不自动打扰，已跳过的账号不再检查岗位", async () => {
   const student = page(["recommend"]);
   student.nodes.set("[data-guide-graduated]", [control()]);
-  student.start("student");
+  await student.start("student");
   assert.equal(student.frame, null);
   const hr = page(["candidate"], () => assert.fail("已关闭的引导不应读取岗位"));
   hr.storage.set(hr.guide.guideKey("A", "hr"), "done");
   hr.nodes.set("[data-guide-check-jobs]", [control()]);
-  hr.start("hr");
+  await hr.start("hr");
   assert.equal(hr.frame, null);
 });
 
-test("上传表单内暂停项目提示，处理完成后仅指向当前实际缺少的材料", () => {
+test("上传表单内暂停项目提示，处理完成后仅指向当前实际缺少的材料", async () => {
   const portfolio = source("app/portfolio/page.tsx");
   assert.match(portfolio, /needsProject && !needsResume && !uploadKind/);
   assert.match(portfolio, /needsResume && !uploadKind/);
   assert.match(portfolio, /!uploads\.some\(row => !TERMINAL_STATUSES\.has\(row.status\)\)/);
   const ui = page(["resume"]);
-  ui.start("student");
+  await ui.start("student");
   ui.nodes.clear();
   ui.changed();
   assert.equal(ui.frame, null);
@@ -135,7 +139,7 @@ test("HR 只有在真实岗位数确认为零时才会引导发布，查询失�
       return { total };
     });
     ui.nodes.set("[data-guide-check-jobs]", [control()]);
-    ui.start("hr");
+    await ui.start("hr");
     assert.equal(ui.frame, null);
     await Promise.resolve();
     ui.flush();

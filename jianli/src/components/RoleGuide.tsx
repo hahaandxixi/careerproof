@@ -46,11 +46,10 @@ function finished(key: string) {
   try { return localStorage.getItem(key) === "done"; }
   catch { return closed.has(key); }
 }
-function remember(key: string, done: boolean) {
-  if (done) closed.add(key); else closed.delete(key);
+function remember(key: string) {
+  closed.add(key);
   try {
-    if (done) localStorage.setItem(key, "done");
-    else localStorage.removeItem(key);
+    localStorage.setItem(key, "done");
   } catch { /* A restricted browser still remembers this choice for this tab. */ }
 }
 
@@ -163,8 +162,11 @@ export default function RoleGuide({ userId, role, enterpriseId, ref }: GuideProp
   const actions = useRef<{ next(): void; close(): void } | null>(null);
 
   useEffect(() => {
-    if (replay) remember(key, false);
-    if (finished(key)) return;
+    const scope = role === "student" ? userId + ":student" : userId + ":" + enterpriseId + ":" + role;
+    const complete = () => {
+      remember(key);
+      void api.completeGuide(scope).catch(() => { /* Retry the local choice at the next sign-in. */ });
+    };
     let ended = false;
     let current: HTMLElement | undefined;
     let pending = 0;
@@ -181,7 +183,7 @@ export default function RoleGuide({ userId, role, enterpriseId, ref }: GuideProp
     }
     function close() {
       stop();
-      remember(key, true);
+      complete();
       setFrame(null);
       setUnavailable(false);
       if (current?.isConnected && usable(current)) current.focus({ preventScroll: true });
@@ -194,7 +196,7 @@ export default function RoleGuide({ userId, role, enterpriseId, ref }: GuideProp
       if (ended) return;
       if (!replay && role === "student" && document.querySelector("main [data-guide-graduated]")) {
         stop();
-        remember(key, true);
+        complete();
         setFrame(null);
         return;
       }
@@ -223,16 +225,25 @@ export default function RoleGuide({ userId, role, enterpriseId, ref }: GuideProp
         queue();
       } };
     }
-    observer.observe(document.body, { subtree: true, childList: true, attributes: true,
-      attributeFilter: ["data-guide", "data-guide-results", "data-guide-missing", "data-guide-graduated", "data-guide-check-jobs",
-        "data-pending", "disabled", "inert", "hidden", "open", "aria-disabled", "aria-hidden", "class"] });
-    window.addEventListener("resize", queue);
-    queue();
+    function start() {
+      observer.observe(document.body, { subtree: true, childList: true, attributes: true,
+        attributeFilter: ["data-guide", "data-guide-results", "data-guide-missing", "data-guide-graduated", "data-guide-check-jobs",
+          "data-pending", "disabled", "inert", "hidden", "open", "aria-disabled", "aria-hidden", "class"] });
+      window.addEventListener("resize", queue);
+      queue();
+    }
+    if (replay) start();
+    else void api.guideCompleted().then(done => {
+      if (ended) return;
+      if (done) remember(key);
+      else if (finished(key)) complete();
+      else start();
+    }).catch(() => { /* Manual replay remains available when status cannot be read. */ });
     const noTarget = replay ? window.setTimeout(() => {
-      if (!shown && !ended) { setUnavailable(true); stop(); remember(key, true); }
+      if (!shown && !ended) { setUnavailable(true); stop(); complete(); }
     }, 1300) : undefined;
     return () => { stop(); window.clearTimeout(noTarget); };
-  }, [key, role, replay]);
+  }, [key, role, replay, enterpriseId, userId]);
 
   useEffect(() => {
     if (!unavailable) return;

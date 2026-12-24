@@ -99,8 +99,8 @@ export function EnterpriseWorkspace({ user }: { user: CurrentUser }) {
           <span aria-hidden="true">→</span>
         </button>)}
       </div>}
-      {list.length ? <a className="underline" href="/login?next=%2Fjobs%2Fmanage">用其他身份密钥登录</a>
-        : <p className={styles.meta}>加入团队请打开管理员发来的邀请链接。</p>}
+      <p className={styles.meta}>通过管理员的邀请链接加入企业。企业编号用于识别企业，岗位分工决定谁负责该岗位。</p>
+      {!!list.length && <a className="underline" href="/login?next=%2Fjobs%2Fmanage">重新登录其他企业身份</a>}
       <details className={styles.create} open={!list.length}>
         <summary>我是管理员，创建企业</summary>
         <form onSubmit={e => void submit(e)}>

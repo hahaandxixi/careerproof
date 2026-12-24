@@ -112,6 +112,12 @@ function edit(body: unknown, method = "POST"): RequestInit {
   return { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
 }
 
+export function draftRatingComment(applicationId: string, round: number, payload: {
+  version: number; side: keyof TeamRatings; tags: string[]; externalAiConsent: true;
+}) {
+  return request<{ comment: string; model: string; taskId: string }>(
+    "/applications/" + encodeURIComponent(applicationId) + "/rounds/" + round + "/rating-comment", edit(payload));
+}
 export function listRequests(applicationId?: string) {
   const query = applicationId ? "?applicationId=" + encodeURIComponent(applicationId) : "";
   return request<MeetingRequest[]>("/interview-requests" + query);

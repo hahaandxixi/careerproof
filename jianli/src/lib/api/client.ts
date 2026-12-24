@@ -306,6 +306,7 @@ const READ_CACHE_PATHS = new Set(["/resumes", "/projects", "/match-reports", "/j
 const PUBLIC_READ_PATHS = new Set(["/jobs", "/jobs/options"]);
 const LONG_RUNNING_PATHS = new Set(["/career-plans", "/job-recommendations", "/jobs/ai-draft", "/draft-requirements", "/assistant/answer"]);
 const LONG_RUNNING_PATTERNS = [
+  /^\/applications\/[^/]+\/rounds\/\d+\/rating-comment$/,
   /^\/applications\/[^/]+\/verification$/,
   /^\/growth-tasks\/[^/]+\/analyze$/,
   /^\/interview-sessions\/[^/]+\/(?:start|turns\/\d+\/(?:answers|retry))$/,
@@ -348,7 +349,7 @@ function inFlightKey(path: string, init: RequestInit, responseKind: "json" | "fi
   if (responseKind !== "json" || requestMethod(init) !== "GET" || init.signal) return null;
   const pathname = path.split("?")[0];
   // Session identity and live task state are never shared between callers.
-  if (pathname === "/users/me" || pathname.startsWith("/auth/") || pathname.startsWith("/analysis-tasks/")) return null;
+  if (pathname === "/users/me" || pathname === "/users/me/guide" || pathname.startsWith("/auth/") || pathname.startsWith("/analysis-tasks/")) return null;
   return path;
 }
 
@@ -558,6 +559,10 @@ function applicationEvent<T>(result: Promise<T>) {
 }
 
 export const api = {
+  guideCompleted() { return request<boolean>("/users/me/guide", { cache: "no-store" }); },
+  completeGuide(scope: string) {
+    return request<boolean>("/users/me/guide?scope=" + encodeURIComponent(scope), { method: "PUT", keepalive: true });
+  },
   notifications(page = 1, unreadOnly = false, pageSize = 20) { return request<NotificationPage>(`/notifications?page=${page}&pageSize=${pageSize}&unread_only=${unreadOnly}`); },
   notificationCount() { return request<{ unreadCount: number }>("/notifications/unread-count"); },
   readNotification(id: string) { return request<{ unreadCount: number }>(`/notifications/${id}/read`, { method: "POST" }); },

@@ -132,10 +132,11 @@ export default function LoginPage() {
           </label>
 
           {enterpriseEntry && !rejoining && <label className="block">
-            <span className="text-sm font-medium text-slate-700">企业身份密钥</span>
+            <span className="text-sm font-medium text-slate-700">个人身份密钥</span>
             <input type="password" className="field" value={identityKey} required maxLength={128}
               autoComplete="off" spellCheck={false} placeholder="输入个人身份密钥"
               onChange={event => setIdentityKey(event.target.value)} />
+            <span className="mt-1 block text-sm leading-6 text-slate-600">企业账号注册时由系统生成。登录时请填写自己保存的密钥，遗失请联系企业管理员。</span>
           </label>}
 
           {error && (

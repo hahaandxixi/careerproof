@@ -47,7 +47,7 @@
 .columns input,.comment textarea { color:var(--ink-primary); border:1px solid var(--border-strong); border-radius:6px; background:var(--bg-surface); padding:6px 8px; min-width:0; width:100%; }
 .columns input { font-weight:700; font-size:17px; }
 .evidence { text-align:left; color:var(--brand-hover); text-decoration:underline; text-underline-offset:4px; text-decoration-color:var(--border-strong); font-weight:600; }
-.comment { display:grid; grid-template-rows:auto auto 1fr; gap:10px; min-width:0; }
+.comment { display:grid; grid-auto-rows:auto; gap:10px; min-width:0; }
 .optional { font-weight:400; color:var(--ink-muted); font-size:14px; }
 .tags { display:flex; flex-wrap:wrap; gap:6px; }
 .tags button {

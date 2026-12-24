@@ -87,6 +87,7 @@ function panel(step) {
   const cells = [], actions = [];
   let cursor = 0;
   const hooks = {
+    useEffect() {},
     useRef(value) {
       const index = cursor++;
       return cells[index] ??= { current: value };

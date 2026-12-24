@@ -15,11 +15,11 @@ type PublicRole = Exclude<UserRole, "admin">;
 function registrationHint(initialRole: PublicRole, role: PublicRole) {
   if (initialRole === "enterprise") {
     return role === "enterprise"
-      ? "先保存个人身份密钥，再加入或创建企业。"
+      ? "注册后系统会生成个人身份密钥，请保存到密码管理器。"
       : "你选择了求职者账号，注册后将进入「我的材料」。管理岗位请选择企业账号。";
   }
   return role === "enterprise"
-    ? "先保存个人身份密钥，再加入或创建企业。"
+    ? "注册后系统会生成个人身份密钥，请保存到密码管理器。"
     : "注册后返回刚才的页面。仅能查看自己有权访问的内容。";
 }
 
