@@ -18,12 +18,18 @@ def shared_resume(snapshot: dict) -> dict | None:
 def verify_manifest(snapshot, confirmed_ids):
     expected = shared_ids(snapshot)
     confirmed = [str(key) for key in confirmed_ids]
-    if not expected or len(confirmed) != len(set(confirmed)) or sorted(expected) != sorted(confirmed):
+    if (
+        not expected
+        or len(confirmed) != len(set(confirmed))
+        or sorted(expected) != sorted(confirmed)
+    ):
         raise AppError("投递材料与确认的版本不一致，请重新核对", status_code=409, code=4098)
 
 
 def freeze_report(report: MatchReportView, basis: list[dict] | None) -> dict:
-    citations = [source for row in report.items for source in [row.evidence, *row.evidence_list] if source]
+    citations = [
+        source for row in report.items for source in [row.evidence, *row.evidence_list] if source
+    ]
     cited = {source.project_version_id for source in citations}
     materials = [m for m in report.materials if m.kind == "resume" or m.id in cited]
     if cited - {m.id for m in materials if m.kind != "resume"}:

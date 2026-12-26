@@ -20,7 +20,7 @@ from app.main import create_app
 from app.models.identity import EnterpriseMembership, User
 from app.models.recruitment import Job, JobRequirement
 from app.repositories.jobs import JobRepository
-from app.tests.test_jobs_api import staff_open_jobs, admin_organization, organization, register
+from app.tests.test_jobs_api import admin_organization, organization, register, staff_open_jobs
 
 BACKEND = Path(__file__).resolve().parents[2]
 
@@ -414,7 +414,9 @@ async def test_fresh_demo_seed_creates_nine_and_replays_without_writes(jobs_db):
         second = await importer.seed_scenarios(session, UUID(user["id"]))
         assert second["created"] == second["updated"] == second["hidden"] == []
         assert await session.scalar(select(func.count()).select_from(Job)) == 9
-        assert not await JobRepository(session).recommendation_candidates(100)  # No assigned hiring team.
+        assert not await JobRepository(session).recommendation_candidates(
+            100
+        )  # No assigned hiring team.
         from app.tools.technical_careers import classify_title
 
         catalog = importer.load_scenarios()["scenarios"]

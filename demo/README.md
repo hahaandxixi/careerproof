@@ -1,29 +1,9 @@
-# CareerProof 合成演示材料
+# 智能捷聘本地测试材料
 
-展示路线见[功能演示](../docs/guides/功能演示.md)，安装与启动见[使用与启动](../docs/guides/使用与启动.md)。本机[材料库](http://127.0.0.1:3000/demo)提供虚构简历、项目和核对步骤。登录求职者账号后可使用「导入到我的材料」。材料库页面只展示案例，不展示账号和密码。
+按[安装和使用说明](../README.md)启动独立环境。需要一组可对照的材料时，从[九组职业案例](role-cases.json)里选同一编号的简历和作品。只想验证简历直投时，使用一份简历即可。这里的案例供本地测试，和评审站的三组账号分开。
 
-本目录只包含虚构数据，用于本地开发、浏览器主链路验收和后续规则/AI 对照评测。
-姓名、邮箱、项目和经历均为合成内容，不对应真实个人或组织。
+- [简历与两版作品](first-user/README.md)用于核对更新作品后旧投递仍保留原版。
+- [后端岗位](software-backend-job.md)和 [Python 简历](student-resume.txt)可用于逐项核对岗位要求。
+- [接口项目](evidence-api.zip)和[补充检索案例](evidence-function-call.zip)用于检查材料引用。
 
-当前基础样例：
-
-普通网站测试优先使用 [九职业配对案例清单](role-cases.json)。CP01—CP09 各有对应简历、项目/作品和人工步骤，文件名带职业与 v1；`/demo` 按卡片下载。新机可在职证运行时用 scripts/Initialize-Examples.ps1 导入九套示例，同编号配对选择，不混入其他职业。已有材料直接复用；亲自重新上传时，在名称末尾加本轮日期。
-
-修改源材料后运行 `backend/.venv/Scripts/python.exe demo/build_role_packs.py`，生成 `jianli/public/demo-assets/cases/` 下的具名文件与网页清单。过程不联网、不执行项目代码。运行 `backend` 中的 `.venv/Scripts/python.exe -m evals.seed_role_materials --apply` 可导入/复用九套材料，不生成 AI 报告。详见 [演示测试指南](../docs/guides/使用与启动.md)。
-
-以下旧路径保留给已有引用与专项脚本，不再作为所有职业共用的上传案例：
-
-- `student-resume.txt`：声明 Python、FastAPI、PostgreSQL 和测试经验。
-- `evidence-api/`：可静态核验的 FastAPI、PostgreSQL 与 pytest 项目片段。
-- `evidence-function-call/`：受控补检索专项材料，初始候选不包含完整任务，索引内另有可由模型补取的 `create_item`。
-- `software-backend-job.md`：演示岗位及预期证据关系。
-
-生成上传用 ZIP：
-
-```powershell
-Compress-Archive -Path evidence-api\* -DestinationPath evidence-api.zip -Force
-Compress-Archive -Path evidence-function-call\* -DestinationPath evidence-function-call.zip -Force
-```
-
-Function Calling 专项会消耗真实模型额度，优先复用已保存报告；需要重跑时按
-[演示测试指南](../docs/guides/使用与启动.md)执行。
+维护样例时可在项目根目录运行 `backend/.venv/Scripts/python.exe demo/build_role_packs.py`。它只整理本地样例。使用外部模型分析材料会产生费用，开始前请检查授权和预算。

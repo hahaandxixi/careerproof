@@ -15,7 +15,9 @@ class WorkflowEdit(APIModel):
 
 class RatingCommentRequest(WorkflowEdit):
     side: Literal["hr", "technical"]
-    tags: list[Annotated[str, Field(min_length=1, max_length=12)]] = Field(min_length=1, max_length=8)
+    tags: list[Annotated[str, Field(min_length=1, max_length=12)]] = Field(
+        min_length=1, max_length=8
+    )
     external_ai_consent: StrictBool
 
 

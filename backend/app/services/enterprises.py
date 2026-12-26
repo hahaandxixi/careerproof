@@ -95,7 +95,11 @@ class EnterpriseService:
             raise AppError("只有企业账号可以创建组织", code=4033, status_code=403)
         user_id = user.id
         # Existing clients create an owner. The HR registration flow starts a new team directly.
-        role = MembershipRole.HR if request.start_as_hr and user.role == UserRole.ENTERPRISE else MembershipRole.OWNER
+        role = (
+            MembershipRole.HR
+            if request.start_as_hr and user.role == UserRole.ENTERPRISE
+            else MembershipRole.OWNER
+        )
         for _ in range(8):
             enterprise = Enterprise(
                 name=request.name,
@@ -118,7 +122,9 @@ class EnterpriseService:
                 await self.session.rollback()
                 continue
             return EnterpriseEnrollment(
-                **self._view(enterprise, role).model_dump(exclude={"can_manage_team"}), can_manage_team=True, identity_key=secret,
+                **self._view(enterprise, role).model_dump(exclude={"can_manage_team"}),
+                can_manage_team=True,
+                identity_key=secret,
             )
         raise AppError("企业创建失败，请重试", code=4098, status_code=409)
 

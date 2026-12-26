@@ -49,7 +49,9 @@ def _previews(materials):
 
 
 async def freeze_submission(session, job, user, request):
-    rows = list(await session.scalars(select(JobRequirement).where(JobRequirement.job_id == job.id)))
+    rows = list(
+        await session.scalars(select(JobRequirement).where(JobRequirement.job_id == job.id))
+    )
     by_id = {r.id: r for r in rows}
     if len(rows) != len(request.requirement_ids) or set(request.requirement_ids) != set(by_id):
         raise AppError("岗位要求已更新，请刷新后重新核对", status_code=409, code=4098)
@@ -127,7 +129,9 @@ def analysis_state(snapshot):
             return "failed"
         if started.tzinfo is None:
             started = started.replace(tzinfo=UTC)
-        if (datetime.now(UTC) - started).total_seconds() > settings.ai_workflow_timeout_seconds + 60:
+        if (
+            datetime.now(UTC) - started
+        ).total_seconds() > settings.ai_workflow_timeout_seconds + 60:
             return "failed"
     return state
 
@@ -208,8 +212,13 @@ async def analyze_resume(application_id):
         item = await session.scalar(statement.execution_options(populate_existing=True))
         if item:
             await expire_screening(session, item)
-        valid = (item and item.report_snapshot.get("analysisState") == "running" and item.status != "withdrawn" and item.consent_at
-                 and item.report_snapshot.get("taskId") == str(task.id))
+        valid = (
+            item
+            and item.report_snapshot.get("analysisState") == "running"
+            and item.status != "withdrawn"
+            and item.consent_at
+            and item.report_snapshot.get("taskId") == str(task.id)
+        )
         if valid:
             item.report_snapshot = {**item.report_snapshot, **result}
         ok = valid and result["analysisState"] == "completed"

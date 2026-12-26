@@ -200,7 +200,9 @@ async def verify_reconsent(data, student, hr, other, job_id, old_id, new_report,
     await data(other, "GET", f"/api/v1/applications/{new_id}", expected=404)
     opened = await data(hr, "POST", f"/api/v1/applications/{new_id}/view")
     shared = [m for m in new_report["materials"] if m["id"] in payload["confirmedMaterialIds"]]
-    assert opened["report"] == {**new_report, "materials": shared}, "New application copied a stale snapshot"
+    assert opened["report"] == {**new_report, "materials": shared}, (
+        "New application copied a stale snapshot"
+    )
     reread = await data(hr, "POST", f"/api/v1/applications/{new_id}/view")
     assert reread["report"] == opened["report"]
     board = await data(hr, "GET", board_url)

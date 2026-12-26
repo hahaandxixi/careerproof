@@ -13,7 +13,13 @@ from app.agents.provider import redact_external_text
 from app.core.exceptions import AppError
 from app.models.audit import AuditLog
 from app.models.enums import MembershipRole, UserRole
-from app.models.identity import Enterprise, EnterpriseDepartment, EnterpriseMembership, StudentProfile, User
+from app.models.identity import (
+    Enterprise,
+    EnterpriseDepartment,
+    EnterpriseMembership,
+    StudentProfile,
+    User,
+)
 from app.models.notification import Notification
 from app.models.recruitment import Application, ApplicationEvent, HiringRound, Job
 from app.models.scheduling import SchedulingRequest
@@ -344,9 +350,15 @@ class RecruitmentService:
                     "page_size": page_size,
                 }
             return {"versions": versions}
-        department = select(EnterpriseDepartment.name).where(
-            EnterpriseDepartment.id == Job.department_id, EnterpriseDepartment.enterprise_id == Job.enterprise_id
-        ).correlate(Job).scalar_subquery()
+        department = (
+            select(EnterpriseDepartment.name)
+            .where(
+                EnterpriseDepartment.id == Job.department_id,
+                EnterpriseDepartment.enterprise_id == Job.enterprise_id,
+            )
+            .correlate(Job)
+            .scalar_subquery()
+        )
         statement = (
             scoped(
                 select(Application, Job, User, ApplicationEvent, stage_value, department,
@@ -361,9 +373,17 @@ class RecruitmentService:
             [item.id for item, *_, can_read, _name in rows if can_read]
         )
         items = [
-            dict({**_summary(item, job, user, grouped.get(item.id, []), event, viewer_id=actor.id),
-                  "stage": current} if can_read else _team_progress(item, job, user, current, owner_name),
-                 departmentName=department_name)
+            dict(
+                {
+                    **_summary(
+                        item, job, user, grouped.get(item.id, []), event, viewer_id=actor.id
+                    ),
+                    "stage": current,
+                }
+                if can_read
+                else _team_progress(item, job, user, current, owner_name),
+                departmentName=department_name,
+            )
             for item, job, user, event, current, department_name, can_read, owner_name in rows
         ]
         if paged:
@@ -401,9 +421,16 @@ class RecruitmentService:
         rounds = (await self._rounds([item.id])).get(item.id, [])
         await self.session.flush()
         result = _summary(item, job, candidate, rounds, await self._result_event(item.id))
-        result["departmentName"] = await self.session.scalar(select(EnterpriseDepartment.name).where(
-            EnterpriseDepartment.id == job.department_id, EnterpriseDepartment.enterprise_id == job.enterprise_id
-        )) if job.department_id else None
+        result["departmentName"] = (
+            await self.session.scalar(
+                select(EnterpriseDepartment.name).where(
+                    EnterpriseDepartment.id == job.department_id,
+                    EnterpriseDepartment.enterprise_id == job.enterprise_id,
+                )
+            )
+            if job.department_id
+            else None
+        )
         result["stage"] = await self.session.scalar(
             select(recruitment_stage(_now()))
             .select_from(Application)
@@ -594,8 +621,11 @@ class RecruitmentService:
             else:
                 _require(item.review_decision, "请等用人部门提交本轮意见。")
                 if item.review_decision != kind:
-                    _require(kind in ("passed", "declined") and item.review_decision in ("passed", "declined"),
-                             "请核对面试进度。")
+                    _require(
+                        kind in ("passed", "declined")
+                        and item.review_decision in ("passed", "declined"),
+                        "请核对面试进度。",
+                    )
         if item.consent_version == TEAM_CONSENT or (item.report_snapshot or {}).get("directResume"):
             _require(all((r.assessments or {}).get("roundReport", {}).get("confirmedAt")
                          for r in rounds if r.status == "submitted"),

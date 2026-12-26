@@ -286,14 +286,19 @@ async def test_publish_and_initial_assignment_are_atomic(jobs_db):
         bad = await hr.post("/api/v1/jobs", json=job_payload(org, departmentId=str(uuid4())))
         assert bad.status_code == 409
         created = await hr.post("/api/v1/jobs", json=job_payload(org, departmentId=did))
-        assert created.status_code == 201 and created.json()["data"]["staffingStatus"] == "missing_reviewer"
+        assert (
+            created.status_code == 201
+            and created.json()["data"]["staffingStatus"] == "missing_reviewer"
+        )
         draft = await hr.post("/api/v1/jobs", json=job_payload(org, status="draft"))
         path = "/api/v1/jobs/" + draft.json()["data"]["id"]
         update = {"status": "published", "departmentId": did}
         assert (await hr.patch(path, json=update)).status_code == 200
         assert (await hr.patch(path, json=update)).status_code == 409
         async with factory() as session:
-            jobs = (await session.scalars(select(Job).where(Job.enterprise_id == UUID(org["id"])))).all()
+            jobs = (
+                await session.scalars(select(Job).where(Job.enterprise_id == UUID(org["id"])))
+            ).all()
             assert len(jobs) == 2 and all(str(j.department_id) == did for j in jobs)
 
 

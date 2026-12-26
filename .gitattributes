@@ -48,3 +48,9 @@ backend/app/tools/sql_conditions.py text eol=lf
 backend/app/tools/sql_signup.py text eol=lf
 backend/app/tools/test_evidence_conditions.py text eol=lf
 backend/app/tools/validation_conditions.py text eol=lf
+backend/app/agents/plan_consistency.py text eol=lf
+backend/app/tools/python_business.py text eol=lf
+backend/app/tools/pytest_requests.py text eol=lf
+
+# Keep unified diff context lines and their single-space blank markers intact.
+deployment/*.patch -text -whitespace

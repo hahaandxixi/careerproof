@@ -23,10 +23,16 @@ async def application_payload(student, report_id, *, share_consent=True):
         "reportId": str(report_id),
         "shareConsent": share_consent,
         "includeHr": True,
-        "confirmedMaterialIds": [m["id"] for m in report["materials"] if m["kind"] == "resume"
-                                 or any(src and src.get("projectVersionId") == m["id"]
-                                        for row in report["items"]
-                                        for src in [row.get("evidence"), *row.get("evidenceList", [])])],
+        "confirmedMaterialIds": [
+            m["id"]
+            for m in report["materials"]
+            if m["kind"] == "resume"
+            or any(
+                src and src.get("projectVersionId") == m["id"]
+                for row in report["items"]
+                for src in [row.get("evidence"), *row.get("evidenceList", [])]
+            )
+        ],
         "expectedReviewRevision": report["reviewRevision"],
     }
 

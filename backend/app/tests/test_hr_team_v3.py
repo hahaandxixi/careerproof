@@ -255,7 +255,10 @@ async def test_two_active_hr_and_independent_replacement(jobs_db):
         assert (await second.get(rights)).status_code == 403
         assert (await second.post(rights, json={"role": "hr"})).status_code == 403
         assert (await second.get(f"{API}/enterprises/hr-team")).json()["data"]["owned"] == []
-        for protected in (first_membership, member_for(roster, org["id"], owner_user["id"])["membershipId"]):
+        for protected in (
+            first_membership,
+            member_for(roster, org["id"], owner_user["id"])["membershipId"],
+        ):
             assert (await first.post(
                 f"{API}/enterprises/{org['id']}/hr-members/{protected}/deactivate"
             )).status_code == 404

@@ -36,11 +36,18 @@ strength 简短概括有依据的相对优势，verify 说明仍待核实的具�
 
 
 def input_cards(ratings):
-    return {role: {
-        "items": [{"label": redact_external_text(axis["label"]), "value": value}
-                  for axis, value in zip(card["axes"], card.get("levels") or card["scores"], strict=True)],
-        "note": redact_external_text(card["note"]),
-    } for role, card in ratings.items()}
+    return {
+        role: {
+            "items": [
+                {"label": redact_external_text(axis["label"]), "value": value}
+                for axis, value in zip(
+                    card["axes"], card.get("levels") or card["scores"], strict=True
+                )
+            ],
+            "note": redact_external_text(card["note"]),
+        }
+        for role, card in ratings.items()
+    }
 
 
 def grounded_text(raw, cards):
@@ -126,7 +133,10 @@ async def round_report(service, application_id, number, actor, payload):
         except Exception as exc:
             raise AppError("AI 草拟失败，请重试或直接填写评语", status_code=503, code=5032) from exc
         item, job, slot = await read()
-        if rating_view(item, slot) != ratings or slot.assessments.get("roundReport", {}) != previous:
+        if (
+            rating_view(item, slot) != ratings
+            or slot.assessments.get("roundReport", {}) != previous
+        ):
             raise AppError("本轮资料已更新，请重新读取", status_code=409, code=4098)
         report = {"comment": text, "model": model, "taskId": str(task.id)}
     else:
@@ -135,11 +145,18 @@ async def round_report(service, application_id, number, actor, payload):
         student = await session.get(StudentProfile, item.student_id)
         candidate = await session.get(User, student.user_id)
         report = {
-            **previous, "comment": payload.comment.strip(), "confirmedAt": iso_utc(datetime.now(UTC)),
-            "reviewer": actor.display_name, "company": job.company_name, "job": job.title,
-            "candidate": candidate.display_name, "roundNumber": number, "startsAt": iso_utc(slot.starts_at),
+            **previous,
+            "comment": payload.comment.strip(),
+            "confirmedAt": iso_utc(datetime.now(UTC)),
+            "reviewer": actor.display_name,
+            "company": job.company_name,
+            "job": job.title,
+            "candidate": candidate.display_name,
+            "roundNumber": number,
+            "startsAt": iso_utc(slot.starts_at),
             "materials": item.report_snapshot.get("materials", []),
-            "ratings": ratings, "reviewerId": str(actor.id),
+            "ratings": ratings,
+            "reviewerId": str(actor.id),
         }
     slot.assessments = {**slot.assessments, "roundReport": report}
     await service._record(item, actor, "round_report_" + payload.action, number=number)

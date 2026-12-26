@@ -24,7 +24,11 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.evidence_workflow import _model_semaphore, _response_format_kind
-from app.agents.provider import OpenAICompatibleProvider, ProviderOutputTruncatedError, get_ai_provider
+from app.agents.provider import (
+    OpenAICompatibleProvider,
+    ProviderOutputTruncatedError,
+    get_ai_provider,
+)
 from app.core.config import settings
 from app.core.database import async_session_factory
 from app.core.exceptions import AppError

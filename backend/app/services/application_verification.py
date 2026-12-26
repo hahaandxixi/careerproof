@@ -102,7 +102,8 @@ snippetRef仅指向sharedSnippets中的片段原文，不能用作引用编号�
 若为 true，最多概括一条代码或文档事实，例如“函数按金额字段求和”。不要复述内部状态或字段名称。
 所有陈述、疑问、否定、引述与理由都不要断言能力、作者归属或岗位符合性。
 避免“具备某能力”“满足要求”“本人实现了”“候选人负责”“已验证通过”等表述，即使加上“无法证明”“是否”也不用。
-把运行记录、分工等不确定性留在 informationGap。对有实现依据的要求，问题须指向该要求独有的具体操作或判断。
+把运行记录、分工等不确定性留在 informationGap。\
+对有实现依据的要求，问题须指向该要求独有的具体操作或判断。
 同一材料涉及多个要求时，每项从不同角度追问，例如边界输入、约束作用、返回结果或测试覆盖范围。
 整份报告最多问一次个人分工或贡献证明；不得只换技能名重问同一件事。
 不得把未展示的信息说成不会或没有经历。不要写可选字段。
@@ -195,7 +196,9 @@ def validate_verification(raw: dict, report_snapshot: dict) -> VerificationAnaly
                 for citation in item.citation_ids
             )
         ):
-            raise VerificationCitationError("Visible support requires personal evidence and an evidenced verdict")
+            raise VerificationCitationError(
+                "Visible support requires personal evidence and an evidenced verdict"
+            )
         texts = [
             item.visible_support or "",
             item.information_gap,
@@ -800,7 +803,10 @@ async def _execute_claimed_verification(session, task_id, token, session_factory
                             hint = "上次过长，每项只留一个短问题和简短依据。"
                         elif isinstance(exc, VerificationCitationError):
                             reason = "citation_scope"
-                            hint = "禁止跨要求引用。只从本项允许编号选取，无个人依据时支持说明为null。"
+                            hint = (
+                                "禁止跨要求引用。只从本项允许编号选取，"
+                                "无个人依据时支持说明为null。"
+                            )
                         elif _response_format_kind(exc):
                             reason = "format"
                             hint = "严格按指定字段和类型给出JSON，完整覆盖全部要求。"
@@ -812,7 +818,10 @@ async def _execute_claimed_verification(session, task_id, token, session_factory
                         used = provider.usage_records[-1].usage
                         inputs -= used.input_tokens
                         outputs -= used.output_tokens
-                        if min(inputs, used.input_tokens, used.output_tokens) <= 0 or outputs < count * 110:
+                        if (
+                            min(inputs, used.input_tokens, used.output_tokens) <= 0
+                            or outputs < count * 110
+                        ):
                             raise
                         saved["correctionReason"] = reason
                         prompt += "\n重新生成一次。" + hint

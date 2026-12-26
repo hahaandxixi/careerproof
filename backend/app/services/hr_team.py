@@ -76,7 +76,9 @@ class HrTeamService:
         )
         if not member:
             raise _missing()
-        if role == MembershipRole.HR and (member.user_id == self.user.id or member.role == MembershipRole.OWNER):
+        if role == MembershipRole.HR and (
+            member.user_id == self.user.id or member.role == MembershipRole.OWNER
+        ):
             raise _missing()
         if member.role == MembershipRole.OWNER:
             another = await self.db.scalar(select(Member.id).where(

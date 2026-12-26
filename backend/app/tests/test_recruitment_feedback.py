@@ -40,7 +40,9 @@ async def reviewed(db, tmp_path, monkeypatch, *, two=True):
         # This suite covers feedback claims for pre-screening team receipts.
         async with factory() as session:
             receipt = await session.get(Application, UUID(aid))
-            receipt.report_snapshot = {k: v for k, v in receipt.report_snapshot.items() if k != "screening"}
+            receipt.report_snapshot = {
+                k: v for k, v in receipt.report_snapshot.items() if k != "screening"
+            }
             await session.commit()
         path = f"{API}/applications/{aid}"
         opened = await _open(tech, aid)

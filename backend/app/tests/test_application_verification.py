@@ -21,7 +21,11 @@ from app.models.recruitment import Application, Job, JobRequirement
 from app.services import application_verification as verification
 from app.services.analysis import AnalysisService
 from app.services.task_runner import FastAPIBackgroundTaskRunner
-from app.tests.submission_helpers import application_payload, copy_project_evidence, seed_legacy_consent
+from app.tests.submission_helpers import (
+    application_payload,
+    copy_project_evidence,
+    seed_legacy_consent,
+)
 from app.tests.test_applications_api import close, setup
 from app.tests.test_jobs_api import organization, register, seed_member
 from app.tests.test_real_matching import matching_db  # noqa: F401
@@ -29,7 +33,9 @@ from app.tests.test_real_matching import matching_db  # noqa: F401
 SYNTHETIC_KEY = "sk-synthetic-verification-key-000001"
 
 
-def citation(identifier, snippet, *, project_version_id, provenance="portfolio", path="analysis.py"):
+def citation(
+    identifier, snippet, *, project_version_id, provenance="portfolio", path="analysis.py"
+):
     return {
         "citationId": identifier,
         "projectVersionId": project_version_id,
@@ -188,11 +194,24 @@ async def case(matching_db, tmp_path, monkeypatch):  # noqa: F811
         }
         for skill, text, verdict, evidence in (
             ("SQL", "能够编写SQL查询", "gap", []),
-            ("Python", "能够实现数据导出", "partial", [
-                citation("R3-E1", "导出功能已全部完成。", path="README.md", project_version_id=version),
-                citation("R3-E2", "def export():\n    raise NotImplementedError\n",
-                         project_version_id=version),
-            ]),
+            (
+                "Python",
+                "能够实现数据导出",
+                "partial",
+                [
+                    citation(
+                        "R3-E1",
+                        "导出功能已全部完成。",
+                        path="README.md",
+                        project_version_id=version,
+                    ),
+                    citation(
+                        "R3-E2",
+                        "def export():\n    raise NotImplementedError\n",
+                        project_version_id=version,
+                    ),
+                ],
+            ),
         ):
             requirement = JobRequirement(
                 job_id=UUID(job["id"]), skill_name=skill, raw_text=text
@@ -231,7 +250,10 @@ async def case(matching_db, tmp_path, monkeypatch):  # noqa: F811
         application = await session.get(Application, UUID(application_id))
         assert application.report_snapshot["screening"] == "pending"
         assert "screening" not in snapshot
-        application.report_snapshot = {**application.report_snapshot, "items": deepcopy(snapshot["items"])}
+        application.report_snapshot = {
+            **application.report_snapshot,
+            "items": deepcopy(snapshot["items"]),
+        }
         await session.commit()
     try:
         yield Case(
@@ -483,7 +505,9 @@ async def test_invalid_citations_fail_without_overwriting_report(case, monkeypat
     assert result["status"] == "failed" and result["analysis"] is None
     assert result["failureKind"] == "citation_scope" and result["usage"]["inputTokens"] == 246
     assert len(calls) == 2
-    assert json.loads(calls[0].content)["messages"][1] == json.loads(calls[1].content)["messages"][1]
+    assert (
+        json.loads(calls[0].content)["messages"][1] == json.loads(calls[1].content)["messages"][1]
+    )
     snapshot = (await case.hr.post(
         f"/api/v1/applications/{case.application_id}/view"
     )).json()["data"]["report"]

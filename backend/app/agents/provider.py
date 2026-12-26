@@ -1046,7 +1046,9 @@ class OpenAICompatibleProvider:
                 {"role": "system", "content": system},
                 {
                     "role": "user",
-                    "content": json.dumps(_redact_external_value(data), ensure_ascii=False, separators=(",", ":")),
+                    "content": json.dumps(
+                        _redact_external_value(data), ensure_ascii=False, separators=(",", ":")
+                    ),
                 },
             ],
         }

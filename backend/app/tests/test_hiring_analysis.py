@@ -22,7 +22,9 @@ def test_round_summary_uses_only_this_pair_and_checks_both_quotes():
     })
     assert cards["technical"]["items"] == [{"label": "SQL", "value": 0}]
     assert cards["hr"]["items"] == [{"label": "沟通", "value": "良好"}]
-    raw = dict(strength="能说明分工", verify="需核对联表查询", technicalQuote="未作答", hrQuote="说明分工")
+    raw = dict(
+        strength="能说明分工", verify="需核对联表查询", technicalQuote="未作答", hrQuote="说明分工"
+    )
     assert "部门“未作答”" in grounded_text(raw, cards)
     with pytest.raises(ValueError):
         grounded_text(dict(raw, technicalQuote="能说明分工"), cards)

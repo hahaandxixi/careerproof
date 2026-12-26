@@ -28,6 +28,8 @@ from app.services.career_planning import (
 )
 from app.tests.test_real_matching import (
     create_open_job as create_job,
+)
+from app.tests.test_real_matching import (
     matching_db,  # noqa: F401
     register,
     upload_materials,

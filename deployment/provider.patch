@@ -1,0 +1,12 @@
+--- a/backend/app/agents/provider.py
++++ b/backend/app/agents/provider.py
+@@ -918,7 +918,8 @@
+             attempt_id = await observer.before_send(request) if observer else None
+             physical_started = perf_counter()
+             try:
+-                response = await client.post(
++                from app.agents.judge_budget import metered_post
++                response = await metered_post(client,
+                     self._endpoint,
+                     headers={
+                         "Authorization": f"Bearer {self._api_key}",

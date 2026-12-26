@@ -1751,6 +1751,15 @@
       "ApplicationCreate": {
         "additionalProperties": false,
         "properties": {
+          "confirmedMaterialIds": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Confirmedmaterialids",
+            "type": "array"
+          },
           "expectedReviewRevision": {
             "minimum": 1.0,
             "title": "Expectedreviewrevision",
@@ -1776,6 +1785,7 @@
           "reportId",
           "shareConsent",
           "includeHr",
+          "confirmedMaterialIds",
           "expectedReviewRevision"
         ],
         "title": "ApplicationCreate",
@@ -7817,7 +7827,6 @@
       "ProjectPreviewResult": {
         "properties": {
           "candidateCount": {
-            "maximum": 100.0,
             "minimum": 0.0,
             "title": "Candidatecount",
             "type": "integer"
@@ -7887,7 +7896,6 @@
             "type": "integer"
           },
           "scannedCount": {
-            "maximum": 100.0,
             "minimum": 0.0,
             "title": "Scannedcount",
             "type": "integer"
@@ -8954,6 +8962,16 @@
       "ResumeSubmission": {
         "additionalProperties": false,
         "properties": {
+          "confirmedMaterialIds": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 11,
+            "minItems": 1,
+            "title": "Confirmedmaterialids",
+            "type": "array"
+          },
           "externalAiConsent": {
             "default": false,
             "title": "Externalaiconsent",
@@ -8996,6 +9014,7 @@
           "resumeVersionId",
           "jobId",
           "requirementIds",
+          "confirmedMaterialIds",
           "shareConsent"
         ],
         "title": "ResumeSubmission",

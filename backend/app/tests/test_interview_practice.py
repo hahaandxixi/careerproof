@@ -1496,7 +1496,9 @@ def test_followup_must_use_an_open_point_and_the_same_project():
     assert practice.validate_feedback(raw, **args)["followUp"] == raw["followUp"]
 
 
-async def test_feedback_repairs_unquoted_omission_against_current_question(practice_db, monkeypatch):
+async def test_feedback_repairs_unquoted_omission_against_current_question(
+    practice_db, monkeypatch
+):
     app, factory = practice_db
     async with await client_for(app, factory) as student:
         user = await register(student, "quote-repair@example.com", "student")

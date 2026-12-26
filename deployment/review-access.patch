@@ -1,0 +1,427 @@
+--- a/backend/app/api/dependencies.py
++++ b/backend/app/api/dependencies.py
+@@ -6,6 +6,7 @@
+ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+ from sqlalchemy.ext.asyncio import AsyncSession
+ 
++from app.api.review_access import enforce
+ from app.core.database import get_session
+ from app.core.exceptions import AppError
+ from app.core.security import decode_token, session_version_matches
+@@ -35,4 +36,5 @@
+     if not session_version_matches(payload, user.version):
+         raise AppError("登录凭证已失效", code=4010, status_code=401)
+     await bind_workspace(request, session, user, payload)
++    enforce(request, user.id, session)
+     return user
+--- /dev/null
++++ b/backend/app/api/review_access.py
+@@ -0,0 +1,168 @@
++"""Narrow the rights of the provisioned review accounts after normal authentication."""
++from dataclasses import dataclass
++import os
++from pathlib import Path
++from uuid import UUID
++
++from fastapi import Request
++from pydantic import BaseModel, ConfigDict, Field, ValidationError
++from sqlalchemy import event, false
++from sqlalchemy.orm import with_loader_criteria
++
++from app.core.config import settings
++from app.core.exceptions import AppError
++from app.models.identity import EnterpriseMembership
++from app.models.notification import Notification
++from app.models.recruitment import Application, Job
++from app.models.scheduling import SchedulingRequest
++
++
++class Group(BaseModel):
++    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
++    reviewer: UUID
++    hr: UUID
++    applicant: UUID
++    comparison_user: UUID
++    application: UUID
++    comparison: UUID
++    meeting: UUID
++    resume: UUID
++
++
++class Roster(BaseModel):
++    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
++    job: UUID
++    groups: list[Group] = Field(min_length=3, max_length=3)
++
++
++@dataclass(frozen=True)
++class Grant:
++    role: str
++    job: UUID
++    applications: tuple[UUID, ...]
++    meeting: UUID
++    resume: UUID | None = None
++    staff: tuple[UUID, ...] = ()
++
++
++def load_policy(filename):
++    # This adapter is installed only on the judging site. A partial manifest is unsafe.
++    try:
++        data = Roster.model_validate_json(Path(filename).read_bytes())
++    except (TypeError, OSError, ValidationError):
++        raise RuntimeError("评审名单缺失或格式有误，服务未启动。") from None
++    ids = [v for group in data.groups for v in group.model_dump().values()]
++    if len(set(ids + [data.job])) != 1 + len(ids) or any(v.int == 0 for v in ids + [data.job]):
++        raise RuntimeError("评审名单含空值或重复编号，服务未启动。")
++    grants = {}
++    for g in data.groups:
++        staff = (g.reviewer, g.hr)
++        grants[g.reviewer] = Grant("reviewer", data.job, (g.application, g.comparison),
++                                   g.meeting, staff=staff)
++        grants[g.hr] = Grant("hr", data.job, (g.application,), g.meeting, staff=staff)
++        grants[g.applicant] = Grant("applicant", data.job, (g.application,), g.meeting, g.resume)
++        # Comparison entries only appear in the department queue. They have no login card.
++        grants[g.comparison_user] = Grant("comparison", data.job, (), g.meeting)
++    return grants
++
++
++POLICY = load_policy(os.environ.get("JIEPIN_REVIEW_POLICY_FILE"))
++COMMON = {"/users/me", "/users/me/guide", "/notifications", "/notifications/unread-count", "/enterprises/me"}
++COMPANY = {
++    "/enterprises/{enterprise_id}/staff", "/applications/{application_id}/verification",
++    "/jobs/mine", "/workspace/jobs", "/jobs/{job_id}/applications",
++    "/jobs/{job_id}/applications/access", "/jobs/{job_id}/applications/evidence-counts",
++    "/interview-requests", "/interview-requests/stats", "/interview-requests/{request_id}",
++}
++STUDENT = {
++    "/resumes", "/projects", "/resumes/{resume_id}/versions", "/resume-versions/{version_id}/preview",
++    "/applications/mine", "/workbench/summary", "/interview-requests", "/match-reports",
++    "/career-plans/latest", "/career-plans/last-valid", "/growth-tasks",
++}
++
++
++def deny():
++    raise AppError("请用评审账号查看已有记录。可在体验指南中换角色或观看面试视频。",
++                   status_code=403, code=4038)
++
++
++def check_rejoin(user_id):
++    if user_id in POLICY:
++        deny()
++
++
++def check_material(user_id, payload):
++    grant = POLICY.get(user_id)
++    if grant and (grant.role != "applicant" or payload.resume_version_id != grant.resume
++                  or payload.project_version_ids):
++        raise AppError("请使用这组账号已有的简历查看岗位推荐。", status_code=403, code=4038)
++
++
++def permitted(grant, method, path, params):
++    # An explicit role, HTTP method and complete path must match.
++    allowed = {"job_id": (grant.job,), "application_id": grant.applications,
++               "request_id": (grant.meeting,), "version_id": (grant.resume,)}
++    for key, ids in allowed.items():
++        if key in params and str(params[key]) not in {str(i) for i in ids}:
++            return False
++    if grant.role == "comparison":
++        return False
++    if method == "GET":
++        if path in COMMON or path in {"/jobs/{job_id}", "/applications/{application_id}"}:
++            return True
++        if grant.role == "applicant":
++            return path in STUDENT
++        if grant.role == "reviewer":
++            return path in COMPANY or path == "/workspace/reviews"
++        return grant.role == "hr" and path in COMPANY | {"/recruitment", "/enterprises/departments"}
++    if method == "PUT" and path == "/users/me/guide":
++        return True  # Existing endpoint checks the exact user and active identity.
++    if method == "POST" and grant.role in ("reviewer", "hr"):
++        return path == "/applications/{application_id}/view"
++    return method == "POST" and grant.role == "applicant" and path == "/job-recommendations"
++
++
++def enforce(request: Request, user_id, session):
++    grant = POLICY.get(user_id)
++    if grant is None:
++        return
++    # Nested routers can expose just "/me" in the route object. Check the full
++    # request path and normalize only the parameters already matched by FastAPI.
++    prefix = settings.api_v1_prefix
++    path = request.scope["path"]
++    if not path.startswith(prefix + "/"):
++        deny()
++    fields = {str(value): "{" + name + "}" for name, value in request.path_params.items()}
++    path = "/".join(fields.get(part, part) for part in path[len(prefix):].split("/"))
++    if not permitted(grant, request.method, path, request.path_params):
++        deny()
++    session.info["review_read_only"] = True
++    if path in {"/notifications", "/notifications/unread-count"}:
++        # These accounts have no inbox. Keep the header and tracking page consistent.
++        @event.listens_for(session.sync_session, "do_orm_execute")
++        def empty_inbox(query):
++            if query.is_select:
++                query.statement = query.statement.options(
++                    with_loader_criteria(Notification, false(), include_aliases=True)
++                )
++        return
++    if grant.role == "applicant":
++        return  # Student endpoints already enforce personal ownership.
++    # This session belongs to this HTTP request only. Apply scope before paging/counting.
++    # These conditions intersect, never replace, the original consent and role checks.
++    @event.listens_for(session.sync_session, "do_orm_execute")
++    def limit_rows(query):
++        if query.is_select:
++            query.statement = query.statement.options(
++                with_loader_criteria(Job, Job.id == grant.job, include_aliases=True),
++                with_loader_criteria(Application, Application.id.in_(grant.applications),
++                                     include_aliases=True),
++                with_loader_criteria(SchedulingRequest, SchedulingRequest.id == grant.meeting,
++                                     include_aliases=True),
++            )
++            if path == "/enterprises/{enterprise_id}/staff":
++                query.statement = query.statement.options(
++                    with_loader_criteria(EnterpriseMembership,
++                                         EnterpriseMembership.user_id.in_(grant.staff),
++                                         include_aliases=True),
++                )
+--- a/backend/app/api/v1/analysis.py
++++ b/backend/app/api/v1/analysis.py
+@@ -12,6 +12,7 @@
+ from sqlalchemy.ext.asyncio import AsyncSession
+ 
+ from app.api.dependencies import get_current_user
++from app.api.review_access import check_material
+ from app.api.v1.workbench_summary import WorkbenchSummary, workbench_summary
+ from app.core.config import settings
+ from app.core.database import async_session_factory, get_session
+@@ -157,6 +158,7 @@
+     current_user: User = Depends(get_current_user),
+     session: AsyncSession = Depends(get_session),
+ ) -> ApiResponse[JobRecommendationResult]:
++    check_material(current_user.id, payload)
+     return success(await recommend_jobs(session, payload, current_user))
+ 
+ 
+--- a/backend/app/api/v1/auth.py
++++ b/backend/app/api/v1/auth.py
+@@ -4,6 +4,7 @@
+ from sqlalchemy.exc import SQLAlchemyError
+ from sqlalchemy.ext.asyncio import AsyncSession
+ 
++from app.api.review_access import check_rejoin
+ from app.core.config import settings
+ from app.core.database import get_session
+ from app.core.exceptions import AppError
+@@ -101,6 +102,7 @@
+ ) -> ApiResponse[JoinPreview]:
+     await _admit_login(session, request, payload)
+     user = await AuthService(session).verify_account(payload)
++    check_rejoin(user.id)
+     response.headers["Cache-Control"] = "private, no-store"
+     return success(await JoinCodeService(session).preview(payload.code, user, rejoining=True))
+ 
+@@ -113,6 +115,7 @@
+     """Re-enroll after suspension with a fresh join code. Never issue a login session."""
+     pair = await _admit_login(session, request, payload)
+     user = await AuthService(session).verify_account(payload)
++    check_rejoin(user.id)
+     response.headers["Cache-Control"] = "private, no-store"
+     return success(await JoinCodeService(session).join(
+         payload.code, user, rejoining=True, admitted_pair_key=pair,
+--- a/backend/app/services/applications.py
++++ b/backend/app/services/applications.py
+@@ -317,7 +317,8 @@
+             "consentVersion": item.consent_version,
+             "sharedMaterialIds": shared_ids(item.report_snapshot),
+             "canDownloadResume": (
+-                item.status != "withdrawn" and shared_resume(item.report_snapshot) is not None
++                not self.session.info.get("review_read_only", False)
++                and item.status != "withdrawn" and shared_resume(item.report_snapshot) is not None
+             ),
+             "finalResult": final_result_view(events, item.result_message),
+             "replyKind": item.reply_kind,
+--- /dev/null
++++ b/backend/app/tests/test_review_access.py
+@@ -0,0 +1,181 @@
++"""Exercise the installed review policy against isolated application routes and SQLite."""
++from uuid import UUID, uuid4
++from dataclasses import replace
++import json
++
++import pytest
++from sqlalchemy import select
++
++from app.api import review_access as ra
++from app.core.exceptions import AppError
++from app.models.recruitment import Application
++from app.models.portfolio import ResumeSection
++from app.models.scheduling import SchedulingRequest
++from app.tests.test_applications_api import close
++from app.tests.test_interview_requests import (
++    API, INTERNAL, _act_ok, _create_ok, _focus, _hr_member, _open, _prepare,
++    _requests, _submit, _user_id,
++)
++
++
++def test_reject_invalid_roster(tmp_path, monkeypatch):
++    missing = tmp_path / "policy.json"
++    for bad in (None, missing):
++        with pytest.raises(RuntimeError):
++            ra.load_policy(bad)
++    groups = [{key: str(uuid4()) for key in ra.Group.model_fields} for _ in range(3)]
++    for entries in ([], groups[:2], [groups[0]] * 3):
++        missing.write_text(json.dumps({"job":str(uuid4()),"groups":entries}), encoding="utf-8")
++        with pytest.raises(RuntimeError):
++            ra.load_policy(missing)
++    missing.write_text(json.dumps({"job":str(uuid4()),"groups":groups}), encoding="utf-8")
++    grants = ra.load_policy(missing)
++    assert len(grants) == 12
++    for r in groups:
++        reviewer = grants[UUID(r["reviewer"])]
++        hr = grants[UUID(r["hr"])]
++        assert reviewer.applications == (UUID(r["application"]), UUID(r["comparison"]))
++        assert hr.applications == (UUID(r["application"]),)
++        assert not ra.permitted(hr, "GET", "/applications/{application_id}", {
++            "application_id": r["comparison"]})
++        assert not ra.permitted(grants[UUID(r["comparison_user"])], "GET", "/users/me", {})
++        assert not ra.permitted(hr, "POST", "/future-actions", {})
++        assert not ra.permitted(hr, "POST", "/other/applications/{application_id}/view", {})
++    monkeypatch.setattr(ra, "POLICY", grants)
++    for uid in grants:
++        with pytest.raises(AppError) as exc:
++            ra.check_rejoin(uid)
++        assert exc.value.status_code == 403
++    ra.check_rejoin(uuid4())
++
++
++async def test_reviewers_read_their_own_case_keep_decisions_unchanged(jobs_db, tmp_path, monkeypatch):
++    reviewer, did, student, outsider, job, rid, factory = await _prepare(
++        jobs_db, tmp_path, monkeypatch)
++    hr = second = None
++    try:
++        focus, _ = await _focus(student, rid)
++        hr = await _hr_member(jobs_db[0], factory, job, "one@example.com")
++        second = await _hr_member(jobs_db[0], factory, job, "two@example.com")
++        hid, sid = await _user_id(hr), await _user_id(student)
++        version = (await student.get(API + "/resumes")).json()["data"][0]["versions"][0]["id"]
++        # The scheduling fixture has a file only. Supply its extracted text for matching.
++        async with factory() as session:
++            session.add(ResumeSection(resume_version_id=UUID(version), section_type="body",
++                                      content=(tmp_path / "resume.txt").read_text("utf-8")))
++            await session.commit()
++        item = await _submit(student, rid, legacy_factory=factory)
++        aid = item["id"]
++        view = await _open(reviewer, aid)
++        req = await _create_ok(reviewer, aid, view["workflowVersion"],
++                               focusEvidenceIds=[focus], internalNote=INTERNAL)
++        assert req["status"] == "queued"
++        mid = req["id"]
++        claimed = await _act_ok(hr, mid, req["version"], "claim")
++        assert claimed["status"] == "claimed"
++        job_id, meeting_id, app_id = UUID(job["id"]), UUID(mid), UUID(aid)
++        policy = {
++            did: ra.Grant("reviewer", job_id, (app_id, uuid4()), meeting_id, staff=(did, hid)),
++            hid: ra.Grant("hr", job_id, (app_id,), meeting_id, staff=(did, hid)),
++            sid: ra.Grant("applicant", job_id, (app_id,), meeting_id, UUID(version)),
++        }
++        before = (await reviewer.get(f"{API}/applications/{aid}")).json()["data"]
++        assert before["canDownloadResume"] is True
++        monkeypatch.setattr(ra, "POLICY", policy)
++        for client in (reviewer, student, hr):
++            for path in ("/users/me", "/users/me/guide", "/notifications/unread-count"):
++                assert (await client.get(API + path)).status_code == 200, path
++            for inbox_path in ("/notifications", "/notifications?page=1&pageSize=50&unread_only=true"):
++                inbox = (await client.get(API + inbox_path)).json()["data"]
++                assert inbox["total"] == inbox["unreadCount"] == 0 and inbox["items"] == []
++            assert (await client.get(API + "/notifications/unread-count")).json()["data"]["unreadCount"] == 0
++            assert (await client.post(API + "/notifications/read-all")).status_code == 403
++        queue = (await reviewer.get(API + "/workspace/reviews")).json()["data"]
++        assert [x["applicationId"] for x in queue] == [aid]
++        for member in (reviewer, hr):
++            assert (await member.get(f"{API}/applications/{aid}")).status_code == 200
++            opened = await member.post(f"{API}/applications/{aid}/view")
++            assert opened.status_code == 200
++            assert opened.json()["data"]["canDownloadResume"] is False
++            assert (await member.get(f"{API}/applications/{uuid4()}")).status_code == 403
++            assert (await member.get(f"{API}/jobs/{uuid4()}/applications")).status_code == 403
++            assert (await member.get(API + "/workspace/jobs")).status_code == 200
++            response = await member.get(f"{API}/enterprises/{job['enterpriseId']}/staff")
++            assert response.status_code == 200
++            assert {m["userId"] for m in response.json()["data"]} == {str(did), str(hid)}
++            assert (await member.get(API + "/enterprises/me")).status_code == 200
++        assert (await hr.get(API + "/interview-requests/stats")).status_code == 200
++        assert (await hr.get(API + "/recruitment?scope=access")).status_code == 200
++        assert (await hr.get(f"{API}/jobs/{job_id}/applications/access")).status_code == 200
++        assert (await hr.get(f"{API}/jobs/{job_id}/applications/evidence-counts")).status_code == 200
++        assert (await hr.get(f"{API}/jobs/{job_id}/applications")).json()["data"]["total"] == 1
++        assert (await hr.get(API + "/recruitment?page=1")).json()["data"]["items"][0]["applicationId"] == aid
++        assert (await _requests(hr))[0]["internalNote"] == INTERNAL
++        assert await _requests(student) == []
++        mine = await student.get(API + "/applications/mine")
++        assert mine.status_code == 200 and INTERNAL not in mine.text
++        assert (await student.get(API + "/resumes")).status_code == 200
++        assert (await student.get(API + "/projects")).status_code == 200
++        material = {"resumeVersionId":version, "projectVersionIds":[], "desiredRole":"数据分析"}
++        assert (await student.post(API + "/job-recommendations",json=material)).status_code == 200
++        # Switching to another group's scope must remove even same-company rows and counts.
++        for uid in (hid, did):
++            monkeypatch.setitem(policy, uid, replace(policy[uid], applications=(uuid4(),),
++                                                    meeting=uuid4()))
++        assert await _requests(hr) == []
++        assert (await hr.get(API + "/recruitment?page=1")).json()["data"]["items"] == []
++        assert (await hr.get(f"{API}/jobs/{job_id}/applications")).json()["data"]["total"] == 0
++        assert (await reviewer.get(API + "/workspace/reviews")).json()["data"] == []
++        for uid in (hid, did):
++            monkeypatch.setitem(policy, uid, replace(policy[uid], applications=(app_id,),
++                                                    meeting=meeting_id))
++        endpoint = f"/applications/{aid}"
++        actions = (
++            (hr, "POST", "/jobs", {}), (hr, "PATCH", f"/jobs/{job_id}", {}),
++            (hr, "POST", "/enterprises/join-codes", {}),
++            (hr, "GET", "/enterprises/hr-team", None),
++            (hr, "GET", "/enterprises/join-codes", None),
++            (hr, "POST", "/enterprises/join", {}),
++            (hr, "POST", f"/interview-requests/{mid}/actions",
++             {"action":"invite", "version":claimed["version"]}),
++            (hr, "POST", endpoint + "/result", {}),
++            (hr, "POST", endpoint + "/archive", {}),
++            (hr, "POST", endpoint + "/resume-download", {}),
++            (hr, "PUT", endpoint + "/rounds/1/scores", {}),
++            (reviewer, "POST", endpoint + "/review-decision", {}),
++            (reviewer, "POST", f"/workspace/reviews/{aid}/transfer", {}),
++            (reviewer, "POST", f"/workspace/reviews/{aid}/claim", {}),
++            (student, "POST", "/applications/resume", {}),
++            (student, "POST", "/applications", {}),
++            (student, "POST", endpoint + "/withdraw", {}),
++            (student, "POST", "/job-recommendations", dict(material,resumeVersionId=str(uuid4()))),
++            (student, "POST", "/job-recommendations", dict(material,projectVersionIds=[str(uuid4())])),
++            (student, "POST", "/matches", {}),
++        )
++        for client, verb, path, payload in actions:
++            response = await client.request(verb, API + path, json=payload)
++            assert response.status_code == 403, (verb, path, response.status_code)
++            assert "4038" in response.text
++        assert (await _requests(hr))[0]["version"] == claimed["version"]
++        async with factory() as session:
++            assert len((await session.scalars(select(Application))).all()) == 1
++            meeting = await session.get(SchedulingRequest, meeting_id)
++            assert meeting.invited_at is None
++        # Another HR keeps their ordinary service permissions in the same application.
++        assert (await second.get(API + "/recruitment")).status_code == 200
++        assert (await second.post(API + "/jobs",json={})).status_code == 422
++        # Normal login, logout and token refresh remain usable. An invitation cannot
++        # move an account that is pinned to the review group.
++        credentials = hr.test_login
++        assert (await hr.post(API + "/auth/logout")).status_code == 200
++        assert (await hr.post(API + "/auth/login", json=credentials)).status_code == 200
++        assert (await hr.post(API + "/auth/refresh")).status_code == 200
++        assert (await _requests(hr))[0]["id"] == mid
++        invite = {k: credentials[k] for k in ("email", "password")}
++        for route in ("/auth/rejoin/preview", "/auth/rejoin"):
++            response = await hr.post(API + route, json=dict(invite, code="SAMPLE"))
++            assert response.status_code == 403 and "4038" in response.text
++        assert (await student.post(API + "/auth/logout")).status_code == 200
++        assert (await student.get(API + "/users/me")).status_code == 401
++    finally:
++        await close(*(c for c in (reviewer, student, outsider, hr, second) if c is not None))

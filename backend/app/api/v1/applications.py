@@ -15,8 +15,8 @@ from app.schemas.common import ApiResponse, PaginatedData, success
 from app.schemas.recruitment import (
     FinalResultEdit,
     HandoffEdit,
-    ReviewDecisionEdit,
     RatingCommentRequest,
+    ReviewDecisionEdit,
     RoundReportEdit,
     ScheduleEdit,
     ScoreEdit,
@@ -27,10 +27,10 @@ from app.services.application_verification import (
     execute_application_verification_task,
 )
 from app.services.applications import ApplicationService
+from app.services.rating_comments import rating_comment
 from app.services.recruitment import RecruitmentService
 from app.services.recruitment_stage import RecruitmentStage
 from app.services.resume_screening import analyze_resume
-from app.services.rating_comments import rating_comment
 from app.services.round_reports import round_report
 from app.services.task_runner import FastAPIBackgroundTaskRunner, TaskSubmissionService
 
@@ -121,20 +121,35 @@ async def score(
     return success(await RecruitmentService(session).score(application_id, number, user, payload))
 
 
-@router.post("/applications/{application_id}/rounds/{number}/rating-comment", response_model=ApiResponse[dict])
+@router.post(
+    "/applications/{application_id}/rounds/{number}/rating-comment",
+    response_model=ApiResponse[dict],
+)
 async def draft_rating_comment(
-    application_id: UUID, number: int, payload: RatingCommentRequest,
-    user: User = Depends(get_current_user), session: AsyncSession = Depends(get_session),
+    application_id: UUID,
+    number: int,
+    payload: RatingCommentRequest,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
 ):
-    return success(await rating_comment(RecruitmentService(session), application_id, number, user, payload))
+    return success(
+        await rating_comment(RecruitmentService(session), application_id, number, user, payload)
+    )
 
 
-@router.post("/applications/{application_id}/rounds/{number}/report", response_model=ApiResponse[dict])
+@router.post(
+    "/applications/{application_id}/rounds/{number}/report", response_model=ApiResponse[dict]
+)
 async def interview_report(
-    application_id: UUID, number: int, payload: RoundReportEdit,
-    user: User = Depends(get_current_user), session: AsyncSession = Depends(get_session),
+    application_id: UUID,
+    number: int,
+    payload: RoundReportEdit,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
 ):
-    return success(await round_report(RecruitmentService(session), application_id, number, user, payload))
+    return success(
+        await round_report(RecruitmentService(session), application_id, number, user, payload)
+    )
 
 
 @router.post("/applications/{application_id}/review-decision", response_model=ApiResponse[dict])
@@ -176,10 +191,17 @@ async def export_archive(
     session: AsyncSession = Depends(get_session),
 ):
     content = await RecruitmentService(session).export_archive(application_id, user, payload)
-    return Response(content, media_type="text/csv", headers={
-        "Cache-Control": "private, no-store",
-        "Content-Disposition": f"attachment; filename*=UTF-8''{quote('智能捷聘-面试评分-')}{application_id}.csv",
-    })
+    return Response(
+        content,
+        media_type="text/csv",
+        headers={
+            "Cache-Control": "private, no-store",
+            "Content-Disposition": (
+                "attachment; filename*=UTF-8''"
+                f"{quote('智能捷聘-面试评分-')}{application_id}.csv"
+            ),
+        },
+    )
 
 
 @router.get("/applications/mine", response_model=ApiResponse[PaginatedData[dict]])

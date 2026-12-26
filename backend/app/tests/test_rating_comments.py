@@ -16,14 +16,21 @@ async def test_rating_tags_are_private_and_never_advance_the_round(jobs_db, tmp_
     monkeypatch.setattr(rating_comments, "get_ai_provider", unavailable)
     async with live_invitation(jobs_db, tmp_path, monkeypatch) as c:
         path = f"{API}/applications/{c.aid}/rounds/1/rating-comment"
-        body = dict(version=c.version, side="hr", tags=["表达清晰", "主动学习"], externalAiConsent=True)
+        body = dict(
+            version=c.version, side="hr", tags=["表达清晰", "主动学习"], externalAiConsent=True
+        )
         assert (await c.hr.post(path, json=body)).status_code == 409
         await _set_slot_start(c.factory, c.aid, datetime.now(UTC) - timedelta(minutes=2))
         finished = await _act_ok(c.tech, c.rid, c.version, "finish_interview")
         body["version"] = finished["version"]
         for actor in (c.tech, c.student):
             assert (await actor.post(path, json=body)).status_code == 403
-        for bad in (dict(tags=["思路清晰"]), dict(tags=[]), dict(externalAiConsent=False), dict(note="个人记录")):
+        for bad in (
+            dict(tags=["思路清晰"]),
+            dict(tags=[]),
+            dict(externalAiConsent=False),
+            dict(note="个人记录"),
+        ):
             assert (await c.hr.post(path, json={**body, **bad})).status_code == 422
         assert not attempts
         assert (await c.hr.post(path, json=body)).status_code == 503

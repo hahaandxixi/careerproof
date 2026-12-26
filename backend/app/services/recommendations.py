@@ -56,7 +56,9 @@ def _preferences(request, resume):
 
 def _fit(job, role, city, major, skills):
     reasons = []
-    if role and (role.casefold() in job.title.casefold() or job.title.casefold() in role.casefold()):
+    if role and (
+        role.casefold() in job.title.casefold() or job.title.casefold() in role.casefold()
+    ):
         reasons.append("岗位符合意向")
     if city and city.removesuffix("市") == job.city.removesuffix("市"):
         reasons.append("地点符合意向")
@@ -300,12 +302,24 @@ async def recommend_jobs(
     active = await repository.current_recommendation_ids(jobs)
     available = {job.job_id: job for _, job in ranked if job.job_id in active}
     recommendations = [
-        available[key].model_copy(update={"match_reasons": [
-            *[fact for fact in available[key].match_reasons if not fact.startswith("材料涉及")], reason,
-        ]})
-        for key, reason in ordering if key in available
-    ][:request.limit]
-    source = "ai" if recommendations else "fallback" if request.recommendation_ai_consent else "local"
+        available[key].model_copy(
+            update={
+                "match_reasons": [
+                    *[
+                        fact
+                        for fact in available[key].match_reasons
+                        if not fact.startswith("材料涉及")
+                    ],
+                    reason,
+                ]
+            }
+        )
+        for key, reason in ordering
+        if key in available
+    ][: request.limit]
+    source = (
+        "ai" if recommendations else "fallback" if request.recommendation_ai_consent else "local"
+    )
     if not recommendations:
         recommendations = list(available.values())[: request.limit]
     evidence_jobs = sum(
@@ -318,7 +332,9 @@ async def recommend_jobs(
         if active else "分析期间岗位信息已变动，请重新获取推荐。"
     )
     return JobRecommendationResult(
-        ranking_source=source, ranking_task_id=trace.get("taskId"), ranking_model=trace.get("model"),
+        ranking_source=source,
+        ranking_task_id=trace.get("taskId"),
+        ranking_model=trace.get("model"),
         primary_direction=recommendations[0].category if recommendations else None,
         summary=summary,
         materials=material_views,

@@ -229,11 +229,20 @@ async def test_explicit_versions_and_screening(sharing, source, action):
             await db.flush()
             ids.append(str(version.id))
         report = await db.get(MatchReport, c.rid)
-        report.materials_snapshot = [c.resume, *[{**_project(name), "id": key}
-                                     for name, key in zip(("历史项目", "练习项目", "明确选择的项目"), ids, strict=True)]]
+        report.materials_snapshot = [
+            c.resume,
+            *[
+                {**_project(name), "id": key}
+                for name, key in zip(("历史项目", "练习项目", "明确选择的项目"), ids, strict=True)
+            ],
+        ]
         item = await db.scalar(select(MatchItem).where(MatchItem.report_id == c.rid))
         citation = _evidence(report.materials_snapshot[-1], 1, "引用片段")
-        item.evidence_snapshot = {**item.evidence_snapshot, "evidence": citation, "evidenceList": [citation]}
+        item.evidence_snapshot = {
+            **item.evidence_snapshot,
+            "evidence": citation,
+            "evidenceList": [citation],
+        }
         await db.commit()
 
     url = APPLICATIONS
@@ -276,11 +285,19 @@ async def test_explicit_versions_and_screening(sharing, source, action):
     opened = (await c.owner.post(path + "/view")).json()["data"]
     assert opened["screening"] == "pending" and opened["sharedMaterialIds"] == expected
     if action == "reject":
-        done = await c.owner.post(path + "/review-decision", json={
-            "version": opened["workflowVersion"], "kind": "closed_without_interview", "confirmed": True})
+        done = await c.owner.post(
+            path + "/review-decision",
+            json={
+                "version": opened["workflowVersion"],
+                "kind": "closed_without_interview",
+                "confirmed": True,
+            },
+        )
         assert done.status_code == 200, done.text
         assert done.json()["data"]["screening"] == "declined"
-        assert (await c.student.get(path)).json()["data"]["finalResult"]["kind"] == "closed_without_interview"
+        assert (await c.student.get(path)).json()["data"]["finalResult"][
+            "kind"
+        ] == "closed_without_interview"
         assert await _recruitment_items(c.hr) == []
         assert await _job_counts(c.hr, c.job["id"]) == (0, 0, 0)
         assert (await c.hr.post(path + "/view")).status_code == 404
@@ -295,7 +312,9 @@ async def test_explicit_versions_and_screening(sharing, source, action):
 
 
 @pytest.mark.parametrize("first", ["list", "portrait"])
-async def test_timeout_is_persisted_and_retryable_only_while_authorized(sharing, monkeypatch, first):
+async def test_timeout_is_persisted_and_retryable_only_while_authorized(
+    sharing, monkeypatch, first
+):
     from app.models.analysis import AnalysisTask
     from app.models.enums import TaskStatus
     from app.models.identity import StudentProfile
@@ -308,7 +327,9 @@ async def test_timeout_is_persisted_and_retryable_only_while_authorized(sharing,
     c = sharing
     payload = await resume_payload(c.student, c.rid, c.job, c.factory)
     payload["confirmedMaterialIds"] = [payload["resumeVersionId"]]
-    receipt = await c.student.post(APPLICATIONS + "/resume", json={**payload, "externalAiConsent": True})
+    receipt = await c.student.post(
+        APPLICATIONS + "/resume", json={**payload, "externalAiConsent": True}
+    )
     assert receipt.status_code == 201
     aid = receipt.json()["data"]["id"]
     path = APPLICATIONS + "/" + aid

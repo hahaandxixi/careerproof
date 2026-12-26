@@ -2,16 +2,15 @@ from fastapi import APIRouter, Depends, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.dependencies import get_current_user
 from app.core.database import get_session
 from app.core.exceptions import AppError
 from app.models.audit import AuditLog
 from app.models.enums import UserRole
-from app.services.workspace import require_workspace
-
-from app.api.dependencies import get_current_user
 from app.models.identity import User
 from app.schemas.auth import UserView
 from app.schemas.common import ApiResponse, success
+from app.services.workspace import require_workspace
 
 router = APIRouter()
 

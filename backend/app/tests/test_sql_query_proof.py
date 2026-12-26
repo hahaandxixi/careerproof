@@ -461,11 +461,26 @@ def test_missing_schema_does_not_hide_wrong_join_or_wrong_status():
 
 
 @pytest.mark.parametrize(("path", "source", "line"), [
-    ("sales.py", 'def total(db):\n    return db.execute("""\n        SELECT item, SUM(qty)\n        FROM sales GROUP BY item\n    """).fetchall()', 3),
+    (
+        "sales.py",
+        'def total(db):\n'
+        '    return db.execute("""\n'
+        '        SELECT item, SUM(qty)\n'
+        '        FROM sales GROUP BY item\n'
+        '    """).fetchall()',
+        3,
+    ),
     ("summary.sql", "-- summary\nSELECT count(*)\nFROM inventory;", 2),
     ("metrics.py", 'def run(c):\n    c.execute("SELECT rate "\n              "FROM stations")', 2),
     ("users.py", 'db.execute("SELECT id FROM users WHERE id=?", (uid,))', 1),
-    ("test_api.py", 'def test_count(c):\n    n = c.execute(\n        "SELECT COUNT(*) FROM items"\n    ).fetchone()[0]', 3),
+    (
+        "test_api.py",
+        'def test_count(c):\n'
+        '    n = c.execute(\n'
+        '        "SELECT COUNT(*) FROM items"\n'
+        '    ).fetchone()[0]',
+        3,
+    ),
     ("notes.py", 'db.execute("""\n-- SELECT example\nSELECT id\nFROM rooms""")', 3),
     ("quoted.sql", 'SELECT note\nFROM "records";', 1),
     ("parts.sql", "SELECT 1;\nFROM inventory;", None),

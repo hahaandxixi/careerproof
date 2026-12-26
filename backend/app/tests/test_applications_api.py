@@ -581,7 +581,9 @@ async def test_updated_resume_and_same_named_sources_keep_reply_with_original_ap
         second_opened = (await hr.post(second_path + "/view")).json()["data"]
         snapshot = first_opened["report"]
         async with factory() as session:
-            saved_snapshot = deepcopy((await session.get(Application, UUID(first_opened["id"]))).report_snapshot)
+            saved_snapshot = deepcopy(
+                (await session.get(Application, UUID(first_opened["id"]))).report_snapshot
+            )
         assert snapshot["id"] == old_report["id"]
         assert snapshot["materials"] == old_report["materials"]
         assert snapshot["items"] == old_report["items"]

@@ -298,7 +298,9 @@ async def test_redeem_roles_department_scope_and_no_extra_consumption(jobs_db):
         roster = {m["userId"]: m for m in team["owned"][0]["members"]}
         assert roster[hr_user["id"]]["departmentName"] is None
         assert roster[tech_user["id"]]["departmentName"] == "技术部"
-        assert (await hr_client.get(f"{API}/enterprises/hr-team")).json()["data"]["owned"][0]["role"] == "hr"
+        assert (await hr_client.get(f"{API}/enterprises/hr-team")).json()["data"]["owned"][0][
+            "role"
+        ] == "hr"
 
         # Owners cannot join their own enterprise; students are unsuitable; neither consumes.
         unused = await issue(owner, org, role="reviewer", departmentName="运营部")

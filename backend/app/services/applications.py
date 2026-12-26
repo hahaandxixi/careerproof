@@ -24,8 +24,12 @@ from app.schemas.applications import ApplicationCreate, ApplicationReply, Resume
 from app.schemas.common import PaginatedData
 from app.services.analysis import AnalysisService
 from app.services.application_evidence_counts import application_evidence_counts
-from app.services.application_materials import verify_manifest
-from app.services.application_materials import freeze_report, shared_ids, shared_resume
+from app.services.application_materials import (
+    freeze_report,
+    shared_ids,
+    shared_resume,
+    verify_manifest,
+)
 from app.services.application_reply import read_reply_references, validate_reply_references
 from app.services.application_report import fixed_requirements, project_application_report
 from app.services.application_scope import (
@@ -221,7 +225,8 @@ class ApplicationService:
                 user,
                 "submitted",
                 "已授权负责初筛的部门成员及通过后负责约面的 HR 查看本次材料并下载简历"
-                if direct else "已授权负责初筛的部门成员和通过后负责约面的 HR 查看本次完整报告及全部引用片段"
+                if direct
+                else "已授权负责初筛的部门成员和通过后负责约面的 HR 查看本次完整报告及全部引用片段"
                 + ("并获取本次简历文件" if shared_resume(snapshot) else ""),
             )
             await self.session.commit()
@@ -265,10 +270,15 @@ class ApplicationService:
             hr=role == MembershipRole.HR,
         )
         if include_report and role and result.get("directResume"):
-            rounds = await self.session.scalars(select(HiringRound).where(
-                HiringRound.application_id == item.id, HiringRound.enterprise_id == job.enterprise_id,
-                HiringRound.status == "submitted",
-            ).order_by(HiringRound.round_number))
+            rounds = await self.session.scalars(
+                select(HiringRound)
+                .where(
+                    HiringRound.application_id == item.id,
+                    HiringRound.enterprise_id == job.enterprise_id,
+                    HiringRound.status == "submitted",
+                )
+                .order_by(HiringRound.round_number)
+            )
             result["interviewRounds"] = [
                 {"number": r.round_number, "ratings": rating_view(item, r, viewer.id)}
                 for r in rounds if both_submitted(r.assessments or {}) and rating_view(item, r)
@@ -653,8 +663,15 @@ class ApplicationService:
             raise AppError("当前无法重新分析，请刷新后核对", status_code=409, code=4098)
         item.report_snapshot = {**snapshot, "taskId": None, "analysisState": "pending",
                                 "analysisAt": datetime.now(UTC).isoformat()}
-        self.session.add(AuditLog(actor_id=user.id, action="screening.retry",
-                                  resource_type="application", resource_id=str(item.id), details={}))
+        self.session.add(
+            AuditLog(
+                actor_id=user.id,
+                action="screening.retry",
+                resource_type="application",
+                resource_id=str(item.id),
+                details={},
+            )
+        )
         await self.session.commit()
 
     async def open(self, application_id, user):

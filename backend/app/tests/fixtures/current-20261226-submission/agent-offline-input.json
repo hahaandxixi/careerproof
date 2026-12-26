@@ -1,0 +1,164 @@
+{
+  "version": "agent-offline-regression-20261226-submission-v1",
+  "batchId": "agent-live-20261020-three-cases",
+  "promptVersion": "evidence-trust-v41-source-limits",
+  "model": "deepseek-flash",
+  "limits": {
+    "perCasePhysicalRequests": 4,
+    "batchPhysicalRequests": 12,
+    "inputUpperBoundPerRequest": 20000,
+    "outputLimitPerRequest": 1200,
+    "ceilingYuan": "2"
+  },
+  "sourceHashes": {
+    "backend/evals/bounded_evidence_smoke.py": "6302b6e6b3aad7784af7205ad19b7d943b0cf276d808f3522b8b298b59528d84",
+    "backend/app/agents/evidence_workflow.py": "ff3b1299f186e46d11011594072bcabae584e2dbae4ad5e34260c57b0395d235",
+    "backend/app/agents/provider.py": "221d869cdbad47163ded78b367ee61e1eb987166653cbf448415067030e1d99e",
+    "backend/app/agents/contracts.py": "e9effc53508de884304ff3820b6fe824824a5f565fd09663a9be67ebd370bf84",
+    "backend/app/tools/matcher.py": "f60f23ed4418adaeb6a248098a3f699b78be5ef55f526d70663678dc633ea57e",
+    "backend/app/tools/code_analyzer.py": "ea9e0524ad10bd087bc5fdfaa60b24f6c830e68418dfc6ca36f79a777953d8b9",
+    "backend/app/agents/evidence_policy.md": "01685f70c8c94f8eea95428064971ee686faa3f173ea99e61c6522b5facf8f75",
+    "backend/app/agents/input_budget.py": "e2e1650e09bdec07230af652791acfe841e47716f01426d0aea64a7f1f6f2e7d",
+    "backend/app/tools/cited_facts.py": "772f13e576997bf0f188d9c568d74715f49d70776cd842bf8fe13c6b6653595a",
+    "backend/app/tools/grounded_claims.py": "971a9140fdc7fcb96dbd6b2c5e6581cc40b25bba3e9c164ecdd9e2c27a28bd36",
+    "backend/app/tools/requirement_conditions.py": "c63c8f1facb3628ddf2564ba9d8aa4302a579e8ff00c7c3a684cf753e474f77a",
+    "backend/app/tools/hybrid_retrieval.py": "7a131a02e2d26e7a378e9cc29766faacc9d7f10865ef56cc0e6cf9d890dfba90",
+    "backend/app/tools/condition_evidence.py": "a85f11365bd68520a9232b9e8ea4284e6362ee13bd5e0160f036924e452ca181",
+    "backend/app/tools/frontend_conditions.py": "b6e650ac6759026c55ea687e959a5a85d7e9b32afc00fc58629c2385b5326f4d",
+    "backend/app/tools/python_conditions.py": "605d9eae3375041de03e2249b87c61cf86f98b321197d0adec648dbba358dff1",
+    "backend/app/tools/python_numeric.py": "2ee3641229b093d33bd05452db7edff47b5497a419d51883855b0d23be2f9bcd",
+    "backend/app/tools/python_sequence_conditions.py": "4c09f4c30bf97f111ab9f0988634d480820ebb46bb6010fecb72453905ee9dac",
+    "backend/app/tools/sql_conditions.py": "7aabad53fcb5106a63b74688f65e6aeb46e4edaddb436919d9eadbb1661ad3ad",
+    "backend/app/tools/sql_signup.py": "9c26bc0b2307d8e54626dd24ef5a1d694a2bea82d64d55ade1f6a2eb110f9693",
+    "backend/app/tools/test_evidence_conditions.py": "b6a4dee7b28b33e600093c9f39f66c03d784213979e5f942b05d7ec11da556cf",
+    "backend/app/tools/validation_conditions.py": "79933c1138d1f94e5d4db34636556c4839bf499a91abb58a621566c547da30aa",
+    "backend/app/agents/plan_consistency.py": "e7db5dceb4cd46824b4195847ddb28cade234a4b14f16fbb92e24240ba78a9a9",
+    "backend/app/tools/python_business.py": "93b6b99663518f5f55e6ce3a3d58f99003363959bbb7dbd20d847be3f9a4d2e8",
+    "backend/app/tools/pytest_requests.py": "8102243e7da947dca5f35c80cbe3231b054e87b6c0adefbcda01e37c5ccf60e9",
+    "backend/app/tools/evidence_selection.py": "eedbeca783be7b772de50b8d56f8612edf5c6b37d91536d61ef9420e126758d2"
+  },
+  "cases": [
+    {
+      "id": "AG-01",
+      "requirementId": "11111111-1111-4111-8111-111111111111",
+      "requirement": "实现带回滚的订单处理",
+      "skill": "Python",
+      "resume": "熟悉 Python 和异常回滚",
+      "allowedPaths": [
+        "project/order.py"
+      ],
+      "evidence": [
+        {
+          "filePath": "project/order.py",
+          "lineStart": 1,
+          "lineEnd": 3,
+          "snippet": "def process_order(payload):\n    if not payload.get('id'):\n        raise ValueError('id required')",
+          "strength": "medium",
+          "contextComplete": false,
+          "contextNote": "仅合成片段",
+          "explanation": "合成订单入口。"
+        },
+        {
+          "filePath": "project/order.py",
+          "lineStart": 5,
+          "lineEnd": 7,
+          "snippet": "def persist(store, payload):\n    store.write(payload)\n    return payload",
+          "strength": "medium",
+          "contextComplete": false,
+          "contextNote": "仅合成片段",
+          "explanation": "合成持久化调用。"
+        },
+        {
+          "filePath": "project/order.py",
+          "lineStart": 10,
+          "lineEnd": 14,
+          "snippet": "def rollback(store):\n    try:\n        store.rollback()\n    except Exception:\n        raise",
+          "strength": "low",
+          "contextComplete": false,
+          "contextNote": "仅合成片段",
+          "explanation": "合成回滚候选，尚未展示。"
+        }
+      ],
+      "history": null
+    },
+    {
+      "id": "AG-02",
+      "requirementId": "22222222-2222-4222-8222-222222222222",
+      "requirement": "展示 Python 输入校验",
+      "skill": "Python",
+      "resume": "熟悉 Python 输入校验",
+      "allowedPaths": [
+        "project/validate.py"
+      ],
+      "evidence": [
+        {
+          "filePath": "project/validate.py",
+          "lineStart": 1,
+          "lineEnd": 3,
+          "snippet": "def validate(payload):\n    if not payload:\n        raise ValueError('empty')",
+          "strength": "medium",
+          "contextComplete": false,
+          "contextNote": "仅合成片段",
+          "explanation": "合成输入校验。"
+        },
+        {
+          "filePath": "project/validate.py",
+          "lineStart": 5,
+          "lineEnd": 7,
+          "snippet": "def normalize(payload):\n    return payload.strip()\n    # synthetic",
+          "strength": "low",
+          "contextComplete": false,
+          "contextNote": "仅合成片段",
+          "explanation": "合成规范化。"
+        }
+      ],
+      "history": null
+    },
+    {
+      "id": "AG-03",
+      "requirementId": "33333333-3333-4333-8333-333333333333",
+      "requirement": "说明 Python 回滚实现",
+      "skill": "Python",
+      "resume": "熟悉 Python 异常处理",
+      "allowedPaths": [
+        "project/current.py"
+      ],
+      "evidence": [
+        {
+          "filePath": "project/current.py",
+          "lineStart": 1,
+          "lineEnd": 4,
+          "snippet": "def handle(store):\n    store.begin()\n    store.write({})\n    store.commit()",
+          "strength": "medium",
+          "contextComplete": false,
+          "contextNote": "仅合成当前片段",
+          "explanation": "当前实现片段。"
+        },
+        {
+          "filePath": "project/current.py",
+          "lineStart": 6,
+          "lineEnd": 9,
+          "snippet": "def explain():\n    return 'rollback path is described in prior report'\n    # synthetic",
+          "strength": "low",
+          "contextComplete": false,
+          "contextNote": "仅合成当前片段",
+          "explanation": "合成解释占位。"
+        }
+      ],
+      "history": {
+        "previousReportId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "savedAiLevel": 2,
+        "previousExplanation": "上一份合成报告只描述回滚意图，未证明运行。",
+        "previousEvidence": [],
+        "previousReportCreatedAt": "2026-10-17T00:00:00Z"
+      }
+    }
+  ],
+  "offlineOnly": true,
+  "purpose": "Current-source MockTransport CI input; not a live-call authorization or claim.",
+  "historicalPacket": {
+    "path": "docs/evidence/20261019-agent-boundary/agent-live-preflight-20261020.json",
+    "sha256": "930bc0001e76965dc4c8fc1dd4573a7cd3edd6bd8fca45b108c20926fef431da",
+    "casesUnchanged": true
+  }
+}

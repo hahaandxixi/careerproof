@@ -1195,7 +1195,10 @@ async def run_evidence_workflow(
                             # Never forward malformed output to the provider.
                             correction = _FORMAT_REPAIR_FEEDBACK
                             if isinstance(request_error, ProviderOutputTruncatedError):
-                                correction += "上次超长。每段一句，省略可选示例，保留全部要求和引用。"
+                                correction += (
+                                    "上次超长。每段一句，"
+                                    "省略可选示例，保留全部要求和引用。"
+                                )
                             repaired_analysis = await provider.analyze_evidence(
                                 contexts=model_contexts,
                                 validation_feedback=correction,
@@ -1360,7 +1363,10 @@ async def run_evidence_workflow(
                                 # Never replace accepted siblings, or trust an ambiguous repair ID.
                                 try:
                                     candidate = merge_salvaged_analysis(
-                                        model_contexts, analysis, salvage_responses[0], set(failures)
+                                        model_contexts,
+                                        analysis,
+                                        salvage_responses[0],
+                                        set(failures),
                                     )
                                 except ValueError:
                                     candidate = analysis

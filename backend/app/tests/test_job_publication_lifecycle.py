@@ -199,6 +199,7 @@ async def test_pause_during_analysis_filters_before_limiting_and_counting(
 
 async def test_recommendation_keeps_101st_match_and_distinct_requirements(matching_db):
     from datetime import UTC, datetime, timedelta
+
     from app.models.recruitment import JobRequirement
 
     app, factory = matching_db
@@ -214,12 +215,18 @@ async def test_recommendation_keeps_101st_match_and_distinct_requirements(matchi
         async with factory() as db:
             original = await db.get(Job, UUID(old["id"]))
             for i in range(100):
-                job = Job(title="数据分析师" if i == 0 else f"运营助理 {i}",
-                          enterprise_id=original.enterprise_id, department_id=original.department_id,
-                          company_name=original.company_name, created_by=original.created_by,
-                          status="published", employment_type=original.employment_type,
-                          category=original.category, city=original.city,
-                          created_at=datetime.now(UTC) + timedelta(minutes=i+1))
+                job = Job(
+                    title="数据分析师" if i == 0 else f"运营助理 {i}",
+                    enterprise_id=original.enterprise_id,
+                    department_id=original.department_id,
+                    company_name=original.company_name,
+                    created_by=original.created_by,
+                    status="published",
+                    employment_type=original.employment_type,
+                    category=original.category,
+                    city=original.city,
+                    created_at=datetime.now(UTC) + timedelta(minutes=i + 1),
+                )
                 db.add(job)
                 await db.flush()
                 db.add(JobRequirement(job_id=job.id, skill_name="Excel", raw_text="整理月报",
@@ -227,7 +234,9 @@ async def test_recommendation_keeps_101st_match_and_distinct_requirements(matchi
                 if i == 0:
                     sibling = str(job.id)
             await db.commit()
-            assert UUID(old["id"]) not in {j.id for j in await JobRepository(db).recommendation_candidates(100)}
+            assert UUID(old["id"]) not in {
+                j.id for j in await JobRepository(db).recommendation_candidates(100)
+            }
         result = _data(await student.post(RECOMMEND, json={
             "resumeVersionId": resume["versionId"], "projectVersionIds": [],
             "desiredRole": "数据分析师", "limit": 2,

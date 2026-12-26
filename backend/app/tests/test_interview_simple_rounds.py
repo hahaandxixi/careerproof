@@ -9,9 +9,8 @@ from uuid import UUID
 import pytest
 from sqlalchemy import select
 
-from app.tests.submission_helpers import resume_payload
-
 from app.models.scheduling import SchedulingRequest
+from app.tests.submission_helpers import resume_payload
 from app.tests.test_applications_api import close, setup
 from app.tests.test_interview_requests import (
     API,
@@ -84,7 +83,10 @@ async def test_invited_without_confirm_start_gate_and_two_round_preservation(
         await _claim(reviewer, aid)
         opened = await _open(reviewer, aid)
         created = await _create_ok(
-            reviewer, aid, opened["workflowVersion"], focusEvidenceIds=[] if direct else [requirement_id]
+            reviewer,
+            aid,
+            opened["workflowVersion"],
+            focusEvidenceIds=[] if direct else [requirement_id],
         )
         request_id, version = created["id"], created["version"]
         assert created["roundNumber"] == 1
@@ -223,7 +225,11 @@ async def test_invited_without_confirm_start_gate_and_two_round_preservation(
         assert (await _act(hr, request_id, version, "cancel")).status_code == 409
         assert (await _act(student, request_id, version, "reschedule")).status_code == 409
         premature = await _create(
-            reviewer, aid, version, roundNumber=2, focusEvidenceIds=[] if direct else [requirement_id]
+            reviewer,
+            aid,
+            version,
+            roundNumber=2,
+            focusEvidenceIds=[] if direct else [requirement_id],
         )
         assert premature.status_code == 409
         result_url = f"{API}/applications/{aid}/result"
@@ -247,7 +253,11 @@ async def test_invited_without_confirm_start_gate_and_two_round_preservation(
 
         # In round two HR goes first. Drafts remain private and the first round is immutable.
         second = await _create_ok(
-            reviewer, aid, done["version"], roundNumber=2, focusEvidenceIds=[] if direct else [requirement_id]
+            reviewer,
+            aid,
+            done["version"],
+            roundNumber=2,
+            focusEvidenceIds=[] if direct else [requirement_id],
         )
         assert second["roundNumber"] == 2 and second["status"] == "claimed"
         await _check_stage(hr, aid, "arrange")

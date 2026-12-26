@@ -169,7 +169,7 @@ def worker_command(*, bounded: bool = True) -> list[str]:
     # Direct argv. Only a trusted engine root is executable.
     exe = Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "System32" / "wsl.exe"
     deadline = ["/usr/bin/timeout", "--kill-after=3s", "165s"] if bounded else []
-    home = "/home/developer/resume-evidence-ml"
+    home = "/opt/resume-evidence-ml"
     return [
         str(exe),
         "-d",

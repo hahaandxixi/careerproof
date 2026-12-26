@@ -8,8 +8,8 @@ from sqlalchemy.orm import aliased
 
 from app.core.exceptions import AppError
 from app.models.enums import MembershipRole, UserRole
-from app.models.identity import EnterpriseMembership as Member
 from app.models.identity import EnterpriseDepartment, StudentProfile, User
+from app.models.identity import EnterpriseMembership as Member
 from app.models.recruitment import Application, ApplicationEvent, HiringRound, Job
 from app.models.scheduling import SchedulingRequest as Meeting
 from app.models.scheduling import SchedulingRequestEvent as Event

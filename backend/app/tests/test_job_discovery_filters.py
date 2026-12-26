@@ -187,7 +187,9 @@ async def test_keyword_search_prioritizes_identity_before_collaboration_prose(te
         for term, ids in expected.items():
             result = (await client.get("/api/v1/jobs", params={"q": term})).json()["data"]
             assert {item["id"] for item in result["items"][:len(ids)]} == ids, term
-            assert result["total"] == len(ids) + int(term in {"后端", "算法", "运维", "测试", "数据开发"})
+            assert result["total"] == len(ids) + int(
+                term in {"后端", "算法", "运维", "测试", "数据开发"}
+            )
         company = (await client.get("/api/v1/jobs", params={"q": "星河"})).json()["data"]
         assert company["total"] == 7
         conflict = (await client.get("/api/v1/jobs", params={
@@ -233,6 +235,7 @@ async def test_legacy_unknown_filters_and_management_permissions_survive(technic
 
 async def test_open_jobs_multi_field_search_and_scoped_department(technical_db):
     from sqlalchemy import select
+
     from app.models.identity import EnterpriseDepartment
     from app.tests.test_jobs_api import add_role
 
@@ -243,7 +246,9 @@ async def test_open_jobs_multi_field_search_and_scoped_department(technical_db):
                 AsyncClient(transport=transport, base_url="http://test") as reviewer):
         await register(hr, "jobs-hr@example.com")
         org = await organization(hr)
-        first = await posting(hr, org, "数据运营", ["SQL"], city="广州市", description="留存分析与 API 对接")
+        first = await posting(
+            hr, org, "数据运营", ["SQL"], city="广州市", description="留存分析与 API 对接"
+        )
         second = await posting(hr, org, "数据开发", ["SQL"], city="广州", description="按月复盘")
         draft = await posting(hr, org, "数据草稿", ["SQL"], status="draft", city="广州")
         await posting(hr, org, "数据旧岗", ["SQL"], status="closed", city="广州")
@@ -266,7 +271,9 @@ async def test_open_jobs_multi_field_search_and_scoped_department(technical_db):
             return response.json()["data"]
 
         for city in ("广州", "广州市"):
-            result = await jobs(hr, city=city, q=" 数据   sql ", employmentType="internship", language="sql")
+            result = await jobs(
+                hr, city=city, q=" 数据   sql ", employmentType="internship", language="sql"
+            )
             assert {row["id"] for row in result["items"]} == {first, second}
         for term in ("留存", "api", "数据 API", "SQL 留存"):
             assert [row["id"] for row in (await jobs(hr, q=term))["items"]] == [first]
@@ -274,9 +281,14 @@ async def test_open_jobs_multi_field_search_and_scoped_department(technical_db):
         assert (await jobs(hr, "/mine"))["total"] == 4
         for client in (hr, reviewer):
             assert (await jobs(client, "/mine", departmentId=foreign))["total"] == 0
-            page = await jobs(client, "/mine", departmentId=did, q="数据 sql", city="广州", page=2, pageSize=1)
+            page = await jobs(
+                client, "/mine", departmentId=did, q="数据 sql", city="广州", page=2, pageSize=1
+            )
             assert page["total"] == 2 and page["page"] == 2 and page["items"][0]["id"] == first
-        assert set((await hr.get("/api/v1/jobs/open-ids", params=ids)).json()["data"]) == {first, second}
+        assert set((await hr.get("/api/v1/jobs/open-ids", params=ids)).json()["data"]) == {
+            first,
+            second,
+        }
         await hr.patch("/api/v1/jobs/" + first, json={"status": "closed"})
         assert (await hr.get("/api/v1/jobs/open-ids", params=ids)).json()["data"] == [second]
 

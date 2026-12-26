@@ -21,10 +21,20 @@ from app.services.workspace import require_workspace
 
 TAGS = {
     "hr": {"乐观", "内向", "表达清晰", "善于倾听", "应变灵活", "主动学习", "有责任心", "需要引导"},
-    "technical": {"思路清晰", "熟悉实现", "能讲取舍", "考虑边界", "定位问题", "测试明确", "原理待深入", "测试待补"},
+    "technical": {
+        "思路清晰",
+        "熟悉实现",
+        "能讲取舍",
+        "考虑边界",
+        "定位问题",
+        "测试明确",
+        "原理待深入",
+        "测试待补",
+    },
 }
 
-PROMPT = """你为一位面试官整理其本人选中的评价标签。只返回 JSON 对象 {"comment":"一段简洁自然的中文面试评语"}。
+PROMPT = """你为一位面试官整理其本人选中的评价标签。\
+只返回 JSON 对象 {"comment":"一段简洁自然的中文面试评语"}。
 仅改写所选标签，合并相关内容，保留每项含义和程度，不列清单，不原样罗列。不写标题。
 只描述本次面试给人的印象，不能虚构具体事件、问答、项目、经历、工具、数字、原因、他人意见、录用建议或改进方案。
 不要把内向解释成沟通能力差，不推断性格成因。仅选一项也只表达该项。最多一百二十字。"""
@@ -41,18 +51,28 @@ async def _authorize(service, application_id, number, actor, payload):
         HiringRound.application_id == application_id, HiringRound.round_number == number,
         HiringRound.enterprise_id == job.enterprise_id,
     ).execution_options(populate_existing=True))
-    if not slot or slot.status not in ("pending", "draft") or item.hr_archived_at or item.review_decision:
+    if (
+        not slot
+        or slot.status not in ("pending", "draft")
+        or item.hr_archived_at
+        or item.review_decision
+    ):
         raise denied
     if item.consent_version != TEAM_CONSENT:
         if role != MembershipRole.HR or slot.scores is not None:
             raise denied
         await service._check_request(item, legacy=True)
         return
-    meeting = await session.scalar(select(SchedulingRequest).where(
-        SchedulingRequest.application_id == application_id, SchedulingRequest.round_number == number,
-        SchedulingRequest.enterprise_id == job.enterprise_id,
-        SchedulingRequest.status.in_(("invited", "confirmed")),
-    ).execution_options(populate_existing=True))
+    meeting = await session.scalar(
+        select(SchedulingRequest)
+        .where(
+            SchedulingRequest.application_id == application_id,
+            SchedulingRequest.round_number == number,
+            SchedulingRequest.enterprise_id == job.enterprise_id,
+            SchedulingRequest.status.in_(("invited", "confirmed")),
+        )
+        .execution_options(populate_existing=True)
+    )
     if not meeting or not uses_two_cards(item, slot) or not has_finished_interview(slot):
         raise denied
     if role == MembershipRole.HR:
@@ -74,9 +94,16 @@ async def rating_comment(service, application_id, number, actor, payload):
     if not allowed:
         raise AppError("今日模型用量已达上限，可手写评语", status_code=429, code=4292)
     task = AnalysisTask(
-        created_by=actor.id, task_type="rating_comment", status=TaskStatus.RUNNING,
-        input_snapshot={"applicationId": str(application_id), "round": number, "side": payload.side},
-        started_at=datetime.now(UTC), current_step="起草面试评语",
+        created_by=actor.id,
+        task_type="rating_comment",
+        status=TaskStatus.RUNNING,
+        input_snapshot={
+            "applicationId": str(application_id),
+            "round": number,
+            "side": payload.side,
+        },
+        started_at=datetime.now(UTC),
+        current_step="起草面试评语",
     )
     session.add(task)
     await session.commit()
@@ -88,14 +115,23 @@ async def rating_comment(service, application_id, number, actor, payload):
             raise ValueError("model unavailable")
         async with asyncio.timeout(settings.ai_workflow_timeout_seconds), _model_semaphore():
             raw = await provider.generate_bounded_json(
-                system=PROMPT, data={"tags": list(dict.fromkeys(payload.tags))}, single_attempt=True,
+                system=PROMPT,
+                data={"tags": list(dict.fromkeys(payload.tags))},
+                single_attempt=True,
                 input_token_limit=settings.ai_per_report_input_token_limit,
                 max_tokens=min(600, settings.ai_per_report_output_token_limit),
             )
         value = raw.get("comment")
-        if (provider.usage_records and provider.usage_records[-1].usage_present
-                and isinstance(value, str) and 3 <= len(value.strip()) <= 160
-                and not re.search(r"[0-9a-zA-Z\n]|录用|淘汰|通过面试|项目|曾经|举例|例如|比如|公司|实习|工作经历", value.strip())):
+        if (
+            provider.usage_records
+            and provider.usage_records[-1].usage_present
+            and isinstance(value, str)
+            and 3 <= len(value.strip()) <= 160
+            and not re.search(
+                r"[0-9a-zA-Z\n]|录用|淘汰|通过面试|项目|曾经|举例|例如|比如|公司|实习|工作经历",
+                value.strip(),
+            )
+        ):
             comment = value.strip()
     except Exception:
         # Never turn a model failure into a saved note or a simulated response.

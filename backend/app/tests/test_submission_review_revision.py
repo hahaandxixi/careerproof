@@ -117,7 +117,9 @@ async def test_review_revision_stale_conflict_and_fresh_snapshot(consent_case):
     assert after["reviewRevision"] == 2
     assert after["items"][0]["confirmationStatus"] == "rejected"
     for invalid_revision in (1, 3):
-        stale = await student.post("/api/v1/applications", json=submission(rid, invalid_revision, ids))
+        stale = await student.post(
+            "/api/v1/applications", json=submission(rid, invalid_revision, ids)
+        )
         assert stale.status_code == 409, stale.text
     async with factory() as session:
         assert await session.scalar(select(func.count()).select_from(Application)) == 0
@@ -173,7 +175,9 @@ async def test_withdrawn_consent_requires_fresh_revision(consent_case):
     assert (await student.post(f"/api/v1/applications/{old_id}/withdraw")).status_code == 200
     assert (await student.patch(f"/api/v1/match-reports/{rid}/items/{req}/review",
                                json={"status": "accepted"})).status_code == 200
-    assert (await student.post("/api/v1/applications", json=submission(rid, 1, ids))).status_code == 409
+    assert (
+        await student.post("/api/v1/applications", json=submission(rid, 1, ids))
+    ).status_code == 409
     fresh = await student.post("/api/v1/applications", json=submission(rid, 2, ids))
     assert fresh.status_code == 201, fresh.text
     assert fresh.json()["data"]["id"] != str(old_id)
